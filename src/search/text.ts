@@ -70,6 +70,12 @@ function open(id: string, file: string) {
   const addWords = db.prepare("INSERT INTO words VALUES (?, ?)");
   const matching = db.prepare<{ id: string }, [string]>("SELECT id FROM words WHERE words MATCH ?");
   const anyMatch = db.prepare<{}, [string]>("SELECT 1 FROM words WHERE words MATCH ? LIMIT 1");
+  // A document and its words are written together or not at all, so a failed write is retried whole.
+  const write = db.transaction((id: string, hash: string, text: string, changed: boolean) => {
+    if (changed) dropWords.run(id); // a scan of the word index, so only for a changed bookmark
+    insert.run(id, hash, text);
+    addWords.run(id, text);
+  });
 
   const entries = new Map<string, Entry>();
   for (const row of db.query<{ id: string; hash: string; vec: Uint8Array | null }, []>("SELECT id, hash, vec FROM docs").all()) {
@@ -128,18 +134,16 @@ function open(id: string, file: string) {
 
   return {
     async index(bookmarks: Bookmark[]) {
-      const embedded = bookmarks.map((b) => {
+      // async: a write that throws fails its own bookmark, and the others are still queued and awaited.
+      const embedded = bookmarks.map(async (b) => {
         const body = [b.author, b.text, b.note, b.tags.join(" ")].filter(Boolean).join("\n");
         const prompt = model.doc(b.title, body);
         const hash = Bun.hash(prompt).toString(36);
         let entry = entries.get(b.id);
         if (entry?.hash !== hash) {
-          const text = `${b.title ?? ""}\n${body}`.toLowerCase();
-          if (entry) dropWords.run(b.id); // a scan of the word index, so only for a changed bookmark
-          entry = { hash };
+          write(b.id, hash, `${b.title ?? ""}\n${body}`.toLowerCase(), !!entry);
+          entry = { hash }; // only once it is on disk: an unchanged bookmark is never written again
           entries.set(b.id, entry);
-          insert.run(b.id, hash, text);
-          addWords.run(b.id, text);
         }
         if (entry.vec) return;
         return (entry.embedded ??= enqueue(b.id, entry, prompt));
@@ -159,16 +163,16 @@ function open(id: string, file: string) {
     async query(text: string, limit: number): Promise<Scored[]> {
       const words = text.match(/[\p{L}\p{N}]+/gu); // the tokenizer's words, so none is FTS syntax
       if (!words) return [];
-      const [q] = await embed([model.query(text.trim())]);
+      const [q] = await embed([model.query(text.trim())]).catch(() => []); // a failing model leaves the word matches
       const phrase = new Set(matching.all(`"${words.join(" ")}"`).map((r) => r.id));
       const known = anyMatch.get(words.map((w) => `"${w}"`).join(" OR ")) !== null;
 
       const sims = new Map<string, number>();
       let sum = 0;
       for (const [id, e] of entries) {
-        if (!e.vec) continue;
+        if (!q || !e.vec) continue;
         let s = 0;
-        for (let i = 0; i < model.dims; i++) s += q![i]! * e.vec[i]!;
+        for (let i = 0; i < model.dims; i++) s += q[i]! * e.vec[i]!;
         sims.set(id, s);
         sum += s;
       }
