@@ -36,8 +36,20 @@ export function Storage({ accounts, plugins }: { accounts: Account[]; plugins: P
 
   if (stopped) return <p className="m-auto text-muted-foreground text-sm">Server stopped. You can close this window.</p>;
   return (
-    <Pane icon={<HardDriveIcon />} title="Storage" meta={<p className="text-muted-foreground text-sm tabular-nums">{usage ? `${bytes(usage.total)} of media` : <Skeleton className="h-5 w-24" />}</p>}>
-      <Section title="Media">{policy ? <MediaControls policy={policy} onChange={(p) => api("PUT /api/media/policy", { body: p }).then(setPolicy)} /> : <Skeleton className="h-60 rounded-2xl" />}</Section>
+    <Pane icon={<HardDriveIcon />} title="Storage" meta={<p className="reveal-swap text-muted-foreground text-sm tabular-nums">
+      <Skeleton className="h-5 w-24" />
+      {usage && <span>{bytes(usage.total)} of media</span>}
+    </p>}>
+      <Section title="Media">
+        <div className="reveal-swap">
+          <Skeleton className="h-60 rounded-2xl" />
+          {policy && (
+            <div className="divide-y">
+              <MediaControls policy={policy} onChange={(p) => api("PUT /api/media/policy", { body: p }).then(setPolicy)} />
+            </div>
+          )}
+        </div>
+      </Section>
 
       {usage && usage.total > 0 && (
         <Section

@@ -226,17 +226,18 @@ export function Add({ open, onOpenChange }: Props) {
                 </div>
               ) : error ? (
                 <p className="text-destructive-foreground text-sm">{error}</p>
-              ) : post ? (
-                <div data-view="detail" className="plugin-body" dangerouslySetInnerHTML={{ __html: post.html }} />
               ) : (
-                // Shaped like a link card (site, title, description); only a video host gets the big media block.
-                <div className="flex flex-col gap-2.5" aria-busy>
-                  <Skeleton className="h-3.5 w-32" />
-                  {VIDEO.test(url!) && <Skeleton className="aspect-video w-full rounded-xl" />}
-                  <Skeleton className="h-5 w-11/12" />
-                  <Skeleton className="h-5 w-2/3" />
-                  <Skeleton className="mt-1 h-4 w-full" />
-                  <Skeleton className="h-4 w-4/5" />
+                <div className="reveal-swap">
+                  {/* Shaped like a link card (site, title, description); only a video host gets the big media block. */}
+                  <div className="flex flex-col gap-2.5" aria-busy aria-hidden>
+                    <Skeleton className="h-3.5 w-32" />
+                    {VIDEO.test(url!) && <Skeleton className="aspect-video w-full rounded-xl" />}
+                    <Skeleton className="h-5 w-11/12" />
+                    <Skeleton className="h-5 w-2/3" />
+                    <Skeleton className="mt-1 h-4 w-full" />
+                    <Skeleton className="h-4 w-4/5" />
+                  </div>
+                  {post && <div data-view="detail" className="plugin-body" dangerouslySetInnerHTML={{ __html: post.html }} />}
                 </div>
               )}
             </div>

@@ -143,8 +143,7 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   let end: ReactNode;
   if (!t.done)
     end = (
-      // Only appears if loading takes longer than 200ms.
-      <div className="opacity-100 transition-opacity delay-200 duration-0 starting:opacity-0" aria-hidden>
+      <div className="reveal-items" aria-hidden>
         <SkeletonPost />
         <SkeletonVideo />
         <SkeletonPost />
