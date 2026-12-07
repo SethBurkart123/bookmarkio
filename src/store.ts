@@ -53,11 +53,11 @@ type BookmarkQuery = {
 /** Each has an index ending in id, so a page in either direction reads only its rows. title is what a row shows: the title, else the text. */
 const SORTS: Record<BookmarkSort, string> = {
   saved: "b.saved_at",
-  created: "json_extract(b.doc, '$.createdAt')",
+  posted: "coalesce(json_extract(b.doc, '$.createdAt'), b.saved_at)", // when it was posted, else when it was saved
   title: "coalesce(json_extract(b.doc, '$.title'), json_extract(b.doc, '$.text')) COLLATE NOCASE",
   author: "json_extract(b.doc, '$.author') COLLATE NOCASE",
 };
-db.run("DROP INDEX IF EXISTS bookmarks_saved_at"); // replaced by bookmarks_by_saved
+for (const old of ["saved_at", "by_created"]) db.run(`DROP INDEX IF EXISTS bookmarks_${old}`); // replaced by bookmarks_by_saved and _by_posted
 for (const [sort, expr] of Object.entries(SORTS)) db.run(`CREATE INDEX IF NOT EXISTS bookmarks_by_${sort} ON bookmarks (${expr.replaceAll("b.", "")}, id)`);
 
 /** The FROM and WHERE clauses for a query, with their parameters. */
@@ -157,11 +157,11 @@ export const store = {
     emit({ type: "bookmark", id: b.id, accountId: b.accountId });
   },
 
-  /** Newest savedAt first, or by sort with ties by id. With ids: exactly those, in the given order unless sort is set. */
+  /** Newest posted first, or by sort with ties by id. With ids: exactly those, in the given order unless sort is set. */
   bookmarks(q: BookmarkQuery & { limit?: number; offset?: number } = {}): Bookmark[] {
     const { from, params } = filter(q);
     const dir = q.dir === "asc" ? "ASC" : "DESC";
-    const order = q.ids && !q.sort ? "j.key" : `${SORTS[q.sort ?? "saved"]} ${dir}, b.id ${dir}`;
+    const order = q.ids && !q.sort ? "j.key" : `${SORTS[q.sort ?? "posted"]} ${dir}, b.id ${dir}`;
     const sql = `SELECT b.doc ${from} ORDER BY ${order} LIMIT ? OFFSET ?`;
     return db.query<Doc, SQLQueryBindings[]>(sql).all(...params, q.limit ?? -1, q.offset ?? 0).map(toBookmark); // LIMIT -1 means no limit
   },

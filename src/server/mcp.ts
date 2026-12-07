@@ -85,7 +85,7 @@ function server(deps: Deps) {
         tag: z.union([z.string(), z.array(z.string())]).optional().describe("Every one of these."),
         untagged: z.boolean().optional().describe("Only bookmarks with no tags."),
         author: z.string().optional().describe("Exactly this author (the creator)."),
-        sort: z.enum(["saved", "created", "title", "author"]).optional().describe("created: when it was posted; title: the title, else the text."),
+        sort: z.enum(["posted", "saved", "title", "author"]).optional().describe("Default posted: when it was posted, else when it was saved; title: the title, else the text."),
         dir: z.enum(["asc", "desc"]).optional().describe("Default desc."),
         offset: z.number().int().min(0).optional(),
         limit: z.number().int().min(1).max(200).optional(),
@@ -98,8 +98,8 @@ function server(deps: Deps) {
         ? store.bookmarks({ ids, ...where }).filter((b) => !b.tags.length).slice(offset, offset + limit)
         : store.bookmarks({ ids, ...where, offset, limit });
       return json(
-        rows.map(({ id, plugin, collections, tags, note, url, title, author, text, savedAt }) => ({
-          id, plugin, collections, tags, note, url, title, author, text: text.slice(0, 300), savedAt,
+        rows.map(({ id, plugin, collections, tags, note, url, title, author, text, createdAt, savedAt }) => ({
+          id, plugin, collections, tags, note, url, title, author, text: text.slice(0, 300), createdAt, savedAt,
         })),
       );
     },

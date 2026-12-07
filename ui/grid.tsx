@@ -17,7 +17,8 @@ const DURATION = /^(\d+:)?\d+:\d\d$/;
 const thisYear = new Date().getFullYear();
 const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const long = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
-const posted = (iso: string) => (new Date(iso).getFullYear() === thisYear ? short : long).format(new Date(iso));
+/** A day, with its year when that is not this one. */
+export const date = (iso: string) => (new Date(iso).getFullYear() === thisYear ? short : long).format(new Date(iso));
 const tile = (id: string) => document.querySelector<HTMLElement>(`article[data-id="${CSS.escape(id)}"]`);
 
 const depth = (el: Element | null): number => (el ? 1 + depth(el.parentElement) : 0);
@@ -247,7 +248,7 @@ const Tile = memo(function Tile({ b, position, selected, marks, platform, onClic
         <div className="flex h-5 items-center gap-1.5 text-muted-foreground text-xs">
           {platform && <PlatformIcon plugin={platform} className="size-3.5" />}
           <span className="truncate">{b.author}</span>
-          {b.createdAt && <time className="ms-auto shrink-0 tabular-nums">{posted(b.createdAt)}</time>}
+          <time className="ms-auto shrink-0 tabular-nums">{date(b.createdAt ?? b.savedAt)}</time>
         </div>
         {/* Without a picture the text takes its place, at a reading size and a longer clamp. */}
         <p className={c.src ? "line-clamp-2 font-medium text-sm leading-5" : "line-clamp-8 whitespace-pre-line text-[15px] leading-6"}>{text}</p>

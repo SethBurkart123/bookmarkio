@@ -340,7 +340,7 @@ export type AppEvent =
   | { type: "page.deleted"; ids: string[] }; // the page and every page under it
 
 export type RenderedBookmark = Bookmark & { html: string };
-export type BookmarkSort = "saved" | "created" | "title" | "author";
+export type BookmarkSort = "posted" | "saved" | "title" | "author";
 
 /** A note page. Pages nest to any depth through parentId. */
 export interface Page {

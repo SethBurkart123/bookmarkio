@@ -3,6 +3,7 @@ import type { ColumnOrderState, ColumnSizingState, VisibilityState } from "@tans
 import type { RenderedBookmark } from "../src/contracts.ts";
 import type { TimelineProps } from "./feed.tsx";
 import { PlatformIcon } from "./filters.tsx";
+import { date } from "./grid.tsx";
 import { TagPill } from "./tags.tsx";
 import { typing } from "./keys.ts";
 import { DataTable, DataTableViewOptions, ROW_HEIGHT, useDataTable, type ColumnDef } from "@/components/fluid/data-table";
@@ -10,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 const NEAR_END = 1200; // px from the bottom at which the next page loads
 const STEPS: Record<string, number> = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 };
-const SORTS = ["title", "author", "saved"] as const; // the columns the server sorts by
+const SORTS = ["title", "author", "posted", "saved"] as const; // the columns the server sorts by
 // Dropped in this order as the table narrows (it narrows when the reading pane opens).
 const DROPS: [column: string, below: number][] = [
   ["tags", 900],
@@ -26,17 +27,21 @@ const savedLayout = (): Layout => {
     return {};
   }
 };
-const thisYear = new Date().getFullYear();
-const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const long = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
-const saved = (iso: string) => (new Date(iso).getFullYear() === thisYear ? short : long).format(new Date(iso));
+const DATE: Partial<ColumnDef<RenderedBookmark>> = {
+  size: 112,
+  sortDescFirst: true, // newest first, so a click on the default order flips it
+  meta: { className: "text-right tabular-nums" },
+  cell: ({ getValue }) => date(getValue() as string),
+};
+/** The saved order, with each column added since placed after the one it follows by default. */
+const ordered = (order: ColumnOrderState, ids: string[]) => ids.reduce((o, id, i) => (o.includes(id) ? o : o.toSpliced(o.indexOf(ids[i - 1]!) + 1, 0, id)), order);
 
 /** The library as rows, a sibling of the feed's Timeline: the same loaded items, selection and paging. */
 export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, onClick, onTag, sort, onSort, children }: TimelineProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Infinity);
   const [layout] = useState(savedLayout);
-  const [hidden, setHidden] = useState(layout.hidden ?? {});
+  const [hidden, setHidden] = useState<VisibilityState>({ saved: false, ...layout.hidden });
   const data = useMemo(() => t.items.map((b) => (edits[b.id] ? { ...b, ...edits[b.id] } : b)), [t.items, edits]);
   // Cells read these through a ref, so the columns stay the same objects and the table keeps its layout across renders.
   const live = useRef({ platform, marks, onTag });
@@ -84,14 +89,8 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
           </span>
         ),
       },
-      {
-        id: "saved",
-        header: "Saved",
-        accessorFn: (b) => b.savedAt,
-        size: 112,
-        meta: { className: "text-right tabular-nums" },
-        cell: ({ getValue }) => saved(getValue() as string),
-      },
+      { id: "posted", header: "Posted", accessorFn: (b) => b.createdAt ?? b.savedAt, ...DATE },
+      { id: "saved", header: "Saved", accessorFn: (b) => b.savedAt, ...DATE },
       {
         id: "options",
         header: ({ table }) => <DataTableViewOptions table={table} size="compact" />,
@@ -105,7 +104,7 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
   );
 
   const auto = Object.fromEntries(DROPS.filter(([, below]) => width < below).map(([id]) => [id, false]));
-  const sorting = sort.sort ? [{ id: sort.sort, desc: sort.dir === "desc" }] : [];
+  const sorting = [{ id: sort.sort ?? "posted", desc: sort.dir !== "asc" }]; // the server's default: newest posted first
   const table = useDataTable({
     data,
     columns,
@@ -117,7 +116,7 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
     enableColumnFilters: false,
     enableColumnPinning: false,
     enableMultiRowSelection: false,
-    initialState: { columnOrder: layout.order ?? [], columnSizing: layout.sizing ?? {} },
+    initialState: { columnOrder: ordered(layout.order ?? [], columns.map((c) => c.id!)), columnSizing: layout.sizing ?? {} },
     state: {
       rowSelection: selected ? { [selected]: true } : {},
       columnVisibility: { ...auto, ...hidden, platform: !!platform },

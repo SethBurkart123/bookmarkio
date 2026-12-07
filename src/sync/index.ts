@@ -175,7 +175,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     }
   }
 
-  /** With the account's full switch on, completes its partial bookmarks newest saved first. Its failures never pause the account. */
+  /** With the account's full switch on, completes its partial bookmarks newest first. Its failures never pause the account. */
   async function complete(accountId: string, fresh: number) {
     const account = store.account(accountId);
     const plugin = account?.full && (await loadPlugin(account.plugin));

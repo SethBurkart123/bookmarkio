@@ -188,7 +188,7 @@ test("each sort both ways with ties by id; X-Total-Count counts every match; off
   row(3, "2026-01-03", "2025-01", "Beta", "cy", ["SrtB"], ["srt-t"]);
   row(4, "2026-01-01", undefined, "gamma", undefined, ["SrtA", "SrtB"], []);
   row(5, "2026-01-03", "2025-02", "alpha", "Bo", [], ["srt-t"]);
-  const desc = { saved: [5, 3, 2, 1, 4], created: [2, 1, 5, 3, 4], title: [4, 3, 1, 5, 2], author: [3, 5, 2, 1, 4] };
+  const desc = { saved: [5, 3, 2, 1, 4], posted: [4, 2, 1, 5, 3], title: [4, 3, 1, 5, 2], author: [3, 5, 2, 1, 4] };
   for (const [sort, order] of Object.entries(desc)) {
     const expected = order.map((n) => `srt:${n}`);
     expect(await ids(`/api/bookmarks?plugin=srt&sort=${sort}`)).toEqual(expected);
@@ -198,6 +198,7 @@ test("each sort both ways with ties by id; X-Total-Count counts every match; off
       expect(pages.flat()).toEqual(dir === "desc" ? expected : expected.toReversed());
     }
   }
+  expect(await ids("/api/bookmarks?plugin=srt")).toEqual(desc.posted.map((n) => `srt:${n}`)); // the default: posted, else saved
 
   const total = async (query: string) => (await api(`/api/bookmarks?plugin=srt&limit=1&${query}`)).headers.get("X-Total-Count");
   expect(await total("")).toBe("5");

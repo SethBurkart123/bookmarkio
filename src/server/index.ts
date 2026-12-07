@@ -29,7 +29,7 @@ const BookmarksQuery = z.object({
   scope: z.array(z.string()).optional(),
   url: z.string().optional(),
   author: z.string().optional(),
-  sort: z.enum(["saved", "created", "title", "author"]).optional(),
+  sort: z.enum(["posted", "saved", "title", "author"]).optional(),
   dir: z.enum(["asc", "desc"]).optional(),
   offset: z.coerce.number().int().min(0).default(0),
   limit: z.coerce.number().int().min(1).default(50).transform((n) => Math.min(n, 200)),
