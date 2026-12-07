@@ -23,7 +23,7 @@ const tile = (id: string) => document.querySelector<HTMLElement>(`article[data-i
 
 const depth = (el: Element | null): number => (el ? 1 + depth(el.parentElement) : 0);
 
-type Card = { src?: string; ratio: number; duration?: string; metrics?: string };
+type Card = { src?: string; ratio: number; duration?: string; metrics?: string; avatar?: string; icon?: string };
 const cards = new WeakMap<RenderedBookmark, Card>();
 /** What a tile takes from the plugin's own card, read once per post: plugins class their avatars and icons, so the first
  *  unclassed picture is the media (a video's poster too), a duration sits beside it, and `.metrics` is the counts line. */
@@ -39,6 +39,9 @@ export function card(b: RenderedBookmark) {
     duration: [...(img?.parentElement?.children ?? [])].map((el) => el.textContent!.trim()).find((t) => DURATION.test(t)),
     // The shallowest one is the post's own; replies and quotes inside the card can carry theirs.
     metrics: [...doc.querySelectorAll(".metrics")].sort((a, b) => depth(a) - depth(b))[0]?.outerHTML,
+    // YouTube's card has no avatar of its own; its channel's is in the meta.
+    avatar: doc.querySelector("img.avatar")?.getAttribute("src") ?? (b.meta.channelAvatar as string | undefined),
+    icon: doc.querySelector("img.web-icon")?.getAttribute("src") ?? undefined, // a page's site icon, for pages without an author's face
   };
   cards.set(b, c);
   return c;

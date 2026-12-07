@@ -1,12 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ColumnOrderState, ColumnSizingState, VisibilityState } from "@tanstack/react-table";
+import type { ColumnFiltersState, ColumnOrderState, ColumnPinningState, ColumnSizingState, VisibilityState } from "@tanstack/react-table";
 import type { RenderedBookmark } from "../src/contracts.ts";
 import type { TimelineProps } from "./feed.tsx";
-import { PlatformIcon } from "./filters.tsx";
+import { ownCollections, PlatformIcon, type Single } from "./filters.tsx";
 import { card, date } from "./grid.tsx";
 import { TagPill } from "./tags.tsx";
 import { typing } from "./keys.ts";
-import { DataTable, DataTableViewOptions, ROW_HEIGHT, useDataTable, type ColumnDef } from "@/components/fluid/data-table";
+import { navigate, useNav } from "./url.ts";
+import {
+  DataTable,
+  DataTableFilterChips,
+  DataTableFilters,
+  DataTableViewOptions,
+  ROW_HEIGHT,
+  useDataTable,
+  type ColumnDef,
+  type DataTableFilterValue,
+  type DataTableInstance,
+} from "@/components/fluid/data-table";
 import { cn } from "@/lib/utils";
 
 const NEAR_END = 1200; // px from the bottom at which the next page loads
@@ -18,8 +29,8 @@ const DROPS: [column: string, below: number][] = [
   ["collections", 760],
   ["author", 560],
 ];
-const LAYOUT = "bookmarkest.table.v1"; // the reader's column order, widths and hidden columns
-type Layout = { order?: ColumnOrderState; sizing?: ColumnSizingState; hidden?: VisibilityState };
+const LAYOUT = "bookmarkest.table.v1"; // the reader's column order, widths, hidden and frozen columns, and wrapped text
+type Layout = { order?: ColumnOrderState; sizing?: ColumnSizingState; hidden?: VisibilityState; pinning?: ColumnPinningState; lines?: Record<string, 1 | 2 | "wrap"> };
 const savedLayout = (): Layout => {
   try {
     return JSON.parse(localStorage.getItem(LAYOUT) ?? "{}");
@@ -33,29 +44,76 @@ const DATE: Partial<ColumnDef<RenderedBookmark>> = {
   meta: { className: "text-right tabular-nums" },
   cell: ({ getValue }) => date(getValue() as string),
 };
+// The chips edit the address's filters, which the sidebar and the search set too: platforms and collections (any of them),
+// tags (every one), an author. A chip just added has no value to put there yet, so it waits in the table until it has one.
+type Chip = Exclude<DataTableFilterValue, string>;
+const byAuthor = (query: string): Chip => ({ kind: "text", op: "is", query });
+function toChips(filters: Single[]) {
+  const scopes = filters.flatMap((f) => (f.plugin && !f.author ? [f.collection ? `${f.plugin}/${f.collection}` : f.plugin] : []));
+  const tags = filters.flatMap((f) => f.tag ?? []);
+  const author = filters.find((f) => f.author)?.author;
+  const chips: ColumnFiltersState = [];
+  if (scopes.length) chips.push({ id: "platform", value: { kind: "options", values: scopes } });
+  if (tags.length) chips.push({ id: "tags", value: { kind: "options", values: tags } });
+  if (author) chips.push({ id: "author", value: byAuthor(author) });
+  return chips;
+}
+function toFilters(chips: ColumnFiltersState, old: Single[]): Single[] {
+  return chips.flatMap(({ id, value }) => {
+    const chip = value as Chip;
+    if (chip.kind === "options")
+      return chip.values.map((v) => {
+        if (id === "tags") return { tag: v };
+        const [plugin, ...collection] = v.split("/"); // plugin ids have no "/"; collection names may
+        return collection.length ? { plugin, collection: collection.join("/") } : { plugin };
+      });
+    // A creator picked in the sidebar names its platform too; that pick stays while the name does.
+    if (chip.kind === "text" && chip.query) return [old.find((f) => f.author === chip.query) ?? { author: chip.query }];
+    return [];
+  });
+}
+
 /** The saved order, with each column added since placed after the one it follows by default. */
 const ordered = (order: ColumnOrderState, ids: string[]) => ids.reduce((o, id, i) => (o.includes(id) ? o : o.toSpliced(o.indexOf(ids[i - 1]!) + 1, 0, id)), order);
 
 /** The library as rows, a sibling of the feed's Timeline: the same loaded items, selection and paging. */
-export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, onClick, onTag, sort, onSort, children }: TimelineProps) {
+export function BookmarkTable({ t, edits, selected, marks, facets, platform, onSelect, onClick, onTag, sort, onSort, children }: TimelineProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Infinity);
   const [layout] = useState(savedLayout);
   const [hidden, setHidden] = useState<VisibilityState>({ saved: false, ...layout.hidden });
+  const { filters } = useNav();
+  const [drafts, setDrafts] = useState<ColumnFiltersState>([]);
+  const chips = toChips(filters);
+  const columnFilters = [...chips, ...drafts.filter((d) => !chips.some((c) => c.id === d.id))];
   const data = useMemo(() => t.items.map((b) => (edits[b.id] ? { ...b, ...edits[b.id] } : b)), [t.items, edits]);
   // Cells read these through a ref, so the columns stay the same objects and the table keeps its layout across renders.
   const live = useRef({ platform, marks, onTag });
   live.current = { platform, marks, onTag };
+  // A header renders with TanStack's own table; the menus need useDataTable's, which adds filters and wrapping.
+  const view = useRef<DataTableInstance<RenderedBookmark>>(null);
 
   const columns = useMemo<ColumnDef<RenderedBookmark>[]>(
     () => [
       {
         id: "platform",
-        header: "",
+        header: () => null,
+        accessorFn: (b) => b.plugin,
         size: 40,
         enableResizing: false,
         enableHiding: false,
         enableSorting: false,
+        enableColumnFilter: true,
+        meta: {
+          label: "Platform",
+          filter: {
+            type: "options",
+            options: (facets?.plugins ?? []).flatMap((p) => [
+              { value: p.id, label: p.name },
+              ...ownCollections(p).map((c) => ({ value: `${p.id}/${c.name}`, label: `${p.name} › ${c.name}` })),
+            ]),
+          },
+        },
         cell: ({ row }) => live.current.platform && <PlatformIcon plugin={live.current.platform(row.original.plugin)} />,
       },
       {
@@ -63,25 +121,43 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
         header: "Title",
         accessorFn: (b) => b.title ?? b.text.trimStart().split("\n")[0],
         enableHiding: false,
-        meta: { className: "w-full" },
+        meta: { className: "w-full", lines: 1 },
         cell: ({ row, getValue }) => {
           const src = card(row.original).src;
           return (
             <span className="flex items-center gap-2.5">
               {src && <img src={src} alt="" loading="lazy" decoding="async" className="h-5 w-8 shrink-0 rounded-sm bg-muted object-cover outline outline-border -outline-offset-1" />}
-              <span className="truncate text-foreground">{getValue() as string}</span>
+              <Text>{getValue() as string}</Text>
             </span>
           );
         },
       },
-      { id: "author", header: "Author", accessorFn: (b) => b.author ?? "", size: 160, cell: ({ getValue }) => <span className="block truncate">{getValue() as string}</span> },
+      {
+        id: "author",
+        header: "Author",
+        accessorFn: (b) => b.author ?? "",
+        size: 160,
+        enableColumnFilter: true,
+        meta: { lines: 1, filter: "text" },
+        cell: ({ row, getValue }) => {
+          const { avatar, icon } = card(row.original);
+          return (
+            <span className="flex items-center gap-2">
+              {(avatar ?? icon) && (
+                <img src={avatar ?? icon} alt="" loading="lazy" decoding="async" className={cn("size-4 shrink-0 bg-muted object-cover", avatar ? "rounded-full" : "rounded-sm")} />
+              )}
+              <Text>{getValue() as string}</Text>
+            </span>
+          );
+        },
+      },
       {
         id: "collections",
         header: "Collections",
         accessorFn: (b) => b.collections.join(", "),
         size: 160,
         enableSorting: false,
-        cell: ({ getValue }) => <span className="block truncate">{getValue() as string}</span>,
+        meta: { lines: 1 },
       },
       {
         id: "tags",
@@ -89,6 +165,8 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
         accessorFn: (b) => b.tags.join(", "),
         size: 200,
         enableSorting: false,
+        enableColumnFilter: true,
+        meta: { filter: { type: "options", all: true, options: (facets?.tags ?? []).map((t) => t.name) } },
         cell: ({ row }) => (
           <span className="flex gap-1 overflow-hidden">
             {row.original.tags.map((tag) => (
@@ -101,14 +179,19 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
       { id: "saved", header: "Saved", accessorFn: (b) => b.savedAt, ...DATE },
       {
         id: "options",
-        header: ({ table }) => <DataTableViewOptions table={table} size="compact" />,
-        size: 44,
+        header: () => (
+          <span className="flex justify-end">
+            <DataTableFilters table={view.current!} size="compact" />
+            <DataTableViewOptions table={view.current!} size="compact" />
+          </span>
+        ),
+        size: 72,
         enableResizing: false,
         enableHiding: false,
         meta: { className: "py-0" },
       },
     ],
-    [],
+    [facets], // the filters' options
   );
 
   const auto = Object.fromEntries(DROPS.filter(([, below]) => width < below).map(([id]) => [id, false]));
@@ -117,18 +200,28 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
     data,
     columns,
     getRowId: (b) => b.id,
-    // The server pages and sorts; it has no column filters, so filtering the part loaded would lie.
+    // The server pages, sorts and filters; doing any of it here would only cover the part loaded.
     manualPagination: true,
     manualSorting: true,
+    manualFiltering: true,
     enableSortingRemoval: true,
-    enableColumnFilters: false,
-    enableColumnPinning: false,
     enableMultiRowSelection: false,
-    initialState: { columnOrder: ordered(layout.order ?? [], columns.map((c) => c.id!)), columnSizing: layout.sizing ?? {} },
+    defaultColumn: { enableColumnFilter: false },
+    initialState: {
+      columnOrder: ordered(layout.order ?? [], columns.map((c) => c.id!)),
+      columnSizing: layout.sizing ?? {},
+      columnPinning: layout.pinning ?? { left: [], right: [] },
+    },
     state: {
       rowSelection: selected ? { [selected]: true } : {},
       columnVisibility: { ...auto, ...hidden, platform: !!platform },
       sorting,
+      columnFilters,
+    },
+    onColumnFiltersChange: (next) => {
+      const set = typeof next === "function" ? next(columnFilters) : next;
+      setDrafts(set.filter((c) => !toFilters([c], []).length).map((c) => (c.id === "author" ? { id: c.id, value: byAuthor("") } : c)));
+      navigate({ filters: toFilters(set, filters), post: undefined }, "replace");
     },
     onSortingChange: (next) => {
       const [by] = typeof next === "function" ? next(sorting) : next;
@@ -138,13 +231,18 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
     onColumnVisibilityChange: (next) => setHidden((old) => (typeof next === "function" ? next(old) : next)),
   });
 
-  const { columnOrder, columnSizing } = table.getState();
+  view.current = table;
+  useEffect(() => {
+    for (const [id, lines] of Object.entries(layout.lines ?? {})) table.setColumnLines(id, lines, false);
+  }, []);
+  const { columnOrder, columnSizing, columnPinning: pinning } = table.getState();
+  const lines = table.columnLines;
   useEffect(() => {
     if (data.length === 0) return; // widths read off the loading skeletons are a guess, not the reader's
     try {
-      localStorage.setItem(LAYOUT, JSON.stringify({ order: columnOrder, sizing: columnSizing, hidden } satisfies Layout));
+      localStorage.setItem(LAYOUT, JSON.stringify({ order: columnOrder, sizing: columnSizing, hidden, pinning, lines } satisfies Layout));
     } catch {}
-  }, [columnOrder, columnSizing, hidden, data.length]);
+  }, [columnOrder, columnSizing, hidden, pinning, lines, data.length]);
 
   const viewport = () => box.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
   const loadNear = () => {
@@ -172,6 +270,7 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
     const v = viewport();
     if (j < 0 || !v) return;
     // Rows sit under the sticky header, so they have the box less its height.
+    // shortcut: assumes unwrapped rows; with Wrap text on, a far step can land a row partly out of view.
     const y = j * ROW_HEIGHT;
     const room = v.clientHeight - v.querySelector("thead")!.offsetHeight;
     if (y < v.scrollTop) v.scrollTop = y;
@@ -203,7 +302,11 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
         "[&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden",
       )}
     >
+      <DataTableFilterChips table={table} size="compact" className="px-3 py-2" />
       {body}
     </div>
   );
 }
+
+/** A cell's text: cut short on one line, or wrapped when the column wraps (the cell sets which). */
+const Text = ({ children }: { children: string }) => <span className="min-w-0 overflow-hidden text-ellipsis">{children}</span>;

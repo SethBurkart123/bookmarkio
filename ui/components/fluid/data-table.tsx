@@ -232,7 +232,8 @@ type DataTableFilterKind =
   | "text"
   | "number"
   | "date"
-  | { type: "options"; options: readonly DataTableSelectOption[] };
+  // bookmarkest: `all` for a filter that keeps rows with every value picked; its chip reads "is all of".
+  | { type: "options"; options: readonly DataTableSelectOption[]; all?: boolean };
 
 /** A column's filter value, as DataTableFilters sets it. A plain string
  *  (DataTableSearch on one column) means "contains". */
@@ -4544,8 +4545,10 @@ function VirtualRows({ count, columnCount, scrollBox, renderRow }: {
   scrollBox: () => HTMLElement | null;
   renderRow: (index: number) => ReactNode;
 }) {
-  const virtual = useVirtualizer({ count, getScrollElement: scrollBox, estimateSize: () => ROW_HEIGHT, overscan: 12 });
+  const virtual = useVirtualizer({ count, getScrollElement: scrollBox, estimateSize: () => ROW_HEIGHT, overscan: 12, indexAttribute: "data-fluid-hover-index" });
   const items = virtual.getVirtualItems();
+  // Rows are measured, so wrapped text (taller rows) keeps the spacers true.
+  useLayoutEffect(() => scrollBox()?.querySelectorAll<HTMLElement>("tbody > tr[data-fluid-hover-index]").forEach(virtual.measureElement));
   const spacer = (height: number) => (
     <tr aria-hidden data-row-spacer>
       <td colSpan={columnCount} style={{ height, padding: 0 }} />
@@ -6973,7 +6976,7 @@ function dataTableFilterFn<TData>(row: Row<TData>, columnId: string, filter: Dat
 
 type ResolvedFilter =
   | { type: "text" | "number" | "date" }
-  | { type: "options"; options: { value: string; label: string; color?: BadgeColor }[] };
+  | { type: "options"; options: { value: string; label: string; color?: BadgeColor }[]; all?: boolean };
 
 const optionOf = (o: DataTableSelectOption) =>
   typeof o === "string" ? { value: o, label: o } : { value: o.value, label: o.label ?? o.value, color: o.color };
@@ -6986,7 +6989,7 @@ function filterOf<TData>(table: TanStackTable<TData>, column: Column<TData, unkn
   if (meta?.filter) {
     return typeof meta.filter === "string"
       ? { type: meta.filter }
-      : { type: "options", options: meta.filter.options.map(optionOf) };
+      : { type: "options", options: meta.filter.options.map(optionOf), all: meta.filter.all };
   }
   const editor = meta?.editor;
   if (editor) {
@@ -7688,7 +7691,7 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
   } else {
     const negate = value.op === "is not";
     const many = value.values.length > 1;
-    op = negate ? (many ? "is none of" : "is not") : many ? "is any of" : "is";
+    op = negate ? (many ? "is none of" : "is not") : many ? (filter.type === "options" && filter.all ? "is all of" : "is any of") : "is";
     const options = filter.type === "options" ? filter.options : [];
     const picked = options.filter((o) => value.values.includes(o.value));
     const toggle = (v: string) =>
@@ -8043,7 +8046,8 @@ function DataTableViewOptions<TData>({
   // Text columns (a `meta.lines` of their own) can be wrapped from here.
   // Hidden ones count too: the switch stays put while columns come and go,
   // so the rows under it never shift under their selection fills.
-  const textColumns = columns.filter((column) => column.columnDef.meta?.lines !== undefined);
+  // bookmarkest: and ones that can't be hidden (the title), which the list leaves out.
+  const textColumns = table.getAllLeafColumns().filter((column) => column.columnDef.meta?.lines !== undefined);
   const checked = listed.flatMap((column, i) => (column.getIsVisible() ? [i] : []));
   // One switch wraps every text column, or hands each its own lines back
   // (a column that wraps on its own drops to one line).

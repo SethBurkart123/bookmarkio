@@ -219,7 +219,7 @@ function App() {
               {page === "graph" ? <Graph current={before} /> : pages && <PageView id={page} />}
             </Pane>
           ) : accounts && (
-            <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} tags={facets?.tags ?? []} refresh={bookmarksChanged} view={view} />
+            <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} facets={facets} refresh={bookmarksChanged} view={view} />
           )}
         </div>
       </SidebarInset>

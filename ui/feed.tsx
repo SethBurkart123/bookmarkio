@@ -1,6 +1,6 @@
 import { ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import type { Account, Api, Bookmark, RenderedBookmark } from "../src/contracts.ts";
+import type { Account, Api, Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
 import { api, totals } from "./api.ts";
 import { typing } from "./keys.ts";
 import { Detail, IconButton } from "./detail.tsx";
@@ -38,7 +38,7 @@ type Props = {
   accounts: Account[];
   filter: Filter;
   onFilter(filter: Filter): void;
-  tags: Tag[];
+  facets?: Facets;
   refresh: number;
   view: View;
 };
@@ -48,7 +48,7 @@ export type Reach = "note";
 const row = (id?: string) => (id ? document.querySelector<HTMLElement>(`article[data-id="${CSS.escape(id)}"], tr[data-row-id="${CSS.escape(id)}"]`) : null);
 
 /** The library: a centred column of posts that slides left to make room for the opened one (a sheet on narrow windows). */
-export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view }: Props) {
+export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, view }: Props) {
   // The search, the open post and the sort live in the address; a new filter or search closes the post there.
   const { q, post: selected, sort } = useNav();
   const [sheet, setSheet] = useState(!!selected);
@@ -59,7 +59,8 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
   const focusPane = useRef(false);
   // Removing an account removes its posts, so the list starts over.
   const t = useTimeline({ q, ...filter, ...sort }, accounts.map((a) => a.id).join(), refresh);
-  const marks = useMemo(() => Object.fromEntries(tags.map((t) => [t.name, t])), [tags]);
+  const tags = facets?.tags ?? [];
+  const marks = useMemo(() => Object.fromEntries(tags.map((t) => [t.name, t])), [facets]);
 
   const click = (id: string, to?: Reach) => {
     navigate({ post: id });
@@ -179,6 +180,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
           edits={edits}
           selected={selected}
           marks={marks}
+          facets={facets}
           platform={new Set([filter.scope ?? []].flat().map((s) => s.split("/", 1)[0])).size === 1 ? undefined : platform}
           column={cn(
             "mx-auto max-w-170 min-[800px]:border-x",
@@ -304,6 +306,8 @@ export type TimelineProps = {
   edits: Record<string, Bookmark>;
   selected?: string;
   marks: Record<string, Tag>;
+  /** The library's platforms, collections and tags: what the table's filters offer. */
+  facets?: Facets;
   /** Classes of the column the rows sit in; the scroller around it spans the whole panel so the wheel works anywhere. */
   column: string;
   /** Set when rows of several platforms are mixed, so each row shows whose it is. */
