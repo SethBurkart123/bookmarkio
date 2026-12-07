@@ -86,7 +86,6 @@ export function TagPill({ name, style, onClick, children }: { name: string; styl
       style={{ "--tag": style?.color ? `var(--tag-${style.color})` : "var(--color-neutral-500)" } as CSSProperties}
       className={cn(
         PILL,
-        "shrink-0",
         "border-[color-mix(in_oklab,var(--tag)_36%,transparent)] bg-[color-mix(in_oklab,var(--tag)_14%,transparent)]",
         "text-[color-mix(in_oklab,var(--tag)_62%,black)] dark:text-[color-mix(in_oklab,var(--tag)_50%,white)]",
         onClick && "hover:bg-[color-mix(in_oklab,var(--tag)_22%,transparent)]",
@@ -117,10 +116,12 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
   const [editing, setEditing] = useState<string>();
   // Shown at once, before the refetched facets confirm them; a new tag's style waits here until it is created.
   const [styles, setStyles] = useState<Record<string, TagStyle>>({});
-  const anchor = useRef<HTMLButtonElement>(null);
+  // The popover hangs from the row of pills, whose start stays put while the trigger changes from "Add tag" to "+".
+  const anchor = useRef<HTMLButtonElement & HTMLDivElement>(null);
   const typed = input.trim();
   const known = [...new Set([...tags.map((t) => t.name), ...value])];
-  const fresh = typed && !known.includes(typed) ? typed : undefined;
+  const existing = (name: string) => known.find((k) => k.toLowerCase() === name.toLowerCase()); // tags match without regard to case
+  const fresh = typed && !existing(typed) ? typed : undefined;
   const items = fresh ? [...known, fresh] : known;
   // New tags take the colour fewest tags have, so none starts grey.
   const used = TAG_COLORS.slice(0, -1).map((c) => tags.filter((t) => t.color === c).length);
@@ -128,15 +129,12 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
     styles[name] ?? tags.find((t) => t.name === name) ?? (name === fresh ? { color: TAG_COLORS[used.indexOf(Math.min(...used))] } : {});
 
   // shortcut: api() only fills ":id"; use api("PUT /api/tags/:name") once it fills any ":param".
-  const save = (name: string, next: TagStyle) =>
-    fetch(`/api/tags/${encodeURIComponent(name)}`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ color: next.color ?? null, icon: next.icon ?? null } satisfies Api["PUT /api/tags/:name"]["in"]),
-    }).then((res) => {
-      if (!res.ok) throw new Error(`Couldn't restyle ${name}.`);
+  const send = (method: "PUT" | "DELETE", name: string, body?: Api["PUT /api/tags/:name"]["in"]) =>
+    fetch(`/api/tags/${encodeURIComponent(name)}`, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) }).then((res) => {
+      if (!res.ok) throw new Error(`Couldn't change ${name}.`);
       dispatchEvent(new Event("bookmarkest:tags"));
     });
+  const save = (name: string, next: TagStyle) => send("PUT", name, { color: next.color ?? null, icon: next.icon ?? null });
   const restyle = (name: string, next: TagStyle) => {
     setStyles((all) => ({ ...all, [name]: next }));
     if (name !== fresh) void save(name, next);
@@ -146,6 +144,11 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
   const back = () => {
     setEditing(undefined);
     field.current?.focus();
+  };
+  const remove = (name: string) => {
+    back();
+    if (value.includes(name)) onChange(value.filter((v) => v !== name));
+    void send("DELETE", name);
   };
   const pick = (next: string[]) => {
     for (const name of next) if (!known.includes(name)) void save(name, style(name));
@@ -173,7 +176,7 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
       }}
     >
       <ComboboxPrimitive.Trigger
-        ref={anchor}
+        ref={trigger && anchor}
         id={id}
         render={
           trigger ??
@@ -189,7 +192,7 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
           ))
         }
       />
-      <ComboboxPopup anchor={anchor} className="w-72 rounded-xl">
+      <ComboboxPopup anchor={anchor} className="w-72 min-w-0 rounded-xl *:min-w-0">
         <div className="flex items-center gap-2 border-b px-3">
           <ComboboxPrimitive.Input
             ref={field}
@@ -199,7 +202,7 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
             onKeyDown={(e) => {
               // Tab styles the highlighted tag; comma adds what was typed.
               if (e.key === "Tab" && highlighted.current !== undefined) setEditing(highlighted.current);
-              else if (e.key === "," && typed) pick([...new Set([...value, typed])]);
+              else if (e.key === "," && typed) pick([...new Set([...value, existing(typed) ?? typed])]);
               else return;
               e.preventDefault();
             }}
@@ -207,7 +210,7 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
           <kbd className="rounded border px-1.5 text-muted-foreground text-xs">T</kbd>
         </div>
         {/* Both views share one grid cell: the popover fits the list, and grows down to fit the editor while it shows. */}
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
           <div className={cn("col-start-1 row-start-1 min-h-0", editing && "invisible")}>
             <ComboboxList>
               {(t: string) => (
@@ -235,19 +238,28 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
                   >
                     <TagMark {...style(t)} />
                   </button>
-                  <span className="min-w-0 flex-1 truncate">{t === fresh ? `Create “${t}”` : t}</span>
+                  <span className="min-w-0 flex-1 truncate" title={t}>{t === fresh ? `Create “${t}”` : t}</span>
                 </ComboboxPrimitive.Item>
               )}
             </ComboboxList>
           </div>
-          {editing !== undefined && <Editor name={editing} style={style(editing)} onStyle={(next) => restyle(editing, next)} onBack={back} />}
+          {editing !== undefined && (
+            <Editor
+              name={editing}
+              style={style(editing)}
+              posts={editing === fresh ? undefined : (tags.find((t) => t.name === editing)?.count ?? 0)}
+              onStyle={(next) => restyle(editing, next)}
+              onDelete={() => remove(editing)}
+              onBack={back}
+            />
+          )}
         </div>
       </ComboboxPopup>
     </Combobox>
   );
   if (trigger) return picker;
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+    <div ref={anchor} className="flex min-w-0 flex-wrap items-center gap-1.5">
       {picker}
       {value.map((t) => (
         <TagPill key={t} name={t} style={style(t)}>
@@ -265,24 +277,37 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
   );
 }
 
-type EditorProps = { name: string; style: TagStyle; onStyle(next: TagStyle): void; onBack(): void };
+type EditorProps = {
+  name: string;
+  style: TagStyle;
+  /** How many posts wear the tag; unset for one not created yet, which cannot be deleted. */
+  posts?: number;
+  onStyle(next: TagStyle): void;
+  onDelete(): void;
+  onBack(): void;
+};
 
 /** Nine colours and the icon set for one tag. Picking applies at once; picking the current icon again removes it. */
-function Editor({ name, style, onStyle, onBack }: EditorProps) {
+function Editor({ name, style, posts, onStyle, onDelete, onBack }: EditorProps) {
+  const [sure, setSure] = useState(false);
   return (
     <div
-      className="col-start-1 row-start-1 flex flex-col gap-3 bg-popover p-2"
+      className="col-start-1 row-start-1 flex min-h-0 flex-col gap-3 overflow-y-auto bg-popover p-2"
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        // Arrows walk the swatches (WebKit on macOS does not Tab to buttons); Up and Down move a row of the current grid.
-        const swatch = e.target as HTMLElement;
-        const cols = getComputedStyle(swatch.parentElement!).gridTemplateColumns.split(" ").length;
-        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key];
-        const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[aria-pressed]")];
-        const i = all.indexOf(swatch);
-        if (!step || i < 0) return;
+        if (e.key !== "Escape") e.stopPropagation(); // j, k and t act here, not on the feed behind
+        // Arrows walk the swatches (WebKit on macOS does not Tab to buttons) as rows of both grids, so Up and Down retrace each other.
+        const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="group"]')].flatMap((group) => {
+          const cols = getComputedStyle(group).gridTemplateColumns.split(" ").length;
+          const all = [...group.querySelectorAll<HTMLElement>("[aria-pressed]")];
+          return Array.from({ length: Math.ceil(all.length / cols) }, (_, r) => all.slice(r * cols, (r + 1) * cols));
+        });
+        const r = rows.findIndex((row) => row.includes(e.target as HTMLElement));
+        const [dr, dc] = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key] ?? [];
+        if (r < 0 || dr === undefined) return;
         e.preventDefault();
-        all[Math.min(Math.max(i + step, 0), all.length - 1)]!.focus();
+        const row = rows[Math.min(Math.max(r + dr, 0), rows.length - 1)]!;
+        row[Math.min(Math.max(rows[r]!.indexOf(e.target as HTMLElement) + dc!, 0), row.length - 1)]!.focus();
       }}
     >
       <div className="flex items-center gap-2">
@@ -305,6 +330,12 @@ function Editor({ name, style, onStyle, onBack }: EditorProps) {
           </Swatch>
         ))}
       </div>
+      {posts !== undefined && (
+        // On posts, the first press asks again by saying what it will do.
+        <Button variant="ghost" size="xs" className="self-start text-muted-foreground hover:text-destructive-foreground" onClick={() => (posts && !sure ? setSure(true) : onDelete())}>
+          {sure ? `Remove from ${posts} ${posts === 1 ? "post" : "posts"}` : "Delete tag"}
+        </Button>
+      )}
     </div>
   );
 }

@@ -166,4 +166,4 @@
 [data-add] .plugin-body img { background: var(--muted); }
 [data-add] .plugin-body .web-image { aspect-ratio: auto; width: fit-content; }
 [data-add] .plugin-body .web-image img { width: auto; height: auto; max-width: 100%; max-height: calc(var(--add-box) * 0.4); }
-[data-add] .web-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+[data-add] .plugin-body[data-view] :is(.web-title, .web-description) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

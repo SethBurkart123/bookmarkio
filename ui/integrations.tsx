@@ -13,6 +13,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
+  ScrollTextIcon,
   Repeat2Icon,
   StarIcon,
   ThumbsUpIcon,
@@ -25,14 +26,16 @@ import { ago, api } from "./api.ts";
 import { Confirm, IconButton, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Empty, EmptyContent, EmptyDescription, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
-export type Plugin = { id: string; name: string; loginUrl?: string };
+export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean };
 export type Update = (id: string, body: Api["PATCH /api/accounts/:id"]["in"]) => void;
-type Props = { plugin: Plugin; accounts: Account[]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
+type Props = { plugin: Plugin; accounts: Api["GET /api/accounts"]["out"]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
 
 const FEED_ICONS: Record<string, LucideIcon> = {
   bookmarks: BookmarkIcon,
@@ -77,8 +80,6 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
   const id = a.id;
   const [error, ...trace] = a.lastError?.split("\n") ?? [];
   const toggleFeed = (feed: string, on: boolean) => update(id, { feedsOff: on ? a.feedsOff?.filter((x) => x !== feed) : [...(a.feedsOff ?? []), feed] });
-  const synced = a.lastSyncedAt && `Synced ${ago(a.lastSyncedAt)}`;
-  const busy = a.status === "syncing" || waiting.includes(id);
   const remove = (x: Account, name: string) => (
     <Confirm
       label="Remove account"
@@ -92,16 +93,6 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
     <Pane
       icon={<SiteIcon plugin={plugin} />}
       title={plugin.name}
-      meta={
-        a.status === "needs_auth" || a.status === "paused" ? (
-          synced && <p className="text-muted-foreground text-sm tabular-nums">{synced}</p>
-        ) : (
-          <Button variant="ghost" size="xs" className="-ms-2 text-muted-foreground tabular-nums" disabled={busy} onClick={() => api("POST /api/accounts/:id/sync", { id })}>
-            {busy ? <Spinner /> : <RefreshCwIcon />}
-            {synced || "Sync now"}
-          </Button>
-        )
-      }
       actions={
         a.status === "needs_auth" ? (
           <Button loading={waiting.includes(id)} onClick={() => api("POST /api/accounts/:id/signin", { id }).then(() => signIn(a))}>
@@ -120,17 +111,59 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
         )
       }
     >
-      {own.length > 1 && (
-        <Tabs value={a.id} onValueChange={setSelected}>
-          <TabsList>
-            {own.map((x) => (
-              <TabsTab key={x.id} value={x.id}>
-                {x.id}
-              </TabsTab>
-            ))}
-          </TabsList>
-        </Tabs>
-      )}
+      <section className="grid gap-2">
+        <Card className="divide-y">
+          {own.map((x) => {
+            const name = x.identity?.name ?? plugin.name;
+            const busy = x.status === "syncing" || waiting.includes(x.id);
+            const status = STATUS[x.status];
+            return (
+              <div key={x.id} className={cn("flex min-h-12 items-center gap-3 ps-4 pe-2", own.length > 1 && x.id === a.id && "bg-accent/50")}>
+                <button
+                  type="button"
+                  aria-current={own.length > 1 && x.id === a.id}
+                  onClick={() => setSelected(x.id)}
+                  className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-start text-sm outline-none focus-visible:underline"
+                >
+                  {x.identity?.avatar ? (
+                    <img src={x.identity.avatar} alt="" className="-mx-1 size-6 shrink-0 rounded-full bg-muted" />
+                  ) : (
+                    <span className="-mx-1 grid size-6 shrink-0 place-items-center">
+                      <SiteIcon plugin={plugin} />
+                    </span>
+                  )}
+                  <span className="truncate">
+                    <span className="font-medium">{name}</span>
+                    {x.identity?.handle && <span className="ms-1.5 text-muted-foreground">{x.identity.handle}</span>}
+                  </span>
+                  {status && (
+                    <Tooltip>
+                      <TooltipTrigger render={<span className="flex shrink-0" />}>
+                        <status.icon role="img" aria-label={status.label} className={cn("size-4", status.color)} />
+                      </TooltipTrigger>
+                      <TooltipPopup>{status.label}</TooltipPopup>
+                    </Tooltip>
+                  )}
+                </button>
+                <span className="flex items-center gap-1 text-muted-foreground text-sm tabular-nums" aria-label={`${x.count} saved`}>
+                  <BookmarkIcon className="size-3.5" />
+                  {x.count.toLocaleString()}
+                </span>
+                <Button variant="ghost" size="sm" className="text-muted-foreground tabular-nums" disabled={busy || !!status} onClick={() => api("POST /api/accounts/:id/sync", { id: x.id })}>
+                  {busy ? <Spinner /> : <RefreshCwIcon />}
+                  {x.lastSyncedAt ? ago(x.lastSyncedAt) : "Sync now"}
+                </Button>
+                {own.length > 1 && <Switch checked={x.enabled} aria-label={`Sync ${name}`} onCheckedChange={(enabled) => update(x.id, { enabled })} />}
+                {remove(x, name)}
+              </div>
+            );
+          })}
+        </Card>
+        <Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground" onClick={connect}>
+          <PlusIcon />
+          Add account
+        </Button>
+      </section>
 
       {error && (
         <Alert variant={a.status === "paused" ? "error" : "warning"}>
@@ -157,6 +190,11 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
         ) : (
           <p className="px-4 py-3.5 text-muted-foreground text-sm">Lists appear after the first sync.</p>
         )}
+        {plugin.canFetch && (
+          <SettingRow as="label" icon={<ScrollTextIcon />} label="Load full posts">
+            <Switch checked={!!a.full} onCheckedChange={(full) => update(id, { full })} />
+          </SettingRow>
+        )}
       </Section>
 
       {global && (
@@ -173,28 +211,14 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
           <MediaControls policy={a.media ?? global} onChange={(media) => update(id, { media })} />
         </Section>
       )}
-
-      {own.length > 1 && (
-        <Section title="Accounts">
-          {own.map((x) => (
-            <SettingRow key={x.id} label={<span className="font-medium">{x.id}</span>} className="pe-2">
-              <Switch checked={x.enabled} aria-label={`Sync ${x.id}`} onCheckedChange={(enabled) => update(x.id, { enabled })} />
-              {remove(x, x.id)}
-            </SettingRow>
-          ))}
-        </Section>
-      )}
-
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={connect}>
-          <PlusIcon />
-          Add account
-        </Button>
-        {own.length === 1 && remove(a, plugin.name)}
-      </div>
     </Pane>
   );
 }
+
+const STATUS: Partial<Record<Account["status"], { icon: LucideIcon; label: string; color: string }>> = {
+  needs_auth: { icon: TriangleAlertIcon, label: "Signed out", color: "text-warning" },
+  paused: { icon: CirclePauseIcon, label: "Paused", color: "text-destructive" },
+};
 
 /** What a platform's nav row shows after its name: its worst problem, else that it is busy, else nothing. */
 export function cue(own: Account[], waiting: string[]): ReactNode {

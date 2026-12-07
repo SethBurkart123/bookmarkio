@@ -430,6 +430,12 @@ export default {
   id: "reddit",
   name: "Reddit",
   loginUrl,
+  async whoami({ page }) {
+    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    const me = z.object({ data: z.object({ name: z.string(), icon_img: z.string().optional(), subreddit: z.object({ title: z.string() }).nullish() }) })
+      .safeParse(await readJSON(page, origin + "/api/me.json")).data?.data;
+    return me && { name: me.subreddit?.title || me.name, handle: "u/" + me.name, avatar: me.icon_img?.replaceAll("&amp;", "&") };
+  },
   feeds: () => [
     { id: "saved", name: "Saved" },
     { id: "upvoted", name: "Upvoted" },

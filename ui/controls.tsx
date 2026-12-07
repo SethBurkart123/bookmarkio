@@ -101,7 +101,7 @@ export function Confirm({ label, question, description, onConfirm }: { label: st
         </TooltipTrigger>
         <TooltipPopup>{label}</TooltipPopup>
       </Tooltip>
-      <AlertDialogPopup>
+      <AlertDialogPopup className="sm:row-start-1 sm:row-end-4 sm:self-center">
         <AlertDialogHeader>
           <AlertDialogTitle>{question}</AlertDialogTitle>
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}

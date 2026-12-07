@@ -1,4 +1,5 @@
 import type { ChainedCommands } from "@tiptap/core";
+import type { Transaction } from "@tiptap/pm/state";
 import { Bookmark, Code, FileText, Heading1, Heading2, Heading3, List, ListOrdered, ListTodo, Minus, Quote, Type } from "lucide-react";
 import { api } from "../api.ts";
 import { type MenuItem, menu } from "./menu.tsx";
@@ -45,7 +46,7 @@ const BOOKMARK = {
   item: { key: "bookmark", group: SUGGESTED, label: "Bookmark", icon: <Bookmark />, run: pickBookmark } satisfies MenuItem,
 };
 
-const page = (parentId: string) => ({
+const page = (parentId: string, pageId: () => string | undefined) => ({
   aliases: ["subpage", "new page", "doc"],
   item: {
     key: "page",
@@ -54,8 +55,12 @@ const page = (parentId: string) => ({
     icon: <FileText />,
     run: async (editor, range) => {
       editor.chain().focus().deleteRange(range).run();
-      const { id } = await api("POST /api/pages", { body: { parentId } });
-      editor.chain().focus().insertContent({ type: "pageLink", attrs: { id } }).run();
+      // The link goes where "/page" was typed, followed through whatever the user does while the page is created.
+      let at = range.from;
+      const follow = ({ transaction }: { transaction: Transaction }) => void (at = transaction.mapping.map(at));
+      editor.on("transaction", follow);
+      const { id } = await api("POST /api/pages", { body: { parentId } }).finally(() => editor.off("transaction", follow));
+      if (!editor.isDestroyed && pageId() === parentId) editor.commands.insertContentAt(at, { type: "pageLink", attrs: { id } });
       openPage(id);
     },
   } satisfies MenuItem,
@@ -70,7 +75,7 @@ export const slash = (pageId: () => string | undefined) =>
     items: (query) => {
       const id = pageId();
       const q = query.toLowerCase();
-      return [BOOKMARK, ...(id ? [page(id)] : []), ...BLOCKS]
+      return [BOOKMARK, ...(id ? [page(id, pageId)] : []), ...BLOCKS]
         .filter(({ item, aliases }) => [item.label, ...aliases].some((s) => s.toLowerCase().includes(q)))
         .map(({ item }) => item);
     },

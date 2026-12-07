@@ -1,5 +1,5 @@
 import type { Page, Response } from "playwright-core";
-import { html, mediaSrc, NeedsAuth, type Attachment, type Item, type Plugin } from "../src/contracts";
+import { html, mediaSrc, NeedsAuth, type Attachment, type Bookmark, type Html, type Item, type Plugin } from "../src/contracts";
 
 // X varies optional fields by tweet type and by web client version.
 type Raw = Record<string, any>;
@@ -11,6 +11,7 @@ type Media = {
   poster?: string; width?: number; height?: number; aspect?: [number, number]; durationMs?: number; alt?: string;
 };
 type Post = {
+  quoted?: Post; // One level of quoting, with media indexed into the same attachments.
   id: string; url: string; author: Author; text: string; createdAt: string;
   counts: { replies?: number; reposts?: number; likes?: number; bookmarks?: number; views?: number };
   media: Media[]; entities: Entity[]; language?: string; replyingTo?: string;
@@ -18,8 +19,11 @@ type Post = {
 };
 type Meta = Omit<Post, "id" | "url" | "createdAt"> & {
   // text is the main post alone. Entity offsets are UTF-16 indices into each post's own text.
-  quoted?: Post;
-  repostedBy?: Author;
+  parents?: Post[]; // Visible ancestors in a mixed-author conversation, root to direct parent.
+  thread?: Post[]; // Other posts in the author's self-reply chain, in reading order.
+  threadIndex?: number; // Zero-based position of the focal post in the full chain.
+  inThread?: boolean; // X marked a self-thread or identified this post as a self-reply.
+  repostedBy?: Author; // The wrapper's author, the signed-in owner for Reposts, shown in the repost byline.
 };
 
 function author(tweet: Raw): Author {
@@ -111,21 +115,41 @@ function unwrap(result?: Raw): Raw | undefined {
   return result;
 }
 
-function item(result: Raw | undefined, log: (message: string) => void): Item | undefined {
-  const wrapper = unwrap(result);
+const byline = (a: Author) => `${a.name} (@${a.handle})`;
+const attributed = (p: Post) => `\n\n${byline(p.author)}: ${p.text}`;
+const authorId = (t: Raw) => t.legacy.user_id_str ?? t.core?.user_results?.result?.rest_id;
+const selfReply = (t: Raw) => !!t.legacy.in_reply_to_user_id_str && t.legacy.in_reply_to_user_id_str === authorId(t);
+
+function withQuote(tweet: Raw, attachments: Attachment[], log: (message: string) => void) {
+  const result = post(tweet, attachments);
+  const quote = unwrap(tweet.quoted_status_result?.result);
+  if (quote) result.quoted = post(quote, attachments);
+  else if (tweet.legacy.is_quote_status) log("Skipped unavailable quoted post");
+  return result;
+}
+
+function item(wrapper: Raw | undefined, log: (message: string) => void, source: "sync" | "fetch"): Item | undefined {
   if (!wrapper) return;
   const repost = wrapper.legacy.retweeted_status_result;
   const tweet = repost ? unwrap(repost.result) : wrapper;
   if (!tweet) return;
   const attachments: Attachment[] = [];
-  const { id, url, createdAt, ...body } = post(tweet, attachments);
-  const quote = unwrap(tweet.quoted_status_result?.result);
-  if (tweet.legacy.is_quote_status && !quote) log("Skipped unavailable quoted post");
-  const quoted = quote && post(quote, attachments);
-  const meta: Meta = { ...body, quoted, repostedBy: repost ? author(wrapper) : undefined };
-  const byline = (a: Author) => `${a.name} (@${a.handle})`;
-  return { externalId: id, url, createdAt, author: byline(body.author), attachments, meta,
-    text: quoted ? `${body.text}\n\n${byline(quoted.author)}: ${quoted.text}` : body.text };
+  const { id, url, createdAt, ...body } = withQuote(tweet, attachments, log);
+  const inThread = !!tweet.legacy.self_thread?.id_str || selfReply(tweet);
+  const meta: Meta = { ...body, inThread: inThread || undefined, repostedBy: repost ? author(wrapper) : undefined };
+  const saved: Item = { externalId: id, url, createdAt, author: byline(body.author), attachments, meta,
+    text: body.text + (body.quoted ? attributed(body.quoted) : "") };
+  if (source === "sync") {
+    const truncated = (tweet.legacy.truncated || tweet.note_tweet) && !tweet.note_tweet?.note_tweet_results?.result?.text;
+    if (inThread || tweet.legacy.in_reply_to_status_id_str || body.replyingTo || truncated) saved.partial = true;
+  }
+  return saved;
+}
+
+function postLink(url: URL) {
+  if (!/^https?:$/.test(url.protocol) || !/^(mobile\.)?(x|twitter)\.com$/.test(url.hostname)) return;
+  const match = /^\/(\w+)\/status\/(\d+)\/?$/.exec(url.pathname);
+  if (match) return { externalId: match[2]!, url: "https://x.com/" + match[1] + "/status/" + match[2] };
 }
 
 function checkLogin(page: Page) {
@@ -133,33 +157,326 @@ function checkLogin(page: Page) {
     throw new NeedsAuth("Sign in to X to read saved posts");
 }
 
-const attachment = (a: Attachment) =>
-  a.type === "image" ? html`<img src="${mediaSrc(a)}" alt="" />`
-  : a.type === "video" ? html`<video controls src="${mediaSrc(a)}"></video>`
-  : html`<a href="${mediaSrc(a)}">${a.url}</a>`;
+async function openDetail(page: Page, url: string, id: string) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => {
+      const api = new URL(r.url());
+      return api.origin === "https://x.com" && api.pathname.endsWith("/TweetDetail")
+        && JSON.parse(api.searchParams.get("variables") ?? "{}").focalTweetId === id;
+    }),
+    page.goto(url, { waitUntil: "domcontentloaded" }),
+  ]).catch(async () => {
+    checkLogin(page);
+    if (await page.getByTestId("loginButton").isVisible()) throw new NeedsAuth("X requires sign-in");
+    throw new Error("X expected a TweetDetail response for the requested post, received none");
+  });
+  if (await page.getByTestId("loginButton").isVisible()) throw new NeedsAuth("X requires sign-in");
+  return response;
+}
+
+// Only timeline items are replies. Nested tweet results also include quotes and reposts.
+async function readDetail(response: Pick<Response, "status" | "json">, id: string, tweets: Map<string, Raw>, ancestors?: Raw[]) {
+  const status = response.status();
+  if ([401, 403].includes(status)) throw new NeedsAuth("X requires sign-in");
+  if (status === 404) return { unavailable: true, cursors: new Map<string, string>() };
+  if (status !== 200) throw new Error(`X TweetDetail: HTTP ${status}, stopped paging`);
+  const json = await response.json();
+  const errors: Raw[] = json.errors ?? [];
+  if (errors.some(e => [32, 89, 215].includes(e.code))) throw new NeedsAuth("X session expired");
+  if (errors.some(e => e.code === 88)) throw new Error("X rate limit reached, stopped paging");
+  const cursors = new Map<string, string>();
+  const instructions = json.data?.threaded_conversation_with_injections_v2?.instructions;
+  if (!Array.isArray(instructions)) {
+    if (errors.some(e => [144, 179].includes(e.code))) return { unavailable: true, cursors };
+    throw new Error(`X TweetDetail expected conversation instructions, got data keys [${Object.keys(json.data ?? {})}] and error codes [${errors.map(e => e.code)}]`);
+  }
+  let unavailable = false;
+  function group(items: Raw[]) {
+    let previous: string | undefined;
+    for (const entry of items) {
+      const node = entry.item?.itemContent ?? entry.content?.itemContent;
+      if (entry.entryId === "tweet-" + id && node?.itemType === "TimelineTombstone") unavailable = true;
+      if (node?.cursorType && previous && node.value) cursors.set(previous, node.value);
+      if (!node || node.promotedMetadata || node.itemType !== "TimelineTweet") continue;
+      if (!node.tweet_results) throw new Error("X TweetDetail expected tweet_results, got " + Object.keys(node));
+      const tweet = unwrap(node.tweet_results.result);
+      if (tweet) {
+        if (!tweets.has(tweet.rest_id)) tweets.set(tweet.rest_id, tweet);
+      } else if (entry.entryId === "tweet-" + id) unavailable = true;
+      previous = tweet?.rest_id;
+    }
+  }
+  for (const instruction of instructions) {
+    for (const entry of instruction.entries ?? []) {
+      group(entry.content?.items ?? [entry]);
+      const entryId = /^tweet-(\d+)$/.exec(entry.entryId)?.[1];
+      const ancestor = entryId && tweets.get(entryId);
+      if (ancestor && !tweets.has(id)) ancestors?.push(ancestor);
+    }
+    if (instruction.moduleItems) group(instruction.moduleItems);
+  }
+  return { unavailable, cursors };
+}
+
+function chain(focal: Raw, tweets: Map<string, Raw>) {
+  const owner = authorId(focal);
+  if (!owner) throw new Error("X TweetDetail expected author ID, got none");
+  const own = [...tweets.values()].filter(t => authorId(t) === owner);
+  const posts = [focal];
+  let parent: Raw | undefined;
+  while ((parent = own.find(t => t.rest_id === posts[0]!.legacy.in_reply_to_status_id_str)) && !posts.includes(parent)) posts.unshift(parent);
+  let child: Raw | undefined;
+  while ((child = own.find(t => t.legacy.in_reply_to_status_id_str === posts.at(-1)!.rest_id)) && !posts.includes(child)) posts.push(child);
+  return posts;
+}
+
+// ---- views ----
+
+type View = "card" | "detail";
+type Part = Post & { quoted?: Post }; // parents and thread parts may quote a post
+const MEDIA_LINK = /\/status\/\d+\/(photo|video)\/\d+$/;
+const ICONS = {
+  replies: ["M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"],
+  reposts: ["m2 9 3-3 3 3", "M13 18H7a2 2 0 0 1-2-2V6", "m22 15-3 3-3-3", "M11 6h6a2 2 0 0 1 2 2v10"],
+  likes: ["M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"],
+  bookmarks: ["M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"],
+  views: ["M5 21v-6", "M12 21V3", "M19 21V9"],
+  verified: ["M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z", "m16 9-5.5 5.5L8 12"],
+  thread: ["M12 3v6", "M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0", "M12 15v6"],
+  reply: ["M20 18v-2a4 4 0 0 0-4-4H4", "m9 17-5-5 5-5"],
+  play: ["M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"],
+};
+const METRICS = [["replies", "Replies"], ["reposts", "Reposts"], ["likes", "Likes"], ["bookmarks", "Bookmarks"], ["views", "Views"]] as const;
+const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const full = new Intl.NumberFormat();
+const monthDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const moment = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+const icon = (name: keyof typeof ICONS, label?: string) =>
+  html`<svg class="icon" viewBox="0 0 24 24" ${label ? html`role="img" aria-label="${label}"` : html`aria-hidden="true"`}>${ICONS[name].map((d) => html`<path d="${d}" />`)}</svg>`;
+
+/** "5m", "3h", "Mar 3", "Mar 3, 2024", as X's timeline shows it. */
+function ago(iso: string) {
+  const date = new Date(iso);
+  const s = (Date.now() - date.getTime()) / 1000;
+  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return (date.getFullYear() === new Date().getFullYear() ? monthDay : day).format(date);
+}
+
+const duration = (ms: number) => {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+// X's API text escapes these three, and its entity offsets count the escaped form.
+const unescape = (s: string) => s.replace(/&(amp|lt|gt);/g, (_, c: string) => ({ amp: "&", lt: "<", gt: ">" })[c]!);
+const web = (url?: string) => (url && /^https?:\/\//i.test(url) ? url : undefined);
+const shortUrl = (url: string) => {
+  const chars = [...url.replace(/^https?:\/\/(www\.)?/i, "")];
+  return chars.length > 32 ? chars.slice(0, 31).join("") + "…" : chars.join("");
+};
+
+/** The text with its entities linked, minus what X itself hides: a reply's leading @mentions, and media, quote and card links at the end. */
+function text(p: Post, card?: string, quoted?: string) {
+  const blank = (from: number, to: number) => !p.text.slice(from, to).trim();
+  let start = 0, end = p.text.length;
+  for (const e of p.entities) {
+    if (!p.replyingTo || e.kind !== "mention" || !blank(start, e.start)) break;
+    start = e.end;
+  }
+  for (const e of p.entities.toReversed()) {
+    const hidden = MEDIA_LINK.test(e.url) || e.url === card || (quoted && e.url.includes(`/status/${quoted}`));
+    if (e.start < start || !hidden || !blank(e.end, end)) break;
+    end = e.start;
+  }
+  while (start < end && /\s/.test(p.text[start]!)) start++;
+  while (end > start && /\s/.test(p.text[end - 1]!)) end--;
+  if (start === end) return;
+  const parts: (string | Html)[] = [];
+  let at = start;
+  for (const e of p.entities) {
+    if (e.start < at || e.end > end) continue;
+    const label = unescape(p.text.slice(e.start, e.end));
+    const href = web(e.url);
+    parts.push(unescape(p.text.slice(at, e.start)), href ? html`<a href="${href}">${e.kind === "link" ? shortUrl(label) : label}</a>` : label);
+    at = e.end;
+  }
+  parts.push(unescape(p.text.slice(at, end)));
+  return html`<p class="text" dir="auto" lang="${p.language}">${parts}</p>`;
+}
+
+const avatar = (a: Author) =>
+  a.avatar ? html`<img class="avatar" src="${a.avatar.replace("_normal.", "_bigger.")}" alt="" width="36" height="36" loading="lazy" />` : html`<span class="avatar"></span>`;
+
+/** `thread` is the card's cue: the part count when known, else true. */
+function header(p: Post, view: View, quoted: boolean, thread?: number | boolean) {
+  // The opened post shows its full date under the text instead; a quoted post's time links to it.
+  const time = p.createdAt && (quoted || view === "card") && html`<time datetime="${p.createdAt}">${ago(p.createdAt)}</time>`;
+  return html`<header class="x-head">${avatar(p.author)}<span class="x-who">
+    <span class="x-name"><b>${p.author.name}</b>${p.author.verified && icon("verified", "Verified")}</span>
+    <span class="meta">@${p.author.handle}</span>
+    ${thread && html`<span class="meta x-cue">${icon("thread", "Thread")}${typeof thread === "number" && thread}</span>`}
+    ${time && (quoted ? html`<a class="meta x-time" href="${p.url}">${time}</a>` : html`<span class="meta x-time">${time}</span>`)}
+  </span></header>`;
+}
+
+/** X's grid: one item at its own shape, 2 to 4 in a 16:9 box; more show "+N" in cards and a square grid in detail. */
+function media(p: Post, b: Bookmark, view: View) {
+  if (!p.media.length) return;
+  const shown = view === "card" ? p.media.slice(0, 4) : p.media;
+  const more = p.media.length - shown.length;
+  const cell = (m: Media, i: number) => {
+    const a = b.attachments[m.attachment];
+    const [width, height] = m.width && m.height ? [m.width, m.height] : [16, 9];
+    const gif = m.type === "animated_gif";
+    if (view === "detail" && a)
+      return m.type === "photo"
+        ? html`<a class="x-m" href="${a.url}"><img src="${mediaSrc(a)}" alt="${m.alt ?? ""}" width="${width}" height="${height}" loading="lazy" /></a>`
+        : html`<div class="x-m"><video src="${mediaSrc(a)}" poster="${m.poster}" width="${width}" height="${height}" controls preload="none" ${gif && html`loop muted`}></video></div>`;
+    const src = m.type === "photo" ? a && mediaSrc(a) : m.poster;
+    return html`<div class="x-m">
+      ${src && html`<img src="${src}" alt="${m.alt ?? ""}" width="${width}" height="${height}" loading="lazy" />`}
+      ${m.type === "video" && html`<span class="x-play">${icon("play", "Video")}</span>`}
+      ${(gif || m.durationMs) && html`<span class="x-badge">${gif ? "GIF" : duration(m.durationMs!)}</span>`}
+      ${more > 0 && i === 3 && html`<span class="x-more">+${more}</span>`}
+    </div>`;
+  };
+  return html`<div class="media ${shown.length > 4 ? "x-many" : `x-n${shown.length}`}">${shown.map(cell)}</div>`;
+}
+
+function preview(card: NonNullable<Post["card"]>, view: View) {
+  const href = web(card.url);
+  if (!href || !(card.title || card.image)) return;
+  return html`<a class="x-card" href="${href}">
+    ${card.image && html`<img src="${card.image}" alt="" width="1200" height="628" loading="lazy" />`}
+    <span class="x-card-text">
+      <span class="meta">${href.replace(/^https?:\/\/(www\.)?([^/?#]+).*$/i, "$2")}</span>
+      ${card.title && html`<span>${card.title}</span>`}
+      ${view === "detail" && card.description && html`<span class="meta">${card.description}</span>`}
+    </span>
+  </a>`;
+}
+
+/** A post's text, media or link card, and quoted post. */
+function content(p: Part, b: Bookmark, view: View) {
+  // Some cards only know their t.co link; X builds the card from the post's last link.
+  const last = p.entities.findLast((e) => e.kind === "link" && !MEDIA_LINK.test(e.url))?.url;
+  const card = p.card && { ...p.card, url: p.card.url?.startsWith("https://t.co/") ? (last ?? p.card.url) : p.card.url };
+  return html`${text(p, card?.url, p.quoted?.id)}${media(p, b, view)}${!p.media.length && card && preview(card, view)}
+    ${p.quoted && html`<div class="quote">${header(p.quoted, view, true)}${text(p.quoted)}${media(p.quoted, b, view)}</div>`}`;
+}
+
+// Zero shows as the bare icon, as on X. Reposts, Likes and Bookmarks are also feed names: lit when the owner's post is in that feed.
+const metrics = (p: Post, collections: string[]) => html`<footer class="metrics">${METRICS.map(([key, label]) => {
+  const n = p.counts[key];
+  return n != null && html`<span class="${collections.includes(label) && `x-on x-${key}`}" title="${full.format(n)} ${label}">${icon(key, label)}<b>${n ? compact.format(n) : ""}</b></span>`;
+})}</footer>`;
 
 export default {
   id: "x",
   name: "X",
   loginUrl: "https://x.com/home",
+  // The page's bootstrap state names the signed-in user; read from the script text, as page globals may be isolated.
+  async whoami({ page }) {
+    await page.goto("https://x.com/home", { waitUntil: "domcontentloaded" });
+    checkLogin(page);
+    const script = await page.evaluate(() => Array.from(document.scripts, s => s.textContent ?? "").find(s => s.includes("window.__INITIAL_STATE__=")));
+    const state = JSON.parse(script?.match(/window\.__INITIAL_STATE__=(\{.*?\});window\.__META_DATA__/s)?.[1] ?? "{}");
+    const user = state.entities?.users?.entities?.[state.session?.user_id];
+    return user?.name && { name: user.name, handle: "@" + user.screen_name, avatar: user.profile_image_url_https };
+  },
+  fromUrl(url) {
+    const link = postLink(url);
+    if (!link) return;
+    const meta: Meta = { author: { name: "", handle: "", verified: false }, text: "", entities: [], media: [], counts: {} };
+    return { ...link, text: "", meta };
+  },
+  async fetch({ page, log }, url) {
+    const link = postLink(url);
+    if (!link) return;
+    let response = await openDetail(page, link.url, link.externalId);
+    const tweets = new Map<string, Raw>();
+    const ancestors: Raw[] = [];
+    let detail = await readDetail(response, link.externalId, tweets, ancestors);
+    const focal = tweets.get(link.externalId);
+    if (!focal) {
+      if (detail.unavailable) return;
+      throw new Error(`X TweetDetail expected focal post or tombstone, got ${tweets.size} other posts`);
+    }
+    const saved = item(focal, log, "fetch");
+    if (!saved) return;
+    let posts = chain(focal, tweets);
+    const mixed = ancestors.some(t => authorId(t) !== authorId(focal)) || (focal.legacy.in_reply_to_user_id_str && !selfReply(focal));
+    const visited = new Set([link.externalId]);
+    const usedCursors = new Set<string>();
+    for (let reads = 1; ; reads++) {
+      const first = posts[0]!;
+      const missingParent = !mixed && selfReply(first) && first.legacy.in_reply_to_status_id_str;
+      const tip = posts.at(-1)!;
+      const cursor = detail.cursors.get(tip.rest_id);
+      const next = missingParent && !visited.has(missingParent) ? missingParent : undefined;
+      if ((!cursor || usedCursors.has(cursor)) && !next) break;
+      if (posts.length >= 50 || reads >= 12) {
+        log(`X thread stopped at ${posts.length} discovered posts after ${reads} detail reads`);
+        break;
+      }
+      await page.waitForTimeout(1200 + Math.random() * 800);
+      if (cursor && !usedCursors.has(cursor)) {
+        usedCursors.add(cursor);
+        const api = new URL(response.url());
+        const variables = JSON.parse(api.searchParams.get("variables")!);
+        api.searchParams.set("variables", JSON.stringify({ ...variables, cursor }));
+        const more = await page.request.get(api.href, { headers: response.request().headers(), maxRedirects: 0 });
+        try { detail = await readDetail(more, link.externalId, tweets); }
+        finally { await more.dispose(); }
+      } else {
+        visited.add(next);
+        response = await openDetail(page, "https://x.com/i/status/" + next, next);
+        detail = await readDetail(response, next, tweets);
+      }
+      posts = chain(focal, tweets);
+    }
+    if (mixed) posts = posts.slice(posts.indexOf(focal));
+    if (posts.length > 50) {
+      log(`X thread limited to 50 of ${posts.length} discovered posts`);
+      const start = Math.max(0, posts.indexOf(focal) - 49);
+      posts = posts.slice(start, start + 50);
+    }
+    const meta = saved.meta as Meta;
+    meta.threadIndex = posts.findIndex(t => t.rest_id === focal.rest_id);
+    const related = (t: Raw) => {
+      const p = withQuote(t, saved.attachments!, log);
+      saved.text += attributed(p) + (p.quoted ? attributed(p.quoted) : "");
+      return p;
+    };
+    meta.thread = posts.filter(t => t.rest_id !== focal.rest_id).map(related);
+    if (mixed) meta.parents = ancestors.map(related);
+    if (meta.thread.length) meta.inThread = true;
+    return saved;
+  },
   feeds: () => [
     { id: "bookmarks", name: "Bookmarks" },
     { id: "likes", name: "Likes" },
+    { id: "reposts", name: "Reposts" },
   ],
   async *sync({ page, log }, feed) {
-    const likes = feed.id === "likes";
+    const reposts = feed.id === "reposts";
+    const operation = reposts ? "UserRepostsTimeline" : feed.name;
+    let owner: string | undefined;
     let path = "/i/bookmarks";
-    if (likes) {
+    if (feed.id !== "bookmarks") {
       const profile = page.getByTestId("AppTabBar_Profile_Link");
       if (!await profile.count()) await page.goto("https://x.com/home");
       const href = await profile.getAttribute("href").catch(() => { checkLogin(page); throw new Error("X profile link missing"); });
       if (!href || !/^\/[\w]+$/.test(href)) throw new Error("Invalid X profile link");
-      path = href + "/likes";
+      owner = href.slice(1).toLowerCase();
+      path = href + "/" + feed.id;
     }
     const queue: Response[] = [];
     const collect = (r: Response) => {
       const url = new URL(r.url());
-      if (url.hostname === "x.com" && url.pathname.includes("/graphql/") && url.pathname.endsWith("/" + feed.name)) queue.push(r);
+      if (url.hostname === "x.com" && url.pathname.includes("/graphql/") && url.pathname.endsWith("/" + operation)) queue.push(r);
     };
     page.on("response", collect);
     const seen = new Set<string>();
@@ -182,8 +499,9 @@ export default {
         const errors: Raw[] = json.errors ?? [];
         if (errors.some(e => [32, 89, 215].includes(e.code))) throw new NeedsAuth("X session expired");
         if (errors.some(e => e.code === 88)) throw new Error("X rate limit reached, stopped paging");
-        const timeline = likes ? json.data?.user?.result?.timeline?.timeline : json.data?.bookmark_timeline_v2?.timeline;
-        if (!Array.isArray(timeline?.instructions)) throw new Error("Missing X " + feed.name + " instructions");
+        const timeline = owner ? json.data?.user?.result?.timeline?.timeline : json.data?.bookmark_timeline_v2?.timeline;
+        if (!Array.isArray(timeline?.instructions))
+          throw new Error(`X ${operation}: expected timeline instructions, got ${typeof timeline?.instructions} (data keys: ${Object.keys(json.data ?? {})})`);
         let bottom: string | undefined, recognized = false, entries = 0;
         for (const instruction of timeline.instructions) {
           if (instruction.type === "TimelineTerminateTimeline") recognized = true;
@@ -199,7 +517,22 @@ export default {
               log("Skipped X timeline entry: " + (node?.itemType ?? c.entryType));
               continue;
             }
-            const saved = item(node.tweet_results?.result, log);
+            if (reposts && !node.tweet_results)
+              throw new Error(`X ${operation}: expected tweet_results, got fields ${Object.keys(node)}`);
+            const wrapper = unwrap(node.tweet_results?.result);
+            if (reposts && wrapper) {
+              const repost = wrapper.legacy.retweeted_status_result;
+              if (!repost || author(wrapper).handle.toLowerCase() !== owner) {
+                log("Skipped non-owner repost or ordinary post");
+                continue;
+              }
+              const original = unwrap(repost.result);
+              if (original && author(original).handle.toLowerCase() === owner) {
+                log("Skipped owner's self-repost");
+                continue;
+              }
+            }
+            const saved = item(wrapper, log, "sync");
             if (!saved) { log("Skipped unavailable X post"); continue; }
             if (seen.has(saved.externalId)) continue;
             seen.add(saved.externalId);
@@ -221,12 +554,88 @@ export default {
       page.off("response", collect);
     }
   },
+  // Card: avatar gutter + content column. Detail: header row, then the content at full width.
+  css: `
+.x-post, .x-parent { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; }
+.x-head { display: contents; }
+.x-head > .avatar { grid-column: 1; grid-row: span 2; }
+.x-who, .x-body { grid-column: 2; }
+.x-context { grid-column: 1 / -1; display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; align-items: center; margin-bottom: 4px; color: var(--muted-foreground); font-size: 13px; font-weight: 500; }
+.plugin-body .x-context .icon { justify-self: end; width: 14px; height: 14px; }
+.x-who { display: flex; flex: 1; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.x-who > * { overflow: hidden; text-overflow: ellipsis; }
+.x-name { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+.x-name b { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.plugin-body .x-name .icon { color: var(--muted-foreground); }
+.x-time { flex: none; margin-left: auto; }
+.x-who > .x-cue { display: inline-flex; flex: none; align-self: center; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+.plugin-body .x-cue .icon { width: 14px; height: 14px; }
+.x-body { margin-top: 2px; }
+.x-body > * + * { margin-top: 12px; }
+.plugin-body[data-view="card"] .x-body > :first-child:not(.text) { margin-top: 10px; }
+.x-body > time { display: block; }
+.plugin-body .metrics .x-on b { color: inherit; }
+.plugin-body .metrics .x-likes { color: var(--tag-red); }
+.plugin-body .metrics .x-bookmarks { color: var(--tag-blue); }
+.plugin-body .metrics .x-reposts { color: var(--tag-green); }
+.plugin-body .metrics .x-likes .icon, .plugin-body .metrics .x-bookmarks .icon { fill: currentColor; }
+.plugin-body[data-view="detail"] > .x-post { display: block; }
+.plugin-body[data-view="detail"] .x-context { grid-template-columns: 40px minmax(0, 1fr); }
+.plugin-body[data-view="detail"] > .x-post > .x-head { display: flex; align-items: center; gap: 12px; }
+.plugin-body[data-view="detail"] > .x-post > .x-head .avatar { width: 40px; height: 40px; }
+.plugin-body[data-view="detail"] > .x-post > .x-head .x-who { flex-direction: column; align-items: flex-start; gap: 0; }
+.plugin-body[data-view="detail"] > .x-post > .x-body { margin-top: 12px; }
+/* A conversation: parents above, then the thread's parts; a line down the avatar column joins each to the next. */
+.plugin-body .x-parent + * { margin-top: 0; }
+.x-parent { position: relative; grid-template-columns: 40px minmax(0, 1fr); padding-bottom: 16px; }
+.plugin-body .x-parent > .x-head > .avatar { width: 40px; height: 40px; }
+.plugin-body .x-thread { margin-top: 4px; padding: 0; list-style: none; }
+.x-thread > li { position: relative; padding-left: 52px; }
+.x-thread > li + li { margin-top: 16px; }
+.x-thread > li > * + * { margin-top: 12px; }
+.x-thread > li > time { display: block; }
+.x-parent::before, .x-thread > li:not(:last-child)::before { content: ""; position: absolute; left: 19px; width: 2px; border-radius: 1px; background: color-mix(in srgb, var(--muted-foreground) 35%, transparent); }
+.x-parent::before { top: 44px; bottom: 4px; }
+.x-thread > li:not(:last-child)::before { top: 0; bottom: -12px; } /* stops 4 px short: each part's start shows */
+.plugin-body .quote { overflow: hidden; }
+.plugin-body .quote .x-head { display: flex; align-items: center; gap: 6px; }
+.plugin-body .quote .avatar { width: 20px; height: 20px; }
+.quote > .text { margin-top: 4px; }
+.plugin-body .quote > .media { margin: 12px -12px -12px; border-radius: 0; outline: none; border-top: 1px solid var(--border); }
+.x-n2, .x-n3, .x-n4 { aspect-ratio: 16 / 9; grid-template-rows: minmax(0, 1fr); }
+.x-n3, .x-n4 { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.x-n3 > :first-child { grid-row: span 2; }
+.x-many > * { aspect-ratio: 1; }
+.x-m { position: relative; display: block; min-height: 0; background: var(--muted); }
+.x-play, .x-badge, .x-more { position: absolute; color: var(--color-white, #fff); background: color-mix(in srgb, var(--color-black, #000) 65%, transparent); }
+.x-play { top: 50%; left: 50%; display: grid; place-items: center; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 9999px; }
+.plugin-body .x-play .icon { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.x-badge { left: 8px; bottom: 8px; padding: 0 4px; border-radius: 4px; font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.x-more { inset: 0; display: grid; place-items: center; font-size: 22px; }
+.plugin-body a.x-card { display: block; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; color: inherit; text-decoration: none; }
+.plugin-body a.x-card:hover { background: var(--accent); }
+.plugin-body a.x-card img { aspect-ratio: 1200 / 628; border-radius: 0; outline: none; border-bottom: 1px solid var(--border); }
+.x-card-text { display: grid; gap: 2px; padding: 12px; font-size: 14px; line-height: 1.4; }
+.x-card-text > :nth-child(2) { font-weight: 500; }
+`,
   render(b, view) {
-    const attachments = view === "card" ? b.attachments.filter((a) => a.type === "image").slice(0, 1) : b.attachments;
-    return html`
-      ${b.title && html`<h3>${b.title}</h3>`}
-      ${view === "detail" && b.author && html`<p>${b.author}</p>`}
-      <p>${b.text}</p>
-      ${attachments.map(attachment)}`;
+    const m = b.meta as Meta & { parents?: Part[]; thread?: Part[] };
+    const p: Part = { ...m, id: b.externalId, url: b.url, createdAt: b.createdAt ?? "" };
+    const detail = view === "detail";
+    // The opened post reads as X shows a conversation: the posts above it, then the author's thread with this post in place.
+    const at = Math.min(Math.max(m.threadIndex ?? 0, 0), m.thread?.length ?? 0);
+    const thread = detail && m.thread?.length ? [...m.thread.slice(0, at), p, ...m.thread.slice(at)] : undefined;
+    const parents = detail ? (m.parents ?? []).filter((q) => !m.thread?.some((t) => t.id === q.id)) : [];
+    const replyTo = !parents.length && m.replyingTo !== m.author.handle && m.replyingTo;
+    const own = html`${detail && p.createdAt && html`<time class="meta" datetime="${p.createdAt}">${moment.format(new Date(p.createdAt))}</time>`}${metrics(p, b.collections)}`;
+    return html`${parents.map((q) => html`<article class="x-parent">${header(q, "card", false)}<div class="x-body">${content(q, b, view)}</div></article>`)}
+    <article class="x-post">
+      ${m.repostedBy && html`<p class="x-context">${icon("reposts")}<span>${m.repostedBy.name} reposted</span></p>`}
+      ${replyTo && html`<p class="x-context">${icon("reply")}<span>Replying to <a href="https://x.com/${replyTo}">@${replyTo}</a></span></p>`}
+      ${header(p, view, false, !detail && (m.thread?.length ? m.thread.length + 1 : m.inThread))}
+      ${thread
+        ? html`<ol class="x-thread">${thread.map((t) => html`<li>${content(t, b, view)}${t === p && own}</li>`)}</ol>`
+        : html`<div class="x-body">${content(p, b, view)}${own}</div>`}
+    </article>`;
   },
 } satisfies Plugin;

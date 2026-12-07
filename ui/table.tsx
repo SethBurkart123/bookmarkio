@@ -3,25 +3,26 @@ import type { VisibilityState } from "@tanstack/react-table";
 import type { RenderedBookmark } from "../src/contracts.ts";
 import { Icon, type TimelineProps } from "./feed.tsx";
 import { TagPill } from "./tags.tsx";
+import { typing } from "./keys.ts";
 import { DataTable, DataTableViewOptions, ROW_HEIGHT, useDataTable, type ColumnDef } from "@/components/fluid/data-table";
 import { cn } from "@/lib/utils";
 
 const NEAR_END = 1200; // px from the bottom at which the next page loads
 const STEPS: Record<string, number> = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 };
+const SORTS = ["title", "author", "saved"] as const; // the columns the server sorts by
 // Dropped in this order as the table narrows (it narrows when the reading pane opens).
 const DROPS: [column: string, below: number][] = [
   ["tags", 900],
   ["collections", 760],
   ["author", 560],
 ];
-const typing = (el: Element) => el.closest("input, textarea, select, [contenteditable]");
 const thisYear = new Date().getFullYear();
 const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const long = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 const saved = (iso: string) => (new Date(iso).getFullYear() === thisYear ? short : long).format(new Date(iso));
 
 /** The library as rows, a sibling of the feed's Timeline: the same loaded items, selection and paging. */
-export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, onClick, onTag, children }: TimelineProps) {
+export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, onClick, onTag, sort, onSort, children }: TimelineProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Infinity);
   const [hidden, setHidden] = useState<VisibilityState>({});
@@ -38,6 +39,7 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
         size: 40,
         enableResizing: false,
         enableHiding: false,
+        enableSorting: false,
         cell: ({ row }) => live.current.platform && <Icon plugin={live.current.platform(row.original.plugin)} />,
       },
       {
@@ -54,6 +56,7 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
         header: "Collections",
         accessorFn: (b) => b.collections.join(", "),
         size: 160,
+        enableSorting: false,
         cell: ({ getValue }) => <span className="block truncate">{getValue() as string}</span>,
       },
       {
@@ -61,6 +64,7 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
         header: "Tags",
         accessorFn: (b) => b.tags.join(", "),
         size: 200,
+        enableSorting: false,
         cell: ({ row }) => (
           <span className="flex gap-1 overflow-hidden">
             {row.original.tags.map((tag) => (
@@ -90,17 +94,28 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
   );
 
   const auto = Object.fromEntries(DROPS.filter(([, below]) => width < below).map(([id]) => [id, false]));
+  const sorting = sort.sort ? [{ id: sort.sort, desc: sort.dir === "desc" }] : [];
   const table = useDataTable({
     data,
     columns,
     getRowId: (b) => b.id,
-    // The server pages newest first and has no sort or column filters, so sorting or filtering the part loaded would lie.
+    // The server pages and sorts; it has no column filters, so filtering the part loaded would lie.
     manualPagination: true,
-    enableSorting: false,
+    manualSorting: true,
+    enableSortingRemoval: true,
     enableColumnFilters: false,
     enableColumnPinning: false,
     enableMultiRowSelection: false,
-    state: { rowSelection: selected ? { [selected]: true } : {}, columnVisibility: { ...auto, ...hidden, platform: !!platform } },
+    state: {
+      rowSelection: selected ? { [selected]: true } : {},
+      columnVisibility: { ...auto, ...hidden, platform: !!platform },
+      sorting,
+    },
+    onSortingChange: (next) => {
+      const [by] = typeof next === "function" ? next(sorting) : next;
+      const id = SORTS.find((s) => s === by?.id);
+      onSort(id ? { sort: id, dir: by!.desc ? "desc" : "asc" } : {});
+    },
     onColumnVisibilityChange: (next) => setHidden((old) => (typeof next === "function" ? next(old) : next)),
   });
 
@@ -121,9 +136,11 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
   keys.current = (e) => {
     const el = e.target as HTMLElement;
     const step = STEPS[e.key];
-    if (!step || e.metaKey || e.ctrlKey || e.altKey || typing(el)) return;
+    if ((!step && e.key !== "o") || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
     if (e.key.startsWith("Arrow") && el !== document.body && !box.current!.contains(el)) return; // arrows scroll the reading pane when focus is there
     e.preventDefault();
+    const open = data.find((b) => b.id === selected);
+    if (!step) return void (open && Object.assign(document.createElement("a"), { href: open.url, target: "_blank", rel: "noreferrer" }).click());
     const j = Math.min(Math.max(data.findIndex((b) => b.id === selected) + step, 0), data.length - 1);
     const v = viewport();
     if (j < 0 || !v) return;
@@ -148,9 +165,15 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
       ref={box}
       onScrollCapture={loadNear}
       className={cn(
-        "flex h-full min-w-0 flex-col [&_[data-slot=selection-fill]]:rounded-none! [&_[data-slot=selection-fill]]:bg-brand/8",
-        // The feed's selection mark: a tint, and an accent bar on the leading edge.
-        "[&_tr[data-state=selected]>td:first-child]:shadow-[inset_2px_0_var(--brand)]",
+        "flex h-full min-w-0 flex-col",
+        // The feed's row marks: the sidebar's selected surface, and half of it on hover; square, like the feed's rows.
+        "[&_[data-slot=selection-fill]]:rounded-none! [&_[data-slot=selection-fill]]:bg-sidebar-accent",
+        "[&_.table-row-highlight]:rounded-none! [&_.table-row-highlight]:bg-sidebar-accent/50",
+        // The fills spring to a new width when the table narrows; held to the box, they can't overflow it for those frames
+        // (the scroll area would keep a sideways scrollbar from them).
+        "[&_[data-slot=selection-fill]]:max-w-full [&_.table-row-highlight]:max-w-full",
+        // Edge fades for sideways scrolling, which this table doesn't do; they tinted the ends of the marked rows.
+        "[&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden",
         // Narrows to the feed's column when the reading pane opens beside it (the pane only opens at this width).
         selected && "min-[1100px]:w-(--col) min-[1100px]:border-e",
       )}

@@ -1,8 +1,9 @@
 import { shift, size } from "@floating-ui/dom";
 import { Extension, type Range, type Editor as Tiptap } from "@tiptap/core";
-import { PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { ReactRenderer } from "@tiptap/react";
-import { exitSuggestion, Suggestion, type SuggestionProps } from "@tiptap/suggestion";
+import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { cn } from "../lib/utils.ts";
 
@@ -19,9 +20,9 @@ export type MenuItem = {
 };
 
 type Handle = { onKeyDown(event: KeyboardEvent): boolean };
-type Props = SuggestionProps<MenuItem, MenuItem> & { empty: string; onClose(): void; ref?: Ref<Handle> };
+type Props = SuggestionProps<MenuItem, MenuItem> & { empty: string; ref?: Ref<Handle> };
 
-function Menu({ items: next, loading, command, empty, onClose, ref }: Props) {
+function Menu({ items: next, loading, command, empty, ref }: Props) {
   // While an answer is loading the plugin hands over no items: keep showing the last rows.
   const last = useRef(next);
   if (!loading) last.current = next;
@@ -30,7 +31,8 @@ function Menu({ items: next, loading, command, empty, onClose, ref }: Props) {
   const list = useRef<HTMLDivElement>(null);
 
   useEffect(() => setActive(0), [items]);
-  useEffect(() => list.current?.querySelector("[data-active]")?.scrollIntoView({ block: "nearest" }), [active]);
+  // void: newer engines make scrollIntoView return a Promise, which React would call as the cleanup.
+  useEffect(() => void list.current?.querySelector("[data-active]")?.scrollIntoView({ block: "nearest" }), [active]);
 
   useImperativeHandle(ref, () => ({
     onKeyDown(event) {
@@ -83,16 +85,6 @@ function Menu({ items: next, loading, command, empty, onClose, ref }: Props) {
         ))}
         {!items.length && !loading && <div className="px-2 py-1.5 text-muted-foreground text-sm">{empty}</div>}
       </div>
-      <div className="border-t p-1">
-        <button
-          type="button"
-          className="flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-          onClick={onClose}
-        >
-          Close menu
-          <span className="text-muted-foreground/72 text-xs">esc</span>
-        </button>
-      </div>
     </div>
   );
 }
@@ -104,6 +96,7 @@ export function menu(options: {
   placeholder: string;
   items(query: string, editor: Tiptap): MenuItem[] | Promise<MenuItem[]>;
   empty?: string;
+  onExit?(): void;
 }): Extension {
   const key = new PluginKey(options.name);
   // Only an async source is debounced, so a local list filters on every keystroke and the first query never waits.
@@ -145,10 +138,9 @@ export function menu(options: {
             let unmount = () => {};
             return {
               onStart: (props) => {
-                const onClose = () => exitSuggestion(props.editor.view, key);
                 renderer = new ReactRenderer(Menu, {
                   editor: props.editor,
-                  props: { ...props, empty: options.empty ?? "No results", onClose },
+                  props: { ...props, empty: options.empty ?? "No results" },
                   className: "z-50 flex flex-col",
                 });
                 unmount = props.mount(renderer.element);
@@ -158,8 +150,19 @@ export function menu(options: {
               onExit: () => {
                 unmount();
                 renderer.destroy();
+                options.onExit?.();
               },
             };
+          },
+        }),
+        // The placeholder only shows when nothing follows the trigger in its block, so it never runs into the text after the caret.
+        new Plugin({
+          props: {
+            decorations(state) {
+              const { active, range } = key.getState(state) ?? {};
+              if (!active || range.to !== state.doc.resolve(range.to).end()) return null;
+              return DecorationSet.create(state.doc, [Decoration.inline(range.from, range.to, { class: "notes-menu-last" })]);
+            },
           },
         }),
       ];

@@ -1,7 +1,8 @@
-import { FileTextIcon, LayoutListIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, Table2Icon, XIcon } from "lucide-react";
+import { FileTextIcon, LayoutGridIcon, LayoutListIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, Table2Icon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Account, Facets, PageSummary, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
+import { typing } from "./keys.ts";
 import type { Plugin } from "./feed.tsx";
 import { collectionIcon, combine, ownCollections, PlatformIcon, type Single } from "./filters.tsx";
 import { openPage, pageTitle } from "./notes/pages.ts";
@@ -22,7 +23,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-export type View = "feed" | "table";
+export type View = "feed" | "table" | "grid";
 type Entry = { key: string; icon: ReactNode; label: string; note?: string; end?: ReactNode; run(): void };
 type Group = { value: "Filters" | "Pages" | "Posts" | "Commands"; items: Entry[] };
 type Results = { query: string; count: number; loading: boolean };
@@ -42,8 +43,8 @@ const number = new Intl.NumberFormat();
 const VIEWS = [
   { value: "feed", label: "Feed", Icon: LayoutListIcon },
   { value: "table", label: "Table", Icon: Table2Icon },
+  { value: "grid", label: "Grid", Icon: LayoutGridIcon },
 ] as const;
-const typing = (el: Element | null) => el?.closest("input, textarea, select, [contenteditable]");
 const search = (query: string) => dispatchEvent(new CustomEvent("bookmarkest:search", { detail: query }));
 
 /** The app's one search, always at the top: filters, posts and commands as you type; Enter searches the current view. */
@@ -56,16 +57,15 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null); // the field and the picked filters under it; the list opens below both
   const highlighted = useRef<Entry>(undefined);
+  const from = useRef<{ sent?: Single[]; base: Single[] }>({ base: [] }); // the selection as the sidebar or a feed tag left it; the search adds to it
   const query = text.trim();
   const needle = query.toLowerCase();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = document.activeElement;
-      if (el?.closest("[role=dialog], [role=alertdialog]")) return; // a dialog owns the keyboard while open
-      const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !typing(el);
+      const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !typing(e);
       if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (plain && e.key === "/")) input.current?.select();
-      else if (plain && e.key === "c") onAdd();
+      else if (plain && e.key === "a") onAdd();
       else return;
       e.preventDefault();
     };
@@ -98,14 +98,21 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
   // A platform or collection as the sidebar shows it; a collection's platform follows it, quieter.
   const scope = (f: Single, size = "size-4") => {
     const p = platform(f.plugin!);
-    if (!f.collection) return { icon: <PlatformIcon plugin={p} className={size} />, label: p.name };
+    if (!f.collection) return { icon: <PlatformIcon plugin={p} className={size} />, label: f.author ?? p.name };
     const Icon = collectionIcon(f.collection);
     return { icon: <Icon className={cn(size, "shrink-0 text-muted-foreground")} />, label: f.collection, note: p.name };
   };
   // Picking adds to the selection; what is already picked is not offered again.
   const isPicked = (f: Single) => picked.some((x) => x.plugin === f.plugin && x.collection === f.collection && x.tag === f.tag);
-  const pick = (f: Single) => onFilters([...picked, f]);
+  const base = picked === from.current.sent ? from.current.base : picked;
+  const change = (next: Single[]) => {
+    from.current = { sent: next, base };
+    onFilters(next);
+  };
+  const pick = (f: Single) => change([...picked, f]);
+  // Facet counts are over everything, so once a pick would combine with others they would mislead.
   const count = (n: number) => <span className="text-muted-foreground text-xs tabular-nums">{number.format(n)}</span>;
+  const facet = (n: number) => (picked.length ? undefined : count(n));
   const match = (...names: string[]) => names.join(" ").toLowerCase().includes(needle);
   const ready = accounts.filter((a) => a.enabled && a.status === "idle");
 
@@ -113,7 +120,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
   const filters: Entry[] = [
     ...(facets?.tags ?? [])
       .filter((t) => match(t.name) && !isPicked({ tag: t.name }))
-      .map((t) => ({ key: `#${t.name}`, icon: <TagMark {...t} />, label: t.name, end: count(t.count), run: () => pick({ tag: t.name }) })),
+      .map((t) => ({ key: `#${t.name}`, icon: <span className="grid size-4 shrink-0 place-items-center"><TagMark {...t} /></span>, label: t.name, end: facet(t.count), run: () => pick({ tag: t.name }) })),
     ...(facets?.plugins ?? [])
       .flatMap((p): { f: Single; n: number; names: string[] }[] => [
         { f: { plugin: p.id }, n: p.count, names: [p.name] },
@@ -123,7 +130,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
       .map(({ f, n }) => ({
         key: `${f.plugin}/${f.collection ?? ""}`,
         ...scope(f),
-        end: count(n),
+        end: facet(n),
         run: () => pick(f),
       })),
   ].slice(0, 6);
@@ -145,7 +152,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
         run: () => openPage(p.id),
       }));
   const commands: Entry[] = [
-    { key: "add", icon: <PlusIcon />, label: "Add a link", end: <Kbd>C</Kbd>, run: onAdd },
+    { key: "add", icon: <PlusIcon />, label: "Add a link", end: <Kbd>A</Kbd>, run: onAdd },
     { key: "settings", icon: <SettingsIcon />, label: "Settings", run: onSettings },
     ...(ready.length ? [{ key: "sync", icon: <RefreshCwIcon />, label: "Sync all", run: () => ready.forEach((a) => api("POST /api/accounts/:id/sync", { id: a.id })) }] : []),
   ].filter((c) => match(c.label));
@@ -158,10 +165,13 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
   ] satisfies Group[]).filter((g) => g.items.length);
   const shown = open && groups.length > 0;
 
-  const chips = picked.map((f) => ({
+  // A lone filter from the sidebar shows there; chips show what the search added or combined, and a creator, which the sidebar has no row for.
+  // So Backspace, which takes the last chip, stops once only the sidebar's own selection is left.
+  const chipped = picked.length > 1 || picked.some((f) => !base.includes(f)) || picked[0]?.author;
+  const chips = (chipped ? picked : []).map((f) => ({
     key: JSON.stringify(f),
     ...(f.tag ? { icon: <TagMark {...facets?.tags.find((t) => t.name === f.tag)} />, label: f.tag, note: undefined } : scope(f, "size-3.5")),
-    remove: () => onFilters(picked.filter((x) => x !== f)),
+    remove: () => change(picked.filter((x) => x !== f)),
   }));
 
   const choose = (entry: Entry, group: Group["value"]) => {
@@ -181,10 +191,10 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
     } else if (e.key === "Escape") {
       e.preventBaseUIHandler?.();
       e.stopPropagation(); // the timeline would blur the field at once
-      if (shown) setOpen(false);
-      else if (text) setText("");
+      if (text) setText("");
+      else if (shown) setOpen(false);
       else input.current?.blur();
-    } else if (e.key === "Backspace" && !text && chips.length) {
+    } else if (e.key === "Backspace" && !text && !e.repeat && chips.length) {
       chips.at(-1)!.remove();
     } else return;
     e.preventDefault();
@@ -199,6 +209,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
         <Autocomplete
           items={groups}
           mode="none"
+          openOnInputClick // also keeps the list open when the text is cleared
           open={shown}
           onOpenChange={(next, { reason }) => reason === "item-press" || setOpen(next)} // choose() decides whether a pick closes it
           value={text}
@@ -238,9 +249,8 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
                         onClick={() => choose(e, group.value)}
                       >
                         {e.icon}
-                        <span className="min-w-0 flex-1 truncate">
-                          {e.label} {e.note && <span className="text-muted-foreground">{e.note}</span>}
-                        </span>
+                        <span className="min-w-0 flex-1 truncate">{e.label}</span>
+                        {e.note && <span className="max-w-2/5 shrink-0 truncate text-muted-foreground text-xs">{e.note}</span>}
                         {e.end}
                       </AutocompleteItem>
                     )}

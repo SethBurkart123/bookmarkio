@@ -47,7 +47,7 @@ export function Storage({ accounts, plugins }: { accounts: Account[]; plugins: P
                 <span className="block h-full rounded-full bg-brand/70" style={{ width: `${(n / usage.total) * 100}%` }} />
               </span>
               <span className="w-16 text-end text-muted-foreground text-sm tabular-nums">{bytes(n)}</span>
-              <Confirm label="Delete media" question={`Delete ${bytes(n)} of media from ${nameOf(account)}?`} description={KEPT} onConfirm={() => deleteMedia(account)} />
+              <Confirm label={`Delete ${nameOf(account)} media`} question={`Delete ${bytes(n)} of media from ${nameOf(account)}?`} description={KEPT} onConfirm={() => deleteMedia(account)} />
             </SettingRow>
           ))}
         </Section>

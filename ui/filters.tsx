@@ -50,7 +50,7 @@ const COLLECTION_ICONS: Record<string, LucideIcon> = {
 };
 
 /** What one sidebar row selects: a platform, a collection or a tag. The search can combine several. */
-export type Single = { plugin?: string; collection?: string; tag?: string };
+export type Single = { plugin?: string; collection?: string; tag?: string; author?: string };
 /** The selection as one query: a bookmark must be in any of the scopes (a platform, or one of its collections) and carry every tag. */
 export function combine(filters: Single[]): Filter {
   const all = (values: string[]) => {
@@ -60,6 +60,7 @@ export function combine(filters: Single[]): Filter {
   return {
     scope: all(filters.flatMap((f) => (f.plugin ? [f.collection ? `${f.plugin}/${f.collection}` : f.plugin] : []))),
     tag: all(filters.flatMap((f) => f.tag ?? [])),
+    author: filters.find((f) => f.author)?.author, // a post has one author, so a second would match nothing
   };
 }
 type FiltersProps = { facets: Facets; filter: Single; onFilter(filter: Single): void; accounts?: Account[]; plugins?: Plugin[] };
@@ -93,11 +94,12 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
   };
   const { tag } = filter;
   // A row is one place to go: it shows as selected only when it is the whole selection (search can combine more).
-  const at = (f: Single) => filter.plugin === f.plugin && filter.collection === f.collection && filter.tag === f.tag;
+  const at = (f: Single) => filter.plugin === f.plugin && filter.collection === f.collection && filter.tag === f.tag && filter.author === f.author;
   const tagsOpen = !closed.includes(TAGS);
   const total = facets.plugins.reduce((sum, p) => sum + p.count, 0);
-  // Keep a selected tag listed after its last post loses it, so it can still be unselected.
-  const tags = tag && !facets.tags.some((t) => t.name === tag) ? [...facets.tags, { name: tag, count: 0 }] : facets.tags;
+  // Tags without posts live in the tag picker only; a selected one stays listed, so it can still be unselected.
+  const listed = facets.tags.filter((t) => t.count);
+  const tags = tag && !listed.some((t) => t.name === tag) ? [...listed, { name: tag, count: 0 }] : listed;
   return (
     <>
       <SidebarGroup>
@@ -127,7 +129,10 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
                   className={cn(ROW, "group/row group-has-data-[sidebar=menu-action]/menu-item:pe-2")}
                   isActive={pressed}
                   aria-pressed={pressed}
+                  aria-expanded={folds ? open : undefined}
                   onClick={() => pick({ plugin: p.id })}
+                  // One Tab stop per row: the arrows open and close it, the chevron is for the pointer.
+                  onKeyDown={(e) => folds && (e.key === (open ? "ArrowLeft" : "ArrowRight")) && toggle(p.id)}
                 >
                   {/* With collections, the chevron takes the icon's place while the row is hovered. */}
                   <span className={cn("grid size-4 shrink-0 place-items-center", folds && "group-hover/row:invisible pointer-coarse:invisible")}>{icon}</span>
@@ -136,8 +141,8 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
                 {folds && (
                   <SidebarMenuAction
                     className="right-auto left-1.5 opacity-0 hover:opacity-100 focus-visible:opacity-100 peer-hover/menu-button:opacity-100 pointer-coarse:opacity-100"
-                    aria-label={p.name}
-                    aria-expanded={open}
+                    tabIndex={-1}
+                    aria-hidden
                     onClick={() => toggle(p.id)}
                   >
                     <ChevronRightIcon className={cn(open && "rotate-90")} />
@@ -229,7 +234,7 @@ export function PlatformIcon({ plugin, className }: { plugin: Plugin; className?
 function Choice({ name, count }: { name: string; count: number }) {
   return (
     <>
-      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
       <span className="text-muted-foreground text-xs tabular-nums">{number.format(count)}</span>
     </>
   );

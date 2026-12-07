@@ -2,7 +2,7 @@ import { CSPProvider } from "@base-ui/react/csp-provider";
 import { PlusIcon, SettingsIcon, TriangleAlertIcon, WifiOffIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
-import type { Account, Api, AppEvent, Facets } from "../src/contracts.ts";
+import type { Api, AppEvent, Facets } from "../src/contracts.ts";
 import { Add } from "./add.tsx";
 import { api } from "./api.ts";
 import { Feed, type Filter } from "./feed.tsx";
@@ -31,7 +31,7 @@ const VIEW = "bookmarkest.view";
 
 function App() {
   const [plugins, setPlugins] = useState<Api["GET /api/plugins"]["out"]>([]);
-  const [accounts, setAccounts] = useState<Account[]>();
+  const [accounts, setAccounts] = useState<Api["GET /api/accounts"]["out"]>();
   const [facets, setFacets] = useState<Facets>();
   // The selection, in the order it was made: one sidebar row, or what the search combined.
   const [filters, setFilters] = useState<Single[]>([]);
@@ -42,7 +42,8 @@ function App() {
   const [settings, setSettings] = useState<string | null>(null);
   const [view, setView] = useState<View>(() => {
     try {
-      return localStorage.getItem(VIEW) === "table" ? "table" : "feed";
+      const saved = localStorage.getItem(VIEW);
+      return saved === "table" || saved === "grid" ? saved : "feed";
     } catch {
       return "feed";
     }
@@ -65,8 +66,13 @@ function App() {
       setPage((e as CustomEvent<string | undefined>).detail);
       setOpenMobile(false);
     };
+    const onCreator = (e: Event) => pickFilter((e as CustomEvent<Single>).detail);
     addEventListener("bookmarkest:open-page", onPage);
-    return () => removeEventListener("bookmarkest:open-page", onPage);
+    addEventListener("bookmarkest:creator", onCreator);
+    return () => {
+      removeEventListener("bookmarkest:open-page", onPage);
+      removeEventListener("bookmarkest:creator", onCreator);
+    };
   }, []);
   // Searching leaves the page for the library; the Feed mounts first (child effects run before this one), then hears it again.
   useEffect(() => {
@@ -88,7 +94,7 @@ function App() {
   function apply(e: AppEvent) {
     if (e.type === "account") {
       const a = e.account;
-      setAccounts((list = []) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? a : x)) : [...list, a]));
+      setAccounts((list = []) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? { ...a, count: x.count } : x)) : [...list, { ...a, count: 0 }]));
     } else if (e.type === "account.deleted") {
       setAccounts((list = []) => list.filter((x) => x.id !== e.id));
       setBookmarksChanged((n) => n + 1);
@@ -101,7 +107,10 @@ function App() {
   };
 
   const loadFacets = () => api("GET /api/facets").then(setFacets);
-  useEffect(() => void loadFacets(), [bookmarksChanged]);
+  useEffect(() => {
+    loadFacets();
+    if (bookmarksChanged) api("GET /api/accounts").then(setAccounts); // their saved counts moved
+  }, [bookmarksChanged]);
   const pickView = (next: View) => {
     setView(next);
     try {
@@ -168,14 +177,14 @@ function App() {
           <Button className="w-full justify-start" onClick={() => setAdding(true)}>
             <PlusIcon />
             Add link
-            <kbd className="ms-auto font-sans text-xs opacity-64">C</kbd>
+            <kbd className="ms-auto font-sans text-xs opacity-64">A</kbd>
           </Button>
         </SidebarHeader>
         <SidebarContent>
           {/* While a page is open, or the search combined several, no library row is the selection. */}
           {facets && <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter} />}
-          <NotesTree selected={page} />
         </SidebarContent>
+        <NotesTree selected={page} />
         <SidebarFooter>
           <Syncing accounts={accounts} plugins={plugins} onOpen={openSettings} />
           <SidebarMenu>

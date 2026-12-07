@@ -4,6 +4,7 @@ import type { Account, Source } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Confirm, IconButton, Pane, Section } from "./controls.tsx";
 import { CopyButton, SiteIcon, type Plugin } from "./integrations.tsx";
+import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -16,6 +17,8 @@ type Entry = Source["plugins"][number] & { source: Source };
 export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
   const [sources, setSources] = useState<Source[]>([]);
   const [busy, setBusy] = useState<string>(); // what is loading: "add", "refresh" or a platform id
+  const [failed, setFailed] = useState<{ key: string; message: string }>(); // the last thing that failed, keyed like busy
+  const [confirming, setConfirming] = useState(false);
   const [query, setQuery] = useState("");
   const [location, setLocation] = useState("");
   const [site, setSite] = useState("");
@@ -30,10 +33,11 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
   const reload = () => api("GET /api/sources").then(changed);
   const run = (key: string, work: Promise<unknown>) => {
     setBusy(key);
-    return work.finally(() => setBusy(undefined));
+    setFailed(undefined);
+    return work.catch((e: Error) => setFailed({ key, message: e.message })).finally(() => setBusy(undefined));
   };
-  const add = (e: FormEvent) => {
-    e.preventDefault();
+  const add = () => {
+    setConfirming(false);
     run("add", api("POST /api/sources", { body: { location } }).then(() => setLocation("")).then(reload));
   };
   const install = (p: Entry) => run(p.id, api("POST /api/plugins/install", { body: { location: p.source.location, id: p.id } }).then(reload).then(() => open(p.id)));
@@ -77,7 +81,7 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
   };
 
   return (
-    <Pane icon={<PlusIcon />} title="Add platform" meta={<p className="text-muted-foreground text-sm">A plugin can read the accounts you sign in to. Only add sources you trust.</p>}>
+    <Pane icon={<PlusIcon />} title="Add platform">
       <div className="grid gap-2">
         {all.length > 8 && (
           <div className="relative">
@@ -106,7 +110,11 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
                     )}
                     {manySources && <span className="shrink-0 text-muted-foreground text-xs">{p.source.name}</span>}
                   </div>
-                  {p.description && <span className="truncate text-muted-foreground text-xs">{p.description}</span>}
+                  {failed?.key === p.id ? (
+                    <span className="truncate text-warning-foreground text-xs">{failed.message}</span>
+                  ) : (
+                    p.description && <span className="truncate text-muted-foreground text-xs">{p.description}</span>
+                  )}
                 </div>
                 <div className="relative">{action(p, loaded)}</div>
               </div>
@@ -153,21 +161,43 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
             </div>
           );
         })}
-        <form className="flex items-center gap-2 p-2 ps-4" onSubmit={add}>
-          <PlusIcon className="size-4 shrink-0 text-muted-foreground" />
+        <form
+          className="flex items-center gap-2 p-2"
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            setConfirming(true);
+          }}
+        >
           <Input
             ref={sourceField}
             aria-label="Folder, plugin file or Git URL"
             placeholder="Folder, plugin file or Git URL"
             value={location}
-            onChange={(e) => setLocation(e.target.value)}
+            onChange={(e) => {
+              setLocation(e.target.value);
+              setFailed(undefined);
+            }}
             className="flex-1 border-0 bg-transparent shadow-none before:hidden dark:bg-transparent"
           />
           <Button type="submit" size="sm" disabled={!location.trim()} loading={busy === "add"}>
             Add
           </Button>
         </form>
+        {failed && !entries.has(failed.key) && <p className="px-4 py-3 text-destructive-foreground text-sm [overflow-wrap:anywhere]">{failed.message}</p>}
       </Section>
+
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+        <AlertDialogPopup className="sm:row-start-1 sm:row-end-4 sm:self-center">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Add this source?</AlertDialogTitle>
+            <AlertDialogDescription>Its plugins can read the accounts you sign in to. Only add sources you trust.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+            <Button onClick={add}>Add</Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
 
       <Section title="Build one with your agent">
         <div className="flex items-center gap-2 p-2 ps-4">

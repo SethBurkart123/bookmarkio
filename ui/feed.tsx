@@ -1,10 +1,13 @@
 import { ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, GlobeIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { Account, Api, Bookmark, RenderedBookmark } from "../src/contracts.ts";
-import { api } from "./api.ts";
+import { api, totals } from "./api.ts";
+import { typing } from "./keys.ts";
 import { Detail, IconButton } from "./detail.tsx";
 import { PlatformIcon } from "./filters.tsx";
+import { BookmarkGrid } from "./grid.tsx";
 import { BookmarkTable } from "./table.tsx";
+import type { View } from "./topbar.tsx";
 import { TagPicker, TagPill, type Tag } from "./tags.tsx";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
@@ -24,9 +27,11 @@ const STEPS: Record<string, number> = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }
 const number = new Intl.NumberFormat();
 
 /** scope is a plugin id or "<plugin id>/<collection>"; several values mean any of the scopes and every tag. */
-export type Filter = { scope?: string | string[]; tag?: string | string[] };
+export type Filter = { scope?: string | string[]; tag?: string | string[]; author?: string };
 type Query = Omit<Api["GET /api/bookmarks"]["query"], "offset" | "limit">;
-export type Plugin = { id: string; name: string; loginUrl?: string };
+/** Unset is the server's order: newest saved first, or best match first while searching. */
+export type Sort = Pick<Query, "sort" | "dir">;
+export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean };
 type Props = {
   plugins: Plugin[];
   accounts: Account[];
@@ -34,12 +39,11 @@ type Props = {
   onFilter(filter: Filter): void;
   tags: Tag[];
   refresh: number;
-  view: "feed" | "table";
+  view: View;
 };
 /** What the reading pane should reach for once the post is open: the note. Tags are edited where they are asked for. */
 export type Reach = "note";
 
-const typing = (el: Element) => el.closest("input, textarea, select, [contenteditable]");
 const row = (id?: string) => (id ? document.querySelector<HTMLElement>(`article[data-id="${CSS.escape(id)}"]`) : null);
 
 /** The library: a centred column of posts that slides left to make room for the opened one (a sheet on narrow windows). */
@@ -53,7 +57,8 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
   const pane = useRef<HTMLElement>(null);
   const focusPane = useRef(false);
   // Removing an account removes its posts, so the list starts over.
-  const t = useTimeline({ q, ...filter }, accounts.map((a) => a.id).join(), refresh);
+  const [sort, setSort] = useState<Sort>({});
+  const t = useTimeline({ q, ...filter, ...sort }, accounts.map((a) => a.id).join(), refresh);
   const marks = useMemo(() => Object.fromEntries(tags.map((t) => [t.name, t])), [tags]);
 
   const click = (id: string, to?: Reach) => {
@@ -80,14 +85,14 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
     };
   }, [wide]);
   useEffect(() => {
-    dispatchEvent(new CustomEvent("bookmarkest:results", { detail: { query: q, count: t.items.length, loading: t.loading } }));
+    dispatchEvent(new CustomEvent("bookmarkest:results", { detail: { query: q, count: t.total ?? t.items.length, loading: t.loading } }));
   }, [q, t.items.length, t.loading]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (e.metaKey || e.ctrlKey || e.altKey || (sheet && !wide)) return; // the sheet handles its own Escape
-      if (typing(el)) return e.key === "Escape" && !e.defaultPrevented && el.blur(); // an editor menu that took the Escape keeps the caret
+      if (typing(e)) return e.key === "Escape" && !e.defaultPrevented && el.blur(); // an editor menu that took the Escape keeps the caret
       if (e.key === "Escape") {
         if (pane.current?.contains(el)) row(selected)?.focus() ?? el.blur();
         else setSelected(undefined);
@@ -119,7 +124,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
   const platform = (id: string) => plugins.find((p) => p.id === id) ?? { id, name: id };
   const syncing = accounts.find((a) => a.status === "syncing");
   const open = wide && !!selected;
-  const List = view === "table" ? BookmarkTable : Timeline;
+  const List = { feed: Timeline, table: BookmarkTable, grid: BookmarkGrid }[view];
   const detail = selected && (
     <Detail
       id={selected}
@@ -145,18 +150,18 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
       </div>
     );
   else if (t.items.length > 0) end = null;
-  else if (q)
+  else if (syncing && !q) end = <Notice icon={<Spinner />} text={`Syncing ${platform(syncing.plugin).name}`} />;
+  else if (q || filter.scope || filter.tag)
     end = (
-      <Notice icon={<SearchIcon />} text={`No posts match “${q}”`}>
+      <Notice icon={<SearchIcon />} text={q ? `No posts match “${q}”` : "No posts match"}>
         {(filter.scope || filter.tag) && (
           <Button variant="outline" size="sm" onClick={() => onFilter({})}>
-            Search all posts
+            Clear filters
           </Button>
         )}
       </Notice>
     );
-  else if (syncing) end = <Notice icon={<Spinner />} text={`Syncing ${platform(syncing.plugin).name}`} />;
-  else if (accounts.length === 0 && !filter.scope && !filter.tag)
+  else if (accounts.length === 0)
     end = (
       <Notice icon={<PlugIcon />} text="Nothing saved yet">
         <Button size="sm" onClick={() => dispatchEvent(new Event("bookmarkest:settings"))}>
@@ -164,7 +169,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
         </Button>
       </Notice>
     );
-  else end = <Notice icon={filter.tag ? <TagIcon /> : <BookOpenIcon />} text="Nothing here yet" />;
+  else end = <Notice icon={<BookOpenIcon />} text="Nothing here yet" />;
 
   return (
     <div className="@container h-full">
@@ -185,6 +190,8 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
           onClick={click}
           onTags={retag}
           onTag={(tag) => onFilter({ ...filter, tag })}
+          sort={sort}
+          onSort={setSort}
         >
           {end}
         </List>
@@ -237,7 +244,7 @@ function Notice({ icon, text, children }: { icon: ReactNode; text: string; child
   );
 }
 
-type List = { key?: string; items: RenderedBookmark[]; next: number; done: boolean; fresh: RenderedBookmark[]; gap: boolean };
+type List = { key?: string; items: RenderedBookmark[]; total?: number; next: number; done: boolean; fresh: RenderedBookmark[]; gap: boolean };
 
 /**
  * Pages of a query, plus posts that arrived since: each refresh fetches only the first page and keeps the posts
@@ -254,7 +261,7 @@ function useTimeline(query: Query, scope: string, refresh: number) {
   // Keeps the old list on screen until the new one arrives.
   const reset = () => {
     const limit = query.q ? MATCHES : PAGE;
-    void get(0, limit).then((items) => key === latest.current && setList({ key, items, next: items.length, done: items.length < limit, fresh: [], gap: false }));
+    void get(0, limit).then((items) => key === latest.current && setList({ key, items, total: totals.get(items), next: items.length, done: items.length < limit, fresh: [], gap: false }));
   };
   useEffect(reset, [key]);
 
@@ -305,6 +312,9 @@ export type TimelineProps = {
   onClick(id: string, to?: Reach): void;
   onTags(id: string, tags: string[]): void;
   onTag(tag: string): void;
+  /** The table sorts; the feed shows the same order. */
+  sort: Sort;
+  onSort(sort: Sort): void;
   children: ReactNode;
 };
 
@@ -317,7 +327,8 @@ function Timeline({ t, edits, selected, marks, column, platform, onSelect, onCli
   const [observer] = useState(
     () =>
       new ResizeObserver((entries) => {
-        const s = scroller.current!;
+        const s = scroller.current;
+        if (!s) return;
         const top = s.scrollTop;
         let shift = 0;
         for (const { target } of entries) {
@@ -362,7 +373,7 @@ function Timeline({ t, edits, selected, marks, column, platform, onSelect, onCli
   keys.current = (e) => {
     const el = e.target as HTMLElement;
     const step = STEPS[e.key];
-    if ((!step && e.key !== "o") || e.metaKey || e.ctrlKey || e.altKey || typing(el)) return;
+    if ((!step && e.key !== "o") || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
     const inList = el === document.body || scroller.current!.contains(el);
     if (e.key.startsWith("Arrow") && !inList) return; // arrows scroll the reading pane when focus is there
     const i = t.items.findIndex((b) => b.id === selected);
@@ -373,8 +384,11 @@ function Timeline({ t, edits, selected, marks, column, platform, onSelect, onCli
     const s = scroller.current!;
     if (offsets[j]! < s.scrollTop) s.scrollTop = offsets[j]!;
     else if (offsets[j + 1]! > s.scrollTop + s.clientHeight) s.scrollTop = Math.min(offsets[j]!, offsets[j + 1]! - s.clientHeight);
-    onSelect(t.items[j]!.id);
-    if (inList) row(t.items[j]!.id)?.focus({ preventScroll: true });
+    // Those offsets may be estimates until the row is drawn and measured; then the row itself is brought fully into view.
+    const id = t.items[j]!.id;
+    requestAnimationFrame(() => requestAnimationFrame(() => row(id)?.scrollIntoView({ block: "nearest" })));
+    onSelect(id);
+    if (inList) row(id)?.focus({ preventScroll: true });
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keys.current!(e);
@@ -447,7 +461,7 @@ const Row = memo(function Row({ b, position, selected, marks, platform, observer
       aria-setsize={-1}
       aria-current={selected || undefined}
       // Hover and selection use the sidebar's neutral surfaces, one step apart, so selection reads the same everywhere.
-      className="group/row relative border-b p-4 outline-none [--row-actions:5.25rem] hover:bg-sidebar-accent/50 aria-current:bg-sidebar-accent focus-visible:not-aria-current:ring-2 focus-visible:not-aria-current:ring-ring focus-visible:not-aria-current:ring-inset"
+      className="group/row relative cursor-pointer border-b p-4 outline-none [--row-actions:5.25rem] hover:bg-sidebar-accent/50 aria-current:bg-sidebar-accent focus-visible:not-aria-current:ring-2 focus-visible:not-aria-current:ring-ring focus-visible:not-aria-current:ring-inset"
       onClick={(e) => {
         // A drag that selected text is not a click on the post, nor is a click in the row's tag picker, which React bubbles here from its portal.
         if (!e.currentTarget.contains(e.target as Node) || (e.target as Element).closest(INTERACTIVE) || getSelection()?.toString()) return;

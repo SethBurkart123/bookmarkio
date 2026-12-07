@@ -1,6 +1,6 @@
 import { ChevronLeftIcon, HardDriveIcon, PlusIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import type { Account, AppEvent } from "../src/contracts.ts";
+import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { cue, Platform, SiteIcon, type Plugin, type Update } from "./integrations.tsx";
 import { AddPlatform } from "./store.tsx";
@@ -11,13 +11,22 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsPanel, TabsPrimitive } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
-type Props = { accounts: Account[]; plugins: Plugin[]; apply(e: AppEvent): void; section?: string };
+type Props = { accounts: Api["GET /api/accounts"]["out"]; plugins: Plugin[]; apply(e: AppEvent): void; section?: string };
+
+// WebKit does not focus a clicked button, so the dialog cannot tell what opened it: note the last control pressed outside a dialog and give focus back to it on close.
+let opener: HTMLElement | null = null;
+const note = (e: Event) => {
+  const control = (e.target as Element).closest?.<HTMLElement>("button, a, input");
+  if (control && !control.closest("[role=dialog], [role=alertdialog]")) opener = control;
+};
+addEventListener("pointerdown", note, true);
+addEventListener("keydown", note, true);
 
 /** Platforms and storage in one dialog; `section` (a plugin id, "storage" or "add") picks the pane it opens on. */
 export function Settings({ open, onOpenChange, ...props }: Props & { open: boolean; onOpenChange(open: boolean): void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="row-start-1 row-end-4 h-[min(640px,calc(100dvh-2rem))] max-w-220 self-center overflow-hidden max-sm:h-[calc(100dvh-3rem)]" closeProps={{ className: "absolute end-3 top-3 rounded-full before:rounded-full sm:end-5 sm:top-7" }}>
+      <DialogPopup className="row-start-1 row-end-4 h-[min(640px,calc(100dvh-2rem))] max-w-220 self-center overflow-hidden max-sm:h-[calc(100dvh-3rem)]" finalFocus={() => opener?.isConnected ? opener : true} closeProps={{ className: "absolute end-3 top-3 rounded-full before:rounded-full sm:end-5 sm:top-7" }}>
         <Panes {...props} />
       </DialogPopup>
     </Dialog>

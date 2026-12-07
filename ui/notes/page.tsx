@@ -3,50 +3,18 @@ import { ChevronRightIcon, FileTextIcon, SmilePlusIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Facets, Page, PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
+import { typing } from "../keys.ts";
 import { Detail } from "../detail.tsx";
 import { Editor } from "./editor.tsx";
 import { openPage, pageTitle, usePages } from "./pages.ts";
+import { draft, flush, loaded, pending, revision } from "./save.ts";
 import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
 
 type Props = { id: string; plugins: { id: string; name: string; loginUrl?: string }[]; tags: Facets["tags"]; refresh: number };
-type Changes = { title?: string; markdown?: string };
 
 const EMOJI = "📄 📝 📌 📎 📚 📖 🔖 🗂️ 🗒️ 📅 ✅ ⭐ 💡 🔥 🚀 🎯 🧠 💬 ❤️ 🎨 🎵 🎬 📷 🌱 🌍 🏠 💼 💰 📈 🛠️ ⚙️ 🧪 🔬 🎓 ✏️ 🍳 ✈️ 🏃 🎮 🐛".split(" ");
-const typing = (el: Element) => el.closest("input, textarea, select, [contenteditable]");
-
-// Unsaved edits per page, outside React so a page left mid-typing still saves after its view is gone.
-const pending: Record<string, Changes> = {};
-let saves: Promise<unknown> = Promise.resolve();
-let saving = 0;
-
-/** Sends a page's pending edits after any save already on its way, so saves never overlap or reorder. */
-function flush(id: string) {
-  const body = pending[id];
-  if (!body) return;
-  delete pending[id];
-  saving++;
-  const request = saves
-    .then(() => api("PATCH /api/pages/:id", { id, body }))
-    .catch((e) => {
-      pending[id] = { ...body, ...pending[id] }; // kept for the next change or flush
-      throw e;
-    })
-    .finally(() => saving--);
-  saves = request.catch(() => {}); // the caller surfaces the failure, once
-  return request;
-}
-
-// Closing the window: what is still pending leaves with keepalive, which outlives the page.
-function leave() {
-  for (const [id, body] of Object.entries(pending)) {
-    delete pending[id];
-    void fetch(`/api/pages/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body), keepalive: true });
-  }
-}
-addEventListener("pagehide", leave);
-document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && leave());
 
 /** A page in the main panel: breadcrumb, icon, title and document, with a referenced bookmark open beside it. */
 export function PageView({ id, plugins, tags, refresh }: Props) {
@@ -58,31 +26,44 @@ export function PageView({ id, plugins, tags, refresh }: Props) {
   const wide = useMediaQuery("(min-width: 1100px)");
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const summary = pages?.find((p) => p.id === id);
-  const shown = useRef(id);
   const seen = useRef<string>(undefined); // the page id once the live list has it, so a late "created" event is not a deletion
-  shown.current = id;
+  const loads = useRef(0);
+  const key = `page:${id}`;
 
-  const load = (fresh: boolean) =>
-    api("GET /api/pages/:id", { id }).then(
+  // fresh: this view has nothing yet, so unsaved edits are laid over the server's copy. Otherwise a copy that
+  // started loading before an edit, or arrives while one is unsaved, is dropped: the edits win.
+  const load = (fresh: boolean) => {
+    const n = ++loads.current;
+    const edit = revision(key);
+    return api("GET /api/pages/:id", { id }).then(
       (p) => {
-        if (shown.current !== id || pending[id]) return; // typed while it loaded: the edits win
-        setPage(p);
+        const mine = pending(key);
+        if (n !== loads.current || (!fresh && (mine || revision(key) !== edit))) return;
+        loaded(key, { title: p.title, markdown: p.markdown });
+        setPage({ ...p, ...mine });
         setKnown(p.updatedAt);
-        if (fresh || document.activeElement !== titleRef.current) setTitle(p.title);
+        if (fresh || document.activeElement !== titleRef.current) setTitle(mine?.title ?? p.title);
       },
-      () => shown.current === id && openPage(),
+      () => n === loads.current && openPage(),
     );
+  };
 
   useEffect(() => {
     setPage(undefined);
     setKnown("");
     setPost(undefined);
     void load(true);
+    // Our own save: what this view has is now that copy, and a newer edit elsewhere that waited on it is taken next.
+    const saved = (e: Event) => {
+      const { detail } = e as CustomEvent<{ key: string; value: Page }>;
+      if (detail.key === key) setKnown(detail.value.updatedAt);
+    };
+    addEventListener("bookmarkest:saved", saved);
     return () => {
-      clearTimeout(timer.current);
-      void flush(id);
+      loads.current++;
+      removeEventListener("bookmarkest:saved", saved);
+      void flush(key);
     };
   }, [id]);
 
@@ -90,19 +71,15 @@ export function PageView({ id, plugins, tags, refresh }: Props) {
   useEffect(() => {
     if (summary) seen.current = id;
     else if (seen.current === id) return openPage(); // deleted elsewhere
-    if (!summary || !known || summary.updatedAt <= known || pending[id] || saving) return;
+    if (!summary || !known || summary.updatedAt <= known || pending(key)) return;
     void load(false);
   }, [summary?.updatedAt, known]);
 
-  const change = (key: keyof Changes, value: string) => {
-    pending[id] = { ...pending[id], [key]: value };
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => void flush(id)?.then((saved) => shown.current === id && !pending[id] && setKnown(saved.updatedAt)), 500);
-  };
+  const change = (field: "title" | "markdown", value: string) => draft(key, `/api/pages/${encodeURIComponent(id)}`, { [field]: value });
 
   useEffect(() => {
     const open = (e: Event) => setPost((e as CustomEvent<string>).detail);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !typing(e.target as Element) && !(e.target as Element).closest("[role=dialog]") && setPost(undefined);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !typing(e) && setPost(undefined);
     addEventListener("bookmarkest:open-post", open);
     addEventListener("keydown", onKey);
     return () => {
@@ -141,15 +118,15 @@ export function PageView({ id, plugins, tags, refresh }: Props) {
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {page && (
-            <div ref={column} className="mx-auto max-w-180 px-6 pt-16 pb-32 sm:px-12 sm:pt-20">
-              <div className="group/head">
+            <div ref={column} className="mx-auto max-w-180 px-6 pt-14 pb-32 sm:px-12 sm:pt-16">
+              <div className="group/head relative">
                 <Popover.Root>
                   <Popover.Trigger
                     className={cn(
                       "rounded-md outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
                       icon
                         ? "mb-2 -ms-1 p-1 text-6xl leading-none"
-                        : "mb-2 flex h-7 items-center gap-1.5 px-2 -ms-2 text-muted-foreground text-sm opacity-0 group-hover/head:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 pointer-coarse:opacity-100",
+                        : "absolute bottom-full mb-2 flex h-7 items-center gap-1.5 px-2 -ms-2 text-muted-foreground text-sm opacity-0 group-hover/head:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 pointer-coarse:opacity-100",
                     )}
                     aria-label={icon ? "Change icon" : undefined}
                   >
@@ -182,6 +159,7 @@ export function PageView({ id, plugins, tags, refresh }: Props) {
                 <textarea
                   ref={titleRef}
                   rows={1}
+                  maxLength={500}
                   autoFocus={!page.title && !page.markdown}
                   value={title}
                   placeholder="Untitled"
