@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { VisibilityState } from "@tanstack/react-table";
+import type { ColumnOrderState, ColumnSizingState, VisibilityState } from "@tanstack/react-table";
 import type { RenderedBookmark } from "../src/contracts.ts";
 import type { TimelineProps } from "./feed.tsx";
 import { PlatformIcon } from "./filters.tsx";
@@ -17,6 +17,15 @@ const DROPS: [column: string, below: number][] = [
   ["collections", 760],
   ["author", 560],
 ];
+const LAYOUT = "bookmarkest.table.v1"; // the reader's column order, widths and hidden columns
+type Layout = { order?: ColumnOrderState; sizing?: ColumnSizingState; hidden?: VisibilityState };
+const savedLayout = (): Layout => {
+  try {
+    return JSON.parse(localStorage.getItem(LAYOUT) ?? "{}");
+  } catch {
+    return {};
+  }
+};
 const thisYear = new Date().getFullYear();
 const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const long = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -26,7 +35,8 @@ const saved = (iso: string) => (new Date(iso).getFullYear() === thisYear ? short
 export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, onClick, onTag, sort, onSort, children }: TimelineProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Infinity);
-  const [hidden, setHidden] = useState<VisibilityState>({});
+  const [layout] = useState(savedLayout);
+  const [hidden, setHidden] = useState(layout.hidden ?? {});
   const data = useMemo(() => t.items.map((b) => (edits[b.id] ? { ...b, ...edits[b.id] } : b)), [t.items, edits]);
   // Cells read these through a ref, so the columns stay the same objects and the table keeps its layout across renders.
   const live = useRef({ platform, marks, onTag });
@@ -107,6 +117,7 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
     enableColumnFilters: false,
     enableColumnPinning: false,
     enableMultiRowSelection: false,
+    initialState: { columnOrder: layout.order ?? [], columnSizing: layout.sizing ?? {} },
     state: {
       rowSelection: selected ? { [selected]: true } : {},
       columnVisibility: { ...auto, ...hidden, platform: !!platform },
@@ -119,6 +130,14 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
     },
     onColumnVisibilityChange: (next) => setHidden((old) => (typeof next === "function" ? next(old) : next)),
   });
+
+  const { columnOrder, columnSizing } = table.getState();
+  useEffect(() => {
+    if (data.length === 0) return; // widths read off the loading skeletons are a guess, not the reader's
+    try {
+      localStorage.setItem(LAYOUT, JSON.stringify({ order: columnOrder, sizing: columnSizing, hidden } satisfies Layout));
+    } catch {}
+  }, [columnOrder, columnSizing, hidden, data.length]);
 
   const viewport = () => box.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
   const loadNear = () => {
