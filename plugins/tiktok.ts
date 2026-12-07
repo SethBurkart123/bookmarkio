@@ -26,6 +26,7 @@ const caption = (text: string) =>
 export default {
   id: "tiktok",
   name: "TikTok",
+  site: "https://www.tiktok.com",
   async fromUrl(url, page) {
     const host = url.hostname.replace(/^(www|m)\./, "");
     const short = host === "vm.tiktok.com" || host === "vt.tiktok.com" || (host === "tiktok.com" && /^\/t\/\w+/.test(url.pathname));
@@ -34,7 +35,7 @@ export default {
     const [, user, kind, id] = target?.pathname.match(POST) ?? [];
     if (!id) return fromPage(page);
     const href = `https://www.tiktok.com/@${user}/${kind}/${id}`;
-    const o: OEmbed = await get(`https://www.tiktok.com/oembed?url=${encodeURIComponent(href)}`).then((r) => (r.ok ? r.json() : {}), () => ({}));
+    const o = await get(`https://www.tiktok.com/oembed?url=${encodeURIComponent(href)}`).then((r) => r.json() as Promise<OEmbed>).catch(() => ({}) as OEmbed);
     const poster = o.thumbnail_url ?? page.image;
     return {
       externalId: id,
@@ -55,8 +56,8 @@ export default {
 .plugin-body .tiktok-tag { color: var(--muted-foreground); }
 .tiktok-poster { position: relative; display: block; width: 180px; max-width: 100%; aspect-ratio: 9 / 16; overflow: hidden; border-radius: 12px; background: var(--muted); }
 .plugin-body[data-view="detail"] .tiktok-poster { width: 320px; }
-.plugin-body .tiktok-poster img { height: 100%; max-height: none; }
-.plugin-body .tiktok-play { position: absolute; inset: 0; margin: auto; width: 44px; height: 44px; padding: 12px 10px 12px 14px; border-radius: 9999px; background: rgb(0 0 0 / 0.5); color: #fff; fill: currentColor; stroke: none; }
+.plugin-body a.tiktok-poster img { height: 100%; max-height: none; }
+.plugin-body .tiktok-poster .tiktok-play { position: absolute; inset: 0; margin: auto; width: 44px; height: 44px; padding: 12px 10px 12px 14px; border-radius: 9999px; background: rgb(0 0 0 / 0.5); color: #fff; fill: currentColor; stroke: none; }
 `,
   render(b, view) {
     const m = b.meta as Meta;
@@ -67,10 +68,10 @@ export default {
         ${view === "detail" && b.createdAt && html`<time class="meta" datetime="${b.createdAt}">${day.format(new Date(b.createdAt))}</time>`}
       </header>
       ${b.text && html`<p class="text tiktok-caption" dir="auto">${caption(b.text)}</p>`}
-      <a class="tiktok-poster" href="${b.url}" aria-label="Open on TikTok">
-        ${poster && html`<img src="${mediaSrc(poster)}" alt="" width="540" height="960" loading="lazy" />`}
+      ${poster && html`<a class="tiktok-poster" href="${b.url}" aria-label="Open on TikTok">
+        <img src="${mediaSrc(poster)}" alt="" width="540" height="960" loading="lazy" />
         ${m.kind === "video" && html`<svg class="icon tiktok-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-14 9z" /></svg>`}
-      </a>
+      </a>`}
     </article>`;
   },
 } satisfies Plugin;

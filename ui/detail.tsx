@@ -2,7 +2,8 @@ import { ArrowUpRightIcon, CheckIcon, LinkIcon, RefreshCwIcon, XIcon } from "luc
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
-import { Icon, type Plugin, type Reach } from "./feed.tsx";
+import type { Plugin, Reach } from "./feed.tsx";
+import { PlatformIcon } from "./filters.tsx";
 import { Backlinks } from "./notes/backlinks.tsx";
 import { Note } from "./notes/note.tsx";
 import { PILL, TagPicker } from "./tags.tsx";
@@ -120,7 +121,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
   return (
     <>
       <Bar>
-        <Icon plugin={site} />
+        <PlatformIcon plugin={site} />
         {b.collections.map((c) => (
           <span key={c} className={cn(PILL, "text-muted-foreground")}>
             {c}
@@ -145,7 +146,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
       </Bar>
       <div className="@container">
         <div className="mx-auto grid max-w-240 gap-8 p-6 @4xl:grid-cols-[minmax(0,1fr)_15rem] @4xl:gap-12 @4xl:p-8">
-          <div data-view="detail" className="plugin-body min-w-0" onClick={act} dangerouslySetInnerHTML={{ __html: b.html }} />
+          <div data-view="detail" data-id={b.id} className="plugin-body min-w-0" onClick={act} dangerouslySetInnerHTML={{ __html: b.html }} />
           {/* The owner's own layer: a properties column beside the post when there is room, under it when not. */}
           <div key={b.id} className="grid content-start gap-6 border-t pt-6 @4xl:border-t-0 @4xl:pt-1">
             <Group label="Tags">

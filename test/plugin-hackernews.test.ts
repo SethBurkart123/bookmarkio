@@ -1,5 +1,7 @@
-import { expect, mock, test } from "bun:test";
+import { afterAll, expect, mock, test } from "bun:test";
+import hn from "../plugins/hackernews";
 import type { Bookmark, LinkMeta } from "../src/contracts";
+import { outbound } from "../src/outbound";
 
 // Synthetic fixtures in the shape of hn.algolia.com/api/v1/items/N and hacker-news.firebaseio.com/v0/item/N.json.
 const node = (o: Record<string, unknown>) => ({ author: null, created_at: "2026-01-02T03:04:05.000Z", title: null, url: null, text: null,
@@ -15,13 +17,19 @@ const algolia: Record<string, unknown> = {
   101: node({ id: 101, type: "comment", author: "carol", text: "A saved comment", children: [reply] }),
 };
 const firebase: Record<string, unknown> = { 100: { id: 100, title: "A tool", descendants: 3, kids: [102, 101, 104] } };
-const fetchPublic = mock(async (url: string) => {
+const realFetch = globalThis.fetch;
+const stub = mock(async (input: string | URL) => {
+  const url = String(input);
   const id = url.match(/\/(\d+)(?:\.json)?$/)![1]!;
   const body = (url.includes("algolia") ? algolia : firebase)[id];
   return body ? Response.json(body) : new Response("", { status: 503 });
 });
-mock.module("../src/outbound", () => ({ fetchPublic, outbound: { allowPrivate: false } }));
-const { default: hn } = await import("../plugins/hackernews");
+globalThis.fetch = stub as unknown as typeof fetch;
+outbound.allowPrivate = true; // the stubbed fetch answers; skip the DNS check
+afterAll(() => {
+  globalThis.fetch = realFetch;
+  outbound.allowPrivate = false;
+});
 
 const page = (url: string): LinkMeta => ({ url, title: "Page title", siteName: "Hacker News", description: "Page text" });
 const from = (href: string) => hn.fromUrl(new URL(href), page(href));
@@ -45,10 +53,10 @@ test("a saved comment carries its story's title", async () => {
 });
 
 test("foreign links are passed without a request; a failing API falls back to the page", async () => {
-  fetchPublic.mockClear();
+  stub.mockClear();
   for (const href of ["https://example.com/item?id=1", "https://news.ycombinator.com/user?id=pg", "https://news.ycombinator.com/item?id=abc"])
     expect(await from(href)).toBeUndefined();
-  expect(fetchPublic).not.toHaveBeenCalled();
+  expect(stub).not.toHaveBeenCalled();
   expect(await from("https://news.ycombinator.com/item?id=999")).toMatchObject({ externalId: "999", title: "Page title", text: "Page text" });
 });
 

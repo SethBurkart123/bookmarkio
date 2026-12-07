@@ -182,6 +182,7 @@ const metrics = (p: Post) => html`<footer class="metrics">${METRICS.map(([key, l
 export default {
   id: "bluesky",
   name: "Bluesky",
+  site: "https://bsky.app",
   async fromUrl(url, page) {
     const match = ["bsky.app", "www.bsky.app"].includes(url.hostname) && url.pathname.match(POST_PATH);
     if (!match) return;

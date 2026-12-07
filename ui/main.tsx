@@ -6,11 +6,14 @@ import type { Api, AppEvent, Facets } from "../src/contracts.ts";
 import { Add } from "./add.tsx";
 import { api } from "./api.ts";
 import { Feed, type Filter } from "./feed.tsx";
+import { MediaViewer } from "./media.tsx";
 import { combine, Filters, ROW, type Single } from "./filters.tsx";
 import { AddMenu } from "./notes/add.tsx";
 import { Browse } from "./notes/browse.tsx";
+import { Graph } from "./notes/graph.tsx";
 import { PageView } from "./notes/page.tsx";
 import { usePages } from "./notes/pages.ts";
+import { Pane } from "./notes/pane.tsx";
 import { NotesTree } from "./notes/tree.tsx";
 import { Settings } from "./settings.tsx";
 import { Syncing } from "./syncing.tsx";
@@ -154,6 +157,7 @@ function App() {
       {/* Served by the API, not bundled; React 19 hoists it into <head>. */}
       <link rel="stylesheet" href="/plugins.css" precedence="plugins" />
       <Add open={adding} onOpenChange={setAdding} />
+      <MediaViewer />
       {accounts && <Settings open={settings !== undefined} onOpenChange={() => leave({ settings: undefined })} accounts={accounts} plugins={plugins} apply={apply} section={settings || undefined} />}
       <Sidebar variant="inset">
         {/* In the desktop window the strip above the button is the title bar: it drags and clears the traffic lights. */}
@@ -204,8 +208,11 @@ function App() {
           {browsing ? (
             <Browse folder={page === "notes" ? undefined : page} view={view} />
           ) : page ? (
-            // Wait for the pages: until then a folder's id would open as a page.
-            pages && <PageView id={page} plugins={plugins} tags={facets?.tags ?? []} refresh={bookmarksChanged} />
+            // Keyed by the page, so the open post closes when the page changes.
+            <Pane key={page} plugins={plugins} tags={facets?.tags ?? []} refresh={bookmarksChanged}>
+              {/* Wait for the pages: until then a folder's id would open as a page. */}
+              {page === "graph" ? <Graph current={before} /> : pages && <PageView id={page} />}
+            </Pane>
           ) : accounts && (
             <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} tags={facets?.tags ?? []} refresh={bookmarksChanged} view={view} />
           )}

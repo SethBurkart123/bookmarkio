@@ -85,6 +85,7 @@ const signpost = html`<svg class="icon wikipedia-cue" viewBox="0 0 24 24" role="
 export default {
   id: "wikipedia",
   name: "Wikipedia",
+  site: "https://wikipedia.org",
   fromUrl,
   css: `
 .plugin-body .wikipedia-card { display: flex; gap: 16px; align-items: flex-start; }

@@ -35,7 +35,7 @@ function tweet(id: number, parent: number, user = "example") {
       full_text: `Part ${id} &lt;x&gt; &amp; &amp;lt; &#65;` },
   };
 }
-const node = (result: ReturnType<typeof tweet>) => ({ itemType: "TimelineTweet", tweet_results: { result } });
+const node = (result: unknown) => ({ itemType: "TimelineTweet", tweet_results: { result } });
 function detail(entries: unknown[]) {
   return {
     url: () => 'https://x.com/i/api/graphql/test/TweetDetail?variables={"focalTweetId":"1"}',
@@ -72,16 +72,16 @@ function branch(id: number, ...items: unknown[]) {
 test("keeps ranked replies and their first answer outside the searchable self-thread", async () => {
   function photo(id: number, parent: number, user: string) {
     const t = tweet(id, parent, user);
-    return node({ ...t, legacy: Object.assign(t.legacy, {
+    return node({ ...t, legacy: { ...t.legacy,
       extended_entities: { media: [{ type: "photo", media_url_https: `https://example.org/${id}.jpg` }] },
-    }) });
+    } });
   }
   const ranked = Array.from({ length: 22 }, (_, i) => 90 - i);
   const first = detail([
     focalEntry, branch(2, photo(2, 1, "example")),
     branch(3, { ...node(tweet(3, 1, "advertiser")), promotedMetadata: {} }),
     { ...branch(4, node(tweet(4, 1, "suggested"))), entryId: "who-to-follow-4" },
-    branch(5, { itemType: "TimelineTweet", tweet_results: { result: { __typename: "TweetTombstone" } } }),
+    branch(5, node({ __typename: "TweetTombstone" })),
     branch(90, photo(90, 1, "reader"), photo(101, 90, "example"), node(tweet(102, 101)), node(tweet(103, 90))),
     ...ranked.slice(1).map(id => branch(id, node(tweet(id, 1, "reader")))), bottom,
   ]);
@@ -105,6 +105,7 @@ test.each([9, 10])("pages once below ten direct replies (first page has %i)", as
   const cursors: string[] = [];
   const saved = await fetchPost(detail([focalEntry, ...branches, bottom]), {
     replies: true, get(href) {
+      if (cursors.length) throw new Error("Requested a third reply page");
       cursors.push(JSON.parse(new URL(href).searchParams.get("variables")!).cursor);
       return detail([branches[0], branch(50, node(tweet(50, 1, "reader"))), bottom]);
     },
@@ -121,4 +122,26 @@ test("classifies both a login redirect and X's logged-out post page as NeedsAuth
 
 test("names the observed operation when the signed-in page omits TweetDetail", async () => {
   await expect(fetchPost({ url: () => "https://x.com/i/api/graphql/test/Viewer" })).rejects.toThrow("GraphQL operations seen: Viewer");
+});
+
+test("the opened post offers to load its conversation, then shows replies with their text escaped", () => {
+  const who = (handle: string) => ({ name: handle, handle, verified: false });
+  const said = (id: string, text: string, more = {}) => ({ id, url: `https://x.com/r/status/${id}`, createdAt: "2026-01-01", author: who("reader"), text, counts: {}, media: [], entities: [], ...more });
+  const b = {
+    id: "x:1", accountId: "x", plugin: "x", externalId: "1", url: url.href, savedAt: "2026-01-01", attachments: [], collections: [], tags: [], text: "",
+    meta: { author: who("example"), text: "hello", entities: [], media: [], counts: { replies: 2 }, replyingTo: "other", inThread: true },
+  };
+  const unloaded = String(x.render(b, "detail"));
+  for (const action of ['data-action="refresh">', 'data-action="replies">']) expect(unloaded).toContain(action);
+  expect(unloaded).toContain("Show conversation");
+  expect(String(x.render(b, "card"))).not.toContain("data-action");
+
+  const hostile = '<img src=x onerror="alert(1)">';
+  const replies = [said("2", hostile, { replies: [said("3", "</article><script>alert(2)</script>")] })];
+  const loaded = String(x.render({ ...b, meta: { ...b.meta, replies } }, "detail"));
+  expect(loaded).not.toContain('data-action="replies"');
+  expect(loaded).not.toContain("<script>");
+  expect(loaded).not.toContain("<img src=x");
+  expect(loaded).toContain("&lt;img src=x onerror=");
+  expect(loaded).toContain('class="x-reply x-nested"');
 });

@@ -3,7 +3,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { DEFAULT_MEDIA_POLICY, type Access, type Account, type Bookmark, type Capture, type Facets, type Media, type SearchIndex, type Sync } from "../src/contracts";
+import { accountName, DEFAULT_MEDIA_POLICY, type Access, type Account, type Bookmark, type Capture, type Facets, type Media, type SearchIndex, type Sync } from "../src/contracts";
 import { paths } from "../src/paths";
 import { serve } from "../src/server";
 import { store } from "../src/store";
@@ -58,9 +58,12 @@ test("creating an account signs in, then goes idle and syncs", async () => {
   await Bun.sleep(20);
   expect(store.account("srv")?.status).toBe("idle");
   expect(sync.run).toHaveBeenCalledWith("srv");
-  // One profile per plugin per account: a second srv account moves on, the first srvbad account shares "default".
+  // Without a profile the sign-in is new; with one, another plugin's account shares it, but never two of one plugin.
   expect(await (await post("/api/accounts", { plugin: "srv" })).json()).toMatchObject({ id: "srv-2", profile: "default-2" });
-  expect(await (await post("/api/accounts", { plugin: "srvbad" })).json()).toMatchObject({ id: "srvbad", profile: "default" });
+  expect(await (await post("/api/accounts", { plugin: "srvbad", profile: "default" })).json()).toMatchObject({ id: "srvbad", profile: "default" });
+  expect(access.signIn).toHaveBeenLastCalledWith("default", "https://srvbad.test/login");
+  expect((await post("/api/accounts", { plugin: "srv", profile: "default" })).status).toBe(400);
+  expect((await post("/api/accounts", { plugin: "srv", profile: "nowhere" })).status).toBe(400);
   for (const id of ["srv", "srv-2", "srvbad"]) store.deleteAccount(id); // frees "default" for e2e.test.ts, which shares this store
   expect((await post("/api/accounts", { plugin: "nope" })).status).toBe(400);
 });
@@ -75,6 +78,11 @@ test("the accounts list carries each account's identity and saved count", async 
   for (const n of [1, 2]) store.saveBookmark(bookmark("cnt", "srv", n, "x"));
   const list = (await (await api("/api/accounts")).json()) as (Account & { count: number })[];
   expect(list.filter((a) => a.id.startsWith("cnt"))).toMatchObject([{ id: "cnt", count: 2, identity: { name: "Ann", handle: "@ann" } }, { id: "cnt-2", count: 0 }]);
+  // A label names it; "" removes the label, and the name falls back to the identity, then to "<Platform> account <n>".
+  const label = (id: string, label: string) => api(`/api/accounts/${id}`, { method: "PATCH", body: JSON.stringify({ label }), headers: { "Content-Type": "application/json" } }).then((r) => r.json() as Promise<Account>);
+  expect(accountName(await label("cnt", " Work "), "SRV")).toBe("Work");
+  expect(accountName(await label("cnt", ""), "SRV")).toBe("Ann");
+  expect(accountName(store.account("cnt-2")!, "SRV")).toBe("SRV account 2");
   for (const id of ["cnt", "cnt-2"]) store.deleteAccount(id);
 });
 
@@ -244,6 +252,29 @@ test("media: traversal refused, ranges served, only passive types inline and nev
   }
 });
 
+test("files: stored by content in Added, deduped, capped, and pages or SVG never served inline", async () => {
+  const upload = (...files: File[]) => {
+    const form = new FormData();
+    for (const f of files) form.append("file", f);
+    return api("/api/files", { method: "POST", body: form });
+  };
+  const page = "<script>parent.document.title='pwned'</script>";
+  const res = await upload(new File(["hello notes"], "../../notes.md", { type: "text/markdown" }), new File([page], "evil.html", { type: "text/html" }), new File([`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>`], "x.svg", { type: "image/svg+xml" }), new File(["%PDF-1.4"], "a.pdf", { type: "application/pdf" }));
+  const [md, evil, svg, pdf] = (await res.json()) as Bookmark[];
+  expect(md).toMatchObject({ plugin: "files", title: "../../notes.md", text: "hello notes", collections: ["Added"] });
+  expect(md!.attachments[0]!.path).toMatch(/^files\/[0-9a-f]{64}\.md$/); // the name never reaches the path
+  expect((await upload(new File(["hello notes"], "copy.txt"))).status).toBe(200);
+  expect(store.bookmarks({ plugin: "files" }).length).toBe(4); // same bytes, same bookmark
+
+  for (const b of [evil, svg]) {
+    const { headers } = await api(b!.url);
+    expect([headers.get("content-type"), headers.get("content-disposition")]).toEqual(["application/octet-stream", "attachment"]);
+  }
+  expect((await api(pdf!.url)).headers.get("content-type")).toBe("application/pdf");
+  expect((await upload(new File([new Uint8Array(200 * 1024 * 1024 + 1)], "big.bin"))).status).toBe(413);
+  expect((await upload()).status).toBe(400);
+});
+
 test("the UI cannot be framed", async () => {
   const res = await api("/");
   expect([res.status, res.headers.get("content-security-policy"), res.headers.get("x-frame-options")]).toEqual([200, "frame-ancestors 'none'", "DENY"]);
@@ -277,7 +308,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["add_bookmark", "cancel_sync", "capture", "connect_account", "create_page", "delete_page", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_pages", "list_plugins", "list_sources", "page_graph", "read_page", "read_plugin", "refresh_bookmark", "resume_account", "tag_bookmarks", "test_sync", "update_page", "write_plugin"],
+    ["add_bookmark", "add_file", "cancel_sync", "capture", "connect_account", "create_page", "delete_page", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_pages", "list_plugins", "list_sources", "page_graph", "read_page", "read_plugin", "refresh_bookmark", "resume_account", "tag_bookmarks", "test_sync", "update_page", "write_plugin"],
   );
 
   const source = plugin("srvnew", "return html`new`;");

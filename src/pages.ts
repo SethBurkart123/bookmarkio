@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import type { Page, PageGraph, PageSummary } from "./contracts";
+import type { Bookmark, Page, PageGraph, PageSummary } from "./contracts";
 import { body } from "./server/index";
 import { json } from "./server/mcp";
 import { db, emit, store } from "./store";
@@ -13,7 +13,6 @@ type Doc = { doc: string };
 
 // shortcut: every operation reads all pages into memory; move ordering and search into SQL if notes reach ~10k pages.
 const all = () => db.query<Doc, []>("SELECT doc FROM pages").all().map((r): Page => JSON.parse(r.doc));
-const summary = ({ markdown, ...p }: Page): PageSummary => ({ ...p, excerpt: excerpt(markdown) });
 const invalid = (message: string) => new HTTPException(400, { message });
 /** How an id is written inside a reference, `[[bookmark:<id>]]` or `[[page:<id>]]`. */
 const encode = (id: string) => id.replace(/[\s\]%|]/g, encodeURIComponent);
@@ -25,25 +24,43 @@ const decode = (token: string) => {
     return "";
   }
 };
-/** Page and bookmark references in all their forms: [[kind:id]], ![[kind:id]], ![[kind:id|compact]]. */
-const REF = /\[\[(page|bookmark):([^\]|]+)(?:\|[^\]]*)?\]\]/g;
+/** References in all their forms: [[kind:id]], ![[kind:id]], ![[kind:id|compact]], and creator mentions [[creator:plugin:author]]. */
+const REF = /(!?)\[\[(page|bookmark|creator):([^\]|]+)(?:\|[^\]]*)?\]\]/g;
 /** The distinct references in a document, each as "kind:encoded id". */
-const refs = (markdown: string) => new Set(Array.from(markdown.matchAll(REF), (m) => `${m[1]}:${m[2]}`));
+const refs = (markdown: string) => new Set(Array.from(markdown.matchAll(REF), (m) => `${m[2]}:${m[3]}`));
+/** What stands for a bookmark in a sentence or a graph: its title, else its first words. */
+const label = (b: Bookmark) => b.title || b.text.split(/\s+/).slice(0, 8).join(" ");
 
-/** The start of a document's plain text: references, code fence lines and markdown markers stripped, whitespace collapsed. */
-function excerpt(markdown: string): string {
+/** Summaries of these pages; one lookup names every page and bookmark their excerpts reference. */
+function summaries(list: Page[]): PageSummary[] {
+  // shortcut: an excerpt reads only the first 2000 characters, so a start of mostly embeds can come out short; widen if one does.
+  const heads = list.map(({ markdown, ...page }) => ({ page, head: markdown.slice(0, 2000) }));
+  const ids = { page: new Set<string>(), bookmark: new Set<string>() };
+  for (const { head } of heads) for (const [, , kind, token = ""] of head.matchAll(REF)) if (kind !== "creator") ids[kind as "page" | "bookmark"].add(decode(token));
+  const names = new Map<string, string>();
+  const titles = db.query<{ id: string; title: string }, [string]>("SELECT id, json_extract(doc, '$.title') AS title FROM pages WHERE id IN (SELECT value FROM json_each(?))");
+  for (const p of titles.all(JSON.stringify([...ids.page]))) names.set(`page:${encode(p.id)}`, p.title || "Untitled");
+  for (const b of store.bookmarks({ ids: [...ids.bookmark] })) names.set(`bookmark:${encode(b.id)}`, label(b));
+  return heads.map(({ page, head }) => ({ ...page, excerpt: excerpt(head, names) }));
+}
+
+/** The start of a document's plain text as the editor shows it: inline references read as their names, block ones and code fence lines dropped, markdown markers stripped, whitespace collapsed. */
+function excerpt(markdown: string, names: Map<string, string>): string {
   const text = markdown
-    .replace(/!?\[\[[^\]]*\]\]/g, " ")
+    .replace(/^[ \t]*\[\[page:[^\]]*\]\][ \t]*$/gm, "") // a page link alone on its line is a block
+    .replace(REF, (_, embed: string, kind: string, token: string) =>
+      embed ? "" : kind === "creator" ? decode(token.slice(token.indexOf(":") + 1)) : (names.get(`${kind}:${token}`) ?? ""),
+    )
     .replace(/^\s*(```|~~~).*$/gm, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ") // images
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // links keep their text
     .replace(/^\s*(#{1,6}|>|[-*+](\s+\[[ xX]\])?|\d+\.)\s+/gm, "")
     .replace(/[*~`]+|(?<!\w)_+|_+(?!\w)/g, "") // emphasis and code; snake_case keeps its _
     .replace(/\s+/g, " ")
+    .replace(/ (?=[.,;:!?)])/g, "") // a reference to nothing leaves no space before punctuation
     .trim();
-  if (text.length <= 200) return text;
   const space = text.lastIndexOf(" ", 200); // cut on a word boundary unless the word is very long
-  return `${text.slice(0, space > 100 ? space : 200)}…`;
+  return text.length <= 200 ? text : text.slice(0, space > 100 ? space : 200);
 }
 
 /** The pages under parentId (all of them when undefined), parents before children, siblings by position then createdAt. */
@@ -66,7 +83,7 @@ const last = (pages: Page[], parentId?: string) => Math.max(0, ...pages.filter((
 
 function save(page: Page): Page {
   db.query("INSERT OR REPLACE INTO pages (id, doc) VALUES (?, ?)").run(page.id, JSON.stringify(page));
-  emit({ type: "page", page: summary(page) });
+  emit({ type: "page", page: summaries([page])[0]! });
   return page;
 }
 
@@ -81,7 +98,7 @@ export const pages = {
       const inTitle = (p: Page) => p.title.toLowerCase().includes(needle);
       found = [...found.filter(inTitle), ...found.filter((p) => !inTitle(p) && p.markdown.toLowerCase().includes(needle))];
     }
-    return found.map(summary);
+    return summaries(found);
   },
 
   /** Pages (not folders) and the distinct references between them; with bookmarks, also the bookmarks they reference. */
@@ -100,7 +117,7 @@ export const pages = {
     if (marks.length) {
       // One query for every referenced bookmark; a reference to none drops out.
       const found = store.bookmarks({ ids: [...new Set(marks.map((m) => m.to))] });
-      for (const b of found) graph.nodes.push({ kind: "bookmark", id: b.id, title: b.title || b.text.slice(0, 80), plugin: b.plugin });
+      for (const b of found) graph.nodes.push({ kind: "bookmark", id: b.id, title: label(b), plugin: b.plugin });
       const ids = new Set(found.map((b) => b.id));
       for (const m of marks) if (ids.has(m.to)) graph.edges.push({ ...m, kind: "bookmark" });
     }
@@ -170,7 +187,7 @@ export function routes(app: Hono) {
 }
 
 const SYNTAX =
-  "Documents are markdown. Reference a bookmark inline with [[bookmark:<id>]], embed it as a card with ![[bookmark:<id>]] (or a compact one with ![[bookmark:<id>|compact]]) on its own line, link a page with [[page:<id>]] on its own line, mention a creator inline with [[creator:<plugin>:<author>]] (the plugin and author of a bookmark); in an id or author, whitespace, ], | and % are percent-encoded. Ids come from list_bookmarks and list_pages.";
+  "Documents are markdown. Reference a bookmark inline with [[bookmark:<id>]], embed it as a card with ![[bookmark:<id>]] (or a compact one with ![[bookmark:<id>|compact]]) on its own line, mention a page inline with [[page:<id>]] (alone on its own line it shows as a page row), mention a creator inline with [[creator:<plugin>:<author>]] (the plugin and author of a bookmark); in an id or author, whitespace, ], | and % are percent-encoded. Ids come from list_bookmarks and list_pages.";
 
 export function tools(mcp: McpServer) {
   mcp.registerTool(

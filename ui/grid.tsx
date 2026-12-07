@@ -2,7 +2,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { PlayIcon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { RenderedBookmark } from "../src/contracts.ts";
-import { Icon, type Plugin, type TimelineProps } from "./feed.tsx";
+import type { Plugin, TimelineProps } from "./feed.tsx";
+import { PlatformIcon } from "./filters.tsx";
 import { typing } from "./keys.ts";
 import { TagPill, type Tag } from "./tags.tsx";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
@@ -19,6 +20,8 @@ const long = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric"
 const posted = (iso: string) => (new Date(iso).getFullYear() === thisYear ? short : long).format(new Date(iso));
 const tile = (id: string) => document.querySelector<HTMLElement>(`article[data-id="${CSS.escape(id)}"]`);
 
+const depth = (el: Element | null): number => (el ? 1 + depth(el.parentElement) : 0);
+
 type Card = { src?: string; ratio: number; duration?: string; metrics?: string };
 const cards = new WeakMap<RenderedBookmark, Card>();
 /** What a tile takes from the plugin's own card, read once per post: plugins class their avatars and icons, so the first
@@ -33,7 +36,8 @@ function card(b: RenderedBookmark) {
     src: img?.getAttribute("src") ?? undefined,
     ratio: Math.min(Math.max(ratio, 1 / 2), 4 / 3), // 2:1 to 3:4, so one tall picture cannot own a column
     duration: [...(img?.parentElement?.children ?? [])].map((el) => el.textContent!.trim()).find((t) => DURATION.test(t)),
-    metrics: [...doc.querySelectorAll(".metrics")].at(-1)?.outerHTML,
+    // The shallowest one is the post's own; replies and quotes inside the card can carry theirs.
+    metrics: [...doc.querySelectorAll(".metrics")].sort((a, b) => depth(a) - depth(b))[0]?.outerHTML,
   };
   cards.set(b, c);
   return c;
@@ -245,7 +249,7 @@ const Tile = memo(function Tile({ b, position, selected, marks, platform, onClic
       )}
       <div className="flex flex-col gap-1">
         <div className="flex h-5 items-center gap-1.5 text-muted-foreground text-xs">
-          {platform && <Icon plugin={platform} className="size-3.5" />}
+          {platform && <PlatformIcon plugin={platform} className="size-3.5" />}
           <span className="truncate">{b.author}</span>
           {b.createdAt && <time className="ms-auto shrink-0 tabular-nums">{posted(b.createdAt)}</time>}
         </div>
@@ -254,7 +258,7 @@ const Tile = memo(function Tile({ b, position, selected, marks, platform, onClic
         {/* The plugin's own counts line, held to one line; the date is already above. */}
         {c.metrics && (
           <div
-            className="plugin-body h-5 overflow-hidden [&_.metrics]:flex-nowrap! [&_.metrics]:leading-5! [&_.metrics_time]:hidden!"
+            className="plugin-body h-5 overflow-hidden [&_.metrics]:h-5! [&_.metrics]:flex-nowrap! [&_.metrics]:leading-5! [&_.metrics>*]:h-5! [&_.metrics_time]:hidden!"
             dangerouslySetInnerHTML={{ __html: c.metrics }}
           />
         )}

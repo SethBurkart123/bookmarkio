@@ -6,9 +6,9 @@ import {
   ClockIcon,
   CopyIcon,
   GaugeIcon,
-  GlobeIcon,
   HeartIcon,
   ListIcon,
+  Link2Icon,
   LogInIcon,
   PlayIcon,
   PlusIcon,
@@ -21,13 +21,17 @@ import {
   TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
-import { COMPLETE_PER_RUN, type Account, type Api, type AppEvent, type MediaPolicy } from "../src/contracts.ts";
+import { cloneElement, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { accountName, COMPLETE_PER_RUN, type Account, type Api, type AppEvent, type MediaPolicy } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
 import { Confirm, IconButton, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
+import { PlatformIcon } from "./filters.tsx";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { DropdownContent, DropdownLabel, DropdownMenu, DropdownSeparator, DropdownTrigger } from "@/components/fluid/dropdown";
+import { MenuItem } from "@/components/fluid/menu-item";
 import { Empty, EmptyContent, EmptyDescription, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
@@ -36,7 +40,8 @@ import { cn } from "@/lib/utils";
 
 export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; full?: string[] };
 export type Update = (id: string, body: Api["PATCH /api/accounts/:id"]["in"]) => void;
-type Props = { plugin: Plugin; accounts: Api["GET /api/accounts"]["out"]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
+/** all and plugins: every platform's, to offer and show shared sign-ins. */
+type Props = { plugin: Plugin; accounts: Api["GET /api/accounts"]["out"]; all: Account[]; plugins: Plugin[]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
 
 const FEED_ICONS: Record<string, LucideIcon> = {
   bookmarks: BookmarkIcon,
@@ -51,26 +56,30 @@ const FEED_ICONS: Record<string, LucideIcon> = {
 };
 
 /** One platform: what its account is doing, what it saves, its media rules and its accounts. */
-export function Platform({ plugin, accounts: own, waiting, update, signIn, apply }: Props) {
+export function Platform({ plugin, accounts: own, all, plugins, waiting, update, signIn, apply }: Props) {
   const [selected, setSelected] = useState<string>();
+  const [editing, setEditing] = useState<string>();
   const [global, setGlobal] = useState<MediaPolicy>();
   useEffect(() => void api("GET /api/media/policy").then(setGlobal), []);
   const a = own.find((x) => x.id === selected) ?? own[0];
-  const connect = () => api("POST /api/accounts", { body: { plugin: plugin.id } }).then(signIn);
+  const connect = (profile?: string) => api("POST /api/accounts", { body: { plugin: plugin.id, profile } }).then(signIn);
+  const nameOf = (x: Account) => accountName(x, plugins.find((p) => p.id === x.plugin)?.name ?? x.plugin);
 
   if (!a)
     return (
       <Empty>
         <EmptyMedia variant="icon">
-          <SiteIcon plugin={plugin} />
+          <PlatformIcon plugin={plugin} />
         </EmptyMedia>
         <EmptyTitle>{plugin.name}</EmptyTitle>
         {plugin.loginUrl ? (
           <EmptyContent>
-            <Button onClick={connect}>
-              <LogInIcon />
-              Connect
-            </Button>
+            <SignInMenu plugin={plugin.id} accounts={all} plugins={plugins} onPick={connect}>
+              <Button>
+                <LogInIcon />
+                Connect
+              </Button>
+            </SignInMenu>
           </EmptyContent>
         ) : (
           <EmptyDescription>Links you add are saved here.</EmptyDescription>
@@ -92,7 +101,7 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
 
   return (
     <Pane
-      icon={<SiteIcon plugin={plugin} />}
+      icon={<PlatformIcon plugin={plugin} />}
       title={plugin.name}
       actions={
         a.status === "needs_auth" ? (
@@ -115,37 +124,52 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
       <section className="grid gap-2">
         <Card className="divide-y">
           {own.map((x) => {
-            const name = x.identity?.name ?? plugin.name;
+            const name = nameOf(x);
+            const shared = all.filter((y) => y.profile === x.profile && y.id !== x.id);
             const busy = x.status === "syncing" || waiting.includes(x.id);
             const status = STATUS[x.status];
             return (
-              <div key={x.id} className={cn("flex min-h-12 items-center gap-3 ps-4 pe-2", own.length > 1 && x.id === a.id && "bg-accent/50")}>
-                <button
-                  type="button"
-                  aria-current={own.length > 1 && x.id === a.id}
-                  onClick={() => setSelected(x.id)}
-                  className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-start text-sm outline-none focus-visible:underline"
-                >
-                  {x.identity?.avatar ? (
-                    <img src={x.identity.avatar} alt="" className="-mx-1 size-6 shrink-0 rounded-full bg-muted" />
-                  ) : (
-                    <span className="-mx-1 grid size-6 shrink-0 place-items-center">
-                      <SiteIcon plugin={plugin} />
-                    </span>
-                  )}
-                  <span className="truncate">
-                    <span className="font-medium">{name}</span>
-                    {x.identity?.handle && <span className="ms-1.5 text-muted-foreground">{x.identity.handle}</span>}
+              <div key={x.id} onClick={() => setSelected(x.id)} className={cn("flex min-h-12 items-center gap-3 ps-4 pe-2 text-sm", own.length > 1 && x.id === a.id && "bg-accent/50")}>
+                {x.identity?.avatar ? (
+                  <img src={x.identity.avatar} alt="" className="-mx-1 size-6 shrink-0 rounded-full bg-muted" />
+                ) : (
+                  <span className="-mx-1 grid size-6 shrink-0 place-items-center">
+                    <PlatformIcon plugin={plugin} />
                   </span>
-                  {status && (
-                    <Tooltip>
-                      <TooltipTrigger render={<span className="flex shrink-0" />}>
-                        <status.icon role="img" aria-label={status.label} className={cn("size-4", status.color)} />
-                      </TooltipTrigger>
-                      <TooltipPopup>{status.label}</TooltipPopup>
-                    </Tooltip>
-                  )}
-                </button>
+                )}
+                {editing === x.id ? (
+                  <Input
+                    size="sm"
+                    autoFocus
+                    aria-label="Name"
+                    defaultValue={name}
+                    className="min-w-0 flex-1"
+                    onBlur={() => setEditing(undefined)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") e.stopPropagation(); // closes the field, not the settings dialog
+                      if (e.key === "Enter") update(x.id, { label: e.currentTarget.value === accountName({ ...x, label: undefined }, plugin.name) ? "" : e.currentTarget.value });
+                      if (e.key === "Enter" || e.key === "Escape") setEditing(undefined);
+                    }}
+                  />
+                ) : (
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <button type="button" aria-current={own.length > 1 && x.id === a.id} onClick={() => setEditing(x.id)} className="truncate font-medium outline-none hover:underline focus-visible:underline">
+                      {name}
+                    </button>
+                    {x.label && x.identity && <span className="truncate text-muted-foreground">{x.identity.handle ?? x.identity.name}</span>}
+                    {!x.label && x.identity?.handle && <span className="truncate text-muted-foreground">{x.identity.handle}</span>}
+                    {shared.length > 0 && (
+                      <Cue label={`Same sign-in as ${shared.map(nameOf).join(", ")}`}>
+                        <Link2Icon className="size-4 text-muted-foreground" />
+                      </Cue>
+                    )}
+                    {status && (
+                      <Cue label={status.label}>
+                        <status.icon className={cn("size-4", status.color)} />
+                      </Cue>
+                    )}
+                  </span>
+                )}
                 <span className="flex items-center gap-1 text-muted-foreground text-sm tabular-nums" aria-label={`${x.count} saved`}>
                   <BookmarkIcon className="size-3.5" />
                   {x.count.toLocaleString()}
@@ -160,10 +184,12 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
             );
           })}
         </Card>
-        <Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground" onClick={connect}>
-          <PlusIcon />
-          Add account
-        </Button>
+        <SignInMenu plugin={plugin.id} accounts={all} plugins={plugins} onPick={connect}>
+          <Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground">
+            <PlusIcon />
+            Add account
+          </Button>
+        </SignInMenu>
       </section>
 
       {error && (
@@ -237,6 +263,46 @@ const Chip = ({ className, children }: { className?: string; children: ReactNode
   <span className={cn("inline-flex h-5 items-center gap-1 rounded-md bg-muted px-1.5 text-foreground/80 text-xs [&>svg]:size-3", className)}>{children}</span>
 );
 
+/** An icon whose meaning is its tooltip. */
+const Cue = ({ label, children }: { label: string; children: ReactElement }) => (
+  <Tooltip>
+    <TooltipTrigger render={<span role="img" aria-label={label} className="flex shrink-0" />}>{children}</TooltipTrigger>
+    <TooltipPopup>{label}</TooltipPopup>
+  </Tooltip>
+);
+
+/**
+ * Picks where a new account of the plugin signs in: an existing sign-in (so a shared login like Google is one click) or a new one.
+ * Sign-ins are the browser profiles of other platforms' accounts, the most recently synced first; with none, the button picks a new one.
+ */
+export function SignInMenu({ plugin, accounts, plugins, onPick, children }: { plugin: string; accounts: Account[]; plugins: Plugin[]; onPick(profile?: string): void; children: ReactElement<{ onClick?(): void }> }) {
+  const platform = (id: string) => plugins.find((p) => p.id === id) ?? { id, name: id };
+  const latest = (on: Account[]) => on.map((a) => a.lastSyncedAt ?? "").sort().at(-1)!;
+  const signIns = [...Map.groupBy(accounts, (a) => a.profile)]
+    .filter(([, on]) => !on.some((a) => a.plugin === plugin))
+    .sort(([, x], [, y]) => latest(y).localeCompare(latest(x)));
+  if (!signIns.length) return cloneElement(children, { onClick: () => onPick() });
+  return (
+    <DropdownMenu>
+      <DropdownTrigger render={children} />
+      <DropdownContent className="min-w-64">
+        <DropdownLabel>Existing sign-ins</DropdownLabel>
+        {signIns.map(([profile, on], i) => (
+          <MenuItem
+            key={profile}
+            index={i}
+            label={on.map((a) => accountName(a, platform(a.plugin).name)).join(", ")}
+            leading={<span className="flex gap-1">{on.map((a) => <PlatformIcon key={a.id} plugin={platform(a.plugin)} />)}</span>}
+            onSelect={() => onPick(profile)}
+          />
+        ))}
+        <DropdownSeparator />
+        <MenuItem index={signIns.length} icon={PlusIcon} label="New sign-in" onSelect={() => onPick()} />
+      </DropdownContent>
+    </DropdownMenu>
+  );
+}
+
 const STATUS: Partial<Record<Account["status"], { icon: LucideIcon; label: string; color: string }>> = {
   needs_auth: { icon: TriangleAlertIcon, label: "Signed out", color: "text-warning" },
   paused: { icon: CirclePauseIcon, label: "Paused", color: "text-destructive" },
@@ -249,20 +315,6 @@ export function cue(own: Account[], waiting: string[]): ReactNode {
   if (own.some((a) => !busy(a) && (a.status === "needs_auth" || a.lastError)))
     return <TriangleAlertIcon role="img" aria-label="Needs attention" className="size-4 shrink-0 text-warning" />;
   if (own.some(busy)) return <Spinner className="size-4 shrink-0 text-muted-foreground" />;
-}
-
-/** The favicon of the site the plugin signs in to, with its initial behind it for when that fails to load. */
-export function SiteIcon({ plugin }: { plugin: Plugin }) {
-  // A login page on another host (YouTube's is accounts.google.com) names the site it returns to in a query value.
-  if (!plugin.loginUrl) return <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />;
-  const url = new URL(plugin.loginUrl);
-  const site = new URL([...url.searchParams.values()].find((v) => /^https?:\/\//.test(v)) ?? url).origin;
-  return (
-    <span aria-hidden className="relative grid size-4 shrink-0 place-items-center rounded-sm bg-muted font-semibold text-[10px] text-muted-foreground uppercase">
-      {plugin.name[0]}
-      <img src={`${site}/favicon.ico`} alt="" className="absolute inset-0 size-full rounded-sm" onError={(e) => e.currentTarget.remove()} />
-    </span>
-  );
 }
 
 export function CopyButton({ text, children, ...props }: { text(): string; children: ReactNode } & ComponentProps<typeof Button>) {

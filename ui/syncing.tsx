@@ -1,6 +1,6 @@
 import { XIcon } from "lucide-react";
 import { useState } from "react";
-import type { Account, Api } from "../src/contracts.ts";
+import { accountName, type Account, type Api } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { PlatformIcon, ROW } from "./filters.tsx";
 import { SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
@@ -29,7 +29,7 @@ export function Syncing({ accounts = [], plugins, onOpen }: { accounts?: Account
 function Row({ account: a, plugin, onOpen }: { account: Account; plugin: Plugin; onOpen(plugin: string): void }) {
   const [stopping, setStopping] = useState(false);
   const { feed, fresh, full } = a.progress ?? {};
-  const [what, count] = full ? ["Full posts", `${number.format(full.done)} of ${number.format(full.done + full.left)}`] : [feed ?? plugin.name, fresh === undefined ? "" : number.format(fresh)];
+  const [what, count] = full ? ["Full posts", `${number.format(full.done)} of ${number.format(full.done + full.left)}`] : [feed ?? accountName(a, plugin.name), fresh === undefined ? "" : number.format(fresh)];
   const stop = () => {
     setStopping(true);
     api("POST /api/accounts/:id/cancel", { id: a.id }).catch((e) => {
@@ -44,7 +44,7 @@ function Row({ account: a, plugin, onOpen }: { account: Account; plugin: Plugin;
       <SidebarMenuButton className={cn(ROW, "group-has-data-[sidebar=menu-action]/menu-item:pe-2")} onClick={() => onOpen(a.plugin)}>
         {/* The favicon names the platform, leaving the width to what it is reading. */}
         <PlatformIcon plugin={plugin} className="animate-pulse" />
-        <span className="sr-only">{plugin.name}</span>
+        <span className="sr-only">{accountName(a, plugin.name)}</span>
         <span className="min-w-0 flex-1 truncate">{what}</span>
         <span className={cn("text-muted-foreground text-xs tabular-nums", stopping ? "invisible" : reveal)}>{count}</span>
       </SidebarMenuButton>

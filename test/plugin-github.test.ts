@@ -1,5 +1,7 @@
-import { expect, mock, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
+import { outbound } from "../src/outbound";
+import github from "../plugins/github";
 
 // Synthetic fixtures in the shape of api.github.com.
 const user = { login: "octo-dev", avatar_url: "https://avatars.githubusercontent.com/u/1?v=4" };
@@ -14,12 +16,19 @@ const api: Record<string, unknown> = {
   "/gists/aa11bb22cc33dd44ee55": { description: "", owner: user, created_at: "2026-04-01T00:00:00Z",
     files: { "a.ts": { filename: "a.ts", content: Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n") }, "b.md": { filename: "b.md", content: "x" } } },
 };
-const fetchPublic = mock(async (url: string) => {
+const realFetch = globalThis.fetch;
+const allowPrivate = outbound.allowPrivate;
+const requested: string[] = [];
+globalThis.fetch = (async (url: string | URL) => {
+  requested.push(String(url));
   const body = api[new URL(url).pathname.toLowerCase()]; // the real API ignores case
   return body === undefined ? new Response("", { status: 403 }) : typeof body === "string" ? new Response(body) : Response.json(body);
+}) as typeof fetch;
+outbound.allowPrivate = true; // the stubbed fetch answers; skip the DNS check
+afterAll(() => {
+  globalThis.fetch = realFetch;
+  outbound.allowPrivate = allowPrivate;
 });
-mock.module("../src/outbound", () => ({ fetchPublic, outbound: { allowPrivate: false } }));
-const { default: github } = await import("../plugins/github");
 
 const page = (url: string): LinkMeta => ({ url, title: "Page title", siteName: "GitHub", description: "Page text", image: "https://example.com/og.png" });
 const from = (href: string) => github.fromUrl(new URL(href), page(href));
@@ -46,10 +55,10 @@ test("a release and a gist", async () => {
 });
 
 test("foreign links pass without a request; a failing API falls back to the page", async () => {
-  fetchPublic.mockClear();
+  requested.length = 0;
   for (const href of ["https://example.com/acme/widget", "https://github.com/topics/ui", "https://github.com/acme", "https://github.com/acme/widget/tree/main"])
     expect(await from(href)).toBeUndefined();
-  expect(fetchPublic).not.toHaveBeenCalled();
+  expect(requested).toEqual([]);
   expect(await from("https://github.com/acme/gone")).toMatchObject({ externalId: "acme/gone", title: "Page title", text: "Page text", attachments: [{ url: "https://example.com/og.png" }] });
 });
 

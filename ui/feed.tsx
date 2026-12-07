@@ -1,4 +1,4 @@
-import { ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, GlobeIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
+import { ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { Account, Api, Bookmark, RenderedBookmark } from "../src/contracts.ts";
 import { api, totals } from "./api.ts";
@@ -32,7 +32,7 @@ export type Filter = { scope?: string | string[]; tag?: string | string[]; autho
 type Query = Omit<Api["GET /api/bookmarks"]["query"], "offset" | "limit">;
 /** Unset is the server's order: newest saved first, or best match first while searching. */
 export type Sort = Pick<Query, "sort" | "dir">;
-export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; full?: string[] };
+export type Plugin = { id: string; name: string; loginUrl?: string; site?: string; canFetch?: boolean; full?: string[] };
 type Props = {
   plugins: Plugin[];
   accounts: Account[];
@@ -202,7 +202,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
             className={cn(
               "absolute inset-y-0 start-(--col) end-0 flex flex-col overflow-y-auto overscroll-contain bg-background outline-none [scrollbar-gutter:stable]",
               // Over the table, which keeps its width: a surface of its own that slides in.
-              view === "table" && "z-20 border-s bg-popover shadow-[-12px_0_32px_-16px_rgb(0_0_0/0.35)] motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out motion-safe:starting:translate-x-full",
+              view === "table" && "z-20 border-s bg-popover shadow-[-12px_0_32px_-16px_rgb(0_0_0/0.35)] motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out motion-safe:starting:[translate:100%_0]",
             )}
           >
             {detail}
@@ -226,11 +226,6 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
       )}
     </div>
   );
-}
-
-/** A platform's site icon; links added by hand have none, so they get a globe. */
-export function Icon({ plugin, className }: { plugin: Plugin; className?: string }) {
-  return plugin.loginUrl ? <PlatformIcon plugin={plugin} className={className} /> : <GlobeIcon className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
 }
 
 function Notice({ icon, text, children }: { icon: ReactNode; text: string; children?: ReactNode }) {
@@ -496,7 +491,7 @@ const Row = memo(function Row({ b, position, selected, marks, platform, observer
           </IconButton>
           <IconButton label="Open original" size="icon-sm" className={ACTION} render={<a href={b.url} target="_blank" rel="noreferrer" />}>
             {/* With several platforms in the list, the link wears the platform's icon, so every row shows whose it is in the same spot. */}
-            {platform ? <Icon plugin={platform} className="size-3.5 opacity-70 group-hover/row:opacity-100" /> : <ArrowUpRightIcon />}
+            {platform ? <PlatformIcon plugin={platform} className="size-3.5 opacity-70 group-hover/row:opacity-100" /> : <ArrowUpRightIcon />}
           </IconButton>
         </div>
       </div>

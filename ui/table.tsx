@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { VisibilityState } from "@tanstack/react-table";
 import type { RenderedBookmark } from "../src/contracts.ts";
-import { Icon, type TimelineProps } from "./feed.tsx";
+import type { TimelineProps } from "./feed.tsx";
+import { PlatformIcon } from "./filters.tsx";
 import { TagPill } from "./tags.tsx";
 import { typing } from "./keys.ts";
 import { DataTable, DataTableViewOptions, ROW_HEIGHT, useDataTable, type ColumnDef } from "@/components/fluid/data-table";
@@ -40,7 +41,7 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
         enableResizing: false,
         enableHiding: false,
         enableSorting: false,
-        cell: ({ row }) => live.current.platform && <Icon plugin={live.current.platform(row.original.plugin)} />,
+        cell: ({ row }) => live.current.platform && <PlatformIcon plugin={live.current.platform(row.original.plugin)} />,
       },
       {
         id: "title",

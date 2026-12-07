@@ -67,6 +67,7 @@ const icon = (name: keyof typeof ICONS) => html`<svg class="icon" viewBox="0 0 2
 export default {
   id: "arxiv",
   name: "arXiv",
+  site: "https://arxiv.org",
   async fromUrl(url, page) {
     const id = (url.hostname + url.pathname).match(LINK)?.[1];
     if (!id) return undefined;

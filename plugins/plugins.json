@@ -11,5 +11,17 @@
   { "id": "stackexchange", "name": "Stack Overflow", "description": "Questions and answers from Stack Exchange sites" },
   { "id": "tiktok", "name": "TikTok", "description": "Videos and photo posts from TikTok links" },
   { "id": "spotify", "name": "Spotify", "description": "Tracks, albums, playlists, podcasts and artists" },
-  { "id": "web", "name": "Links", "description": "Any page you add by its link" }
+  { "id": "steam", "name": "Steam", "description": "Games and software from the Steam store" },
+  { "id": "appstore", "name": "App Store", "description": "Apps from Apple's App Store in any country" },
+  { "id": "huggingface", "name": "Hugging Face", "description": "Models, datasets and Spaces" },
+  { "id": "npm", "name": "npm", "description": "JavaScript packages with their README and weekly downloads" },
+  { "id": "pypi", "name": "PyPI", "description": "Python packages with their README" },
+  { "id": "substack", "name": "Substack", "description": "Articles from any Substack publication" },
+  { "id": "vimeo", "name": "Vimeo", "description": "Videos from Vimeo links" },
+  { "id": "soundcloud", "name": "SoundCloud", "description": "Tracks and sets from SoundCloud links" },
+  { "id": "devto", "name": "DEV", "description": "Articles from DEV with their full text" },
+  { "id": "lobsters", "name": "Lobsters", "description": "Stories with their top comments" },
+  { "id": "discourse", "name": "Discourse", "description": "Topics and posts from any Discourse forum" },
+  { "id": "web", "name": "Links", "description": "Any page you add by its link" },
+  { "id": "files", "name": "Files", "description": "PDFs, images and any file you add" }
 ]

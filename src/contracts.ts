@@ -116,6 +116,8 @@ export interface Plugin {
   id: string;
   name: string;
   loginUrl?: string;
+  /** The platform's home page; names its icon when there is no `loginUrl`. */
+  site?: string;
   /**
    * The account's saved lists. May look them up on the page (playlists).
    * The runner syncs each one; a post found in several feeds is one bookmark listing every feed name in `collections`.
@@ -268,7 +270,7 @@ export interface Page {
   createdAt: string;
   updatedAt: string;
 }
-/** excerpt: the first ~200 characters of the page's plain text (markdown syntax and [[…]] references stripped, whitespace collapsed); "" for a folder. */
+/** excerpt: the first ~200 characters of the page's plain text (markdown syntax stripped, inline references read as their titles, block ones dropped, whitespace collapsed); "" for a folder. */
 export type PageSummary = Omit<Page, "markdown"> & { excerpt: string };
 export interface PageGraph {
   nodes: ({ kind: "page"; id: string; title: string; icon?: string } | { kind: "bookmark"; id: string; title: string; plugin: string })[];
@@ -304,7 +306,7 @@ export interface Source {
 export interface Api {
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
-  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; canFetch: boolean; full?: string[] }[] };
+  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; full?: string[] }[] };
   "GET /api/accounts": { out: (Account & { count: number })[] };
   /** Creates the account and opens its sign-in window. */
   /** profile: an existing account's, to reuse its sign-in; without it a new sign-in. */
@@ -335,14 +337,16 @@ export interface Api {
   "GET /api/bookmarks/:id": { query: { view?: "card" | "detail" }; out: RenderedBookmark };
   /** note "" removes it. addTags and removeTags change the stored tags; tags replaces them. */
   "PATCH /api/bookmarks/:id": { in: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string }; out: Bookmark };
-  /** What the link would be saved as, read by plugin (one that claims it; the first by default); html is the detail view. claims: every platform plugin that takes the link, when more than one does. Stores nothing. */
-  "POST /api/bookmarks/preview": { in: { url: string; plugin?: string }; out: RenderedBookmark & { claims?: { id: string; name: string; loginUrl?: string }[] } };
+  /** What the link would be saved as, read by plugin (one that claims it; the first by default); html is the detail view. claims: every platform plugin that takes the link, when more than one does. quick: from the public page only, no signed-in read. Stores nothing. */
+  "POST /api/bookmarks/preview": { in: { url: string; plugin?: string; quick?: boolean }; out: RenderedBookmark & { claims?: { id: string; name: string; loginUrl?: string; site?: string }[] } };
   /** Saves a link (http/https) into Added and any collections given. An already saved link comes back with the new tags and collections merged in. */
   "POST /api/bookmarks": { in: { url: string; plugin?: string; tags?: string[]; note?: string; collections?: string[] }; out: Bookmark };
   /** Re-reads the post through its plugin's fetch, keeping tags, note, collections and savedAt; html is the detail view. 400: the plugin cannot; 409: signed out; 404: gone. */
   "POST /api/bookmarks/:id/refresh": { in: { replies?: boolean }; out: RenderedBookmark };
   /** Saves one attachment now, whatever the media switches say (play on demand); 502 { error } when it cannot be loaded. */
   "POST /api/bookmarks/:id/media": { in: { index: number }; out: Attachment };
+  /** Multipart, one `file` field per file (at most 200 MB each): each becomes a bookmark of the files plugin in Added; the same bytes return the stored one. */
+  "POST /api/files": { out: Bookmark[] };
   "GET /api/facets": { out: Facets };
   /** A key left out stays as it is; null clears it. The tag need not be on any bookmark yet. */
   "PUT /api/tags/:name": { in: { color?: TagColor | null; icon?: string | null }; out: {} };

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_MEDIA_POLICY, type Attachment, type Bookmark, type Media } from "../contracts";
 import { fetchPublic } from "../outbound";
@@ -54,7 +54,9 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
     throw new Error(`refused ${contentType}`);
   }
   const file = `${name}.${extension(a.url, contentType)}`;
-  const writer = Bun.file(join(dir, file)).writer();
+  // Another bookmark may already own this file, so a failed download must never touch it.
+  const part = join(dir, `${file}.${crypto.randomUUID()}.part`);
+  const writer = Bun.file(part).writer();
   let bytes = 0;
   try {
     for await (const chunk of res.body) {
@@ -63,10 +65,11 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
       writer.write(chunk);
     }
     await writer.end();
+    await rename(part, join(dir, file));
     return file;
   } catch (err) {
     await writer.end();
-    await rm(join(dir, file), { force: true });
+    await rm(part, { force: true });
     throw err;
   }
 }

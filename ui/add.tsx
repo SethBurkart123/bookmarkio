@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
-import type { RenderedBookmark } from "../src/contracts.ts";
-import { api } from "./api.ts";
+import { FileIcon, FileTextIcon, ImageIcon, MusicIcon, PaperclipIcon, VideoIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Bookmark, RenderedBookmark } from "../src/contracts.ts";
+import { api, bytes } from "./api.ts";
+import { IconButton } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/fluid/select";
 import type { IconComponent } from "@/lib/icon-context";
@@ -23,8 +25,25 @@ const plain = (e: Error) =>
   e instanceof TypeError || /\bE[A-Z]{4,}\b/.test(e.message) || /could not reach|unable to connect|fetch failed|timed? ?out/i.test(e.message)
     ? "Couldn't reach that page"
     : e.message;
+const fileIcon = ({ type }: File) =>
+  type.startsWith("image/") ? ImageIcon : type.startsWith("audio/") ? MusicIcon : type.startsWith("video/") ? VideoIcon : type === "application/pdf" || type.startsWith("text/") ? FileTextIcon : FileIcon;
 
-/** Paste a link, see what it would be saved as, save it. Tags and note are set afterwards in the reading pane, where the post opens. */
+/** POST /api/files through XHR, the one browser API that reports upload progress (0 to 1). */
+function upload(files: File[], onProgress: (done: number) => void) {
+  return new Promise<Bookmark[]>((resolve, reject) => {
+    const form = new FormData();
+    for (const file of files) form.append("file", file);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/files");
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => (xhr.status < 300 ? resolve(xhr.response) : reject(new Error(xhr.response?.error ?? `Upload failed (${xhr.status})`)));
+    xhr.onerror = () => reject(new Error("Upload failed"));
+    xhr.send(form);
+  });
+}
+
+/** Paste a link, see what it would be saved as, save it; or drop, paste or attach files. Tags and note are set afterwards in the reading pane, where the post opens. */
 export function Add({ open, onOpenChange }: Props) {
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<Preview>();
@@ -36,13 +55,53 @@ export function Add({ open, onOpenChange }: Props) {
   const error = preview?.url === url ? preview?.error : undefined;
   const claims = post?.claims;
   const picked = claims?.find((c) => c.id === plugin) ?? claims?.[0];
+  const [files, setFiles] = useState<File[]>([]);
+  const [progress, setProgress] = useState<number>();
+  const [failed, setFailed] = useState<string>();
+  const picker = useRef<HTMLInputElement>(null);
+  const thumbs = useMemo(() => files.map((f) => (f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined)), [files]);
+  useEffect(() => () => thumbs.forEach((t) => t && URL.revokeObjectURL(t)), [thumbs]);
+  const take = (more: File[]) => {
+    if (!more.length) return;
+    setFiles((f) => [...f, ...more]);
+    setFailed(undefined);
+  };
+
+  // A file dropped anywhere opens the dialog with it; text drags and drops into the notes editor are left alone.
+  useEffect(() => {
+    const carriesFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files") && !(e.target as Element).closest?.("[contenteditable]");
+    const over = (e: DragEvent) => carriesFiles(e) && e.preventDefault();
+    const drop = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      e.preventDefault();
+      take([...e.dataTransfer!.files]);
+      onOpenChange(true);
+    };
+    addEventListener("dragover", over);
+    addEventListener("drop", drop);
+    return () => {
+      removeEventListener("dragover", over);
+      removeEventListener("drop", drop);
+    };
+  }, [onOpenChange]);
 
   useEffect(() => {
     if (!url) return;
-    let live = true; // only the newest link's answer is shown
+    let live = true; // only the newest link's answers are shown
+    // The public page answers in about a second; the signed-in read replaces it if it lands within 20 s, and fails silently.
+    let full = false;
+    const until = Date.now() + 20_000;
+    api("POST /api/bookmarks/preview", { body: { url, plugin, quick: true } }).then(
+      (post) => live && !full && setPreview({ url, post }),
+      (e: Error) => live && !full && setPreview({ url, error: plain(e) }),
+    );
     api("POST /api/bookmarks/preview", { body: { url, plugin } }).then(
-      (post) => live && setPreview({ url, post }),
-      (e: Error) => live && setPreview({ url, error: plain(e) }),
+      (post) => {
+        if (!live || Date.now() > until) return;
+        full = true;
+        setPreview({ url, post });
+      },
+      () => {},
     );
     return () => void (live = false);
   }, [url, plugin]);
@@ -52,30 +111,65 @@ export function Add({ open, onOpenChange }: Props) {
     onOpenChange(false);
     setText("");
     setPreview(undefined);
+    setFiles([]);
+    setFailed(undefined);
   };
   const save = async () => {
-    if (!url || saving) return; // the preview is only a look; saving reads the link itself
+    if (saving || !(url || files.length)) return; // the preview is only a look; saving reads the link itself
     setSaving(true);
     try {
-      const saved = await api("POST /api/bookmarks", { body: { url, plugin } });
+      const saved = files.length ? (await upload(files, setProgress))[0]! : await api("POST /api/bookmarks", { body: { url: url!, plugin } });
       close(false);
       dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: saved.id }));
     } catch (e) {
-      setPreview({ url, error: plain(e as Error) });
+      if (files.length) setFailed((e as Error).message);
+      else setPreview({ url: url!, error: plain(e as Error) });
     } finally {
       setSaving(false);
+      setProgress(undefined);
     }
   };
 
   // The link bar stays put (index.css pins it to the bottom of a centred box); what the link would be saved as grows above it.
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogPopup data-add showCloseButton={false} className="max-w-2xl">
+      <DialogPopup
+        data-add
+        showCloseButton={false}
+        className="max-w-2xl"
+        onPaste={(e) => {
+          if (!e.clipboardData.files.length) return;
+          e.preventDefault();
+          take([...e.clipboardData.files]);
+        }}
+      >
         <DialogTitle className="sr-only">Add a link</DialogTitle>
-        {url && (
+        {(url || files.length > 0) && (
           <ScrollArea scrollFade className="h-auto min-h-0">
             <div ref={hideBroken} className="p-5 pb-4">
-              {error ? (
+              {files.length > 0 ? (
+                <div className="flex flex-col gap-3">
+                  {files.map((file, i) => {
+                    const Icon = fileIcon(file);
+                    return (
+                      <div key={i} className="flex items-center gap-3">
+                        {thumbs[i] ? (
+                          <img src={thumbs[i]} alt="" className="size-10 rounded-lg object-cover" />
+                        ) : (
+                          <span className="flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                            <Icon className="size-5" />
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-sm">{file.name}</p>
+                          <p className="text-muted-foreground text-xs tabular-nums">{bytes(file.size)}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {failed && <p className="text-destructive-foreground text-sm">{failed}</p>}
+                </div>
+              ) : error ? (
                 <p className="text-destructive-foreground text-sm">{error}</p>
               ) : post ? (
                 <div data-view="detail" className="plugin-body" dangerouslySetInnerHTML={{ __html: post.html }} />
@@ -83,7 +177,7 @@ export function Add({ open, onOpenChange }: Props) {
                 // Shaped like a link card (site, title, description); only a video host gets the big media block.
                 <div className="flex flex-col gap-2.5" aria-busy>
                   <Skeleton className="h-3.5 w-32" />
-                  {VIDEO.test(url) && <Skeleton className="aspect-video w-full rounded-xl" />}
+                  {VIDEO.test(url!) && <Skeleton className="aspect-video w-full rounded-xl" />}
                   <Skeleton className="h-5 w-11/12" />
                   <Skeleton className="h-5 w-2/3" />
                   <Skeleton className="mt-1 h-4 w-full" />
@@ -93,7 +187,8 @@ export function Add({ open, onOpenChange }: Props) {
             </div>
           </ScrollArea>
         )}
-        <div className="flex shrink-0 items-center gap-3 p-3 ps-5 not-first:border-t">
+        <div className="relative flex shrink-0 items-center gap-3 p-3 ps-5 not-first:border-t">
+          {progress !== undefined && <span className="absolute inset-x-0 -top-px h-0.5 bg-primary transition-[width]" style={{ width: `${progress * 100}%` }} />}
           <input
             autoFocus
             value={text}
@@ -103,6 +198,19 @@ export function Add({ open, onOpenChange }: Props) {
             aria-label="Link"
             className="h-9 min-w-0 flex-1 bg-transparent font-medium text-base outline-none placeholder:text-muted-foreground/72"
           />
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              take([...(e.target.files ?? [])]);
+              e.target.value = ""; // so choosing the same file again still fires
+            }}
+          />
+          <IconButton label="Attach files" variant="ghost" onClick={() => picker.current?.click()}>
+            <PaperclipIcon />
+          </IconButton>
           {url && claims && picked && (
             <Select size="compact" value={picked.id} onValueChange={(id) => setChoice({ url, plugin: id })}>
               <SelectTrigger variant="borderless" aria-label="Save with" icon={iconOf(picked)} className="w-auto min-w-0" />
@@ -115,7 +223,7 @@ export function Add({ open, onOpenChange }: Props) {
               </SelectContent>
             </Select>
           )}
-          <Button className="rounded-full" disabled={!url} loading={saving} onClick={() => void save()}>
+          <Button className="rounded-full" disabled={!url && !files.length} loading={saving} onClick={() => void save()}>
             Save
             <kbd className="text-xs opacity-64">↵</kbd>
           </Button>

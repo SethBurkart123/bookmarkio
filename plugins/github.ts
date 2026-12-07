@@ -59,7 +59,7 @@ function item(l: Link, d: any, readme?: string): Item {
   const at = { externalId: l.id, url: l.url };
   if (l.kind === "repo") return { ...at, title: d.name, text: d.description ?? "", author: d.owner?.login, createdAt: d.created_at, meta: {
     kind: "repo", repo: d.full_name, avatar: d.owner?.avatar_url, language: d.language ?? undefined, stars: d.stargazers_count, forks: d.forks_count,
-    issues: d.open_issues_count, license: d.license?.spdx_id !== "NOASSERTION" ? d.license?.spdx_id : undefined, topics: d.topics, pushedAt: d.pushed_at, readme: lines(readme?.replace(/<[^>]*>/g, "").replace(/\n{3,}/g, "\n\n").trim(), 40),
+    issues: d.open_issues_count, license: d.license?.spdx_id !== "NOASSERTION" ? d.license?.spdx_id : undefined, topics: d.topics, pushedAt: d.pushed_at, readme: lines(readme?.replace(/<[^>]*>/g, "").replaceAll("&nbsp;", " ").replace(/\n{3,}/g, "\n\n").trim(), 40),
   } satisfies Meta };
   if (l.kind === "release") return { ...at, title: d.name || d.tag_name, text: d.body ?? "", author: d.author?.login, createdAt: d.published_at ?? d.created_at,
     meta: { kind: "release", repo: l.repo, avatar: d.author?.avatar_url, tag: d.tag_name } satisfies Meta };
@@ -112,7 +112,7 @@ const LANGUAGES: Record<string, string> = {
   Dart: "00b4ab", Vue: "41b883", Lua: "000080", "Jupyter Notebook": "da5b0b", Nix: "7e7eff", Elixir: "6e4a7e", Haskell: "5e5086",
 };
 const dot = (hex?: string) =>
-  /^[0-9a-f]{6}$/i.test(hex ?? "") && html`<svg class="github-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill="#${hex}" /></svg>`;
+  /^[0-9a-f]{6}$/i.test(hex ?? "") && html`<svg class="github-dot" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4.5" fill="#${hex}" /></svg>`;
 
 const STATES = { issue: { open: "open", closed: "done" }, pull: { open: "pull", draft: "draft", merged: "merged", closed: "shut" } } as const;
 const count = new Intl.NumberFormat(undefined, { notation: "compact" });
@@ -154,6 +154,7 @@ function metrics(b: Bookmark, m: Meta) {
 export default {
   id: "github",
   name: "GitHub",
+  site: "https://github.com",
   fromUrl,
   css: `
 .github > * + * { margin-top: 8px; }
@@ -174,7 +175,7 @@ export default {
 .plugin-body[data-view="card"] .github-chips { flex-wrap: nowrap; overflow: hidden; mask-image: linear-gradient(to left, transparent, #000 32px); }
 .github-chip { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--border); border-radius: 9999px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; font-weight: 500; line-height: 20px; white-space: nowrap; }
 .github-file { border-radius: 6px; font-family: var(--font-mono); font-weight: 400; }
-.github-dot { flex: none; width: 10px; height: 10px; }
+.github-dot { flex: none; width: 10px; height: 10px; stroke: var(--border); }
 .plugin-body .metrics .avatar { width: 16px; height: 16px; }
 .plugin-body pre.github-code { overflow: auto; max-height: 480px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); font-size: 13px; line-height: 1.5; tab-size: 2; }
 .plugin-body[data-view="card"] pre.github-code { overflow: hidden; max-height: calc(6 * 1.5em + 24px); }

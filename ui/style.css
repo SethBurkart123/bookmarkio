@@ -307,3 +307,41 @@
   font-weight: 500;
   cursor: pointer;
 }
+
+/* A video with no saved copy (data-play, see Plugin.render): a dark poster that loads and plays it on click. */
+.plugin-body [data-play] {
+  position: relative;
+  background: #18181b;
+}
+
+.plugin-body [data-play]:not([data-play=""]) {
+  cursor: pointer;
+}
+
+.plugin-body [data-play][aria-busy="true"]::after,
+.plugin-body [data-play][data-error]::after {
+  position: absolute;
+  inset: auto 8px 8px auto;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: #fff;
+  background: rgb(0 0 0 / 0.65);
+  font-size: 12px;
+}
+
+.plugin-body [data-play][aria-busy="true"]::after {
+  content: "";
+  inset: calc(50% - 24px) auto auto calc(50% - 24px);
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 3px solid #fff;
+  border-right-color: transparent;
+  border-radius: 9999px;
+  background: none;
+  animation: action-spin 0.7s linear infinite;
+}
+
+.plugin-body [data-play][data-error]::after {
+  content: attr(data-error);
+}

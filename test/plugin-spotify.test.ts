@@ -8,17 +8,19 @@ const OEMBED = { version: "1.0", type: "rich", provider_name: "Spotify", title: 
 const realFetch = globalThis.fetch;
 const fetched: string[] = [];
 let apiDown = false;
+let description = "";
 globalThis.fetch = (async (input: string | URL) => {
   const url = String(input);
   fetched.push(url);
   if (url.startsWith("https://spotify.link/")) return new Response(null, { status: 307, headers: { location: "https://open.spotify.com/track/1a2B3c?si=x" } });
   if (url.startsWith("https://open.spotify.com/oembed")) return apiDown ? new Response("", { status: 500 }) : Response.json(OEMBED);
-  return Object.defineProperty(new Response(""), "url", { value: url });
+  if (apiDown) return new Response("", { status: 500 });
+  return Object.defineProperty(new Response(`<meta property="og:description" content="${Bun.escapeHTML(description)}"/>`), "url", { value: url });
 }) as typeof fetch;
 afterAll(() => void (globalThis.fetch = realFetch));
 
-const page = (description?: string): LinkMeta => ({ url: "https://open.spotify.com/x", title: "Page title", siteName: "Spotify", description, image: "https://i.scdn.co/image/og" });
-const claim = (link: string, description?: string) => spotify.fromUrl(new URL(link), page(description));
+const page: LinkMeta = { url: "https://open.spotify.com/x", title: "Page title", siteName: "Spotify", image: "https://i.scdn.co/image/og" };
+const claim = (link: string, og = "") => ((description = og), spotify.fromUrl(new URL(link), page));
 
 test("a track, from every link form, with artist, album and year", async () => {
   for (const link of ["https://open.spotify.com/track/1a2B3c", "https://open.spotify.com/intl-de/track/1a2B3c?si=abc", "https://spotify.link/AbCd12"])

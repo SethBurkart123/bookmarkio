@@ -66,7 +66,10 @@ export function App() {
     const all = draft.trim() && !tags.includes(draft.trim()) ? [...tags, draft.trim()] : tags;
     try {
       const b = stored
-        ? await api<Bookmark>(`/api/bookmarks/${encodeURIComponent(stored.id)}`, { method: "PATCH", body: { tags: all, note } })
+        ? await api<Bookmark>(`/api/bookmarks/${encodeURIComponent(stored.id)}`, {
+            method: "PATCH", // differences only, so another writer's tags and note survive
+            body: { addTags: all.filter((t) => !stored.tags.includes(t)), removeTags: stored.tags.filter((t) => !all.includes(t)), note: note === (stored.note ?? "") ? undefined : note },
+          })
         : await save(tab!.url!, { tags: all, note: note || undefined, collections: collection.trim() ? [collection.trim()] : undefined });
       setStored(b);
       setTags(b.tags);

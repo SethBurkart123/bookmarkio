@@ -2,7 +2,8 @@ import { ChevronLeftIcon, HardDriveIcon, PlusIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
-import { cue, Platform, SiteIcon, type Plugin, type Update } from "./integrations.tsx";
+import { PlatformIcon } from "./filters.tsx";
+import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
 import { AddPlatform } from "./store.tsx";
 import { Storage } from "./storage.tsx";
 import { Button } from "@/components/ui/button";
@@ -77,7 +78,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
               const on = own.some((a) => a.enabled);
               return (
                 <div key={p.id} className="relative">
-                  {row(p.id, <SiteIcon plugin={p} />, p.name, <span className="ms-auto me-10 flex">{cue(own, waiting)}</span>, own.length > 0 && !on)}
+                  {row(p.id, <PlatformIcon plugin={p} />, p.name, <span className="ms-auto me-10 flex">{cue(own, waiting)}</span>, own.length > 0 && !on)}
                   {own.length > 0 && (
                     <Switch
                       className="absolute end-2 top-1/2 -translate-y-1/2"
@@ -105,7 +106,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         </Button>
         {list.map((p) => (
           <TabsPanel key={p.id} value={p.id} className={PANEL}>
-            <Platform plugin={p} accounts={accounts.filter((a) => a.plugin === p.id)} waiting={waiting} update={update} signIn={signIn} apply={apply} />
+            <Platform plugin={p} accounts={accounts.filter((a) => a.plugin === p.id)} all={accounts} plugins={list} waiting={waiting} update={update} signIn={signIn} apply={apply} />
           </TabsPanel>
         ))}
         <TabsPanel value="add" className={PANEL}>

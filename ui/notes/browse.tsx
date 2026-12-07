@@ -1,5 +1,5 @@
 import { ChevronRightIcon, FileTextIcon, FolderIcon, FolderPlusIcon, PlusIcon } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
 import type { View } from "../topbar.tsx";
 import { createPage, openPage, pageTitle, usePages } from "./pages.ts";
@@ -28,19 +28,20 @@ function PageIcon({ p, className }: { p: PageSummary; className?: string }) {
 export function Browse({ folder, view }: { folder?: string; view: View }) {
   const pages = usePages();
   const byId = useMemo(() => new Map(pages?.map((p) => [p.id, p])), [pages]);
-  const items = useMemo(() => (pages ?? []).filter((p) => p.parentId === folder).sort(order), [pages, folder]);
-  const counts = useMemo(() => {
-    const n = new Map<string, number>();
-    for (const p of pages ?? []) if (p.parentId) n.set(p.parentId, (n.get(p.parentId) ?? 0) + 1);
-    return n;
+  // Every parent's children in order; the root's under undefined.
+  const kids = useMemo(() => {
+    const m = new Map<string | undefined, PageSummary[]>();
+    for (const p of [...(pages ?? [])].sort(order)) m.set(p.parentId, [...(m.get(p.parentId) ?? []), p]);
+    return m;
   }, [pages]);
+  const items = kids.get(folder) ?? [];
   const chain: PageSummary[] = [];
   for (let p = byId.get(folder!); p; p = byId.get(p.parentId!)) chain.unshift(p);
   const path = chain.map(pageTitle).join(" / ");
 
   const List = { feed: Rows, table: Table, grid: Tiles }[view];
   let body: ReactNode = null;
-  if (items.length > 0) body = <List items={items} counts={counts} path={path} />;
+  if (items.length > 0) body = <List items={items} kids={kids} path={path} />;
   else if (pages)
     body = (
       <Empty className="gap-4 md:py-12">
@@ -96,26 +97,65 @@ export function Browse({ folder, view }: { folder?: string; view: View }) {
   );
 }
 
-type ListProps = { items: PageSummary[]; counts: Map<string, number>; path: string };
+type ListProps = { items: PageSummary[]; kids: Map<string | undefined, PageSummary[]>; path: string };
 
-/** A folder's count of direct children, as a quiet number. */
-function Count({ n }: { n: number }) {
-  return <span className="shrink-0 rounded-md bg-muted px-1.5 text-muted-foreground text-xs leading-5 tabular-nums">{n}</span>;
+/** The title, and after a folder's its count of direct children under a folder glyph: the folder cue in every view. */
+function Title({ p, count, className }: { p: PageSummary; count?: number; className?: string }) {
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className={cn("truncate", className)}>{pageTitle(p)}</span>
+      {p.kind && (
+        <span className="flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 text-muted-foreground text-xs leading-5 tabular-nums">
+          <FolderIcon className="size-3" />
+          {count ?? 0}
+        </span>
+      )}
+    </span>
+  );
 }
 
-function Tiles({ items, counts }: ListProps) {
+const Updated = ({ p }: { p: PageSummary }) => !p.kind && <span className="ms-auto shrink-0 text-muted-foreground text-xs tabular-nums">{date(p.updatedAt)}</span>;
+
+// shortcut: duplicates SIZES and the store in ui/grid.tsx, read through its localStorage key and event; fold when grid.tsx exports useSize.
+const TILES = [180, 240, 320, 420];
+const onTile = (changed: () => void) => {
+  addEventListener("bookmarkest:tile", changed);
+  return () => removeEventListener("bookmarkest:tile", changed);
+};
+const tileWidth = () => {
+  try {
+    return TILES[Number(localStorage.getItem("bookmarkest.tile") ?? 1)] ?? 240;
+  } catch {
+    return 240;
+  }
+};
+
+function Tiles({ items, kids }: ListProps) {
+  const width = useSyncExternalStore(onTile, tileWidth);
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2 p-2">
+    <div className="grid gap-2 p-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${width}px, 1fr))` }}>
       {items.map((p) => (
         <button key={p.id} type="button" className={cn(MARK, "flex min-w-0 flex-col gap-2 rounded-xl p-2")} onClick={() => openPage(p.id)}>
-          {/* Where a bookmark tile has its picture: the page's start, or a folder's glyph. */}
+          {/* Where a bookmark tile has its picture: the page's start, or what the folder holds. */}
           <div className="flex aspect-video w-full flex-col gap-2 overflow-hidden rounded-lg bg-muted/50 p-3 outline outline-border -outline-offset-1">
             <PageIcon p={p} className={p.icon ? "text-2xl" : "size-6"} />
-            {p.excerpt && <p className="line-clamp-3 text-muted-foreground text-xs leading-5">{p.excerpt}</p>}
+            {p.kind ? (
+              // Fills the box, so the fade marks only a list cut by its bottom edge.
+              <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-hidden text-muted-foreground text-xs leading-5 [mask-image:linear-gradient(#000_calc(100%-1rem),transparent)]">
+                {kids.get(p.id)?.slice(0, 5).map((c) => (
+                  <li key={c.id} className="flex min-w-0 items-center gap-1.5">
+                    <PageIcon p={c} className={c.icon ? "w-3.5 text-center text-xs" : "size-3.5"} />
+                    <span className="truncate">{pageTitle(c)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              p.excerpt && <p className="line-clamp-3 text-muted-foreground text-xs leading-5">{p.excerpt}</p>
+            )}
           </div>
           <div className="flex h-5 min-w-0 items-center gap-2">
-            <span className="min-w-0 flex-1 truncate font-medium text-sm">{pageTitle(p)}</span>
-            {p.kind ? <Count n={counts.get(p.id) ?? 0} /> : <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{date(p.updatedAt)}</span>}
+            <Title p={p} count={kids.get(p.id)?.length} className="font-medium text-sm" />
+            <Updated p={p} />
           </div>
         </button>
       ))}
@@ -123,39 +163,43 @@ function Tiles({ items, counts }: ListProps) {
   );
 }
 
-function Rows({ items, counts }: ListProps) {
+function Rows({ items, kids }: ListProps) {
   return (
     <div className="mx-auto min-h-full max-w-170 min-[800px]:border-x">
-      {items.map((p) => (
-        <button key={p.id} type="button" className={cn(MARK, "flex w-full items-center gap-3 border-b p-4 focus-visible:ring-inset")} onClick={() => openPage(p.id)}>
-          <PageIcon p={p} className={p.icon ? "text-lg" : "size-5"} />
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="truncate font-medium text-sm">{pageTitle(p)}</span>
-            {p.excerpt && <span className="truncate text-muted-foreground text-sm">{p.excerpt}</span>}
-          </span>
-          {p.kind ? <Count n={counts.get(p.id) ?? 0} /> : <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{date(p.updatedAt)}</span>}
-        </button>
-      ))}
+      {items.map((p) => {
+        const excerpt = p.kind ? kids.get(p.id)?.map(pageTitle).join(", ") : p.excerpt;
+        return (
+          <button key={p.id} type="button" className={cn(MARK, "flex w-full items-center gap-3 border-b p-4 focus-visible:ring-inset")} onClick={() => openPage(p.id)}>
+            <PageIcon p={p} className={p.icon ? "w-5 text-center text-lg" : "size-5"} />
+            <span className="grid min-w-0 flex-1 gap-0.5">
+              <Title p={p} count={kids.get(p.id)?.length} className="font-medium text-sm" />
+              {excerpt && <span className="truncate text-muted-foreground text-sm">{excerpt}</span>}
+            </span>
+            <Updated p={p} />
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-const columns: ColumnDef<PageSummary & { path: string }>[] = [
+const columns: ColumnDef<PageSummary & { path: string; count?: number }>[] = [
   { id: "icon", header: "", size: 40, enableResizing: false, cell: ({ row }) => <PageIcon p={row.original} /> },
   {
     id: "title",
     header: "Title",
     accessorFn: pageTitle,
     meta: { className: "w-full" },
-    cell: ({ getValue }) => <span className="block truncate text-foreground">{getValue() as string}</span>,
+    cell: ({ row }) => <Title p={row.original} count={row.original.count} className="text-foreground" />,
   },
   { id: "folder", header: "Folder", accessorKey: "path", size: 200, cell: ({ getValue }) => <span className="block truncate">{getValue() as string}</span> },
   { id: "updated", header: "Updated", accessorFn: (p) => p.updatedAt, size: 112, meta: { className: "text-right tabular-nums" }, cell: ({ getValue }) => date(getValue() as string) },
 ];
 
-function Table({ items, path }: ListProps) {
-  const data = useMemo(() => items.map((p) => ({ ...p, path })), [items, path]);
-  const table = useDataTable({ data, columns, getRowId: (p) => p.id, enableSorting: false, enableColumnFilters: false, enableColumnPinning: false, enableHiding: false });
+function Table({ items, kids, path }: ListProps) {
+  const data = useMemo(() => items.map((p) => ({ ...p, path, count: kids.get(p.id)?.length })), [items, kids, path]);
+  // manualPagination: every row on one page, as the library's table (which pages through the server instead).
+  const table = useDataTable({ data, columns, getRowId: (p) => p.id, manualPagination: true, enableSorting: false, enableColumnFilters: false, enableColumnPinning: false, enableHiding: false });
   return (
     // The library table's row marks: square, on the sidebar's surfaces.
     <div className="flex h-full min-w-0 flex-col [&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden [&_.table-row-highlight]:max-w-full [&_.table-row-highlight]:rounded-none! [&_.table-row-highlight]:bg-sidebar-accent/50">
