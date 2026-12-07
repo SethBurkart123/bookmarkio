@@ -5,6 +5,7 @@ import { paths } from "../paths";
 import { loadSearchPlugins, settingsOf } from "../plugins";
 import { emit, store } from "../store";
 import { images } from "./images";
+import { reranker } from "./rerank";
 import { createText } from "./text";
 
 const BATCH = 64; // bookmarks per index call; an engine with a model splits it further by its own measure
@@ -24,7 +25,7 @@ const unique = <T extends { id: string }>(list: T[]) => list.filter((x, i) => li
 export function createSearchIndex(library?: string[]): SearchIndex {
   // Built in. Plugin files add theirs behind these, and the first with an id wins.
   const builtInEngines: SearchEngine[] = [createText(library), images];
-  const builtInRerankers: Reranker[] = [];
+  const builtInRerankers: Reranker[] = [reranker];
 
   let engines = builtInEngines;
   let rerankers = builtInRerankers;

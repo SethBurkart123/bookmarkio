@@ -3,7 +3,9 @@ import { AutoModelForSequenceClassification, AutoTokenizer } from "@huggingface/
 
 declare const self: Worker;
 const BATCH = 8;
-const load = (model: string) => Promise.all([AutoTokenizer.from_pretrained(model), AutoModelForSequenceClassification.from_pretrained(model, { dtype: "q8" })]);
+// Two threads: a query must not take the machine from everything else.
+const load = (model: string) =>
+  Promise.all([AutoTokenizer.from_pretrained(model), AutoModelForSequenceClassification.from_pretrained(model, { dtype: "q8", session_options: { intraOpNumThreads: 2 } })]);
 let ready: ReturnType<typeof load> | undefined; // the first request's model: another model gets a fresh worker
 
 // One request at a time, so replies come back in request order.

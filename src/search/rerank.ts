@@ -15,11 +15,14 @@ export const reranker: Reranker = {
       label: "Model",
       type: "select",
       default: "Xenova/ms-marco-MiniLM-L-6-v2",
-      options: [{ value: "Xenova/ms-marco-MiniLM-L-6-v2", label: "MiniLM L6 (English, 23 MB)" }],
+      options: [
+        { value: "Xenova/ms-marco-MiniLM-L-6-v2", label: "MiniLM L6" },
+        { value: "jinaai/jina-reranker-v1-tiny-en", label: "Jina tiny" },
+      ],
     },
   ],
   async rerank(query, candidates, ctx) {
-    const model = ctx.settings.model as string;
+    const model = String(ctx.settings.model);
     if (model !== loaded) worker.close(); // one model in memory at a time
     loaded = model;
     const texts = candidates.map((b) => [b.title, b.author, b.text, b.note].filter(Boolean).join("\n").slice(0, MAX_CHARS));
