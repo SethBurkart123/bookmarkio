@@ -5,7 +5,7 @@ import { api } from "./api.ts";
 import { Detail, IconButton } from "./detail.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { TagPill, type Tag } from "./tags.tsx";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/fluid/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -137,7 +137,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh }: Pro
     end = (
       <Notice icon={<SearchIcon />} text={`No posts match “${q}”`}>
         {(filter.plugin || filter.tag) && (
-          <Button variant="outline" size="sm" onClick={() => onFilter({})}>
+          <Button variant="tertiary" size="compact" onClick={() => onFilter({})}>
             Search all posts
           </Button>
         )}
@@ -147,7 +147,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh }: Pro
   else if (accounts.length === 0 && !filter.plugin && !filter.tag)
     end = (
       <Notice icon={<PlugIcon />} text="Nothing saved yet">
-        <Button size="sm" onClick={() => dispatchEvent(new Event("bookmarkest:settings"))}>
+        <Button size="compact" onClick={() => dispatchEvent(new Event("bookmarkest:settings"))}>
           Connect a platform
         </Button>
       </Notice>
@@ -214,7 +214,7 @@ function Notice({ icon, text, children }: { icon: ReactNode; text: string; child
   return (
     <Empty className="gap-4 md:py-12">
       <EmptyHeader>
-        <EmptyMedia variant="icon" className="mb-4">
+        <EmptyMedia className="mb-4 grid size-9 place-items-center rounded-xl bg-surface-3 text-foreground shadow-surface-3 [&_svg]:size-4">
           {icon}
         </EmptyMedia>
         <EmptyDescription>{text}</EmptyDescription>
@@ -377,8 +377,7 @@ function Timeline({ t, edits, selected, marks, column, platform, onSelect, onCli
       <div className={cn("min-h-full", column)}>
         {t.fresh.length > 0 && !atTop && (
           <div className="sticky top-3 z-10 flex h-0 justify-center">
-            <Button size="xs" variant="outline" className="rounded-full bg-popover tabular-nums shadow-md dark:bg-popover" onClick={() => (scroller.current!.scrollTop = 0)}>
-              <ArrowUpIcon />
+            <Button size="compact" variant="secondary" leadingIcon={ArrowUpIcon} className="rounded-full bg-popover tabular-nums shadow-md" onClick={() => (scroller.current!.scrollTop = 0)}>
               {t.gap ? `${PAGE}+` : t.fresh.length} new
             </Button>
           </div>
@@ -451,13 +450,13 @@ const Row = memo(function Row({ b, position, selected, marks, platform, observer
           dangerouslySetInnerHTML={{ __html: b.html }}
         />
         <div className="absolute -end-1.5 bottom-0 flex h-7 items-center">
-          <IconButton label="Add tag" size="icon-sm" className={ACTION} onClick={() => onClick(b.id, "tags")}>
+          <IconButton label="Add tag" className={ACTION} onClick={() => onClick(b.id, "tags")}>
             <TagIcon />
           </IconButton>
-          <IconButton label={b.note || "Add note"} size="icon-sm" className={cn(ACTION, b.note && "text-foreground!")} onClick={() => onClick(b.id, "note")}>
+          <IconButton label={b.note || "Add note"} className={cn(ACTION, b.note && "text-foreground!")} onClick={() => onClick(b.id, "note")}>
             <NotebookPenIcon />
           </IconButton>
-          <IconButton label="Open original" size="icon-sm" className={ACTION} render={<a href={b.url} target="_blank" rel="noreferrer" />}>
+          <IconButton label="Open original" className={ACTION} render={<a href={b.url} target="_blank" rel="noreferrer" />}>
             {/* With several platforms in the list, the link wears the platform's icon, so every row shows whose it is in the same spot. */}
             {platform ? <Icon plugin={platform} className="size-3.5 opacity-70 group-hover/row:opacity-100" /> : <ArrowUpRightIcon />}
           </IconButton>

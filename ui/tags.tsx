@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { TAG_COLORS, type Api, type Facets, type TagStyle } from "../src/contracts.ts";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/fluid/button";
 import { Combobox, ComboboxList, ComboboxPopup } from "@/components/ui/combobox";
 import { cn } from "@/lib/utils";
 
@@ -171,17 +171,16 @@ export function TagPicker({ value, onChange, tags, id }: Props) {
           id={id}
           render={
             value.length ? (
-              <Button variant="ghost" size="icon-xs" className="rounded-full text-muted-foreground" aria-label="Add tag" />
+              <Button variant="ghost" size="icon-compact" className="rounded-full" aria-label="Add tag" />
             ) : (
-              <Button variant="ghost" size="xs" className="-ms-2 rounded-full text-muted-foreground" />
+              <Button variant="ghost" size="compact" leadingIcon={PlusIcon} className="-ms-2 rounded-full" />
             )
           }
         >
-          <PlusIcon />
-          {!value.length && "Add tag"}
+          {value.length ? <PlusIcon /> : "Add tag"}
         </ComboboxPrimitive.Trigger>
-        <ComboboxPopup anchor={anchor} className="w-72 rounded-xl">
-          <div className="flex items-center gap-2 border-b px-3">
+        <ComboboxPopup anchor={anchor} className="w-72 rounded-xl border-0 bg-surface-3 shadow-surface-3 before:hidden">
+          <div className="flex items-center gap-2 border-b border-border/60 px-3">
             <ComboboxPrimitive.Input
               ref={field}
               aria-label="Tags"
@@ -205,18 +204,18 @@ export function TagPicker({ value, onChange, tags, id }: Props) {
                   <ComboboxPrimitive.Item
                     key={t}
                     value={t}
-                    className="group flex h-8 items-center gap-2 rounded-md ps-2 pe-2 text-sm outline-none data-highlighted:bg-accent"
+                    className="group flex h-8 items-center gap-2 rounded-lg ps-2 pe-2 text-[13px] outline-none data-highlighted:bg-hover"
                   >
                     {t === fresh ? (
                       <PlusIcon className="size-4 shrink-0 text-muted-foreground" />
                     ) : (
-                      <span className="grid size-4 shrink-0 place-items-center rounded-[4px] border border-input group-data-selected:border-primary group-data-selected:bg-primary group-data-selected:text-primary-foreground">
+                      <span className="grid size-4 shrink-0 place-items-center rounded-[5px] border-[1.5px] border-border group-data-selected:border-transparent group-data-selected:bg-active">
                         <CheckIcon className="invisible size-3 group-data-selected:visible" strokeWidth={3} />
                       </span>
                     )}
                     <button
                       type="button"
-                      className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
                       aria-label={`Colour and icon of ${t}`}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
@@ -261,7 +260,7 @@ type EditorProps = { name: string; style: TagStyle; onStyle(next: TagStyle): voi
 function Editor({ name, style, onStyle, onBack }: EditorProps) {
   return (
     <div
-      className="col-start-1 row-start-1 flex flex-col gap-3 bg-popover p-2"
+      className="col-start-1 row-start-1 flex flex-col gap-3 bg-surface-3 p-2"
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         // Arrows walk the swatches (WebKit on macOS does not Tab to buttons); Up and Down move a row of the current grid.
@@ -276,7 +275,7 @@ function Editor({ name, style, onStyle, onBack }: EditorProps) {
       }}
     >
       <div className="flex items-center gap-2">
-        <Button variant="ghost" size="icon-xs" className="rounded-full text-muted-foreground" aria-label="Back to tags" onClick={onBack}>
+        <Button variant="ghost" size="icon-compact" className="rounded-full" aria-label="Back to tags" onClick={onBack}>
           <ChevronLeftIcon />
         </Button>
         <TagPill name={name} style={style} />
@@ -305,8 +304,8 @@ function Swatch({ label, on, onPick, autoFocus, children }: { label: string; on:
       type="button"
       autoFocus={autoFocus}
       className={cn(
-        "grid aspect-square place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-        on && "bg-accent text-foreground ring-1 ring-foreground/30",
+        "grid aspect-square place-items-center rounded-md text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        on && "bg-active text-foreground ring-1 ring-foreground/30",
       )}
       aria-label={label}
       aria-pressed={on}
