@@ -26,15 +26,15 @@ import {
 import { useEffect, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import type { Account, Api, AppEvent, MediaPolicy, Source } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
-import { Confirm, IconButton, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
+import { Confirm, IconButton, MediaControls, Pane, Section, SettingRow, SwitchRow } from "./controls.tsx";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/fluid/badge";
+import { Button } from "@/components/fluid/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
+import { Input } from "@/components/fluid/input";
 import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs";
+import { Switch } from "@/components/fluid/switch";
+import { Tabs, TabsItem } from "@/components/fluid/tabs";
 import { cn } from "@/lib/utils";
 
 export type Plugin = { id: string; name: string; loginUrl?: string };
@@ -70,8 +70,7 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
         <EmptyTitle>{plugin.name}</EmptyTitle>
         {plugin.loginUrl ? (
           <EmptyContent>
-            <Button onClick={connect}>
-              <LogInIcon />
+            <Button leadingIcon={LogInIcon} onClick={connect}>
               Connect
             </Button>
           </EmptyContent>
@@ -103,16 +102,14 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
         a.status === "needs_auth" || a.status === "paused" ? (
           synced && <p className="text-muted-foreground text-sm tabular-nums">{synced}</p>
         ) : (
-          <Button variant="ghost" size="xs" className="-ms-2 text-muted-foreground tabular-nums" disabled={busy} onClick={() => api("POST /api/accounts/:id/sync", { id })}>
-            {busy ? <Spinner /> : <RefreshCwIcon />}
+          <Button variant="ghost" size="compact" className="-ms-2 tabular-nums" leadingIcon={busy ? Spinner : RefreshCwIcon} disabled={busy} onClick={() => api("POST /api/accounts/:id/sync", { id })}>
             {synced || "Sync now"}
           </Button>
         )
       }
       actions={
         a.status === "needs_auth" ? (
-          <Button loading={waiting.includes(id)} onClick={() => api("POST /api/accounts/:id/signin", { id }).then(() => signIn(a))}>
-            <LogInIcon />
+          <Button leadingIcon={LogInIcon} loading={waiting.includes(id)} onClick={() => api("POST /api/accounts/:id/signin", { id }).then(() => signIn(a))}>
             Sign in
           </Button>
         ) : (
@@ -128,14 +125,10 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
       }
     >
       {own.length > 1 && (
-        <Tabs value={a.id} onValueChange={setSelected}>
-          <TabsList>
-            {own.map((x) => (
-              <TabsTab key={x.id} value={x.id}>
-                {x.id}
-              </TabsTab>
-            ))}
-          </TabsList>
+        <Tabs selectedIndex={own.indexOf(a)} onSelect={(i) => setSelected(own[i]?.id)} className="justify-self-start">
+          {own.map((x, i) => (
+            <TabsItem key={x.id} index={i} label={x.id} />
+          ))}
         </Tabs>
       )}
 
@@ -156,9 +149,7 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
           a.feeds.map((f) => {
             const Icon = FEED_ICONS[f.id] ?? ListIcon;
             return (
-              <SettingRow key={f.id} as="label" icon={<Icon />} label={f.name}>
-                <Switch checked={!a.feedsOff?.includes(f.id)} onCheckedChange={(on) => toggleFeed(f.id, on)} />
-              </SettingRow>
+              <SwitchRow key={f.id} icon={<Icon />} label={f.name} checked={!a.feedsOff?.includes(f.id)} onToggle={() => toggleFeed(f.id, !!a.feedsOff?.includes(f.id))} />
             );
           })
         ) : (
@@ -185,7 +176,7 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
         <Section title="Accounts">
           {own.map((x) => (
             <SettingRow key={x.id} label={<span className="font-medium">{x.id}</span>} className="pe-2">
-              <Switch checked={x.enabled} aria-label={`Sync ${x.id}`} onCheckedChange={(enabled) => update(x.id, { enabled })} />
+              <Switch className="p-0 [&>span:last-child]:sr-only" checked={x.enabled} label={`Sync ${x.id}`} onToggle={() => update(x.id, { enabled: !x.enabled })} />
               {remove(x, x.id)}
             </SettingRow>
           ))}
@@ -193,8 +184,7 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
       )}
 
       <div className="flex items-center justify-between">
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={connect}>
-          <PlusIcon />
+        <Button variant="ghost" size="compact" leadingIcon={PlusIcon} onClick={connect}>
           Add account
         </Button>
         {own.length === 1 && remove(a, plugin.name)}
@@ -234,8 +224,7 @@ function CopyButton({ text, children, ...props }: { text(): string; children: Re
       setTimeout(() => setCopied(false), 1500);
     });
   return (
-    <Button {...props} onClick={copy}>
-      {copied ? <CheckIcon /> : <CopyIcon />}
+    <Button {...props} leadingIcon={copied ? CheckIcon : CopyIcon} onClick={copy}>
       {copied ? "Copied" : children}
     </Button>
   );
@@ -280,8 +269,7 @@ export function AddPlatform({ onInstalled }: { onInstalled(id: string): void }) 
               label={<TwoLines first={p.name} second={p.description} />}
               className="pe-3"
             >
-              <Button variant="outline" size="sm" loading={busy === key} onClick={() => install(key, source, p.id)}>
-                {p.state === "update" ? <RefreshCwIcon /> : <DownloadIcon />}
+              <Button variant="tertiary" size="compact" leadingIcon={p.state === "update" ? RefreshCwIcon : DownloadIcon} loading={busy === key} onClick={() => install(key, source, p.id)}>
                 {p.state === "update" ? "Update" : "Install"}
               </Button>
             </SettingRow>
@@ -308,7 +296,7 @@ export function AddPlatform({ onInstalled }: { onInstalled(id: string): void }) 
               label={<TwoLines first={s.name} second={s.error ?? s.location} warn={!!s.error} />}
               className="pe-2"
             >
-              {s.kind !== "git" && <Badge variant="outline">Live</Badge>}
+              {s.kind !== "git" && <Badge size="compact">Live</Badge>}
               {s.removable ? (
                 <Confirm
                   label="Remove"
@@ -331,7 +319,7 @@ export function AddPlatform({ onInstalled }: { onInstalled(id: string): void }) 
             onChange={(e) => setLocation(e.target.value)}
             className="flex-1 border-0 bg-transparent shadow-none before:hidden dark:bg-transparent"
           />
-          <Button type="submit" size="sm" disabled={!location.trim()} loading={busy === "add"}>
+          <Button type="submit" size="compact" disabled={!location.trim()} loading={busy === "add"}>
             Add
           </Button>
         </form>
@@ -347,7 +335,7 @@ export function AddPlatform({ onInstalled }: { onInstalled(id: string): void }) 
             onChange={(e) => setSite(e.target.value)}
             className="flex-1 border-0 bg-transparent shadow-none before:hidden dark:bg-transparent"
           />
-          <CopyButton variant="outline" size="sm" disabled={!site.trim()} text={() => platformPrompt(site.trim())}>
+          <CopyButton variant="tertiary" size="compact" disabled={!site.trim()} text={() => platformPrompt(site.trim())}>
             Copy prompt
           </CopyButton>
         </div>

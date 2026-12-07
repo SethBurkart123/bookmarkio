@@ -4,7 +4,7 @@ import type { Account, Api, MediaPolicy } from "../src/contracts.ts";
 import { api, bytes } from "./api.ts";
 import { Confirm, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
 import { SiteIcon, type Plugin } from "./integrations.tsx";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/fluid/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const KEPT = "Posts stay in your library and show their media from the original site.";
@@ -53,8 +53,7 @@ export function Storage({ accounts, plugins }: { accounts: Account[]; plugins: P
         </Section>
       )}
 
-      <Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
-        <PowerIcon />
+      <Button variant="ghost" size="compact" className="justify-self-start" leadingIcon={PowerIcon} onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
         Stop server
       </Button>
     </Pane>

@@ -11,12 +11,14 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Button } from "@/components/fluid/button";
+import { Card } from "@/components/fluid/card";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "@/components/ui/number-field";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Switch } from "@/components/ui/switch";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
+import { ScrollArea } from "@/components/fluid/scroll-area";
+import { Switch } from "@/components/fluid/switch";
+import { Tooltip } from "@/components/fluid/tooltip";
+import { surfaceClasses } from "@/lib/surface-classes";
+import { useSurface } from "@/lib/surface-context";
 import { cn } from "@/lib/utils";
 
 /** A settings pane: a header (icon tile, title, an optional line under it, actions) that stays put over the scrolling content. */
@@ -31,7 +33,7 @@ export function Pane({ icon, title, meta, actions, children }: { icon: ReactNode
         </div>
         {actions && <div className="flex items-center gap-2">{actions}</div>}
       </header>
-      <ScrollArea scrollFade overscrollContain className="flex-1">
+      <ScrollArea className="min-h-0 flex-1" viewportClassName="overscroll-contain">
         <div className="grid gap-8 px-6 pt-4 pb-8 max-sm:px-4">{children}</div>
       </ScrollArea>
     </>
@@ -46,7 +48,7 @@ export function Section({ title, action, children }: { title: string; action?: R
         <h3 className="font-medium text-muted-foreground text-sm">{title}</h3>
         {action}
       </div>
-      <Card className="divide-y">{children}</Card>
+      <Card className="min-h-0 divide-y pb-0">{children}</Card>
     </section>
   );
 }
@@ -57,7 +59,7 @@ export function SettingRow({ label, icon, as: Row = "div", className, children }
     <Row
       className={cn(
         "flex min-h-12 items-center gap-3 px-4 py-2 has-data-disabled:text-muted-foreground [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground",
-        Row === "label" && "hover:bg-accent/50 has-data-disabled:hover:bg-transparent",
+        Row === "label" && "hover:bg-hover has-data-disabled:hover:bg-transparent",
         className,
       )}
     >
@@ -68,12 +70,23 @@ export function SettingRow({ label, icon, as: Row = "div", className, children }
   );
 }
 
+/** A settings row that is a switch: label left, track right, a click anywhere on it toggles. */
+export function SwitchRow({ icon, className, ...props }: { icon?: ReactNode } & ComponentProps<typeof Switch>) {
+  return (
+    <div className="relative [&>svg]:pointer-events-none [&>svg]:absolute [&>svg]:start-4 [&>svg]:top-1/2 [&>svg]:z-20 [&>svg]:size-4 [&>svg]:-translate-y-1/2 [&>svg]:text-muted-foreground">
+      {icon}
+      <Switch className={cn("min-h-12 flex-row-reverse justify-between px-4 hover:bg-hover", icon && "ps-11", className)} {...props} />
+    </div>
+  );
+}
+
 /** A quiet round icon button; its label is the tooltip. */
 export function IconButton({ label, children, ...props }: { label: string; children: ReactNode } & ComponentProps<typeof Button>) {
   return (
-    <Tooltip>
-      <TooltipTrigger render={<Button variant="outline" size="icon" className="rounded-full before:rounded-full" aria-label={label} {...props} />}>{children}</TooltipTrigger>
-      <TooltipPopup>{label}</TooltipPopup>
+    <Tooltip content={label}>
+      <Button variant="tertiary" size="icon" aria-label={label} {...props}>
+        {children}
+      </Button>
     </Tooltip>
   );
 }
@@ -85,6 +98,7 @@ export function IconButton({ label, children, ...props }: { label: string; child
 export function Confirm({ label, question, description, onConfirm }: { label: string; question: string; description?: string; onConfirm(): void | Promise<unknown> }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const level = Math.min(useSurface() + 4, 8); // as Fluid's DialogContent: four steps above what it opens over
   const confirm = () => {
     setBusy(true);
     return Promise.resolve(onConfirm()).finally(() => {
@@ -92,23 +106,22 @@ export function Confirm({ label, question, description, onConfirm }: { label: st
       setOpen(false);
     });
   };
-  const trigger: ReactElement = <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:bg-destructive/8 hover:text-destructive-foreground" aria-label={label} />;
+  const trigger: ReactElement = <Button variant="ghost" size="icon-compact" className="hover:text-destructive-foreground" aria-label={label} />;
   return (
     <AlertDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
-      <Tooltip>
-        <TooltipTrigger render={<AlertDialogTrigger render={trigger} />}>
+      <Tooltip content={label}>
+        <AlertDialogTrigger render={trigger}>
           <Trash2Icon />
-        </TooltipTrigger>
-        <TooltipPopup>{label}</TooltipPopup>
+        </AlertDialogTrigger>
       </Tooltip>
-      <AlertDialogPopup>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{question}</AlertDialogTitle>
+      <AlertDialogPopup bottomStickOnMobile={false} className={cn("max-w-[400px] rounded-xl border-0 p-6 before:hidden", surfaceClasses(level))}>
+        <AlertDialogHeader className="gap-1.5 p-0 text-left max-sm:pb-0">
+          <AlertDialogTitle className="font-semibold font-sans text-base leading-6">{question}</AlertDialogTitle>
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        <AlertDialogFooter variant="bare" className="mt-6 flex-row justify-end p-0">
           <AlertDialogClose render={<Button variant="ghost" disabled={busy} />}>Cancel</AlertDialogClose>
-          <Button variant="destructive" loading={busy} onClick={confirm}>
+          <Button variant="secondary" className="text-destructive-foreground" loading={busy} onClick={confirm}>
             {label}
           </Button>
         </AlertDialogFooter>
@@ -130,13 +143,9 @@ export function MediaControls({ policy, onChange }: { policy: MediaPolicy; onCha
   useEffect(() => setMaxMb(policy.maxMb), [policy.maxMb]);
   return (
     <>
-      <SettingRow as="label" label="Save media">
-        <Switch checked={policy.enabled} onCheckedChange={(enabled) => onChange({ ...policy, enabled })} />
-      </SettingRow>
+      <SwitchRow label="Save media" checked={policy.enabled} onToggle={() => onChange({ ...policy, enabled: !policy.enabled })} />
       {DEPENDENT_SWITCHES.map(([key, label]) => (
-        <SettingRow key={key} as="label" label={label} className="ps-10">
-          <Switch checked={policy[key]} disabled={!policy.enabled} onCheckedChange={(checked) => onChange({ ...policy, [key]: checked })} />
-        </SettingRow>
+        <SwitchRow key={key} label={label} className="ps-10" checked={policy[key]} disabled={!policy.enabled} onToggle={() => onChange({ ...policy, [key]: !policy[key] })} />
       ))}
       <SettingRow as="label" label="Skip files larger than" className="ps-10">
         <NumberField
