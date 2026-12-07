@@ -144,7 +144,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
     <>
       <Bar>
         <PlatformIcon plugin={site} />
-        {b.collections.map((c) => (
+        {[...new Set(b.memberships?.map((m) => m.collection) ?? b.collections)].filter(Boolean).map((c) => (
           <span key={c} className={cn(PILL, "text-muted-foreground")}>
             {c}
           </span>

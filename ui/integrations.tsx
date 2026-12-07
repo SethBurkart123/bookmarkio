@@ -19,9 +19,10 @@ import {
   StarIcon,
   ThumbsUpIcon,
   TriangleAlertIcon,
+  UploadIcon,
   type LucideIcon,
 } from "lucide-react";
-import { cloneElement, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
+import { cloneElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { accountName, COMPLETE_PER_RUN, type Account, type Api, type AppEvent, type MediaPolicy, type SettingField, type Settings } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
 import { Confirm, Fields, IconButton, MediaControls, Pane, Section, SettingRow, SwitchRow } from "./controls.tsx";
@@ -36,15 +37,17 @@ import { Empty, EmptyContent, EmptyDescription, EmptyMedia, EmptyTitle } from "@
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/fluid/switch";
 import { Tooltip } from "@/components/fluid/tooltip";
+import { toastManager } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
-export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings };
+export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; canSync?: boolean; canImport?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings };
 export type Update = (id: string, body: Api["PATCH /api/accounts/:id"]["in"]) => void;
 /** all and plugins: every platform's, to offer and show shared sign-ins. */
 type Props = { plugin: Plugin; accounts: Api["GET /api/accounts"]["out"]; all: Account[]; plugins: Plugin[]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
 
 const FEED_ICONS: Record<string, LucideIcon> = {
   bookmarks: BookmarkIcon,
+  Bookmarks: BookmarkIcon,
   saved: BookmarkIcon,
   likes: HeartIcon,
   favorites: StarIcon,
@@ -65,7 +68,14 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
   const connect = (profile?: string) => api("POST /api/accounts", { body: { plugin: plugin.id, profile } }).then(signIn);
   const nameOf = (x: Account) => accountName(x, plugins.find((p) => p.id === x.plugin)?.name ?? x.plugin);
 
-  const connectButton = (
+  // A plugin reading this Mac has no sign-in: Connect makes its one account.
+  const local = !plugin.loginUrl && !!plugin.canSync;
+  const connectable = !!plugin.loginUrl || (local && plugin.available);
+  const connectButton = local ? (
+    <Button leadingIcon={PlusIcon} onClick={() => connect()}>
+      Connect
+    </Button>
+  ) : (
     <SignInMenu plugin={plugin.id} accounts={all} plugins={plugins} onPick={connect}>
       <Button leadingIcon={LogInIcon}>Connect</Button>
     </SignInMenu>
@@ -79,7 +89,7 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
 
   if (!a)
     return settings ? (
-      <Pane icon={<PlatformIcon plugin={plugin} />} title={plugin.name} actions={plugin.loginUrl && connectButton}>
+      <Pane icon={<PlatformIcon plugin={plugin} />} title={plugin.name} actions={connectable && connectButton}>
         {settings}
       </Pane>
     ) : (
@@ -88,10 +98,10 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
           <PlatformIcon plugin={plugin} />
         </EmptyMedia>
         <EmptyTitle>{plugin.name}</EmptyTitle>
-        {plugin.loginUrl ? (
+        {connectable ? (
           <EmptyContent>{connectButton}</EmptyContent>
         ) : (
-          <EmptyDescription>Links you add are saved here.</EmptyDescription>
+          <EmptyDescription>{local ? "Not found on this Mac" : "Links you add are saved here."}</EmptyDescription>
         )}
       </Empty>
     );
@@ -191,11 +201,13 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
             );
           })}
         </Card>
-        <SignInMenu plugin={plugin.id} accounts={all} plugins={plugins} onPick={connect}>
-          <Button variant="ghost" size="compact" className="justify-self-start text-muted-foreground" leadingIcon={PlusIcon}>
-            Add account
-          </Button>
-        </SignInMenu>
+        {!local && (
+          <SignInMenu plugin={plugin.id} accounts={all} plugins={plugins} onPick={connect}>
+            <Button variant="ghost" size="compact" className="justify-self-start text-muted-foreground" leadingIcon={PlusIcon}>
+              Add account
+            </Button>
+          </SignInMenu>
+        )}
       </section>
 
       {error && a.status !== "syncing" && (
@@ -244,6 +256,12 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
         )}
       </Section>
 
+      {plugin.canImport && (
+        <Section title="Import">
+          <ImportFile account={id} />
+        </Section>
+      )}
+
       {global && (
         <Section
           title="Media"
@@ -261,6 +279,40 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
 
       {settings}
     </Pane>
+  );
+}
+
+/** The plugin's own file format, uploaded and filed under the account. */
+function ImportFile({ account }: { account: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const upload = async (file: File) => {
+    const body = new FormData();
+    body.set("file", file);
+    body.set("account", account);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/import", { method: "POST", body });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error);
+      toastManager.add({ title: `${out.added.toLocaleString()} added`, description: out.existing ? `${out.existing.toLocaleString()} already saved` : undefined });
+    } catch (e) {
+      toastManager.add({ type: "error", title: (e as Error).message });
+    }
+    setBusy(false);
+  };
+  return (
+    <SettingRow icon={<UploadIcon />} label="Bookmarks file">
+      <input ref={input} type="file" hidden onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = ""; // so choosing the same file again still fires
+          if (file) void upload(file);
+        }}
+      />
+      <Button variant="tertiary" size="compact" loading={busy} onClick={() => input.current?.click()}>
+        Choose file
+      </Button>
+    </SettingRow>
   );
 }
 

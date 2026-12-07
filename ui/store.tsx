@@ -55,7 +55,7 @@ export function AddPlatform({ search, plugins, accounts, open, signIn }: Props) 
   for (const source of sources)
     for (const p of source.plugins)
       if (p.state !== "shadowed" && !(p.state === "available" && entries.has(p.id))) entries.set(p.id, { ...entries.get(p.id), ...p, source });
-  const all = [...entries.values()].filter((p) => (p.kind === "search") === !!search).sort((a, b) => a.name.localeCompare(b.name));
+  const all = [...entries.values()].filter((p) => (p.kind === "search") === !!search && plugins.find((x) => x.id === p.id)?.available !== false).sort((a, b) => a.name.localeCompare(b.name));
   const shown = all.filter((p) => `${p.name} ${p.description ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()));
   const manySources = new Set(all.map((p) => p.source)).size > 1;
 
@@ -73,6 +73,12 @@ export function AddPlatform({ search, plugins, accounts, open, signIn }: Props) 
             Connect
           </Button>
         </SignInMenu>
+      );
+    if (loaded?.canSync && !loaded.loginUrl && !accounts.some((a) => a.plugin === p.id))
+      return (
+        <Button variant="tertiary" size="compact" leadingIcon={PlusIcon} loading={busy === p.id} onClick={() => connect(p.id)}>
+          Connect
+        </Button>
       );
     if (loaded)
       return (
