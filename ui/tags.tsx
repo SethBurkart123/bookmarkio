@@ -181,11 +181,11 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
         render={
           trigger ??
           (value.length ? (
-            <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Add tag">
+            <Button variant="ghost" size="icon-xs" className="rounded-full text-muted-foreground" aria-label="Add tag">
               <PlusIcon />
             </Button>
           ) : (
-            <Button variant="ghost" size="xs" leadingIcon={PlusIcon} className="-ms-2 rounded-full">
+            <Button variant="ghost" size="xs" leadingIcon={PlusIcon} className="-ms-2 rounded-full text-muted-foreground">
               Add tag
             </Button>
           ))
@@ -310,7 +310,7 @@ function Editor({ name, style, posts, onStyle, onDelete, onBack }: EditorProps) 
       }}
     >
       <div className="flex items-center gap-2">
-        <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Back to tags" onClick={onBack}>
+        <Button variant="ghost" size="icon-xs" className="rounded-full text-muted-foreground" aria-label="Back to tags" onClick={onBack}>
           <ChevronLeftIcon />
         </Button>
         <TagPill name={name} style={style} />
