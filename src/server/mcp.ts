@@ -1,27 +1,56 @@
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { pluginFile } from "../plugins";
+import { paths } from "../paths";
+import { loadPlugin, pluginFile } from "../plugins";
 import { store } from "../store";
-import { edit, resume, type Deps } from "./index";
+import { connect, edit, resume, type Deps } from "./index";
 
 const CONTRACTS = join(import.meta.dir, "../contracts.ts");
 
-const INSTRUCTIONS = `bookmarkest pulls a user's saved posts from platforms (X, Reddit, YouTube, ...) into one local database.
-Each platform is a plugin: a TypeScript file that default-exports the \`Plugin\` interface from ${CONTRACTS}
-(read that file first: Plugin, Feed, SyncContext, Item, NeedsAuth, html). feeds(ctx) lists the account's saved lists
-(Bookmarks, Likes, playlists); sync(ctx, feed) drives a signed-in Playwright page (ctx.page) and yields one feed's Items
-newest-saved first. render(bookmark, view) returns the timeline "card" or the opened "detail" view, built with html\`\`:
-plain HTML only, no scripts (<details>, <video controls> and links for interaction).
-When a platform changes, the account's sync fails and the account is paused. Repair loop:
-inspect_account (error, last sync log, plugin source) -> capture (see what the page loads now) ->
-write_plugin (fixed source) -> test_sync (dry run per feed, repeat until it yields correct items) -> resume_account.
-Every bookmark carries collections (the feeds it was found in) and tags. Tagging loop:
-list_bookmarks with untagged: true (page with offset) -> decide tags from each row -> tag_bookmarks in bulk.
-Reuse the user's existing tags where they fit.`;
+const INSTRUCTIONS = `bookmarkest pulls a user's saved posts from platforms into one local database. Each platform is a plugin:
+one TypeScript file that default-exports the Plugin interface from ${CONTRACTS} (read it: Plugin, Feed, SyncContext, Item,
+NeedsAuth, html). feeds(ctx) lists the account's saved lists (Bookmarks, Likes, playlists); sync(ctx, feed) drives the
+signed-in Playwright page ctx.page and yields that feed's Items newest-saved first; render(bookmark, "card" | "detail")
+returns the timeline entry and the opened post.
+
+Rules: plugins run on a real person's account.
+- Read-only: never like, post, follow or change anything on the site.
+- One request at a time, with human-ish pauses (1-3 s) between pages.
+- Never hard-code tokens, cookies, query ids or usernames: read them from the signed-in page at run time.
+- Logged out: throw new NeedsAuth(). Site shape changed: throw an Error saying exactly what was expected and what came back.
+- render builds with html\`\`: no scripts (use <details>, <video controls>, links). Prefix every CSS class with the plugin id.
+
+A. Repair a paused account
+1. inspect_account: its error, last sync log and plugin source.
+2. capture the page the plugin reads, and read the saved responses to see what the site serves now.
+3. write_plugin with the fix.
+4. test_sync until every feed returns correct items.
+5. resume_account.
+
+B. Add a new platform
+1. read_plugin an existing plugin (list_plugins) as the example; the contract is ${CONTRACTS}.
+2. write_plugin a first version under a new id: name, loginUrl, feeds (ids must stay stable: the user's on/off switches
+   key on them), and a sync that throws new Error("not built yet"). list_plugins must show it loading.
+3. connect_account: a sign-in window opens on the user's screen. Ask the human to log in and close the window, then poll
+   list_accounts until the account's status leaves needs_auth. Its first sync then fails with "not built yet"; expected.
+4. capture the saved-items pages (scrolls for more) and read the saved responses: endpoint, pagination, fields.
+5. write_plugin the real sync and the Meta type it stores in item.meta.
+6. test_sync with a limit above one page until every feed returns correct items across several pages.
+7. write_plugin render (card and detail) and css.
+8. resume_account for a real sync.
+
+Tagging: list_bookmarks with untagged: true (page with offset) -> tag_bookmarks in bulk, reusing the user's existing tags.`;
 
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
+
+/** Bun's syntax errors keep their line in position, and a file with several comes as an AggregateError. */
+function loadError(e: any): string {
+  if (e instanceof AggregateError) return e.errors.map(loadError).join("\n");
+  return e?.position ? `line ${e.position.line}:${e.position.column} ${e.message}` : String(e?.message ?? e);
+}
 
 function account(id: string) {
   const a = store.account(id);
@@ -111,6 +140,38 @@ function server(deps: Deps) {
   );
 
   mcp.registerTool(
+    "list_plugins",
+    {
+      description:
+        "List every plugin file with its id, name, loginUrl, file path and whether it loads. A file that fails to load (syntax error, no default export) is listed with its error.",
+    },
+    async () => {
+      const files = (await readdir(paths.plugins)).filter((f) => f.endsWith(".ts"));
+      const plugins = files.map(async (f) => {
+        const id = f.slice(0, -3);
+        const file = join(paths.plugins, f);
+        try {
+          const { name, loginUrl } = await loadPlugin(id);
+          return { id, name, loginUrl, file, loads: true };
+        } catch (e) {
+          return { id, file, loads: false, error: loadError(e) };
+        }
+      });
+      return json(await Promise.all(plugins));
+    },
+  );
+
+  mcp.registerTool(
+    "connect_account",
+    {
+      description:
+        "Create an account for a plugin in the user's shared browser profile and open its sign-in window on the user's screen. Returns the account at once, status needs_auth. Ask the human to log in in that window and then close it; poll list_accounts until this account's status leaves needs_auth before continuing.",
+      inputSchema: { plugin: z.string() },
+    },
+    async ({ plugin }) => json(await connect(deps, plugin)),
+  );
+
+  mcp.registerTool(
     "read_plugin",
     { description: "Read a plugin's TypeScript source by plugin id (e.g. \"x\", \"reddit\").", inputSchema: { id: z.string() } },
     async ({ id }) => json({ file: pluginFile(id), source: await Bun.file(pluginFile(id)).text() }),
@@ -119,7 +180,7 @@ function server(deps: Deps) {
   mcp.registerTool(
     "write_plugin",
     {
-      description: `Replace a plugin's TypeScript source (the whole file). It must default-export a Plugin (${CONTRACTS}). Takes effect on the next sync with no restart; run test_sync to check it before resume_account.`,
+      description: `Create or replace a plugin's TypeScript source (the whole file); a new id creates a new plugin. It must default-export a Plugin (${CONTRACTS}). Takes effect on the next sync with no restart; run test_sync to check it before resume_account.`,
       inputSchema: { id: z.string(), source: z.string() },
     },
     async ({ id, source }) => {

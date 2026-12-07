@@ -13,6 +13,7 @@ import { mcp } from "./mcp";
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
 
 const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
+const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional() });
 const BookmarksQuery = z.object({
   q: z.string().optional(),
   plugin: z.string().optional(),
@@ -65,6 +66,23 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; not
   store.saveBookmark(b);
   await deps.index.upsert(b); // search covers tags and notes
   return b;
+}
+
+/** Creates an account for the plugin and opens its sign-in window; returns before the user has signed in. */
+export async function connect(deps: Deps, plugin: string) {
+  await loadPlugin(plugin).catch((e) => {
+    throw new HTTPException(400, { message: `Unknown plugin ${plugin}: ${message(e)}` });
+  });
+  let id = plugin;
+  for (let n = 2; store.account(id); n++) id = `${plugin}-${n}`;
+  // Accounts of one plugin would overwrite each other's cookies, so each takes the first profile its plugin is not in yet.
+  const taken = new Set(store.accounts().filter((a) => a.plugin === plugin).map((a) => a.profile));
+  let profile = "default";
+  for (let n = 2; taken.has(profile); n++) profile = `default-${n}`;
+  const created: Account = { id, plugin, profile, status: "needs_auth", enabled: true };
+  store.saveAccount(created);
+  void signIn(deps, id);
+  return created;
 }
 
 export function resume(deps: Deps, id: string) {
@@ -128,31 +146,22 @@ export function serve(deps: Deps, port = PORT) {
     return new Response(blob); // Bun answers Range requests for file bodies itself
   });
 
-  app.get("/api/plugins", async (c) => c.json((await loadPlugins()).map(({ id, name }) => ({ id, name }))));
+  app.get("/api/plugins", async (c) => c.json((await loadPlugins()).map(({ id, name, loginUrl }) => ({ id, name, loginUrl }))));
 
   app.get("/api/accounts", (c) => c.json(store.accounts()));
 
   app.post("/api/accounts", async (c) => {
     const { plugin } = await body(c, z.object({ plugin: z.string() }));
-    await loadPlugin(plugin).catch((e) => {
-      throw new HTTPException(400, { message: `Unknown plugin ${plugin}: ${message(e)}` });
-    });
-    let id = plugin;
-    for (let n = 2; store.account(id); n++) id = `${plugin}-${n}`;
-    // Accounts of one plugin would overwrite each other's cookies, so each takes the first profile its plugin is not in yet.
-    const taken = new Set(store.accounts().filter((a) => a.plugin === plugin).map((a) => a.profile));
-    let profile = "default";
-    for (let n = 2; taken.has(profile); n++) profile = `default-${n}`;
-    const created: Account = { id, plugin, profile, status: "needs_auth" };
-    store.saveAccount(created);
-    void signIn(deps, id);
-    return c.json(created);
+    return c.json(await connect(deps, plugin));
   });
 
   app.patch("/api/accounts/:id", async (c) => {
-    const id = account(c.req.param("id")).id;
-    const { media } = await body(c, z.object({ media: Policy.nullable() }));
-    return c.json(store.updateAccount(id, { media: media ?? undefined }));
+    const before = account(c.req.param("id"));
+    const { media, ...switches } = await body(c, AccountPatch);
+    // A key left out stays as it is; media null removes the override (updateAccount drops undefined keys).
+    const after = store.updateAccount(before.id, media === undefined ? switches : { ...switches, media: media ?? undefined });
+    if (after.enabled && !before.enabled) void deps.sync.run(before.id);
+    return c.json(after);
   });
 
   app.delete("/api/accounts/:id", async (c) => {

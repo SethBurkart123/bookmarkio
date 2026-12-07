@@ -1,9 +1,9 @@
 import { afterAll, expect, mock, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Access, Account, Bookmark, Capture, Facets, Media, SearchIndex, Sync } from "../src/contracts";
+import { DEFAULT_MEDIA_POLICY, type Access, type Account, type Bookmark, type Capture, type Facets, type Media, type SearchIndex, type Sync } from "../src/contracts";
 import { paths } from "../src/paths";
 import { serve } from "../src/server";
 import { store } from "../src/store";
@@ -50,7 +50,7 @@ test("host and origin checks", async () => {
 
 test("creating an account signs in, then goes idle and syncs", async () => {
   const res = await post("/api/accounts", { plugin: "srv" });
-  expect(await res.json()).toMatchObject({ id: "srv", profile: "default", status: "needs_auth" });
+  expect(await res.json()).toMatchObject({ id: "srv", profile: "default", status: "needs_auth", enabled: true });
   expect(access.signIn).toHaveBeenCalledWith("default", "https://srv.test/login");
   finishSignIn();
   await Bun.sleep(20);
@@ -63,8 +63,34 @@ test("creating an account signs in, then goes idle and syncs", async () => {
   expect((await post("/api/accounts", { plugin: "nope" })).status).toBe(400);
 });
 
+test("plugins list their login URL", async () => {
+  expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srv", name: "SRV", loginUrl: "https://srv.test/login" });
+});
+
+test("PATCH sets media, enabled and feedsOff independently; switching an account back on syncs it", async () => {
+  store.saveAccount({ id: "sw", plugin: "srv", profile: "sw", status: "idle", enabled: true });
+  const patch = async (body: unknown) => {
+    const res = await api("/api/accounts/sw", { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+    return res.ok ? res.json() : res.status;
+  };
+  const media = { ...DEFAULT_MEDIA_POLICY, videos: true };
+  expect(await patch({ media })).toMatchObject({ media, enabled: true });
+  expect(await patch({ feedsOff: ["likes", "gone-feed"] })).toMatchObject({ media, enabled: true, feedsOff: ["likes", "gone-feed"] });
+  (sync.run as any).mockClear();
+  expect(await patch({ enabled: false })).toMatchObject({ media, enabled: false, feedsOff: ["likes", "gone-feed"] });
+  expect(sync.run).not.toHaveBeenCalled();
+  const cleared = await patch({ enabled: true, media: null });
+  expect(cleared).toMatchObject({ enabled: true, feedsOff: ["likes", "gone-feed"] });
+  expect(cleared.media).toBeUndefined();
+  expect(sync.run).toHaveBeenCalledWith("sw");
+  expect(await patch({ enabled: "yes" })).toBe(400);
+  expect(await patch({ feedsOff: "likes" })).toBe(400);
+  expect(await patch({ media: { enabled: true } })).toBe(400);
+  expect(store.account("sw")).toEqual(cleared);
+});
+
 test("bookmarks render through plugins, escape, fall back, and follow search order", async () => {
-  store.saveAccount({ id: "feed", plugin: "srv", profile: "feed", status: "idle" });
+  store.saveAccount({ id: "feed", plugin: "srv", profile: "feed", status: "idle", enabled: true });
   store.saveBookmark(bookmark("feed", "srv", 1, "hi <script>x</script>"));
   store.saveBookmark(bookmark("feed", "srvbad", 2, "bad <b>"));
   const feed: any[] = await (await api("/api/bookmarks?plugin=srv")).json();
@@ -118,7 +144,7 @@ test("events stream store changes", async () => {
   const controller = new AbortController();
   const res = await api("/api/events", { signal: controller.signal });
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
-  store.saveAccount({ id: "evt", plugin: "srv", profile: "evt", status: "idle" });
+  store.saveAccount({ id: "evt", plugin: "srv", profile: "evt", status: "idle", enabled: true });
   let text = "";
   while (!text.includes('"evt"')) text += (await reader.read()).value;
   expect(text).toContain('data: {"type":"account","account":{"id":"evt"');
@@ -139,8 +165,8 @@ test("media: traversal refused, ranges served", async () => {
 });
 
 test("deleting an account removes everything; its profile goes with the last account in it", async () => {
-  store.saveAccount({ id: "gone", plugin: "srv", profile: "shared", status: "idle" });
-  store.saveAccount({ id: "stays", plugin: "srvbad", profile: "shared", status: "idle" });
+  store.saveAccount({ id: "gone", plugin: "srv", profile: "shared", status: "idle", enabled: true });
+  store.saveAccount({ id: "stays", plugin: "srvbad", profile: "shared", status: "idle", enabled: true });
   store.saveBookmark(bookmark("gone", "srv", 1, "a"));
   expect((await api("/api/accounts/gone", { method: "DELETE" })).status).toBe(200);
   expect(index.remove).toHaveBeenCalledWith("gone:1");
@@ -152,9 +178,9 @@ test("deleting an account removes everything; its profile goes with the last acc
   expect(access.deleteProfile).toHaveBeenCalledWith("shared");
 });
 
-test("an account stored before shared profiles keeps a profile named after its id", async () => {
+test("an account stored before shared profiles and switches keeps a profile named after its id and is on", async () => {
   store.saveAccount({ id: "legacy", plugin: "srv", status: "idle" } as Account);
-  expect(store.account("legacy")?.profile).toBe("legacy");
+  expect(store.account("legacy")).toMatchObject({ profile: "legacy", enabled: true });
   expect(((await (await api("/api/accounts")).json()) as Account[]).find((a) => a.id === "legacy")?.profile).toBe("legacy");
 });
 
@@ -165,7 +191,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["capture", "inspect_account", "list_accounts", "list_bookmarks", "read_plugin", "resume_account", "tag_bookmarks", "test_sync", "write_plugin"],
+    ["capture", "connect_account", "inspect_account", "list_accounts", "list_bookmarks", "list_plugins", "read_plugin", "resume_account", "tag_bookmarks", "test_sync", "write_plugin"],
   );
 
   const source = plugin("srvnew", "return html`new`;");
@@ -193,5 +219,33 @@ test("MCP tools over HTTP", async () => {
   expect((await list({ untagged: true })).map((r: any) => r.id)).toEqual(["mcp:3"]);
   expect((await tag({ ids: ["mcp:3", "mcp:nope"], add: ["x"] })).isError).toBe(true);
   expect(store.bookmark("mcp:3")!.tags).toEqual([]);
+  await client.close();
+});
+
+test("MCP: an agent adds a new platform end to end", async () => {
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
+  const call = async (name: string, args: Record<string, unknown> = {}) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
+  const listed = async (id: string) => (await call("list_plugins")).find((p: any) => p.id === id);
+
+  await Bun.write(join(paths.plugins, "srvbroken.ts"), 'export default {\n  id: "srvbroken",,\n};');
+  expect(await listed("srv")).toEqual({ id: "srv", name: "SRV", loginUrl: "https://srv.test/login", file: join(paths.plugins, "srv.ts"), loads: true });
+  expect(await listed("srvbroken")).toMatchObject({ id: "srvbroken", loads: false, error: expect.stringContaining('line 2:19 Expected identifier but found ","') });
+  rmSync(join(paths.plugins, "srvbroken.ts"));
+
+  expect(await call("write_plugin", { id: "srvadd", source: plugin("srvadd", "return html`a`;") })).toMatchObject({ file: join(paths.plugins, "srvadd.ts") });
+  expect(await listed("srvadd")).toMatchObject({ name: "SRVADD", loginUrl: "https://srvadd.test/login", loads: true });
+
+  expect(await call("connect_account", { plugin: "srvadd" })).toEqual({ id: "srvadd", plugin: "srvadd", profile: "default", status: "needs_auth", enabled: true });
+  expect(access.signIn).toHaveBeenLastCalledWith("default", "https://srvadd.test/login");
+  finishSignIn();
+  await Bun.sleep(20);
+  expect((await call("list_accounts")).find((a: Account) => a.id === "srvadd")).toMatchObject({ status: "idle" });
+
+  expect(await call("test_sync", { accountId: "srvadd" })).toEqual({ feeds: [], log: ["fake test"] });
+  (sync.run as any).mockClear();
+  expect(await call("resume_account", { accountId: "srvadd" })).toMatchObject({ id: "srvadd", status: "idle" });
+  expect(sync.run).toHaveBeenCalledWith("srvadd");
+  store.deleteAccount("srvadd"); // frees "default" for e2e.test.ts
   await client.close();
 });

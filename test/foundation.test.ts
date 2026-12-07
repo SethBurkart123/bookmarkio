@@ -5,7 +5,7 @@ import { html } from "../src/contracts";
 import { loadPlugin, pluginFile } from "../src/plugins";
 import { store, subscribe } from "../src/store";
 
-const account = (id: string): Account => ({ id, plugin: "x", profile: id, status: "idle" });
+const account = (id: string): Account => ({ id, plugin: "x", profile: id, status: "idle", enabled: true });
 const bookmark = (accountId: string, externalId: string, savedAt: string, patch: Partial<Bookmark> = {}): Bookmark => ({
   id: `${accountId}:${externalId}`,
   accountId,
@@ -98,7 +98,7 @@ test("updateAccount merges, drops undefined keys, rejects unknown ids", () => {
   const id = "f-update";
   store.saveAccount({ ...account(id), lastError: "boom" });
   const updated = store.updateAccount(id, { status: "paused", lastError: undefined });
-  expect(updated).toEqual({ id, plugin: "x", profile: id, status: "paused" });
+  expect(updated).toEqual({ id, plugin: "x", profile: id, status: "paused", enabled: true });
   expect(store.account(id)).toEqual(updated);
   expect("lastError" in store.account(id)!).toBe(false);
   expect(() => store.updateAccount("f-nobody", { status: "idle" })).toThrow();

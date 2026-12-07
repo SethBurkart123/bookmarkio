@@ -22,6 +22,10 @@ export interface Account {
   lastError?: string;
   lastSyncedAt?: string;
   media?: MediaPolicy; // overrides the global policy when set
+  /** Off: the schedule skips it and nothing is deleted. A manual sync still runs. */
+  enabled: boolean;
+  feeds?: Feed[]; // the saved lists its plugin reported at the last run
+  feedsOff?: string[]; // ids of feeds the user turned off; kept even while a feed is missing
 }
 
 export interface Attachment {
@@ -192,13 +196,14 @@ export interface Facets {
 
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp. */
 export interface Api {
-  "GET /api/plugins": { out: { id: string; name: string }[] };
+  "GET /api/plugins": { out: { id: string; name: string; loginUrl: string }[] };
   "GET /api/accounts": { out: Account[] };
   /** Creates the account and opens its sign-in window. */
   "POST /api/accounts": { in: { plugin: string }; out: Account };
   /** Removes the account with its profile, bookmarks and media. */
   "DELETE /api/accounts/:id": {};
-  "PATCH /api/accounts/:id": { in: { media: MediaPolicy | null }; out: Account };
+  /** Each key is optional. media null clears the override; enabled true also starts a sync. */
+  "PATCH /api/accounts/:id": { in: { media?: MediaPolicy | null; enabled?: boolean; feedsOff?: string[] }; out: Account };
   /** These three return at once; progress arrives as events. */
   "POST /api/accounts/:id/signin": {};
   "POST /api/accounts/:id/sync": {};

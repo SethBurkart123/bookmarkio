@@ -27,7 +27,7 @@ const sync = createSync({
 });
 
 function account(id: string, patch: Partial<Account> = {}) {
-  store.saveAccount({ id, plugin: "sync-fake", profile: id, status: "idle", ...patch });
+  store.saveAccount({ id, plugin: "sync-fake", profile: id, status: "idle", enabled: true, ...patch });
 }
 
 /** Feeds named by the keys of lists, looked up when the run starts, counting how many items each one pulled. */
@@ -129,6 +129,40 @@ test("a feed found at run time adds its name and keeps the note, tags and saved 
   expect(store.bookmark("keep:k")).toEqual({ ...edited, collections: ["Saved", "Watch later"] });
 });
 
+test("the feed list is on the account before any item; feeds switched off are skipped, even mid-run, and keep their bookmarks", async () => {
+  account("lists");
+  const lists = { Bookmarks: ["b"], Likes: ["l"], Later: ["w"] };
+  /** Plays the lists, calling before() as each feed starts. */
+  const play = (before: (feed: Feed) => void) => {
+    const pulled = feeds("lists", lists);
+    const { sync: pull } = fakes.lists!;
+    fakes.lists!.sync = (ctx, feed) => {
+      before(feed);
+      return pull(ctx, feed);
+    };
+    return pulled;
+  };
+
+  let atFirstFeed: unknown;
+  play(() => (atFirstFeed ??= { feeds: store.account("lists")?.feeds, stored: externalIds("lists") }));
+  await sync.run("lists");
+  const all = [{ id: "bookmarks", name: "Bookmarks" }, { id: "likes", name: "Likes" }, { id: "later", name: "Later" }];
+  expect(atFirstFeed).toEqual({ feeds: all, stored: [] });
+  expect(externalIds("lists").sort()).toEqual(["b", "l", "w"]);
+
+  store.updateAccount("lists", { feedsOff: ["likes"] });
+  const pulled = play((feed) => {
+    if (feed.id === "bookmarks") store.updateAccount("lists", { feedsOff: ["likes", "later"] });
+  });
+  await sync.run("lists");
+  expect(pulled).toEqual({ Bookmarks: 1 });
+  expect(sync.log("lists")).toEqual(expect.arrayContaining(["feed Likes: off, skipped", "feed Later: off, skipped"]));
+  expect(externalIds("lists").sort()).toEqual(["b", "l", "w"]);
+  expect(store.account("lists")).toMatchObject({ status: "idle", feeds: all, feedsOff: ["likes", "later"] });
+
+  expect((await sync.test("lists")).feeds.map((f) => f.feed.id)).toEqual(["bookmarks", "likes", "later"]);
+});
+
 test("NeedsAuth sets needs_auth", async () => {
   account("auth");
   feed("auth", [], new NeedsAuth("logged out"));
@@ -179,15 +213,17 @@ test("test() is a dry run per feed on the plugin file as it is now", async () =>
   expect(externalIdsPerFeed(await sync.test("dry", 1))).toEqual([["A", ["v2-a0"]], ["B", ["v2-b0"]]]);
 });
 
-test("start() resets stuck accounts and runs the due ones once", async () => {
+test("start() resets stuck accounts and runs the due, enabled ones once", async () => {
   let tick = () => {};
   const realSetInterval = globalThis.setInterval;
   globalThis.setInterval = ((fn: () => void) => (tick = fn)) as any;
   try {
     account("stuck", { status: "syncing", lastSyncedAt: new Date().toISOString() });
     account("due");
+    account("off", { enabled: false });
     const pulled = feed("due", ["x"]);
     feed("stuck", ["y"]);
+    feed("off", ["z"]);
 
     sync.start();
     expect(store.account("stuck")?.status).toBe("idle");
@@ -197,6 +233,9 @@ test("start() resets stuck accounts and runs the due ones once", async () => {
     tick();
     await Bun.sleep(20);
     expect(pulled.Saved).toBe(1);
+    expect(externalIds("off")).toEqual([]);
+    await sync.run("off");
+    expect(externalIds("off")).toEqual(["z"]);
   } finally {
     globalThis.setInterval = realSetInterval;
   }

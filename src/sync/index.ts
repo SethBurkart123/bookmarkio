@@ -30,13 +30,24 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
   const saveMedia = inBackground("media", (b) => deps.media.save(b));
   const index = inBackground("index", (b) => deps.index.upsert(b));
 
-  /** Loads the plugin fresh and, feed by feed, hands each item to the feed's handler until the feed ends or the handler returns true. */
-  async function pull(account: Account, log: (m: string) => void, startFeed: (feed: Feed) => (item: Item) => boolean) {
+  /**
+   * Loads the plugin fresh, hands its feed list to listed, then, feed by feed, hands each item to the feed's handler
+   * until the feed ends or the handler returns true. A feed whose startFeed returns no handler is skipped.
+   */
+  async function pull(
+    account: Account,
+    log: (m: string) => void,
+    listed: (feeds: Feed[]) => void,
+    startFeed: (feed: Feed) => ((item: Item) => boolean) | undefined,
+  ) {
     const plugin = await loadPlugin(account.plugin);
     await deps.access.withPage(account.profile, async (page) => {
       const ctx = { page, account, log };
-      for (const feed of await plugin.feeds(ctx)) {
+      const feeds = await plugin.feeds(ctx);
+      listed(feeds);
+      for (const feed of feeds) {
         const onItem = startFeed(feed);
+        if (!onItem) continue;
         for await (const item of plugin.sync(ctx, feed)) if (onItem(item)) break;
       }
     });
@@ -51,7 +62,14 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     try {
       const account = store.updateAccount(accountId, { status: "syncing" });
       log(`started ${account.plugin} sync`);
-      await pull(account, log, (feed) => {
+      // Stored before any item, so the UI shows a switch per feed while a first sync is still running.
+      const listed = (feeds: Feed[]) => void store.updateAccount(accountId, { feeds });
+      await pull(account, log, listed, (feed) => {
+        // Read per feed, so switching one off mid-run applies to the feeds not started yet.
+        if (store.account(accountId)?.feedsOff?.includes(feed.id)) {
+          log(`feed ${feed.name}: off, skipped`);
+          return;
+        }
         log(`feed ${feed.name}`);
         let known = 0;
         return (item) => {
@@ -122,7 +140,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     for (const a of store.accounts()) {
       // After a restart, the last successful sync stands in for the last attempt.
       const last = lastAttempt.get(a.id) ?? (a.lastSyncedAt ? Date.parse(a.lastSyncedAt) : 0);
-      if (a.status === "idle" && now - last >= EVERY_MS) void run(a.id);
+      if (a.enabled && a.status === "idle" && now - last >= EVERY_MS) void run(a.id);
     }
   }
 
@@ -141,7 +159,8 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
       try {
         const account = store.account(accountId);
         if (!account) throw new Error(`Unknown account: ${accountId}`);
-        await pull(account, (m) => void lines.push(m), (feed) => {
+        // Ignores feedsOff: a repair needs to see every feed.
+        await pull(account, (m) => void lines.push(m), () => {}, (feed) => {
           const items: Item[] = [];
           feeds.push({ feed, items });
           return (item) => items.push(item) >= limit;
