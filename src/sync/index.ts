@@ -1,4 +1,4 @@
-import type { Access, Account, Bookmark, Item, Media, SearchIndex, Sync } from "../contracts";
+import type { Access, Account, Bookmark, Feed, Item, Media, SearchIndex, Sync } from "../contracts";
 import { loadPlugin } from "../plugins";
 import { store } from "../store";
 
@@ -30,11 +30,15 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
   const saveMedia = inBackground("media", (b) => deps.media.save(b));
   const index = inBackground("index", (b) => deps.index.upsert(b));
 
-  /** Loads the plugin fresh and feeds its items to onItem until the feed ends or onItem returns true. */
-  async function pull(account: Account, log: (m: string) => void, onItem: (item: Item) => boolean) {
+  /** Loads the plugin fresh and, feed by feed, hands each item to the feed's handler until the feed ends or the handler returns true. */
+  async function pull(account: Account, log: (m: string) => void, startFeed: (feed: Feed) => (item: Item) => boolean) {
     const plugin = await loadPlugin(account.plugin);
     await deps.access.withPage(account.id, async (page) => {
-      for await (const item of plugin.sync({ page, account, log })) if (onItem(item)) return;
+      const ctx = { page, account, log };
+      for (const feed of await plugin.feeds(ctx)) {
+        const onItem = startFeed(feed);
+        for await (const item of plugin.sync(ctx, feed)) if (onItem(item)) break;
+      }
     });
   }
 
@@ -44,31 +48,46 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     logs.set(accountId, lines);
     const startMs = Date.now();
     let fresh = 0;
-    let known = 0;
     try {
       const account = store.updateAccount(accountId, { status: "syncing" });
       log(`started ${account.plugin} sync`);
-      await pull(account, log, (item) => {
-        const id = `${accountId}:${item.externalId}`;
-        if (store.has(id)) return ++known >= KNOWN_IN_A_ROW;
-        known = 0;
-        const bookmark: Bookmark = {
-          ...item,
-          id,
-          accountId,
-          plugin: account.plugin,
-          // Items without a savedAt keep the platform's order inside this run.
-          savedAt: item.savedAt ?? new Date(startMs - fresh).toISOString(),
-          attachments: item.attachments ?? [],
-          meta: item.meta ?? {},
+      await pull(account, log, (feed) => {
+        log(`feed ${feed.name}`);
+        let known = 0;
+        return (item) => {
+          const id = `${accountId}:${item.externalId}`;
+          const stored = store.bookmark(id);
+          if (stored?.collections.includes(feed.name)) {
+            if (++known < KNOWN_IN_A_ROW) return false;
+            log(`${feed.name}: stopped after ${KNOWN_IN_A_ROW} known in a row`);
+            return true;
+          }
+          known = 0;
+          // Already saved from another feed: only its collections grow, so notes, tags and saved media stay.
+          if (stored) {
+            store.saveBookmark({ ...stored, collections: [...stored.collections, feed.name] });
+            return false;
+          }
+          const bookmark: Bookmark = {
+            ...item,
+            id,
+            accountId,
+            plugin: account.plugin,
+            // Items without a savedAt keep the platform's order inside this run.
+            savedAt: item.savedAt ?? new Date(startMs - fresh).toISOString(),
+            attachments: item.attachments ?? [],
+            meta: item.meta ?? {},
+            collections: [feed.name],
+            tags: [],
+          };
+          store.saveBookmark(bookmark);
+          fresh++;
+          saveMedia(bookmark, log);
+          index(bookmark, log);
+          return false;
         };
-        store.saveBookmark(bookmark);
-        fresh++;
-        saveMedia(bookmark, log);
-        index(bookmark, log);
-        return false;
       });
-      log(`${fresh} new; stopped: ${known >= KNOWN_IN_A_ROW ? `${KNOWN_IN_A_ROW} known in a row` : "end of feed"}`);
+      log(`${fresh} new`);
       failures.delete(accountId);
       store.updateAccount(accountId, { status: "idle", lastSyncedAt: new Date().toISOString(), lastError: undefined });
     } catch (e) {
@@ -115,15 +134,19 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     run,
 
     async test(accountId, limit = 5) {
-      const items: Item[] = [];
+      const feeds: { feed: Feed; items: Item[] }[] = [];
       const lines: string[] = [];
       try {
         const account = store.account(accountId);
         if (!account) throw new Error(`Unknown account: ${accountId}`);
-        await pull(account, (m) => void lines.push(m), (item) => items.push(item) >= limit);
-        return { items, log: lines };
+        await pull(account, (m) => void lines.push(m), (feed) => {
+          const items: Item[] = [];
+          feeds.push({ feed, items });
+          return (item) => items.push(item) >= limit;
+        });
+        return { feeds, log: lines };
       } catch (e) {
-        return { items, log: lines, error: errorText(e) };
+        return { feeds, log: lines, error: errorText(e) };
       }
     },
 

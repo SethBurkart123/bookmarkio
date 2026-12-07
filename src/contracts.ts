@@ -49,9 +49,18 @@ export interface Bookmark extends Item {
   savedAt: string;
   attachments: Attachment[];
   meta: Record<string, unknown>;
+  collections: string[]; // names of the feeds it was found in
+  tags: string[]; // added by the user or an agent
+  note?: string;
 }
 
 // ---- plugins ----
+
+/** One saved list on a platform: "Bookmarks", "Likes", a playlist. */
+export interface Feed {
+  id: string;
+  name: string; // shown in the sidebar and stored on bookmarks
+}
 
 export interface SyncContext {
   page: Page; // headless, on the account's signed-in profile
@@ -63,10 +72,21 @@ export interface Plugin {
   id: string;
   name: string;
   loginUrl: string;
-  /** Yield saved items newest-saved first. Throw NeedsAuth when logged out; any other error counts as breakage. */
-  sync(ctx: SyncContext): AsyncIterable<Item>;
-  /** Card body for the feed. Build it with html`` so text is escaped. */
-  render(bookmark: Bookmark): Html;
+  /**
+   * The account's saved lists. May look them up on the page (playlists).
+   * The runner syncs each one; a post found in several feeds is one bookmark listing every feed name in `collections`.
+   */
+  feeds(ctx: SyncContext): Feed[] | Promise<Feed[]>;
+  /**
+   * Yield one feed's items newest-saved first. Throw NeedsAuth when logged out; any other error counts as breakage.
+   * The runner stops pulling a feed after 20 items in a row it already has from that feed, so a first sync may scroll to the end.
+   */
+  sync(ctx: SyncContext, feed: Feed): AsyncIterable<Item>;
+  /**
+   * "card" is the entry in the timeline; "detail" is the opened post with everything saved about it.
+   * Build with html`` so text is escaped. No scripts: use <details>, <video controls> and links for interaction.
+   */
+  render(bookmark: Bookmark, view: "card" | "detail"): Html;
   css?: string;
 }
 
@@ -147,7 +167,7 @@ export interface Sync {
   /** Syncs one account now. Records the outcome on the account; never throws. */
   run(accountId: string): Promise<void>;
   /** Dry run with the plugin freshly loaded from disk: nothing is stored. */
-  test(accountId: string, limit?: number): Promise<{ items: Item[]; log: string[]; error?: string }>;
+  test(accountId: string, limit?: number): Promise<{ feeds: { feed: Feed; items: Item[] }[]; log: string[]; error?: string }>;
   /** Log lines of the account's last run. */
   log(accountId: string): string[];
 }
@@ -160,6 +180,11 @@ export type AppEvent =
   | { type: "bookmark"; id: string; accountId: string };
 
 export type RenderedBookmark = Bookmark & { html: string };
+
+export interface Facets {
+  plugins: { id: string; name: string; count: number; collections: { name: string; count: number }[] }[];
+  tags: { name: string; count: number }[];
+}
 
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp. */
 export interface Api {
@@ -175,7 +200,13 @@ export interface Api {
   "POST /api/accounts/:id/sync": {};
   "POST /api/accounts/:id/resume": {};
   /** Newest first, or best match first when q is set. */
-  "GET /api/bookmarks": { query: { q?: string; plugin?: string; offset?: number; limit?: number }; out: RenderedBookmark[] };
+  /** html is the card view. */
+  "GET /api/bookmarks": { query: { q?: string; plugin?: string; collection?: string; tag?: string; offset?: number; limit?: number }; out: RenderedBookmark[] };
+  /** html is the detail view. */
+  "GET /api/bookmarks/:id": { out: RenderedBookmark };
+  /** note "" removes it. */
+  "PATCH /api/bookmarks/:id": { in: { tags?: string[]; note?: string }; out: Bookmark };
+  "GET /api/facets": { out: Facets };
   "GET /api/media/policy": { out: MediaPolicy };
   "PUT /api/media/policy": { in: MediaPolicy; out: MediaPolicy };
   "GET /api/media/usage": { out: { total: number; accounts: Record<string, number> } };

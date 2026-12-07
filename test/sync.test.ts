@@ -1,18 +1,19 @@
 import { expect, test } from "bun:test";
-import type { Access, Account, Bookmark, Item, SyncContext } from "../src/contracts";
+import type { Access, Account, Bookmark, Feed, Item, SyncContext } from "../src/contracts";
 import { NeedsAuth } from "../src/contracts";
 import { pluginFile } from "../src/plugins";
 import { store } from "../src/store";
 import { createSync } from "../src/sync";
 
-type Feed = (ctx: SyncContext) => AsyncGenerator<Item>;
-const feeds: Record<string, Feed> = ((globalThis as any).syncTestFeeds = {});
+type Fake = { feeds(ctx: SyncContext): Promise<Feed[]>; sync(ctx: SyncContext, feed: Feed): AsyncGenerator<Item> };
+const fakes: Record<string, Fake> = ((globalThis as any).syncTestFakes = {});
 
-// One plugin file that plays whatever feed the test set for the account.
+// One plugin file that plays whatever feeds the test set for the account.
 await Bun.write(
   pluginFile("sync-fake"),
   `export default { id: "sync-fake", name: "Fake", loginUrl: "about:blank", render: () => "",
-     sync: (ctx) => globalThis.syncTestFeeds[ctx.account.id](ctx) };`,
+     feeds: (ctx) => globalThis.syncTestFakes[ctx.account.id].feeds(ctx),
+     sync: (ctx, feed) => globalThis.syncTestFakes[ctx.account.id].sync(ctx, feed) };`,
 );
 
 const media: string[] = [];
@@ -28,19 +29,26 @@ function account(id: string, patch: Partial<Account> = {}) {
   store.saveAccount({ id, plugin: "sync-fake", status: "idle", ...patch });
 }
 
-/** A feed of the given external ids, counting how many items were pulled. */
-function feed(id: string, externalIds: string[], end?: Error) {
-  const pulled = { count: 0 };
-  feeds[id] = async function* (ctx) {
-    ctx.log("page 1");
-    for (const externalId of externalIds) {
-      pulled.count++;
-      yield { externalId, url: `https://x/${externalId}`, text: externalId };
-    }
-    if (end) throw end;
+/** Feeds named by the keys of lists, looked up when the run starts, counting how many items each one pulled. */
+function feeds(id: string, lists: Record<string, string[]>, end?: Error) {
+  const pulled: Record<string, number> = {};
+  fakes[id] = {
+    async feeds() {
+      await Bun.sleep(1); // like a plugin reading playlists off the page
+      return Object.keys(lists).map((name) => ({ id: name.toLowerCase(), name }));
+    },
+    async *sync(ctx, feed) {
+      ctx.log("page 1");
+      for (const externalId of lists[feed.name]!) {
+        pulled[feed.name] = (pulled[feed.name] ?? 0) + 1;
+        yield { externalId, url: `https://x/${externalId}`, text: externalId };
+      }
+      if (end) throw end;
+    },
   };
   return pulled;
 }
+const feed = (id: string, externalIds: string[], end?: Error) => feeds(id, { Saved: externalIds }, end);
 
 const ids = (n: number, prefix = "p") => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
 const externalIds = (accountId: string) => store.bookmarks({ accountId }).map((b) => b.externalId);
@@ -64,7 +72,45 @@ test("first sync stores the whole feed in order; the next one is incremental", a
   const pulled = feed("inc", [...ids(3, "n"), ...ids(100)]);
   await sync.run("inc");
   expect(externalIds("inc")).toEqual([...ids(3, "n"), ...ids(100)]);
-  expect(pulled.count).toBe(3 + 20);
+  expect(pulled.Saved).toBe(3 + 20);
+});
+
+test("a post in two feeds is one bookmark in both collections; each feed stops on its own known items", async () => {
+  account("two");
+  const shared = ids(30, "s");
+  feeds("two", { Bookmarks: [...ids(10, "a"), ...shared], Likes: [...shared, ...ids(10, "b")] });
+  await sync.run("two");
+
+  const collections = (externalId: string) => store.bookmark(`two:${externalId}`)?.collections;
+  expect(store.bookmarks({ accountId: "two" })).toHaveLength(50);
+  expect(collections("s0")).toEqual(["Bookmarks", "Likes"]);
+  expect(collections("s29")).toEqual(["Bookmarks", "Likes"]);
+  expect(collections("a0")).toEqual(["Bookmarks"]);
+  expect(collections("b9")).toEqual(["Likes"]);
+
+  const pulled = feeds("two", { Bookmarks: ["an0", "an1", ...ids(10, "a"), ...shared], Likes: ["bn0", ...shared, ...ids(10, "b")] });
+  await sync.run("two");
+  expect(pulled).toEqual({ Bookmarks: 2 + 20, Likes: 1 + 20 });
+  expect(store.bookmarks({ accountId: "two" })).toHaveLength(53);
+  expect(collections("bn0")).toEqual(["Likes"]);
+});
+
+test("a feed found at run time adds its name and keeps the note, tags and saved media", async () => {
+  account("keep");
+  const lists: Record<string, string[]> = { Saved: ["k"] };
+  feeds("keep", lists);
+  await sync.run("keep");
+
+  const edited: Bookmark = {
+    ...store.bookmark("keep:k")!,
+    note: "read later",
+    tags: ["ui"],
+    attachments: [{ type: "image", url: "https://x/k.jpg", path: "keep/k.jpg", bytes: 3 }],
+  };
+  store.saveBookmark(edited);
+  lists["Watch later"] = ["k"];
+  await sync.run("keep");
+  expect(store.bookmark("keep:k")).toEqual({ ...edited, collections: ["Saved", "Watch later"] });
 });
 
 test("NeedsAuth sets needs_auth", async () => {
@@ -94,25 +140,27 @@ test("errors keep stored items and pause on the third failure in a row", async (
   expect(externalIds("broken")).toEqual(["c", "a", "b"]);
 });
 
-test("test() is a dry run on the plugin file as it is now", async () => {
+test("test() is a dry run per feed on the plugin file as it is now", async () => {
   const write = (version: string) =>
     Bun.write(
       pluginFile("sync-dry"),
       `export default { id: "sync-dry", name: "Dry", loginUrl: "about:blank", render: () => "",
-         async *sync(ctx) { ctx.log("${version}"); for (let i = 0; i < 10; i++) yield { externalId: "${version}-" + i, url: "u", text: "t" }; } };`,
+         feeds: () => [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+         async *sync(ctx, feed) { ctx.log("${version} " + feed.id); for (let i = 0; i < 10; i++) yield { externalId: "${version}-" + feed.id + i, url: "u", text: "t" }; } };`,
     );
   account("dry", { plugin: "sync-dry" });
+  const externalIdsPerFeed = (r: Awaited<ReturnType<typeof sync.test>>) => r.feeds.map((f) => [f.feed.name, f.items.map((i) => i.externalId)]);
 
   await write("v1");
-  const first = await sync.test("dry");
-  expect(first.items.map((i) => i.externalId)).toEqual(["v1-0", "v1-1", "v1-2", "v1-3", "v1-4"]);
-  expect(first.log).toEqual(["v1"]);
+  const first = await sync.test("dry", 3);
+  expect(externalIdsPerFeed(first)).toEqual([["A", ["v1-a0", "v1-a1", "v1-a2"]], ["B", ["v1-b0", "v1-b1", "v1-b2"]]]);
+  expect(first.log).toEqual(["v1 a", "v1 b"]);
   expect(first.error).toBeUndefined();
   expect(store.bookmarks({ accountId: "dry" })).toEqual([]);
   expect(store.account("dry")?.status).toBe("idle");
 
   await write("v2");
-  expect((await sync.test("dry", 2)).items.map((i) => i.externalId)).toEqual(["v2-0", "v2-1"]);
+  expect(externalIdsPerFeed(await sync.test("dry", 1))).toEqual([["A", ["v2-a0"]], ["B", ["v2-b0"]]]);
 });
 
 test("start() resets stuck accounts and runs the due ones once", async () => {
@@ -132,7 +180,7 @@ test("start() resets stuck accounts and runs the due ones once", async () => {
 
     tick();
     await Bun.sleep(20);
-    expect(pulled.count).toBe(1);
+    expect(pulled.Saved).toBe(1);
   } finally {
     globalThis.setInterval = realSetInterval;
   }

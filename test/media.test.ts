@@ -56,6 +56,8 @@ function bookmark(attachments: [Attachment["type"], string][], accountPolicy?: M
     savedAt: new Date().toISOString(),
     attachments: attachments.map(([type, path]) => ({ type, url: url(path) })),
     meta: {},
+    collections: [],
+    tags: [],
   };
   store.saveBookmark(b);
   return b;

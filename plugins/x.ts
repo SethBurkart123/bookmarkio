@@ -1,17 +1,27 @@
-import { html, mediaSrc, type Plugin } from "../src/contracts";
+import { html, mediaSrc, type Attachment, type Plugin } from "../src/contracts";
+
+const attachment = (a: Attachment) =>
+  a.type === "image" ? html`<img src="${mediaSrc(a)}" alt="" />`
+  : a.type === "video" ? html`<video controls src="${mediaSrc(a)}"></video>`
+  : html`<a href="${mediaSrc(a)}">${a.url}</a>`;
 
 export default {
   id: "x",
   name: "X",
   loginUrl: "https://x.com/i/flow/login",
+  feeds: () => [
+    { id: "bookmarks", name: "Bookmarks" },
+    { id: "likes", name: "Likes" },
+  ],
   async *sync() {
     throw new Error("X plugin is not built yet");
   },
-  render(b) {
-    const image = b.attachments.find((a) => a.type === "image");
+  render(b, view) {
+    const attachments = view === "card" ? b.attachments.filter((a) => a.type === "image").slice(0, 1) : b.attachments;
     return html`
       ${b.title && html`<h3>${b.title}</h3>`}
+      ${view === "detail" && b.author && html`<p>${b.author}</p>`}
       <p>${b.text}</p>
-      ${image && html`<img src="${mediaSrc(image)}" alt="" />`}`;
+      ${attachments.map(attachment)}`;
   },
 } satisfies Plugin;

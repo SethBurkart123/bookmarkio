@@ -6,7 +6,7 @@ import { loadPlugin, pluginFile } from "../src/plugins";
 import { store, subscribe } from "../src/store";
 
 const account = (id: string): Account => ({ id, plugin: "x", status: "idle" });
-const bookmark = (accountId: string, externalId: string, savedAt: string): Bookmark => ({
+const bookmark = (accountId: string, externalId: string, savedAt: string, patch: Partial<Bookmark> = {}): Bookmark => ({
   id: `${accountId}:${externalId}`,
   accountId,
   externalId,
@@ -16,6 +16,9 @@ const bookmark = (accountId: string, externalId: string, savedAt: string): Bookm
   savedAt,
   attachments: [],
   meta: { n: 1 },
+  collections: [],
+  tags: [],
+  ...patch,
 });
 
 test("accounts and bookmarks round trip", () => {
@@ -26,6 +29,8 @@ test("accounts and bookmarks round trip", () => {
   expect(store.account(a.id)).toEqual(a);
   expect(store.has(b.id)).toBe(true);
   expect(store.bookmarks({ accountId: a.id })).toEqual([b]);
+  expect(store.bookmark(b.id)).toEqual(b);
+  expect(store.bookmark("f-roundtrip:nope")).toBeUndefined();
   store.setSetting("f-setting", { on: true });
   expect(store.setting<unknown>("f-setting", null)).toEqual({ on: true });
   expect(store.setting("f-missing", 7)).toBe(7);
@@ -39,6 +44,45 @@ test("bookmarks are newest first, and ids keep their order", () => {
   expect(store.bookmarks({ accountId: id }).map((b) => b.id)).toEqual([recent!.id, mid!.id, old!.id]);
   expect(store.bookmarks({ accountId: id, limit: 1, offset: 1 }).map((b) => b.id)).toEqual([mid!.id]);
   expect(store.bookmarks({ ids: [old!.id, "nope", recent!.id] }).map((b) => b.id)).toEqual([old!.id, recent!.id]);
+});
+
+test("bookmarks filter by collection and tag", () => {
+  const id = "f-filter";
+  store.saveAccount(account(id));
+  const both = bookmark(id, "1", "2026-01-02", { collections: ["Bookmarks", "Likes"], tags: ["ui"] });
+  const likes = bookmark(id, "2", "2026-01-01", { collections: ["Likes"], tags: ["ai", "ui"] });
+  for (const b of [both, likes]) store.saveBookmark(b);
+  const found = (q: object) => store.bookmarks({ accountId: id, ...q }).map((b) => b.externalId);
+  expect(found({ collection: "Likes" })).toEqual(["1", "2"]);
+  expect(found({ collection: "Bookmarks" })).toEqual(["1"]);
+  expect(found({ tag: "ai" })).toEqual(["2"]);
+  expect(found({ collection: "Bookmarks", tag: "ui" })).toEqual(["1"]);
+  expect(found({ tag: "nope" })).toEqual([]);
+});
+
+test("facets count per plugin with its collections, and per tag", () => {
+  const save = (plugin: string, externalId: string, collections: string[], tags: string[]) =>
+    store.saveBookmark(bookmark(`f-facets-${plugin}`, externalId, "2026-01-01", { plugin, collections, tags }));
+  save("f-p1", "1", ["Likes", "Bookmarks"], ["f-ui"]);
+  save("f-p1", "2", ["Likes"], ["f-ui", "f-ai"]);
+  save("f-p2", "1", ["Likes"], []);
+  const facets = store.facets();
+  expect(facets.plugins.filter((p) => p.id.startsWith("f-p"))).toEqual([
+    { id: "f-p1", count: 2, collections: [{ name: "Likes", count: 2 }, { name: "Bookmarks", count: 1 }] },
+    { id: "f-p2", count: 1, collections: [{ name: "Likes", count: 1 }] },
+  ]);
+  expect(facets.tags.filter((t) => t.name.startsWith("f-"))).toEqual([
+    { name: "f-ui", count: 2 },
+    { name: "f-ai", count: 1 },
+  ]);
+});
+
+test("a bookmark saved without collections or tags reads them as []", () => {
+  const { collections, tags, ...v1 } = bookmark("f-v1", "1", "2026-01-01");
+  store.saveBookmark(v1 as Bookmark);
+  for (const b of [store.bookmark(v1.id), ...store.bookmarks({ accountId: "f-v1" })]) {
+    expect(b).toMatchObject({ collections: [], tags: [] });
+  }
 });
 
 test("deleteAccount removes its bookmarks", () => {
