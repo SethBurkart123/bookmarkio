@@ -16,6 +16,8 @@ const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.b
 const BookmarksQuery = z.object({
   q: z.string().optional(),
   plugin: z.string().optional(),
+  collection: z.string().optional(),
+  tag: z.string().optional(),
   offset: z.coerce.number().int().min(0).default(0),
   limit: z.coerce.number().int().min(1).default(50).transform((n) => Math.min(n, 200)),
 });
@@ -26,6 +28,12 @@ function account(id: string) {
   const a = store.account(id);
   if (!a) throw new HTTPException(404, { message: `Unknown account: ${id}` });
   return a;
+}
+
+function bookmark(id: string) {
+  const b = store.bookmark(id);
+  if (!b) throw new HTTPException(404, { message: `Unknown bookmark: ${id}` });
+  return b;
 }
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -48,20 +56,31 @@ export async function signIn(deps: Deps, id: string) {
   }
 }
 
+/** The one write path for tags and notes (REST and MCP): tags trimmed, de-duplicated, empties dropped; note "" removes it. */
+export async function edit(deps: Deps, id: string, patch: { tags?: string[]; note?: string }) {
+  const b = bookmark(id);
+  if (patch.tags) b.tags = [...new Set(patch.tags.map((t) => t.trim()).filter(Boolean))];
+  if (patch.note === "") delete b.note;
+  else if (patch.note !== undefined) b.note = patch.note;
+  store.saveBookmark(b);
+  await deps.index.upsert(b); // search covers tags and notes
+  return b;
+}
+
 export function resume(deps: Deps, id: string) {
   store.updateAccount(id, { status: "idle", lastError: undefined });
   void deps.sync.run(id);
 }
 
 /** One bad plugin must not break the feed, so a missing plugin or a throwing render falls back to escaped text. */
-async function render(bookmarks: Bookmark[]) {
+async function render(bookmarks: Bookmark[], view: "card" | "detail") {
   const plugins = new Map<string, Plugin | undefined>();
   for (const b of bookmarks)
     if (!plugins.has(b.plugin)) plugins.set(b.plugin, await loadPlugin(b.plugin).catch(() => undefined));
   return bookmarks.map((b) => {
     let body: string;
     try {
-      body = String(plugins.get(b.plugin)!.render(b));
+      body = String(plugins.get(b.plugin)!.render(b, view));
     } catch {
       body = String(html`${b.title && html`<h3>${b.title}</h3>`}<p>${b.text}</p>`);
     }
@@ -157,14 +176,24 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/bookmarks", async (c) => {
-    const { q, plugin, offset, limit } = parse(BookmarksQuery, c.req.query());
-    const bookmarks = q
-      ? store
-          .bookmarks({ ids: await deps.index.search(q, 200) })
-          .filter((b) => !plugin || b.plugin === plugin)
-          .slice(offset, offset + limit)
-      : store.bookmarks({ plugin, offset, limit });
-    return c.json(await render(bookmarks));
+    const { q, ...where } = parse(BookmarksQuery, c.req.query());
+    const ids = q ? await deps.index.search(q, 200) : undefined;
+    return c.json(await render(store.bookmarks({ ids, ...where }), "card"));
+  });
+
+  app.get("/api/bookmarks/:id", async (c) => {
+    return c.json((await render([bookmark(c.req.param("id"))], "detail"))[0]);
+  });
+
+  app.patch("/api/bookmarks/:id", async (c) => {
+    const patch = await body(c, z.object({ tags: z.array(z.string()).optional(), note: z.string().optional() }));
+    return c.json(await edit(deps, c.req.param("id"), patch));
+  });
+
+  app.get("/api/facets", async (c) => {
+    const names = new Map((await loadPlugins()).map((p) => [p.id, p.name]));
+    const { plugins, tags } = store.facets();
+    return c.json({ plugins: plugins.map((p) => ({ ...p, name: names.get(p.id) ?? p.id })), tags });
   });
 
   app.get("/api/media/policy", (c) => c.json(store.setting("media", DEFAULT_MEDIA_POLICY)));
@@ -196,6 +225,7 @@ export function serve(deps: Deps, port = PORT) {
   app.on(["GET", "DELETE"], "/mcp", (c) => c.json({ error: "Method not allowed" }, 405));
 
   // idleTimeout 0: SSE streams and long MCP calls (capture, test_sync) stay open.
-  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, routes: { "/": ui }, fetch: app.fetch });
+  // development false: dev mode injects an inline HMR script that the UI's CSP blocks.
+  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: false, routes: { "/": ui }, fetch: app.fetch });
   return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }

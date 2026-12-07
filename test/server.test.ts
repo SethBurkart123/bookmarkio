@@ -3,15 +3,15 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Access, Bookmark, Capture, Media, SearchIndex, Sync } from "../src/contracts";
+import type { Access, Bookmark, Capture, Facets, Media, SearchIndex, Sync } from "../src/contracts";
 import { paths } from "../src/paths";
 import { serve } from "../src/server";
 import { store } from "../src/store";
 
 const contracts = join(import.meta.dir, "../src/contracts.ts");
 const plugin = (id: string, render: string) => `import { html } from "${contracts}";
-export default { id: "${id}", name: "${id}", loginUrl: "https://${id}.test/login", async *sync() {}, render(b) { ${render} } };`;
-await Bun.write(join(paths.plugins, "srv.ts"), plugin("srv", "return html`<p class=srv>${b.text}</p>`;"));
+export default { id: "${id}", name: "${id.toUpperCase()}", loginUrl: "https://${id}.test/login", feeds: () => [], async *sync() {}, render(b, view) { ${render} } };`;
+await Bun.write(join(paths.plugins, "srv.ts"), plugin("srv", "return html`<p class=${view}>${b.text}</p>`;"));
 await Bun.write(join(paths.plugins, "srvbad.ts"), plugin("srvbad", 'throw new Error("boom");'));
 
 let finishSignIn = () => {};
@@ -27,7 +27,7 @@ const index = { upsert: mock(), remove: mock(async (_id: string) => {}), search:
 const sync = {
   start: mock(),
   run: mock(async (_id: string) => {}),
-  test: mock(async () => ({ items: [], log: ["fake test"] })),
+  test: mock(async () => ({ feeds: [], log: ["fake test"] })),
   log: mock(() => ["line 1"]),
 } as unknown as Sync;
 
@@ -36,9 +36,10 @@ afterAll(() => server.stop());
 const api = (path: string, init?: RequestInit) => fetch(server.url + path, init);
 const post = (path: string, body: unknown) => api(path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
 
-const bookmark = (accountId: string, plugin: string, n: number, text: string): Bookmark => ({
-  id: `${accountId}:${n}`, accountId, plugin, externalId: String(n), url: `https://x/${n}`, text, savedAt: `2026-01-0${n}T00:00:00Z`, attachments: [], meta: {},
+const bookmark = (accountId: string, plugin: string, n: number, text: string, collections: string[] = [], tags: string[] = []): Bookmark => ({
+  id: `${accountId}:${n}`, accountId, plugin, externalId: String(n), url: `https://x/${n}`, text, savedAt: `2026-01-0${n}T00:00:00Z`, attachments: [], meta: {}, collections, tags,
 });
+const ids = async (path: string) => ((await (await api(path)).json()) as Bookmark[]).map((b) => b.id);
 
 test("host and origin checks", async () => {
   expect((await api("/api/health")).status).toBe(200);
@@ -64,7 +65,7 @@ test("bookmarks render through plugins, escape, fall back, and follow search ord
   store.saveBookmark(bookmark("feed", "srv", 1, "hi <script>x</script>"));
   store.saveBookmark(bookmark("feed", "srvbad", 2, "bad <b>"));
   const feed: any[] = await (await api("/api/bookmarks?plugin=srv")).json();
-  expect(feed[0].html).toBe("<p class=srv>hi &lt;script&gt;x&lt;/script&gt;</p>");
+  expect(feed[0].html).toBe("<p class=card>hi &lt;script&gt;x&lt;/script&gt;</p>");
   const bad: any[] = await (await api("/api/bookmarks?plugin=srvbad")).json();
   expect(bad[0].html).toBe("<p>bad &lt;b&gt;</p>");
   searchIds = ["feed:1", "feed:2"];
@@ -72,6 +73,42 @@ test("bookmarks render through plugins, escape, fall back, and follow search ord
   searchIds = ["feed:2", "feed:1"];
   expect((await (await api("/api/bookmarks?q=x")).json()).map((b: any) => b.id)).toEqual(["feed:2", "feed:1"]);
   expect((await (await api("/api/bookmarks?q=x&limit=1&offset=1")).json()).map((b: any) => b.id)).toEqual(["feed:1"]);
+});
+
+test("collection and tag filters, with and without q", async () => {
+  store.saveBookmark(bookmark("flt", "srv", 1, "a", ["FltLikes"], ["flt-ui"]));
+  store.saveBookmark(bookmark("flt", "srv", 2, "b", ["FltLikes", "FltSaved"], []));
+  store.saveBookmark(bookmark("flt", "srv", 3, "c", ["FltSaved"], ["flt-ui"]));
+  expect(await ids("/api/bookmarks?collection=FltLikes")).toEqual(["flt:2", "flt:1"]);
+  expect(await ids("/api/bookmarks?tag=flt-ui")).toEqual(["flt:3", "flt:1"]);
+  expect(await ids("/api/bookmarks?collection=FltSaved&tag=flt-ui")).toEqual(["flt:3"]);
+  searchIds = ["flt:1", "flt:2", "flt:3"];
+  expect(await ids("/api/bookmarks?q=x&collection=FltSaved")).toEqual(["flt:2", "flt:3"]);
+  expect(await ids("/api/bookmarks?q=x&tag=flt-ui&limit=1&offset=1")).toEqual(["flt:3"]);
+});
+
+test("one bookmark renders its detail view; PATCH normalises tags, removes notes, re-indexes", async () => {
+  store.saveBookmark({ ...bookmark("one", "srv", 1, "hello"), note: "old" });
+  expect((await (await api("/api/bookmarks/one:1")).json()).html).toBe("<p class=detail>hello</p>");
+  expect((await api("/api/bookmarks/one:404")).status).toBe(404);
+
+  const patch = (body: unknown) => api("/api/bookmarks/one:1", { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+  const saved = await (await patch({ tags: [" ui ", "ui", "", "apps"], note: "" })).json();
+  expect(saved).toMatchObject({ tags: ["ui", "apps"] });
+  expect(saved.note).toBeUndefined();
+  expect(index.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ id: "one:1", tags: ["ui", "apps"] }));
+  expect(await (await patch({ note: "new" })).json()).toMatchObject({ tags: ["ui", "apps"], note: "new" });
+  expect(await (await api("/api/bookmarks/one:1")).json()).toMatchObject({ tags: ["ui", "apps"], note: "new" });
+  expect((await patch({ tags: "ui" })).status).toBe(400);
+  expect((await api("/api/bookmarks/one:404", { method: "PATCH", body: "{}" })).status).toBe(404);
+});
+
+test("facets count collections and tags, with plugin names", async () => {
+  store.saveBookmark(bookmark("fct", "ghost", 1, "no plugin file", ["Saved"], ["fct-tag"]));
+  const facets: Facets = await (await api("/api/facets")).json();
+  expect(facets.plugins.find((p) => p.id === "ghost")).toEqual({ id: "ghost", name: "ghost", count: 1, collections: [{ name: "Saved", count: 1 }] });
+  expect(facets.plugins.find((p) => p.id === "srv")).toMatchObject({ name: "SRV", collections: expect.arrayContaining([{ name: "FltLikes", count: 2 }]) });
+  expect(facets.tags).toContainEqual({ name: "fct-tag", count: 1 });
 });
 
 test("events stream store changes", async () => {
@@ -116,7 +153,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["capture", "inspect_account", "list_accounts", "read_plugin", "resume_account", "search_bookmarks", "test_sync", "write_plugin"],
+    ["capture", "inspect_account", "list_accounts", "list_bookmarks", "read_plugin", "resume_account", "tag_bookmarks", "test_sync", "write_plugin"],
   );
 
   const source = plugin("srvnew", "return html`new`;");
@@ -124,9 +161,25 @@ test("MCP tools over HTTP", async () => {
   expect(text(await client.callTool({ name: "read_plugin", arguments: { id: "srvnew" } })).source).toBe(source);
   expect((await client.callTool({ name: "write_plugin", arguments: { id: "../x", source } })).isError).toBe(true);
 
-  expect(text(await client.callTool({ name: "test_sync", arguments: { accountId: "feed" } }))).toEqual({ items: [], log: ["fake test"] });
+  expect(text(await client.callTool({ name: "test_sync", arguments: { accountId: "feed" } }))).toEqual({ feeds: [], log: ["fake test"] });
   const inspected = text(await client.callTool({ name: "inspect_account", arguments: { accountId: "feed" } }));
   expect(inspected.pluginSource).toContain('id: "srv"');
   expect(inspected.log).toEqual(["line 1"]);
+
+  store.saveBookmark(bookmark("mcp", "mcp", 1, "x".repeat(500), [], ["kept"]));
+  store.saveBookmark(bookmark("mcp", "mcp", 2, "two"));
+  store.saveBookmark(bookmark("mcp", "mcp", 3, "three"));
+  const list = async (args: Record<string, unknown>) => text(await client.callTool({ name: "list_bookmarks", arguments: { plugin: "mcp", ...args } }));
+  expect((await list({ untagged: true })).map((r: any) => r.id)).toEqual(["mcp:3", "mcp:2"]);
+  expect((await list({ untagged: true, offset: 1 })).map((r: any) => r.id)).toEqual(["mcp:2"]);
+  expect((await list({ tag: "kept" }))[0].text).toHaveLength(300);
+
+  const tag = (args: Record<string, unknown>) => client.callTool({ name: "tag_bookmarks", arguments: args });
+  expect(text(await tag({ ids: ["mcp:1", "mcp:2"], add: [" ai ", "ui"] }))).toEqual([{ id: "mcp:1", tags: ["kept", "ai", "ui"] }, { id: "mcp:2", tags: ["ai", "ui"] }]);
+  expect(text(await tag({ ids: ["mcp:1"], remove: ["kept", "ai"] }))).toEqual([{ id: "mcp:1", tags: ["ui"] }]);
+  expect(index.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ id: "mcp:1", tags: ["ui"] }));
+  expect((await list({ untagged: true })).map((r: any) => r.id)).toEqual(["mcp:3"]);
+  expect((await tag({ ids: ["mcp:3", "mcp:nope"], add: ["x"] })).isError).toBe(true);
+  expect(store.bookmark("mcp:3")!.tags).toEqual([]);
   await client.close();
 });
