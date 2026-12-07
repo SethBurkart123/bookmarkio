@@ -1,11 +1,11 @@
 import { ArrowUpRightIcon, CheckIcon, LinkIcon, RefreshCwIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Icon, type Plugin, type Reach } from "./feed.tsx";
+import { Note } from "./notes/note.tsx";
 import { PILL, TagPicker } from "./tags.tsx";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -152,50 +152,5 @@ export function IconButton({ label, ...props }: { label: string } & React.Compon
       <TooltipTrigger render={<Button variant="ghost" size="icon-sm" className="rounded-full text-muted-foreground hover:text-foreground" aria-label={label} {...props} />} />
       <TooltipPopup>{label}</TooltipPopup>
     </Tooltip>
-  );
-}
-
-/** Saves after a pause, on blur and on close. Live refreshes never overwrite text that is being typed or not yet saved. */
-function Note({ id, note, onSaved }: { id: string; note: string; onSaved(b: Bookmark): void }) {
-  const [text, setText] = useState(note);
-  const latest = useRef(note);
-  const saved = useRef(note);
-  const field = useRef<HTMLTextAreaElement>(null);
-  latest.current = text;
-
-  const save = () => {
-    const previous = saved.current;
-    if (latest.current === previous) return;
-    saved.current = latest.current;
-    // On failure, the text counts as unsaved again so the next pause or blur retries it.
-    void api("PATCH /api/bookmarks/:id", { id, body: { note: latest.current } }).then(onSaved, (e) => {
-      saved.current = previous;
-      throw e;
-    });
-  };
-
-  useEffect(() => {
-    const timer = setTimeout(save, 600);
-    return () => clearTimeout(timer);
-  }, [text]);
-  useEffect(() => save, []);
-
-  useEffect(() => {
-    if (text !== saved.current || document.activeElement === field.current) return;
-    saved.current = note;
-    setText(note);
-  }, [note]);
-
-  return (
-    <Textarea
-      ref={field}
-      id="note"
-      aria-label="Note"
-      className="[&_textarea]:resize-none"
-      placeholder="Add a note"
-      value={text}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={save}
-    />
   );
 }

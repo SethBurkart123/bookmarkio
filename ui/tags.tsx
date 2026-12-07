@@ -101,8 +101,8 @@ export function TagPill({ name, style, onClick, children }: { name: string; styl
 type Props = { value: string[]; onChange(next: string[]): void; tags: Tag[]; id?: string };
 
 /**
- * The value as removable pills, then a "+" that opens the list: toggle known tags, create new ones (Enter or comma), and
- * restyle any tag from its mark. The style editor covers the list in the same popover, which is sized for both views,
+ * A "+" that opens the list, then the value as removable pills (the "+" leads so the list never moves as pills change): toggle known tags, create new ones (Enter or comma), and
+ * restyle a tag from its mark or with Tab. The style editor covers the list in the same popover, which is sized for both views,
  * so nothing moves when it opens.
  */
 export function TagPicker({ value, onChange, tags, id }: Props) {
@@ -134,6 +134,12 @@ export function TagPicker({ value, onChange, tags, id }: Props) {
     setStyles((all) => ({ ...all, [name]: next }));
     if (name !== fresh) void save(name, next);
   };
+  const field = useRef<HTMLInputElement>(null);
+  const highlighted = useRef<string>(undefined);
+  const back = () => {
+    setEditing(undefined);
+    field.current?.focus();
+  };
   const pick = (next: string[]) => {
     for (const name of next) if (!known.includes(name)) void save(name, style(name));
     setInput("");
@@ -143,18 +149,6 @@ export function TagPicker({ value, onChange, tags, id }: Props) {
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {value.map((t) => (
-        <TagPill key={t} name={t} style={style(t)}>
-          <button
-            type="button"
-            className="-me-1 grid size-4 shrink-0 place-items-center rounded-full opacity-70 hover:bg-[color-mix(in_oklab,var(--tag)_24%,transparent)] hover:opacity-100"
-            aria-label={`Remove tag ${t}`}
-            onClick={() => onChange(value.filter((v) => v !== t))}
-          >
-            <XIcon className="size-3" />
-          </button>
-        </TagPill>
-      ))}
       <Combobox
         multiple
         autoHighlight
@@ -163,7 +157,14 @@ export function TagPicker({ value, onChange, tags, id }: Props) {
         onValueChange={pick}
         inputValue={input}
         onInputValueChange={setInput}
-        onOpenChange={(open) => open || setEditing(undefined)}
+        onItemHighlighted={(t) => (highlighted.current = t)}
+        onOpenChange={(open, details) => {
+          // Escape in the style editor steps back to the list instead of closing.
+          if (!open && editing !== undefined && details.reason === "escape-key") {
+            details.cancel();
+            back();
+          } else if (!open) setEditing(undefined);
+        }}
       >
         <ComboboxPrimitive.Trigger
           ref={anchor}
@@ -182,13 +183,16 @@ export function TagPicker({ value, onChange, tags, id }: Props) {
         <ComboboxPopup anchor={anchor} className="w-72 rounded-xl">
           <div className="flex items-center gap-2 border-b px-3">
             <ComboboxPrimitive.Input
+              ref={field}
               aria-label="Tags"
               placeholder="Add or change tags"
               className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               onKeyDown={(e) => {
-                if (e.key !== "," || !typed) return;
+                // Tab styles the highlighted tag; comma adds what was typed.
+                if (e.key === "Tab" && highlighted.current !== undefined) setEditing(highlighted.current);
+                else if (e.key === "," && typed) pick([...new Set([...value, typed])]);
+                else return;
                 e.preventDefault();
-                pick([...new Set([...value, typed])]);
               }}
             />
             <kbd className="rounded border px-1.5 text-muted-foreground text-xs">T</kbd>
@@ -227,7 +231,7 @@ export function TagPicker({ value, onChange, tags, id }: Props) {
                 )}
               </ComboboxList>
             </div>
-            {editing !== undefined && <Editor name={editing} style={style(editing)} onStyle={(next) => restyle(editing, next)} onBack={() => setEditing(undefined)} />}
+            {editing !== undefined && <Editor name={editing} style={style(editing)} onStyle={(next) => restyle(editing, next)} onBack={back} />}
             {/* Reserves the editor's height in the shared cell, so opening it never resizes the popover. */}
             <div aria-hidden className="invisible col-start-1 row-start-1">
               <Editor name="" style={{}} onStyle={() => {}} onBack={() => {}} />
@@ -235,6 +239,18 @@ export function TagPicker({ value, onChange, tags, id }: Props) {
           </div>
         </ComboboxPopup>
       </Combobox>
+      {value.map((t) => (
+        <TagPill key={t} name={t} style={style(t)}>
+          <button
+            type="button"
+            className="-me-1 grid size-4 shrink-0 place-items-center rounded-full opacity-70 hover:bg-[color-mix(in_oklab,var(--tag)_24%,transparent)] hover:opacity-100"
+            aria-label={`Remove tag ${t}`}
+            onClick={() => onChange(value.filter((v) => v !== t))}
+          >
+            <XIcon className="size-3" />
+          </button>
+        </TagPill>
+      ))}
     </div>
   );
 }
@@ -248,10 +264,15 @@ function Editor({ name, style, onStyle, onBack }: EditorProps) {
       className="col-start-1 row-start-1 flex flex-col gap-3 bg-popover p-2"
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
+        // Arrows walk the swatches (WebKit on macOS does not Tab to buttons); Up and Down move a row of the current grid.
+        const swatch = e.target as HTMLElement;
+        const cols = getComputedStyle(swatch.parentElement!).gridTemplateColumns.split(" ").length;
+        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }[e.key];
+        const all = [...e.currentTarget.querySelectorAll<HTMLElement>("[aria-pressed]")];
+        const i = all.indexOf(swatch);
+        if (!step || i < 0) return;
         e.preventDefault();
-        e.stopPropagation();
-        onBack();
+        all[Math.min(Math.max(i + step, 0), all.length - 1)]!.focus();
       }}
     >
       <div className="flex items-center gap-2">
