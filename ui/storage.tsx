@@ -5,6 +5,7 @@ import { api, bytes } from "./api.ts";
 import { Confirm, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import type { Plugin } from "./integrations.tsx";
+import { AlertDialog, AlertDialogClose, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -55,10 +56,23 @@ export function Storage({ accounts, plugins }: { accounts: Account[]; plugins: P
         </Section>
       )}
 
-      <Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
-        <PowerIcon />
-        Stop server
-      </Button>
+      <AlertDialog>
+        <AlertDialogTrigger render={<Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground" />}>
+          <PowerIcon />
+          Stop server
+        </AlertDialogTrigger>
+        <AlertDialogPopup className="sm:row-start-1 sm:row-end-4 sm:self-center">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop the server?</AlertDialogTitle>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+            <Button variant="destructive" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
+              Stop server
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </Pane>
   );
 }
