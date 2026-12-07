@@ -9,7 +9,7 @@ import { Note } from "./notes/note.tsx";
 import { Players } from "./player.tsx";
 import { PILL, TagPicker } from "./tags.tsx";
 import { Button } from "@/components/fluid/button";
-import { Tooltip } from "@/components/fluid/tooltip";
+import { Tooltip, TooltipGroup } from "@/components/fluid/tooltip";
 import { toastManager } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
@@ -151,20 +151,22 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
           </span>
         ))}
         <span className="ms-auto flex gap-1">
-          {retry}
-          {site.canFetch && b.partial && (
-            <IconButton label={site.full ? `Load full post: ${site.full.join(", ")}` : "Load full post"} disabled={reloading === b.id}
-              onClick={() => reload().catch((e: Error) => void (showing.current === b.id && toastManager.add({ type: "error", title: e.message })))}
-            >
-              <RefreshCwIcon className={cn(reloading === b.id && "animate-spin")} />
+          <TooltipGroup>
+            {retry}
+            {site.canFetch && b.partial && (
+              <IconButton label={site.full ? `Load full post: ${site.full.join(", ")}` : "Load full post"} disabled={reloading === b.id}
+                onClick={() => reload().catch((e: Error) => void (showing.current === b.id && toastManager.add({ type: "error", title: e.message })))}
+              >
+                <RefreshCwIcon className={cn(reloading === b.id && "animate-spin")} />
+              </IconButton>
+            )}
+            <IconButton label="Open original" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
+              <ArrowUpRightIcon />
             </IconButton>
-          )}
-          <IconButton label="Open original" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
-            <ArrowUpRightIcon />
-          </IconButton>
-          <IconButton label={copied ? "Copied" : "Copy link"} onClick={copy}>
-            {copied ? <CheckIcon /> : <LinkIcon />}
-          </IconButton>
+            <IconButton label={copied ? "Copied" : "Copy link"} onClick={copy}>
+              {copied ? <CheckIcon /> : <LinkIcon />}
+            </IconButton>
+          </TooltipGroup>
         </span>
       </Bar>
       <div className="@container">

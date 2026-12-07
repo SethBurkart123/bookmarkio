@@ -11,6 +11,7 @@ import type { View } from "./topbar.tsx";
 import { leave, navigate, useNav } from "./url.ts";
 import { TagPicker, TagPill, type Tag } from "./tags.tsx";
 import { Button } from "@/components/fluid/button";
+import { TooltipGroup } from "@/components/fluid/tooltip";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -481,23 +482,25 @@ const Row = memo(function Row({ b, position, selected, marks, platform, observer
           dangerouslySetInnerHTML={{ __html: b.html }}
         />
         <div className="absolute -end-1.5 bottom-0 flex h-7 items-center">
-          <TagPicker
-            value={b.tags}
-            tags={Object.values(marks)}
-            onChange={(next) => onTags(b.id, next)}
-            trigger={
-              <IconButton label="Add tag" className={ACTION}>
-                <TagIcon />
-              </IconButton>
-            }
-          />
-          <IconButton label={b.note || "Add note"} className={cn(ACTION, b.note && "text-foreground!")} onClick={() => onClick(b.id, "note")}>
-            <NotebookPenIcon />
-          </IconButton>
-          <IconButton label="Open original" className={ACTION} render={<a href={b.url} target="_blank" rel="noreferrer" />}>
-            {/* With several platforms in the list, the link wears the platform's icon, so every row shows whose it is in the same spot. */}
-            {platform ? <PlatformIcon plugin={platform} className="size-3.5 opacity-70 group-hover/row:opacity-100" /> : <ArrowUpRightIcon />}
-          </IconButton>
+          <TooltipGroup>
+            <TagPicker
+              value={b.tags}
+              tags={Object.values(marks)}
+              onChange={(next) => onTags(b.id, next)}
+              trigger={
+                <IconButton label="Add tag" className={ACTION}>
+                  <TagIcon />
+                </IconButton>
+              }
+            />
+            <IconButton label={b.note || "Add note"} className={cn(ACTION, b.note && "text-foreground!")} onClick={() => onClick(b.id, "note")}>
+              <NotebookPenIcon />
+            </IconButton>
+            <IconButton label="Open original" className={ACTION} render={<a href={b.url} target="_blank" rel="noreferrer" />}>
+              {/* With several platforms in the list, the link wears the platform's icon, so every row shows whose it is in the same spot. */}
+              {platform ? <PlatformIcon plugin={platform} className="size-3.5 opacity-70 group-hover/row:opacity-100" /> : <ArrowUpRightIcon />}
+            </IconButton>
+          </TooltipGroup>
         </div>
       </div>
       {b.tags.length > 0 && (

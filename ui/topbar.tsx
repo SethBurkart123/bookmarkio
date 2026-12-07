@@ -22,7 +22,7 @@ import {
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { SidebarTrigger, useSidebar } from "@/components/fluid/sidebar";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip } from "@/components/fluid/tooltip";
+import { Tooltip, TooltipGroup } from "@/components/fluid/tooltip";
 import { cn } from "@/lib/utils";
 
 export type View = "feed" | "table" | "grid";
@@ -288,13 +288,15 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
       <div className="flex items-center gap-3 justify-self-end">
         {view === "grid" && <TileSize />}
         <SegmentedControl size="sm" role="group" aria-label="View">
-          {VIEWS.map(({ value, label, Icon }) => (
-            <Tooltip key={value} content={label} side="bottom">
-              <SegmentedControlItem aria-label={label} aria-pressed={view === value} data-pressed={view === value ? "" : undefined} onClick={() => onView(value)}>
-                <Icon />
-              </SegmentedControlItem>
-            </Tooltip>
-          ))}
+          <TooltipGroup>
+            {VIEWS.map(({ value, label, Icon }) => (
+              <Tooltip key={value} content={label} side="bottom">
+                <SegmentedControlItem aria-label={label} aria-pressed={view === value} data-pressed={view === value ? "" : undefined} onClick={() => onView(value)}>
+                  <Icon />
+                </SegmentedControlItem>
+              </Tooltip>
+            ))}
+          </TooltipGroup>
         </SegmentedControl>
       </div>
     </header>
