@@ -191,8 +191,8 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
           ))
         }
       />
-      <ComboboxPopup anchor={anchor} className="w-72 min-w-0 rounded-xl border-0 bg-surface-3 shadow-surface-3 *:min-w-0 before:hidden">
-        <div className="flex items-center gap-2 border-b border-border/60 px-3">
+      <ComboboxPopup anchor={anchor} className="w-72 min-w-0 rounded-xl *:min-w-0">
+        <div className="flex items-center gap-2 border-b px-3">
           <ComboboxPrimitive.Input
             ref={field}
             aria-label="Tags"
@@ -216,18 +216,18 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
                 <ComboboxPrimitive.Item
                   key={t}
                   value={t}
-                  className="group flex h-8 items-center gap-2 rounded-lg ps-2 pe-2 text-[13px] outline-none data-highlighted:bg-hover"
+                  className="group flex h-8 items-center gap-2 rounded-md ps-2 pe-2 text-sm outline-none data-highlighted:bg-accent"
                 >
                   {t === fresh ? (
                     <PlusIcon className="size-4 shrink-0 text-muted-foreground" />
                   ) : (
-                    <span className="grid size-4 shrink-0 place-items-center rounded-[5px] border-[1.5px] border-border group-data-selected:border-transparent group-data-selected:bg-active">
+                    <span className="grid size-4 shrink-0 place-items-center rounded-[4px] border border-input group-data-selected:border-primary group-data-selected:bg-primary group-data-selected:text-primary-foreground">
                       <CheckIcon className="invisible size-3 group-data-selected:visible" strokeWidth={3} />
                     </span>
                   )}
                   <button
                     type="button"
-                    className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
+                    className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={`Colour and icon of ${t}`}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
@@ -252,10 +252,6 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
               onBack={back}
             />
           )}
-          {/* Reserves the editor's height in the shared cell, so opening it never resizes the popover. */}
-          <div aria-hidden className="invisible col-start-1 row-start-1">
-            <Editor name="" style={{}} posts={0} onStyle={() => {}} onDelete={() => {}} onBack={() => {}} />
-          </div>
         </div>
       </ComboboxPopup>
     </Combobox>
@@ -295,7 +291,7 @@ function Editor({ name, style, posts, onStyle, onDelete, onBack }: EditorProps) 
   const [sure, setSure] = useState(false);
   return (
     <div
-      className="col-start-1 row-start-1 flex min-h-0 flex-col gap-3 overflow-y-auto bg-surface-3 p-2"
+      className="col-start-1 row-start-1 flex min-h-0 flex-col gap-3 overflow-y-auto bg-popover p-2"
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         if (e.key !== "Escape") e.stopPropagation(); // j, k and t act here, not on the feed behind
@@ -349,8 +345,8 @@ function Swatch({ label, on, onPick, autoFocus, children }: { label: string; on:
       type="button"
       autoFocus={autoFocus}
       className={cn(
-        "grid aspect-square place-items-center rounded-md text-muted-foreground outline-none hover:bg-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-        on && "bg-active text-foreground ring-1 ring-foreground/30",
+        "grid aspect-square place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        on && "bg-accent text-foreground ring-1 ring-foreground/30",
       )}
       aria-label={label}
       aria-pressed={on}

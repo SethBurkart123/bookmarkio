@@ -233,7 +233,8 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
                 {...rest}
                 className={cn(
                   container ? "absolute" : "fixed",
-                  "inset-0 z-[var(--z-overlay,40)] bg-black/20 backdrop-blur-sm dark:bg-black/40"
+                  // bookmarkest: coss skin — coss's dim and blur, the same in both schemes
+                  "inset-0 z-[var(--z-overlay,40)] bg-black/32 backdrop-blur-sm"
                 )}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: exiting ? 0 : 1 }}
@@ -275,7 +276,9 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
                 className={cn(
                   container ? "absolute" : "fixed",
                   "left-1/2 z-[var(--z-modal,50)] w-[calc(100%-2rem)]",
-                  position === "top" ? "top-[12dvh]" : "top-1/2",
+                  // The centring offset lives in CSS `translate`, so the recede `scale` shrinks the panel about its own centre.
+                  "-translate-x-1/2",
+                  position === "top" ? "top-[12dvh]" : "top-1/2 -translate-y-1/2",
                   // bookmarkest: coss skin — border, popover fill, shadow and the inner edge highlight
                   "rounded-2xl border bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
                   "p-6 focus:outline-none",
@@ -289,12 +292,10 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
                   ...(baseStyle as React.CSSProperties | undefined),
                   ...(props.style as React.CSSProperties | undefined),
                 }}
-                initial={{ opacity: 0, scale: 0.97, x: "-50%", y: position === "top" ? 0 : "-50%" }}
+                initial={{ opacity: 0, scale: 0.97 }}
                 animate={{
                   opacity: exiting ? 0 : 1,
                   scale: exiting ? 0.97 : 1,
-                  x: "-50%",
-                  y: position === "top" ? 0 : "-50%",
                 }}
                 transition={exiting ? spring.slow.exit : spring.slow}
                 onAnimationComplete={() => {

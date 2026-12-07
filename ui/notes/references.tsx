@@ -84,7 +84,7 @@ function HoverCard({ anchor, html, close }: { anchor: HTMLElement; html: string;
     };
   }, [anchor, close]);
   return createPortal(
-    <div ref={card} className="pointer-events-none fixed top-0 left-0 z-50 max-h-80 w-96 overflow-clip rounded-xl bg-surface-3 shadow-surface-3 p-4 text-foreground">
+    <div ref={card} className="pointer-events-none fixed top-0 left-0 z-50 max-h-80 w-96 overflow-clip rounded-xl border bg-popover p-4 text-popover-foreground shadow-lg/5">
       <div data-view="card" className="plugin-body" dangerouslySetInnerHTML={{ __html: html }} />
     </div>,
     document.body,

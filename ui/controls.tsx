@@ -17,8 +17,6 @@ import { NumberField, NumberFieldGroup, NumberFieldInput } from "@/components/ui
 import { ScrollArea } from "@/components/fluid/scroll-area";
 import { Switch } from "@/components/fluid/switch";
 import { Tooltip } from "@/components/fluid/tooltip";
-import { surfaceClasses } from "@/lib/surface-classes";
-import { useSurface } from "@/lib/surface-context";
 import { cn } from "@/lib/utils";
 
 /** A settings pane: a header (icon tile, title, an optional line under it, actions) that stays put over the scrolling content. */
@@ -122,16 +120,15 @@ export function Confirm({ label, question, description, onConfirm }: { label: st
   );
 }
 
-/** An AlertDialog's popup drawn as a small Fluid dialog, centred: the question, a line under it, then Cancel and the given action. */
+/** An AlertDialog's popup, centred: the question, a line under it, then Cancel and the given action. */
 export function ConfirmPopup({ question, description, busy, children }: { question: string; description?: string; busy?: boolean; children: ReactNode }) {
-  const level = Math.min(useSurface() + 4, 8); // as Fluid's DialogContent: four steps above what it opens over
   return (
-    <AlertDialogPopup bottomStickOnMobile={false} className={cn("row-start-1 row-end-4 max-w-[400px] self-center rounded-xl border-0 p-6 before:hidden", surfaceClasses(level))}>
-      <AlertDialogHeader className="gap-1.5 p-0 text-left max-sm:pb-0">
-        <AlertDialogTitle className="font-semibold font-sans text-base leading-6">{question}</AlertDialogTitle>
+    <AlertDialogPopup className="sm:row-start-1 sm:row-end-4 sm:self-center">
+      <AlertDialogHeader>
+        <AlertDialogTitle>{question}</AlertDialogTitle>
         {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
       </AlertDialogHeader>
-      <AlertDialogFooter variant="bare" className="mt-6 flex-row justify-end p-0">
+      <AlertDialogFooter>
         <AlertDialogClose render={<Button variant="ghost" disabled={busy} />}>Cancel</AlertDialogClose>
         {children}
       </AlertDialogFooter>

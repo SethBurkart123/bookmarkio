@@ -143,7 +143,7 @@ function getSlideOffset(side: TooltipSide) {
   }
 }
 
-// The bubble's label: inverted text at caption size. Trim recenters it; the
+// The bubble's label: popover text at caption size. Trim recenters it; the
 // padding bump only applies where text-box is supported, keeping the same
 // overall height (~24px) as untrimmed browsers.
 // bookmarkest: coss skin — coss's tooltip: popover fill, hairline border, rounded-md, shadow-md/5 and its inner edge.
@@ -153,7 +153,7 @@ const bubbleSurface =
 const bubbleText =
   "text-popover-foreground text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] px-2 py-1 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both]:py-2";
 
-/** A keystroke in the bubble's inverted colors, one cap per key. Negative
+/** A keystroke in the bubble, one cap per key. Negative
  *  margins keep the caps out of the row's height, so they never make a
  *  bubble taller. */
 function TooltipShortcut({

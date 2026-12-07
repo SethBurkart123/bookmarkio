@@ -139,16 +139,16 @@ export function PageView({ id, plugins, tags, refresh }: Props) {
                   </Popover.Trigger>
                   <Popover.Portal>
                     <Popover.Positioner sideOffset={4} align="start" className="z-50">
-                      <Popover.Popup className="w-72 rounded-xl bg-surface-3 shadow-surface-3 p-2 text-foreground outline-none">
+                      <Popover.Popup className="w-72 rounded-xl border bg-popover p-2 text-popover-foreground shadow-lg outline-none">
                         <div className="grid grid-cols-8 gap-0.5">
                           {EMOJI.map((e) => (
-                            <Popover.Close key={e} className="grid size-8 place-items-center rounded-lg text-lg hover:bg-hover focus-visible:bg-hover outline-none" onClick={() => setIcon(e)}>
+                            <Popover.Close key={e} className="grid size-8 place-items-center rounded-md text-lg hover:bg-accent focus-visible:bg-accent outline-none" onClick={() => setIcon(e)}>
                               {e}
                             </Popover.Close>
                           ))}
                         </div>
                         {icon && (
-                          <Popover.Close className="mt-1 h-8 w-full rounded-lg px-2 text-start text-muted-foreground text-[13px] outline-none hover:bg-hover hover:text-foreground focus-visible:bg-hover" onClick={() => setIcon(null)}>
+                          <Popover.Close className="mt-1 h-8 w-full rounded-md px-2 text-start text-muted-foreground text-sm outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent" onClick={() => setIcon(null)}>
                             Remove
                           </Popover.Close>
                         )}

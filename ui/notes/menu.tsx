@@ -54,7 +54,7 @@ function Menu({ items: next, loading, command, empty, ref }: Props) {
 
   return (
     <div
-      className="flex min-h-0 w-72 flex-col overflow-hidden rounded-xl bg-surface-3 shadow-surface-3 text-foreground"
+      className="flex min-h-0 w-72 flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg/5"
       // Keep the caret in the editor while the menu is used with the mouse.
       onMouseDown={(e) => e.preventDefault()}
     >
@@ -62,7 +62,7 @@ function Menu({ items: next, loading, command, empty, ref }: Props) {
         {items.map((item, i) => (
           <div key={item.key}>
             {item.group && item.group !== items[i - 1]?.group && (
-              <div className={cn("px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs", i > 0 && "mt-1 border-t border-border/60 pt-2.5")}>
+              <div className={cn("px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs", i > 0 && "mt-1 border-t pt-2.5")}>
                 {item.group}
               </div>
             )}
@@ -70,7 +70,7 @@ function Menu({ items: next, loading, command, empty, ref }: Props) {
               role="option"
               aria-selected={i === active}
               data-active={i === active || undefined}
-              className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] data-active:bg-hover"
+              className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm data-active:bg-accent"
               onMouseMove={() => setActive(i)}
               onClick={() => command(item)}
             >
@@ -83,7 +83,7 @@ function Menu({ items: next, loading, command, empty, ref }: Props) {
             </div>
           </div>
         ))}
-        {!items.length && !loading && <div className="px-2 py-1.5 text-muted-foreground text-[13px]">{empty}</div>}
+        {!items.length && !loading && <div className="px-2 py-1.5 text-muted-foreground text-sm">{empty}</div>}
       </div>
     </div>
   );

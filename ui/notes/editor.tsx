@@ -148,7 +148,7 @@ const MARKS = [
 ] as const;
 
 const BUTTON =
-  "grid size-7 cursor-pointer place-items-center rounded-lg text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-active:text-brand [&_svg]:size-4";
+  "grid size-7 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring data-active:text-brand [&_svg]:size-4";
 
 /** The formatting bar over a text selection; the link button swaps the bar for a URL field. */
 function Toolbar({ editor }: { editor: Tiptap }) {
@@ -166,7 +166,7 @@ function Toolbar({ editor }: { editor: Tiptap }) {
       // Text only: a selected chip, card or page link has nothing to format.
       shouldShow={({ state, view, element }) => state.selection instanceof TextSelection && !state.selection.empty && !editor.isActive("codeBlock") && (view.hasFocus() || element.contains(document.activeElement))}
       options={{ placement: "top", offset: 8, onHide: () => setHref(undefined) }}
-      className="z-50 flex items-center gap-0.5 rounded-xl bg-surface-3 shadow-surface-3 p-1 text-foreground"
+      className="z-50 flex items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg/5"
     >
       {href === undefined ? (
         <>
@@ -205,7 +205,7 @@ function Toolbar({ editor }: { editor: Tiptap }) {
           value={href}
           placeholder="Paste a link"
           aria-label="Link"
-          className="h-7 w-64 bg-transparent px-2 text-[13px] outline-none placeholder:text-muted-foreground"
+          className="h-7 w-64 bg-transparent px-2 text-sm outline-none placeholder:text-muted-foreground"
           onChange={(e) => setHref(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {

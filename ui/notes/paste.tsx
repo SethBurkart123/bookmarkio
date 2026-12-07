@@ -20,7 +20,7 @@ function Menu({ active, busy, pick, hover }: Props) {
   return (
     <div
       role="listbox"
-      className="w-56 rounded-xl bg-surface-3 shadow-surface-3 p-1 text-foreground"
+      className="w-56 rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg/5"
       // Keep the caret in the editor while the menu is used with the mouse.
       onMouseDown={(e) => e.preventDefault()}
     >
@@ -31,7 +31,7 @@ function Menu({ active, busy, pick, hover }: Props) {
           role="option"
           aria-selected={i === active}
           data-active={i === active || undefined}
-          className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] data-active:bg-hover"
+          className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm data-active:bg-accent"
           onMouseMove={() => hover(i)}
           onClick={() => pick(i)}
         >

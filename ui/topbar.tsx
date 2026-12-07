@@ -237,7 +237,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
               <Kbd className="group-focus-within/field:hidden">/</Kbd>
             )}
           </label>
-          <AutocompletePopup anchor={box} sideOffset={6} className="w-(--anchor-width) rounded-xl border-0 bg-surface-3 shadow-surface-3 before:hidden *:min-w-0">
+          <AutocompletePopup anchor={box} sideOffset={6} className="w-(--anchor-width) rounded-xl *:min-w-0">
             <AutocompleteList>
               {(group: Group) => (
                 <AutocompleteGroup key={group.value} items={group.items}>
@@ -247,7 +247,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
                       <AutocompleteItem
                         key={e.key}
                         value={e}
-                        className="gap-2.5 rounded-lg px-2 data-highlighted:bg-hover sm:min-h-8 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
+                        className="gap-2.5 rounded-md px-2 sm:min-h-8 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
                         onClick={() => choose(e, group.value)}
                       >
                         {e.icon}
