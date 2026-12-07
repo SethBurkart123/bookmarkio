@@ -48,3 +48,39 @@ test("backfill dates only missing YouTube rows relative to their saved time", ()
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("public backfill commits exact dates and stops at the first 429", () => {
+  const home = mkdtempSync(join(tmpdir(), "youtube-watch-"));
+  try {
+    using db = new Database(join(home, "bookmarkest.db"));
+    db.run("CREATE TABLE bookmarks (id TEXT PRIMARY KEY, plugin TEXT, saved_at TEXT, doc TEXT)");
+    const insert = db.query("INSERT INTO bookmarks VALUES (?, 'youtube', ?, ?)");
+    for (const id of ["dated", "meta", "json", "missing", "limited", "later"]) {
+      insert.run(id, savedAt, JSON.stringify({ externalId: id, createdAt: id === "dated" ? savedAt : undefined }));
+    }
+    const result = Bun.spawnSync([process.execPath, "-e", `
+      const original = globalThis.fetch;
+      globalThis.fetch = async url => {
+        const id = new URL(url).searchParams.get("v");
+        console.log(url.href);
+        if (id === "limited") return new Response(null, { status: 429 });
+        if (id === "meta") return new Response('<meta itemprop="uploadDate" content="2021-02-03">');
+        if (id === "json") return new Response('<script>{"publishDate":"2022-01-01T01:00:00+01:00"}</script>');
+        return new Response("No date");
+      };
+      try { await import("./scripts/youtube-dates.ts") } finally { globalThis.fetch = original }
+    `, "--", "--watch-page"], {
+      cwd: join(import.meta.dir, ".."), env: { ...process.env, BOOKMARKEST_HOME: home },
+    });
+    const output = result.stdout.toString() + result.stderr.toString();
+    expect(output).toContain("429");
+    expect(output).toContain("Updated 2; failed 2");
+    expect(result.exitCode).toBe(1);
+    expect(output.split("\n").filter(line => line.startsWith("https://"))).toEqual(
+      ["meta", "json", "missing", "limited"].map(id => "https://www.youtube.com/watch?v=" + id));
+    expect(db.query("SELECT json_extract(doc, '$.createdAt') FROM bookmarks ORDER BY rowid").values())
+      .toEqual([[savedAt], ["2021-02-03T00:00:00.000Z"], ["2022-01-01T00:00:00.000Z"], [null], [null], [null]]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
