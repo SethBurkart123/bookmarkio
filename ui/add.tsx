@@ -86,25 +86,34 @@ export function Add({ open, onOpenChange }: Props) {
     };
   }, [onOpenChange]);
 
+  const typed = useRef(0);
   useEffect(() => {
+    // A paste jumps by more than a keystroke and is not worth waiting for; typing waits until it pauses.
+    const pasted = Math.abs((url?.length ?? 0) - typed.current) > 1;
+    typed.current = url?.length ?? 0;
     if (!url) return;
     let live = true; // only the newest link's answers are shown
     // The public page answers in about a second; the signed-in read replaces it if it lands within 20 s, and fails silently.
     let full = false;
-    const until = Date.now() + 20_000;
-    api("POST /api/bookmarks/preview", { body: { url, plugin, quick: true } }).then(
-      (post) => live && !full && setPreview({ url, post }),
-      (e: Error) => live && !full && setPreview({ url, error: plain(e) }),
-    );
-    api("POST /api/bookmarks/preview", { body: { url, plugin } }).then(
-      (post) => {
-        if (!live || Date.now() > until) return;
-        full = true;
-        setPreview({ url, post });
-      },
-      () => {},
-    );
-    return () => void (live = false);
+    const timer = setTimeout(() => {
+      const until = Date.now() + 20_000;
+      api("POST /api/bookmarks/preview", { body: { url, plugin, quick: true } }).then(
+        (post) => live && !full && setPreview({ url, post }),
+        (e: Error) => live && !full && setPreview({ url, error: plain(e) }),
+      );
+      api("POST /api/bookmarks/preview", { body: { url, plugin } }).then(
+        (post) => {
+          if (!live || Date.now() > until) return;
+          full = true;
+          setPreview({ url, post });
+        },
+        () => {},
+      );
+    }, pasted ? 0 : 400);
+    return () => {
+      clearTimeout(timer);
+      live = false;
+    };
   }, [url, plugin]);
 
   const close = (next: boolean) => {
