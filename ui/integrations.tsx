@@ -21,9 +21,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
-import type { Account, Api, AppEvent, MediaPolicy } from "../src/contracts.ts";
+import type { Account, Api, AppEvent, MediaPolicy, SettingField, Settings } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
-import { Confirm, IconButton, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
+import { Confirm, Fields, IconButton, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -33,7 +33,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean };
+export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; settings?: SettingField[]; values?: Settings };
 export type Update = (id: string, body: Api["PATCH /api/accounts/:id"]["in"]) => void;
 type Props = { plugin: Plugin; accounts: Api["GET /api/accounts"]["out"]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
 
@@ -57,20 +57,32 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
   const a = own.find((x) => x.id === selected) ?? own[0];
   const connect = () => api("POST /api/accounts", { body: { plugin: plugin.id } }).then(signIn);
 
+  const connectButton = (
+    <Button onClick={connect}>
+      <LogInIcon />
+      Connect
+    </Button>
+  );
+  // The plugin list reloads on window focus, which brings the saved values back.
+  const settings = !!plugin.settings?.length && (
+    <Section title="Settings">
+      <Fields fields={plugin.settings} values={plugin.values ?? {}} onChange={(body) => api("PUT /api/plugins/:id/settings", { id: plugin.id, body }).then(() => dispatchEvent(new Event("focus")))} />
+    </Section>
+  );
+
   if (!a)
-    return (
+    return settings ? (
+      <Pane icon={<SiteIcon plugin={plugin} />} title={plugin.name} actions={plugin.loginUrl && connectButton}>
+        {settings}
+      </Pane>
+    ) : (
       <Empty>
         <EmptyMedia variant="icon">
           <SiteIcon plugin={plugin} />
         </EmptyMedia>
         <EmptyTitle>{plugin.name}</EmptyTitle>
         {plugin.loginUrl ? (
-          <EmptyContent>
-            <Button onClick={connect}>
-              <LogInIcon />
-              Connect
-            </Button>
-          </EmptyContent>
+          <EmptyContent>{connectButton}</EmptyContent>
         ) : (
           <EmptyDescription>Links you add are saved here.</EmptyDescription>
         )}
@@ -211,6 +223,8 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
           <MediaControls policy={a.media ?? global} onChange={(media) => update(id, { media })} />
         </Section>
       )}
+
+      {settings}
     </Pane>
   );
 }

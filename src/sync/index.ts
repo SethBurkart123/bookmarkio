@@ -1,6 +1,6 @@
 import type { Access, Account, Bookmark, Feed, Identity, Item, Media, SearchIndex, Sync } from "../contracts";
 import { reload } from "../links";
-import { loadPlugin } from "../plugins";
+import { loadPlugin, settingsOf } from "../plugins";
 import { store } from "../store";
 
 const KNOWN_IN_A_ROW = 20;
@@ -65,7 +65,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     const plugin = await loadPlugin(account.plugin);
     if (!plugin.feeds || !plugin.sync) throw new Error(`${plugin.name} has nothing to sync`);
     await deps.access.withPage(account.profile, async (page) => {
-      const ctx = { page, account, log };
+      const ctx = { page, account, log, settings: settingsOf(plugin) };
       const identity = await plugin.whoami?.(ctx).catch(() => undefined);
       const feeds = await plugin.feeds!(ctx);
       listed(feeds, identity);

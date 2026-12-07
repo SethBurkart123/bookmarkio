@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { plugin } from "bun";
 import * as contracts from "./contracts";
-import type { Plugin } from "./contracts";
+import type { Plugin, Reranker, SearchEngine, SettingField, Settings } from "./contracts";
 import { paths } from "./paths";
 import { store } from "./store";
 
@@ -44,18 +44,57 @@ export function pluginFile(id: string): string {
   return activeFiles().get(id) ?? join(paths.personal, `${id}.ts`);
 }
 
-async function load(file: string): Promise<Plugin> {
+/** A plugin file's exports: a platform by default, a search engine and a reranker by name; at least one. */
+type Loaded = { default?: Plugin; engine?: SearchEngine; reranker?: Reranker };
+
+async function load(file: string): Promise<Loaded> {
   // A new query string per file version makes Bun import the edited file instead of its cached module.
   const version = Bun.hash(await Bun.file(file).text());
-  const mod = await import(`${file}?v=${version}`);
-  if (!mod.default) throw new Error(`${file} has no default export`);
-  return mod.default;
+  const mod: Loaded = await import(`${file}?v=${version}`);
+  if (!mod.default && !mod.engine && !mod.reranker) throw new Error(`${file} exports no platform (default), engine or reranker`);
+  return mod;
 }
 
-export const loadPlugin = (id: string) => load(pluginFile(id));
+export async function loadPlugin(id: string): Promise<Plugin> {
+  const file = pluginFile(id);
+  const platform = (await load(file)).default;
+  if (!platform) throw new Error(`${file} has no platform: no default export`);
+  return platform;
+}
 
-export async function loadPlugins(): Promise<Plugin[]> {
+async function loadAll(): Promise<Loaded[]> {
   // A plugin that fails to load (say, mid-repair) is left out rather than taking the others down.
   const loaded = await Promise.all([...activeFiles().values()].map((f) => load(f).catch((err) => void console.error(`plugin ${f} failed to load`, err))));
-  return loaded.filter((p) => p !== undefined);
+  return loaded.filter((m) => m !== undefined);
+}
+
+export const loadPlugins = async (): Promise<Plugin[]> => (await loadAll()).flatMap((m) => m.default ?? []);
+
+export async function loadSearchPlugins(): Promise<{ engines: SearchEngine[]; rerankers: Reranker[] }> {
+  const loaded = await loadAll();
+  return { engines: loaded.flatMap((m) => m.engine ?? []), rerankers: loaded.flatMap((m) => m.reranker ?? []) };
+}
+
+type HasSettings = { id: string; settings?: SettingField[] };
+const stored = (thing: HasSettings) => store.setting<Settings>(`settings:${thing.id}`, {});
+
+/** A platform's, engine's or reranker's current values: its declared defaults with the stored ones over them. */
+export function settingsOf(thing: HasSettings): Settings {
+  const values = stored(thing);
+  return Object.fromEntries((thing.settings ?? []).map((f) => [f.key, values[f.key] ?? f.default]));
+}
+
+/** Stores the given values, leaving the other keys as they are, and returns every value. Throws on a key or value the declaration does not allow. */
+export function saveSettings(thing: HasSettings, values: Settings): Settings {
+  for (const [key, value] of Object.entries(values)) {
+    const field = thing.settings?.find((f) => f.key === key);
+    if (!field) throw new Error(`${thing.id} has no setting "${key}"`);
+    if (typeof value !== typeof field.default) throw new Error(`${key} must be a ${typeof field.default}`);
+    if (field.type === "number" && typeof value === "number" && (value < (field.min ?? -Infinity) || value > (field.max ?? Infinity)))
+      throw new Error(`${key} must be from ${field.min ?? "-∞"} to ${field.max ?? "∞"}`);
+    if (field.type === "select" && !field.options.some((o) => o.value === value))
+      throw new Error(`${key} must be one of: ${field.options.map((o) => o.value).join(", ")}`);
+  }
+  store.setSetting(`settings:${thing.id}`, { ...stored(thing), ...values });
+  return settingsOf(thing);
 }

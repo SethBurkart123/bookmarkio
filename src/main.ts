@@ -8,11 +8,10 @@ import { createSync } from "./sync";
 
 const access = createAccess();
 moveLinks();
-const bookmarks = store.bookmarks();
-const index = createSearchIndex(bookmarks.map((b) => b.id));
+const index = createSearchIndex(store.bookmarks().map((b) => b.id));
 const media = createMedia();
 const sync = createSync({ access, media, index });
-for (const b of bookmarks) void index.upsert(b); // rebuilds a swapped or empty index
+void index.reindex(); // every engine skips what it has, so only a new, swapped or cancelled index is built
 sync.start();
 const server = serve({ access, media, index, sync });
 console.log(`bookmarkest listening on ${server.url}`);

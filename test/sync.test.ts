@@ -12,6 +12,7 @@ const fakes: Record<string, Fake> = ((globalThis as any).syncTestFakes = {});
 await Bun.write(
   pluginFile("sync-fake"),
   `export default { id: "sync-fake", name: "Fake", loginUrl: "about:blank", render: () => "",
+     settings: [{ key: "depth", label: "Depth", type: "number", default: 3 }, { key: "replies", label: "Replies", type: "switch", default: false }],
      feeds: (ctx) => globalThis.syncTestFakes[ctx.account.id].feeds(ctx),
      sync: (ctx, feed) => globalThis.syncTestFakes[ctx.account.id].sync(ctx, feed),
      fetch: (ctx, url) => globalThis.syncTestFakes[ctx.account.id].fetch(ctx, url) };`,
@@ -76,6 +77,15 @@ test("first sync stores the whole feed in order; the next one is incremental", a
   await sync.run("inc");
   expect(externalIds("inc")).toEqual([...ids(3, "n"), ...ids(100)]);
   expect(pulled.Saved).toBe(3 + 20);
+});
+
+test("a plugin's settings reach its sync: the declared defaults with the stored values over them", async () => {
+  account("set");
+  store.setSetting("settings:sync-fake", { depth: 7 });
+  let seen: SyncContext["settings"] | undefined;
+  fakes.set = { feeds: async (ctx) => ((seen = ctx.settings), []), async *sync() {} };
+  await sync.run("set");
+  expect(seen).toEqual({ depth: 7, replies: false });
 });
 
 test("syncs on the account's profile, and stores nothing once the account is deleted mid-run", async () => {

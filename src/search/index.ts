@@ -1,164 +1,179 @@
-import { Database } from "bun:sqlite";
-import type { Bookmark, SearchIndex } from "../contracts";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { Bookmark, Reranker, SearchContext, SearchEngine, SearchIndex, SearchState } from "../contracts";
 import { paths } from "../paths";
+import { loadSearchPlugins, settingsOf } from "../plugins";
+import { emit, store } from "../store";
+import { images } from "./images";
+import { createText } from "./text";
 
-const DIMS = 768;
-// Padded characters per batch (~4 chars a token): about 150ms of inference, so a query never waits long behind the backlog.
-const BATCH_CHARS = 2048;
-const MAX_CHARS = 2048; // the worker truncates to 512 tokens
-// Floors on similarity minus the query's mean similarity over the library, calibrated on the owner's library:
-// among thousands of posts made-up words reach 0.27 by chance, so a query sharing no word with a large library
-// needs a clearer semantic match. A small library has few chances and too few words to judge a query by.
-const FLOOR = 0.18;
-const FLOOR_UNKNOWN_WORDS = 0.3;
-const LARGE_LIBRARY = 100; // below this, at most 5% of made-up queries clear FLOOR
-const PHRASE_BONUS = 0.1; // the query's words in order: an entity or a remembered phrase
+const BATCH = 64; // bookmarks per index call; an engine with a model splits it further by its own measure
+const RANK_K = 60;
+const RERANK_TOP = 50;
+const PROGRESS_MS = 1_000;
+const NEVER = new AbortController().signal; // for queries and removals, which no cancel reaches
 
-type Entry = { hash: string; vec?: Float32Array; embedded?: Promise<void> };
-type Job = { id: string; entry: Entry; prompt: string; done: PromiseWithResolvers<void> };
+type Config = { engines: string[]; reranker?: string };
+type Job = { bookmark: Bookmark; done: PromiseWithResolvers<void> };
+/** One engine's indexing: single upserts first, the library feed behind them. total: the backlog's size when it was fed. */
+type Runner = { urgent: Map<string, Job>; backlog: Map<string, Bookmark>; total: number; abort: AbortController; running?: Promise<void> };
 
-/** library: every bookmark id; entries for any other id are dropped (a write that raced its account's delete). */
+const unique = <T extends { id: string }>(list: T[]) => list.filter((x, i) => list.findIndex((y) => y.id === x.id) === i);
+
+/** library: every bookmark id, so an engine can drop its entries for bookmarks that are gone. */
 export function createSearchIndex(library?: string[]): SearchIndex {
-  const db = new Database(paths.searchDb, { create: true });
-  db.run("CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, hash TEXT NOT NULL, text TEXT NOT NULL, vec BLOB)");
-  if (library) db.run("DELETE FROM docs WHERE id NOT IN (SELECT value FROM json_each(?))", [JSON.stringify(library)]);
-  const insert = db.prepare("INSERT OR REPLACE INTO docs (id, hash, text, vec) VALUES (?, ?, ?, NULL)");
-  const saveVec = db.prepare("UPDATE docs SET vec = ? WHERE id = ?");
-  // Word index rebuilt from docs.text on every start (~0.2s), so search.db needs no migration.
-  db.run(`CREATE VIRTUAL TABLE temp.words USING fts5(id UNINDEXED, text, tokenize="porter unicode61 remove_diacritics 2")`);
-  db.run("INSERT INTO words SELECT id, text FROM docs");
-  const dropWords = db.prepare("DELETE FROM words WHERE id = ?");
-  const addWords = db.prepare("INSERT INTO words VALUES (?, ?)");
-  const matching = db.prepare<{ id: string }, [string]>("SELECT id FROM words WHERE words MATCH ?");
-  const anyMatch = db.prepare<{}, [string]>("SELECT 1 FROM words WHERE words MATCH ? LIMIT 1");
+  // Built in. Plugin files add theirs behind these, and the first with an id wins.
+  const builtInEngines: SearchEngine[] = [createText(library), images];
+  const builtInRerankers: Reranker[] = [];
 
-  const entries = new Map<string, Entry>();
-  for (const row of db.query<{ id: string; hash: string; vec: Uint8Array | null }, []>("SELECT id, hash, vec FROM docs").all()) {
-    entries.set(row.id, { hash: row.hash, vec: row.vec ? new Float32Array(row.vec.slice().buffer) : undefined });
+  let engines = builtInEngines;
+  let rerankers = builtInRerankers;
+  async function refresh() {
+    const found = await loadSearchPlugins();
+    engines = unique([...builtInEngines, ...found.engines]);
+    rerankers = unique([...builtInRerankers, ...found.rerankers]);
+  }
+  let ready = refresh();
+
+  const config = () => store.setting<Config>("search", { engines: ["text"] });
+  const enabled = () => config().engines.flatMap((id) => engines.find((e) => e.id === id) ?? []);
+
+  const runners = new Map<string, Runner>();
+  function runner(id: string): Runner {
+    let r = runners.get(id);
+    if (!r) runners.set(id, (r = { urgent: new Map(), backlog: new Map(), total: 0, abort: new AbortController() }));
+    return r;
   }
 
-  // The worker answers in request order, so replies are matched first-in first-out.
-  let worker: Worker | undefined;
-  const replies: PromiseWithResolvers<Float32Array>[] = [];
-  function embed(texts: string[]): Promise<Float32Array[]> {
-    if (!worker) {
-      worker = new Worker(new URL("./embed.ts", import.meta.url), { ref: false });
-      worker.onmessage = ({ data }) => {
-        const reply = replies.shift()!;
-        data.error ? reply.reject(new Error(data.error)) : reply.resolve(data.data);
-      };
-      worker.onerror = (e) => {
-        worker = undefined; // the next call starts a fresh one
-        replies.splice(0).forEach((r) => r.reject(e));
-      };
+  const errors = new Map<string, string>(); // by plugin id: its last failure, until a call of its succeeds
+  /** One call on a plugin, in its context. A throw is logged once per failure streak and kept as its error. */
+  async function attempt<T>(plugin: SearchEngine | Reranker, call: (ctx: SearchContext) => Promise<T>, signal = NEVER): Promise<T | undefined> {
+    try {
+      const dir = join(paths.search, plugin.id);
+      mkdirSync(dir, { recursive: true });
+      const log = (message: string) => console.log(`search ${plugin.id}: ${message}`);
+      const value = await call({ dir, settings: settingsOf(plugin), log, signal, mediaFile: (a) => (a.path ? join(paths.media, a.path) : undefined) });
+      errors.delete(plugin.id);
+      return value;
+    } catch (e) {
+      if (signal.aborted) return; // cancelled, not a failure
+      if (!errors.has(plugin.id)) console.error(`search: ${plugin.name} failed: ${e}`);
+      errors.set(plugin.id, String(e));
     }
-    const reply = Promise.withResolvers<Float32Array>();
-    replies.push(reply);
-    worker.postMessage({ texts });
-    return reply.promise.then((data) => texts.map((_, i) => data.subarray(i * DIMS, (i + 1) * DIMS)));
   }
 
-  const queue: Job[] = [];
-  let draining = false;
-  let failing = false; // logs a model failure once, not once per batch
+  const describe = (p: SearchEngine | Reranker) => ({ id: p.id, name: p.name, settings: p.settings, values: settingsOf(p) });
+  function snapshot(): SearchState {
+    const on = enabled();
+    const progress = (r?: Runner) => (r?.backlog.size ? { done: r.total - r.backlog.size, total: r.total } : undefined);
+    return {
+      engines: [...on, ...engines.filter((e) => !on.includes(e))].map((e) => ({ ...describe(e), enabled: on.includes(e), progress: progress(runners.get(e.id)), error: errors.get(e.id) })),
+      rerankers: rerankers.map(describe),
+      reranker: rerankers.find((r) => r.id === config().reranker)?.id,
+    };
+  }
 
-  // Batch by padded size, since every text in a batch is padded to the longest one.
-  function takeBatch(): Job[] {
-    let n = 0;
-    let longest = 0;
-    while (n < queue.length) {
-      longest = Math.max(longest, Math.min(queue[n]!.prompt.length, MAX_CHARS));
-      if (n > 0 && (n + 1) * longest > BATCH_CHARS) break;
-      n++;
+  let reported = 0;
+  function report(force = false) {
+    if (!force && Date.now() - reported < PROGRESS_MS) return;
+    reported = Date.now();
+    emit({ type: "search", search: snapshot() });
+  }
+
+  async function run(engine: SearchEngine, r: Runner) {
+    while (r.urgent.size || r.backlog.size) {
+      const jobs = [...r.urgent.values().take(BATCH)];
+      for (const job of jobs) r.urgent.delete(job.bookmark.id);
+      const batch = jobs.length ? jobs.map((job) => job.bookmark) : [...r.backlog.values().take(BATCH)];
+      await attempt(engine, (ctx) => engine.index(batch, ctx), r.abort.signal);
+      for (const job of jobs) job.done.resolve();
+      // Only the copy that was fed leaves the backlog: a reindex meanwhile put a fresh one in, which stays.
+      for (const b of batch) if (r.backlog.get(b.id) === b) r.backlog.delete(b.id);
+      await new Promise<void>((resolve) => setImmediate(resolve)); // lets requests in between batches
+      if (r.total) report(!r.backlog.size); // at once when the library feed ended: done, cancelled, or its last bookmarks were removed
+      if (!r.backlog.size) r.total = 0;
     }
-    return queue.splice(0, n);
+    r.running = undefined;
   }
+  // Starts on a microtask, behind the other upserts of this tick, so a burst is one batch.
+  const start = (engine: SearchEngine, r: Runner) => void (r.running ??= Promise.resolve().then(() => run(engine, r)));
 
-  async function drain() {
-    if (draining) return;
-    draining = true;
-    while (queue.length) {
-      const batch = takeBatch();
-      try {
-        const vecs = await embed(batch.map((job) => job.prompt));
-        failing = false;
-        batch.forEach((job, i) => {
-          // Skip bookmarks removed or changed while this batch was embedding.
-          if (entries.get(job.id) === job.entry) {
-            job.entry.vec = vecs[i]!;
-            saveVec.run(new Uint8Array(vecs[i]!.buffer, vecs[i]!.byteOffset, vecs[i]!.byteLength), job.id);
-          }
-          job.done.resolve();
-        });
-      } catch (e) {
-        if (!failing) console.error(`search: embedding failed, bookmarks stay found by their words until the next upsert retries: ${e}`);
-        failing = true;
-        batch.forEach((job) => {
-          job.entry.embedded = undefined; // the next upsert retries
-          job.done.resolve();
-        });
-      }
-    }
-    draining = false;
-  }
-
-  function enqueue(id: string, entry: Entry, prompt: string): Promise<void> {
-    const done = Promise.withResolvers<void>();
-    queue.push({ id, entry, prompt, done });
-    void drain();
-    return done.promise;
-  }
-
-  return {
-    async upsert(b: Bookmark) {
-      const body = [b.author, b.text, b.note, b.tags.join(" ")].filter(Boolean).join("\n");
-      const prompt = `title: ${b.title || "none"} | text: ${body}`;
-      const hash = Bun.hash(prompt).toString(36);
-      let entry = entries.get(b.id);
-      if (entry?.hash !== hash) {
-        const text = `${b.title ?? ""}\n${body}`.toLowerCase();
-        if (entry) dropWords.run(b.id); // a scan of the word index, so only for a changed bookmark
-        entry = { hash };
-        entries.set(b.id, entry);
-        insert.run(b.id, hash, text);
-        addWords.run(b.id, text);
-      }
-      if (entry.vec) return;
-      return (entry.embedded ??= enqueue(b.id, entry, prompt));
+  const index: SearchIndex = {
+    // Never waits for plugin files: an engine still loading at start gets the bookmark from the reindex that follows.
+    async upsert(b) {
+      await Promise.all(enabled().map((engine) => {
+        const r = runner(engine.id);
+        r.backlog.delete(b.id);
+        const done = r.urgent.get(b.id)?.done ?? Promise.withResolvers<void>();
+        r.urgent.set(b.id, { bookmark: b, done });
+        start(engine, r);
+        return done.promise;
+      }));
     },
 
-    async remove(id: string) {
-      entries.delete(id);
-      db.run("DELETE FROM docs WHERE id = ?", [id]);
-      dropWords.run(id);
+    async remove(id) {
+      await ready;
+      for (const r of runners.values()) {
+        r.urgent.get(id)?.done.resolve();
+        r.urgent.delete(id);
+        r.backlog.delete(id);
+      }
+      await Promise.all(enabled().map((engine) => attempt(engine, (ctx) => engine.remove([id], ctx))));
     },
 
-    async search(query: string, limit = 50) {
-      const words = query.match(/[\p{L}\p{N}]+/gu); // the tokenizer's words, so none is FTS syntax
-      if (!words) return [];
-      const [q] = await embed([`task: search result | query: ${query.trim()}`]);
-      const phrase = new Set(matching.all(`"${words.join(" ")}"`).map((r) => r.id));
-      const known = anyMatch.get(words.map((w) => `"${w}"`).join(" OR ")) !== null;
+    async search(query, limit = 50) {
+      await ready;
+      const answers = await Promise.all(enabled().map((engine) => attempt(engine, (ctx) => engine.query(query, limit, ctx))));
+      // Reciprocal rank: a score only falls with rank, so one engine keeps its order, and the stable sort gives a tie to the earlier engine.
+      const scores = new Map<string, number>();
+      for (const hits of answers) hits?.forEach(({ id }, i) => scores.set(id, (scores.get(id) ?? 0) + 1 / (RANK_K + i + 1)));
+      let ids = [...scores].sort((a, b) => b[1] - a[1]).map(([id]) => id);
 
-      const sims = new Map<string, number>();
-      let sum = 0;
-      for (const [id, e] of entries) {
-        if (!e.vec) continue;
-        let s = 0;
-        for (let i = 0; i < DIMS; i++) s += q![i]! * e.vec[i]!;
-        sims.set(id, s);
-        sum += s;
+      const reranker = rerankers.find((r) => r.id === config().reranker);
+      if (reranker) {
+        const top = ids.slice(0, RERANK_TOP).flatMap((id) => store.bookmark(id) ?? []);
+        const best = await attempt(reranker, (ctx) => reranker.rerank(query, top, ctx));
+        if (best) ids = [...new Set([...best.map((s) => s.id), ...ids])]; // its order, then the rest in theirs
       }
-      // Centering on the mean makes one floor mean the same for every query.
-      const mean = sims.size ? sum / sims.size : 0;
-      const floor = known || sims.size < LARGE_LIBRARY ? FLOOR : FLOOR_UNKNOWN_WORDS;
-      const scored: { id: string; score: number }[] = [];
-      for (const id of entries.keys()) {
-        const s = sims.has(id) ? sims.get(id)! - mean : 0; // not embedded yet: found by its words alone
-        if (phrase.has(id)) scored.push({ id, score: s + PHRASE_BONUS });
-        else if (s >= floor) scored.push({ id, score: s });
+      return ids.slice(0, limit);
+    },
+
+    async state() {
+      await (ready = refresh()); // a plugin written or installed since shows up
+      return snapshot();
+    },
+
+    async set(change) {
+      await (ready = refresh());
+      for (const id of change.engines ?? []) if (!engines.some((e) => e.id === id)) throw new Error(`Unknown search engine: ${id}`);
+      if (change.reranker && !rerankers.some((r) => r.id === change.reranker)) throw new Error(`Unknown reranker: ${change.reranker}`);
+      const before = config();
+      const on = [...new Set(change.engines ?? before.engines)];
+      store.setSetting("search", { engines: on, reranker: change.reranker === undefined ? before.reranker : (change.reranker ?? undefined) });
+      for (const id of before.engines) if (!on.includes(id)) index.cancel(id); // its index stays on disk
+      for (const id of on) if (!before.engines.includes(id)) await index.reindex(id);
+      report(true);
+      return snapshot();
+    },
+
+    async reindex(id) {
+      await ready;
+      const bookmarks = store.bookmarks();
+      for (const engine of enabled()) {
+        if (id && engine.id !== id) continue;
+        const r = runner(engine.id);
+        for (const b of bookmarks) if (!r.urgent.has(b.id)) r.backlog.set(b.id, b);
+        r.total = r.backlog.size;
+        start(engine, r);
       }
-      return scored.sort((a, b) => b.score - a.score).slice(0, limit).map((s) => s.id);
+    },
+
+    cancel(id) {
+      const r = runner(id);
+      r.abort.abort();
+      r.abort = new AbortController();
+      r.backlog.clear();
     },
   };
+  return index;
 }

@@ -4,10 +4,10 @@ import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
-import { DEFAULT_MEDIA_POLICY, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type Sync, type TagStyle } from "../contracts";
+import { DEFAULT_MEDIA_POLICY, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
 import { reload, resolveLink } from "../links";
 import { PORT, paths } from "../paths";
-import { loadPlugin, loadPlugins } from "../plugins";
+import { loadPlugin, loadPlugins, saveSettings, settingsOf } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
 import { routes } from "../pages";
 import { store, subscribe } from "../store";
@@ -18,6 +18,7 @@ export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Syn
 const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
 const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional() });
 const Location = z.object({ location: z.string() });
+export const SettingValues = z.record(z.string(), z.union([z.boolean(), z.number(), z.string()]));
 const TagPatch = z.object({ color: z.enum(TAG_COLORS).nullable().optional(), icon: z.string().regex(/^[a-z0-9-]{1,40}$/).nullable().optional() });
 const BookmarksQuery = z.object({
   q: z.string().optional(),
@@ -37,6 +38,10 @@ const BookmarksQuery = z.object({
 const PASSIVE = /^(image\/(jpeg|png|gif|webp|avif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm))(;|$)/;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function badRequest(e: unknown): never {
+  throw new HTTPException(400, { message: message(e) });
+}
 
 function account(id: string) {
   const a = store.account(id);
@@ -98,9 +103,7 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; add
 }
 
 /** A pasted link's bookmark; a bad or unreachable link is the caller's error. */
-const link = (deps: Deps, url: string, preview = false, plugin?: string) => resolveLink(url, deps.access, preview, plugin).catch((e) => {
-  throw new HTTPException(400, { message: message(e) });
-});
+const link = (deps: Deps, url: string, preview = false, plugin?: string) => resolveLink(url, deps.access, preview, plugin).catch(badRequest);
 
 /** Saves a pasted link (REST and MCP) like a synced item; an already saved link gains the tags (and note) and the Added collection. */
 export async function add(deps: Deps, input: { url: string; plugin?: string; tags?: string[]; note?: string; collections?: string[] }) {
@@ -124,6 +127,24 @@ export async function refreshBookmark(deps: Deps, id: string) {
   });
   if (!b) throw new HTTPException(404, { message: "The post is no longer available" });
   return (await render([b], "detail"))[0]!;
+}
+
+/** Saves the settings of a platform, search engine or reranker by id (REST and MCP); an engine whose `reindex` field changed rebuilds its index in the background. */
+export async function saveSettingsOf(deps: Deps, id: string, values: Settings) {
+  const { engines, rerankers } = await deps.index.state();
+  const declares = (p: { id: string; settings?: SettingField[] }) => p.id === id && p.settings;
+  const engine = engines.find(declares);
+  const thing = engine ?? rerankers.find(declares) ?? (await loadPlugins()).find(declares);
+  if (!thing) throw new HTTPException(404, { message: `No plugin with settings: ${id}` });
+  const before = settingsOf(thing);
+  let after: Settings;
+  try {
+    after = saveSettings(thing, values);
+  } catch (e) {
+    badRequest(e);
+  }
+  if (engine?.settings!.some((f) => f.reindex && before[f.key] !== after[f.key])) void deps.index.reindex(id);
+  return after;
 }
 
 /** Creates an account for the plugin and opens its sign-in window; returns before the user has signed in. */
@@ -209,7 +230,24 @@ export function serve(deps: Deps, port = PORT) {
     return new Response(blob, { headers }); // Bun answers Range requests for file bodies itself
   });
 
-  app.get("/api/plugins", async (c) => c.json((await loadPlugins()).map(({ id, name, loginUrl, fetch }) => ({ id, name, loginUrl, canFetch: !!fetch }))));
+  app.get("/api/plugins", async (c) =>
+    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, canFetch: !!p.fetch, settings: p.settings, values: p.settings && settingsOf(p) }))),
+  );
+  app.put("/api/plugins/:id/settings", async (c) => c.json(await saveSettingsOf(deps, c.req.param("id"), await body(c, SettingValues))));
+
+  app.get("/api/search", async (c) => c.json(await deps.index.state()));
+  app.put("/api/search", async (c) => {
+    const change = await body(c, z.object({ engines: z.array(z.string()).optional(), reranker: z.string().nullable().optional() }));
+    return c.json(await deps.index.set(change).catch(badRequest));
+  });
+  app.post("/api/search/reindex", async (c) => {
+    void deps.index.reindex((await body(c, z.object({ engine: z.string().optional() }))).engine);
+    return c.json({});
+  });
+  app.post("/api/search/cancel", async (c) => {
+    deps.index.cancel((await body(c, z.object({ engine: z.string() }))).engine);
+    return c.json({});
+  });
 
   app.get("/api/sources", async (c) => c.json(await sources()));
   app.post("/api/sources", async (c) => c.json(await addSource((await body(c, Location)).location)));

@@ -6,7 +6,7 @@ import { activeFiles, loadPlugin, pluginFile } from "../plugins";
 import { install, sources } from "../sources";
 import { tools } from "../pages";
 import { store } from "../store";
-import { add, connect, edit, refreshBookmark, resume, type Deps } from "./index";
+import { add, connect, edit, refreshBookmark, resume, saveSettingsOf, SettingValues, type Deps } from "./index";
 
 const CONTRACTS = join(import.meta.dir, "../contracts.ts");
 
@@ -16,6 +16,9 @@ Plugin, Feed, SyncContext, Item, NeedsAuth, html). Bundled plugins import it as 
 import "bookmarkest", which resolves in any folder. feeds(ctx) lists the account's saved lists (Bookmarks, Likes, playlists); sync(ctx, feed) drives the
 signed-in Playwright page ctx.page and yields that feed's Items newest-saved first; render(bookmark, "card" | "detail")
 returns the timeline entry and the opened post.
+A plugin file may also "export const engine" (SearchEngine: a way of searching) and "export const reranker" (Reranker), beside
+or instead of the default export. Each of the three may declare settings (SettingField[]): the app renders the fields, stores
+the values and passes them in ctx.settings. list_search_engines, set_search and reindex_search manage them.
 
 Rules: plugins run on a real person's account.
 - Read-only: never like, post, follow or change anything on the site.
@@ -260,6 +263,40 @@ function server(deps: Deps) {
     async ({ accountId }) => {
       deps.sync.cancel(account(accountId).id);
       return json(store.account(accountId));
+    },
+  );
+
+  mcp.registerTool(
+    "list_search_engines",
+    {
+      description:
+        "List the search engines and rerankers, built in and from plugins, with their settings (declaration and values). Engines come enabled first in the order they are asked, with progress while an index is being built and the last error; reranker is the enabled one's id.",
+    },
+    async () => json(await deps.index.state()),
+  );
+
+  mcp.registerTool(
+    "set_search",
+    {
+      description:
+        "Change search (ids from list_search_engines). engines: the enabled engine ids in the order they are asked; a newly enabled one indexes the library in the background. reranker: the one to enable, null for none. settings: values for one plugin's settings (a platform, engine or reranker); keys left out stay. Returns the new state.",
+      inputSchema: { engines: z.array(z.string()).optional(), reranker: z.string().nullable().optional(), settings: z.object({ id: z.string(), values: SettingValues }).optional() },
+    },
+    async ({ settings, ...change }) => {
+      if (settings) await saveSettingsOf(deps, settings.id, settings.values);
+      return json(await deps.index.set(change));
+    },
+  );
+
+  mcp.registerTool(
+    "reindex_search",
+    {
+      description: "Feed the whole library again to one enabled search engine, or to every enabled one, in the background. Returns the state at once; poll list_search_engines for progress.",
+      inputSchema: { engine: z.string().optional() },
+    },
+    async ({ engine }) => {
+      void deps.index.reindex(engine);
+      return json(await deps.index.state());
     },
   );
 

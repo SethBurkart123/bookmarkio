@@ -88,6 +88,7 @@ export interface SyncContext {
   page: BrowserPage; // headless, on the account's signed-in profile
   account: Account;
   log(message: string): void;
+  settings: Settings; // the plugin's own, from its `settings` declaration
 }
 
 /** What a link's page says about itself (Open Graph, Twitter card and standard tags). URLs are absolute. */
@@ -137,6 +138,73 @@ export interface Plugin {
    */
   render(bookmark: Bookmark, view: "card" | "detail"): Html;
   css?: string;
+  /** Its settings page: the app renders the fields and stores the values. */
+  settings?: SettingField[];
+}
+
+// ---- settings and search plugins ----
+
+/**
+ * One field of a plugin's settings page. No plugin ships UI: the app renders the list and stores the values per plugin id.
+ * reindex: changing it invalidates a search engine's index (its model), so the app rebuilds that index in the background.
+ */
+export type SettingField = { key: string; label: string; reindex?: true } & (
+  | { type: "switch"; default: boolean }
+  | { type: "select"; default: string; options: { value: string; label: string }[] }
+  | { type: "number"; default: number; min?: number; max?: number }
+  | { type: "text"; default: string }
+);
+
+/** A plugin's current values by field key, defaults filled in. */
+export type Settings = Record<string, boolean | number | string>;
+
+export type Scored = { id: string; score: number };
+
+export interface SearchContext {
+  dir: string; // <HOME>/search/<id>/, created: the plugin's own, for whatever index or cache it keeps
+  settings: Settings;
+  log(message: string): void;
+  signal: AbortSignal; // aborted when the user cancels the indexing this call belongs to
+  /** The absolute path of an attachment's saved file; undefined when it was never downloaded. */
+  mediaFile(attachment: Attachment): string | undefined;
+}
+
+/**
+ * A way of searching, exported from a plugin file as `export const engine`, beside or instead of the default platform export.
+ * It decides what it indexes (text, images, both) and keeps its index under ctx.dir. The app only orchestrates:
+ * it feeds every enabled engine the library in batches, asks each on a query and fuses their answers by rank.
+ */
+export interface SearchEngine {
+  id: string;
+  name: string;
+  settings?: SettingField[];
+  /**
+   * Adds or replaces these bookmarks. Must be idempotent and cheap for an unchanged bookmark: the app feeds the whole
+   * library again on every start, when the engine is switched on and when a `reindex` setting changes, so the index is
+   * its own record of what is done. A throw is logged and the batch is fed again on the next pass.
+   */
+  index(bookmarks: Bookmark[], ctx: SearchContext): Promise<void>;
+  remove(ids: string[], ctx: SearchContext): Promise<void>;
+  /** At most limit matches, best first. May answer from a partly built index. */
+  query(text: string, limit: number, ctx: SearchContext): Promise<Scored[]>;
+}
+
+/** Reorders the best matches of a query, exported from a plugin file as `export const reranker`. One at most is enabled. */
+export interface Reranker {
+  id: string;
+  name: string;
+  settings?: SettingField[];
+  /** A score for every candidate, best first. */
+  rerank(query: string, candidates: Bookmark[], ctx: SearchContext): Promise<Scored[]>;
+}
+
+type Configurable = { id: string; name: string; settings?: SettingField[]; values: Settings };
+
+export interface SearchState {
+  /** Every engine: the enabled ones first, in the order they are asked. progress: only while its index is being built. error: its last failure, cleared by its next success. */
+  engines: (Configurable & { enabled: boolean; progress?: { done: number; total: number }; error?: string })[];
+  rerankers: Configurable[];
+  reranker?: string; // the enabled one's id
 }
 
 export class NeedsAuth extends Error {
@@ -204,12 +272,23 @@ export interface Media {
   delete(accountId?: string): Promise<void>;
 }
 
+/** The search core: built-in engines and rerankers plus those of loaded plugins. Which are enabled lives in store.setting("search"). */
 export interface SearchIndex {
-  /** Idempotent, and cheap when the bookmark is unchanged. Never rejects: a failed embedding is logged and retried by the next upsert. */
+  /** Feeds the bookmark to every enabled engine ahead of any backlog; resolves once each has taken it. Never rejects: a failure is logged and is that engine's error. */
   upsert(bookmark: Bookmark): Promise<void>;
   remove(id: string): Promise<void>;
-  /** Bookmark ids, best match first. */
+  /**
+   * Bookmark ids, best match first: each enabled engine's answer fused by reciprocal rank (one engine: its order untouched),
+   * then the enabled reranker over the top 50. An engine that throws is left out; the others answer.
+   */
   search(query: string, limit?: number): Promise<string[]>;
+  state(): Promise<SearchState>;
+  /** engines: the enabled ids in the order they are asked; a newly enabled one indexes the library in the background. reranker null: none. Unknown ids throw. */
+  set(change: { engines?: string[]; reranker?: string | null }): Promise<SearchState>;
+  /** Feeds the whole library to one enabled engine, or to every enabled one, in the background behind single upserts. Also how a cancelled index resumes. */
+  reindex(engine?: string): Promise<void>;
+  /** Stops the engine's background indexing and drops its backlog; what it has indexed stays searchable. */
+  cancel(engine: string): void;
 }
 
 export interface Sync {
@@ -231,6 +310,7 @@ export type AppEvent =
   | { type: "account"; account: Account }
   | { type: "account.deleted"; id: string }
   | { type: "bookmark"; id: string; accountId: string }
+  | { type: "search"; search: SearchState } // engines or the reranker changed, and about once a second while an index is being built
   | { type: "page"; page: PageSummary } // created or changed (title, icon, document, parent, position)
   | { type: "page.deleted"; ids: string[] }; // the page and every page under it
 
@@ -278,7 +358,15 @@ export interface Source {
 export interface Api {
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
-  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; canFetch: boolean }[] };
+  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; canFetch: boolean; settings?: SettingField[]; values?: Settings }[] };
+  /** Any plugin with a settings declaration: a platform, a search engine or a reranker. Keys left out stay; 400 for an unknown key, a wrong type or a value outside a select's options. Out: every value. */
+  "PUT /api/plugins/:id/settings": { in: Settings; out: Settings };
+  "GET /api/search": { out: SearchState };
+  /** SearchIndex.set. */
+  "PUT /api/search": { in: { engines?: string[]; reranker?: string | null }; out: SearchState };
+  /** These two return at once; progress arrives as "search" events. */
+  "POST /api/search/reindex": { in: { engine?: string } };
+  "POST /api/search/cancel": { in: { engine: string } };
   "GET /api/accounts": { out: (Account & { count: number })[] };
   /** Creates the account and opens its sign-in window. */
   "POST /api/accounts": { in: { plugin: string }; out: Account };

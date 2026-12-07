@@ -98,7 +98,7 @@ function App() {
     } else if (e.type === "account.deleted") {
       setAccounts((list = []) => list.filter((x) => x.id !== e.id));
       setBookmarksChanged((n) => n + 1);
-    }
+    } else if (e.type === "search") dispatchEvent(new CustomEvent("bookmarkest:engines", { detail: e.search })); // for the Search settings pane
   }
 
   const openSettings = (section = "") => {

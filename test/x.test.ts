@@ -21,7 +21,7 @@ function fetchPost(response?: Partial<Response>, finalUrl = url.href, loggedOut 
       });
     }),
   } as unknown as Page;
-  return x.fetch({ page, account, log() {} }, url);
+  return x.fetch({ page, account, log() {}, settings: {} }, url);
 }
 
 test("reads TweetDetail delivered during navigation and indexes the conversation as plain text", async () => {

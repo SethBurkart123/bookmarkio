@@ -1,6 +1,6 @@
 import type { Access, Account, Attachment, Bookmark, Item, LinkMeta, Media, Plugin, SearchIndex } from "./contracts";
 import { fetchPublic } from "./outbound";
-import { loadPlugins } from "./plugins";
+import { loadPlugins, settingsOf } from "./plugins";
 import { store } from "./store";
 
 const MAX_CHARS = 2_000_000; // YouTube's Open Graph tags sit about 870 KB into the page
@@ -100,7 +100,7 @@ export const ADDED = "Added";
 /** One post through the account's signed-in page. Signed out marks the account needs_auth, as a sync does. */
 export async function fetchPost(access: Access, plugin: Plugin, account: Account, url: URL) {
   try {
-    return await access.withPage(account.profile, (page) => plugin.fetch!({ page, account, log: () => {} }, url));
+    return await access.withPage(account.profile, (page) => plugin.fetch!({ page, account, log: () => {}, settings: settingsOf(plugin) }, url));
   } catch (e) {
     if (e instanceof Error && e.name === "NeedsAuth") store.updateAccount(account.id, { status: "needs_auth" });
     throw e;

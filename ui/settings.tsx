@@ -1,8 +1,9 @@
-import { ChevronLeftIcon, HardDriveIcon, PlusIcon } from "lucide-react";
+import { ChevronLeftIcon, HardDriveIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { cue, Platform, SiteIcon, type Plugin, type Update } from "./integrations.tsx";
+import { Search } from "./search.tsx";
 import { AddPlatform } from "./store.tsx";
 import { Storage } from "./storage.tsx";
 import { Button } from "@/components/ui/button";
@@ -93,6 +94,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
           </div>
           <div className="grid gap-0.5">
             <Heading>App</Heading>
+            {row("search", <SearchIcon />, "Search")}
             {row("storage", <HardDriveIcon />, "Storage")}
           </div>
         </TabsPrimitive.List>
@@ -110,6 +112,9 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         ))}
         <TabsPanel value="add" className={PANEL}>
           <AddPlatform plugins={list} accounts={accounts} open={setTab} signIn={signIn} />
+        </TabsPanel>
+        <TabsPanel value="search" className={PANEL}>
+          <Search />
         </TabsPanel>
         <TabsPanel value="storage" className={PANEL}>
           <Storage accounts={accounts} plugins={plugins} />

@@ -1,6 +1,7 @@
 import { Trash2Icon } from "lucide-react";
 import { useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
-import type { MediaPolicy } from "../src/contracts.ts";
+import type { MediaPolicy, SettingField, Settings } from "../src/contracts.ts";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/fluid/select";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -13,6 +14,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "@/components/ui/number-field";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
@@ -125,9 +127,6 @@ const DEPENDENT_SWITCHES = [
 
 /** Rows for a card: the media switch, then the rules it governs, indented under it. */
 export function MediaControls({ policy, onChange }: { policy: MediaPolicy; onChange(policy: MediaPolicy): void }) {
-  // Local so the field can be typed in; on commit it shows the saved value until a save lands, as the switches do.
-  const [maxMb, setMaxMb] = useState<number | null>(policy.maxMb);
-  useEffect(() => setMaxMb(policy.maxMb), [policy.maxMb]);
   return (
     <>
       <SettingRow as="label" label="Save media">
@@ -139,24 +138,65 @@ export function MediaControls({ policy, onChange }: { policy: MediaPolicy; onCha
         </SettingRow>
       ))}
       <SettingRow as="label" label="Skip files larger than" className="ps-10">
-        <NumberField
-          className="w-auto flex-row items-center"
-          size="sm"
-          min={1}
-          value={maxMb}
-          disabled={!policy.enabled}
-          onValueChange={setMaxMb}
-          onValueCommitted={(value) => {
-            setMaxMb(policy.maxMb);
-            if (value && value !== policy.maxMb) onChange({ ...policy, maxMb: value });
-          }}
-        >
-          <NumberFieldGroup className="w-16">
-            <NumberFieldInput className="text-end tabular-nums" onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-          </NumberFieldGroup>
+        <NumberInput value={policy.maxMb} min={1} disabled={!policy.enabled} onCommit={(maxMb) => onChange({ ...policy, maxMb })}>
           <span className="text-muted-foreground text-sm">MB</span>
-        </NumberField>
+        </NumberInput>
       </SettingRow>
     </>
   );
+}
+
+function NumberInput({ value, onCommit, children, ...props }: { value: number; onCommit(value: number): void; children?: ReactNode } & Pick<ComponentProps<typeof NumberField>, "min" | "max" | "disabled">) {
+  // Local so the field can be typed in; on commit it shows the saved value until a save lands, as the switches do.
+  const [typed, setTyped] = useState<number | null>(value);
+  useEffect(() => setTyped(value), [value]);
+  return (
+    <NumberField
+      className="w-auto flex-row items-center"
+      size="sm"
+      value={typed}
+      onValueChange={setTyped}
+      onValueCommitted={(next) => {
+        setTyped(value);
+        if (next != null && next !== value) onCommit(next);
+      }}
+      {...props}
+    >
+      <NumberFieldGroup className="w-16">
+        <NumberFieldInput className="text-end tabular-nums" onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+      </NumberFieldGroup>
+      {children}
+    </NumberField>
+  );
+}
+
+/** Rows for a card: a plugin's settings page from its declaration. onChange gets the one value that changed. */
+export function Fields({ fields, values, onChange }: { fields: SettingField[]; values: Settings; onChange(values: Settings): void }) {
+  return fields.map((f) => {
+    const value = values[f.key] ?? f.default;
+    const set = (next: Settings[string]) => next !== value && onChange({ [f.key]: next });
+    return (
+      <SettingRow key={f.key} as="label" label={f.label}>
+        {f.type === "switch" ? (
+          <Switch checked={value as boolean} onCheckedChange={set} />
+        ) : f.type === "select" ? (
+          <Select size="compact" value={value as string} onValueChange={set}>
+            <SelectTrigger aria-label={f.label} />
+            <SelectContent>
+              {f.options.map((o, i) => (
+                <SelectItem key={o.value} value={o.value} index={i}>
+                  {o.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : f.type === "number" ? (
+          <NumberInput value={value as number} min={f.min} max={f.max} onCommit={set} />
+        ) : (
+          // Keyed by the saved value, so a save that lands replaces what was typed.
+          <Input key={value as string} size="sm" className="w-48" defaultValue={value as string} onBlur={(e) => set(e.target.value)} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+        )}
+      </SettingRow>
+    );
+  });
 }

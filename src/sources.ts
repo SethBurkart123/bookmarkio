@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { Source } from "./contracts";
 import { paths } from "./paths";
-import { activeFiles, filesIn, loadPlugins, locations, PLUGIN_ID } from "./plugins";
+import { activeFiles, filesIn, loadPlugins, loadSearchPlugins, locations, PLUGIN_ID } from "./plugins";
 import { store } from "./store";
 
 /** Git sources every user starts with; the official repository goes here once it is public. */
@@ -84,7 +84,8 @@ async function fetchSource(url: string) {
 export async function sources(errors = new Map<string, string>()): Promise<Source[]> {
   // A source without a clone yet (a default one, or one whose first fetch failed) is fetched when first listed.
   await Promise.all(gitSources().filter((url) => !existsSync(cloneOf(url))).map((url) => fetchSource(url).catch((e) => errors.set(url, message(e)))));
-  const loaded = new Map((await loadPlugins()).map((p) => [p.id, p.name]));
+  const { engines, rerankers } = await loadSearchPlugins();
+  const loaded = new Map([...engines, ...rerankers, ...(await loadPlugins())].map((p) => [p.id, p.name])); // a file's platform name wins
   const active = activeFiles();
   const record = installed();
 

@@ -1,10 +1,11 @@
-import { afterAll, expect, mock, test } from "bun:test";
+import { afterAll, expect, mock, spyOn, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { DEFAULT_MEDIA_POLICY, type Access, type Account, type Bookmark, type Capture, type Facets, type Media, type SearchIndex, type Sync } from "../src/contracts";
 import { paths } from "../src/paths";
+import { createSearchIndex } from "../src/search";
 import { serve } from "../src/server";
 import { store } from "../src/store";
 
@@ -13,6 +14,13 @@ const plugin = (id: string, render: string) => `import { html } from "${contract
 export default { id: "${id}", name: "${id.toUpperCase()}", loginUrl: "https://${id}.test/login", feeds: () => [], async *sync() {}, render(b, view) { ${render} } };`;
 await Bun.write(join(paths.plugins, "srv.ts"), plugin("srv", "return html`<p class=${view}>${b.text}</p>`;"));
 await Bun.write(join(paths.plugins, "srvbad.ts"), plugin("srvbad", 'throw new Error("boom");'));
+const fields = [
+  { key: "model", label: "Model", type: "select", default: "small", options: [{ value: "small", label: "Small" }, { value: "large", label: "Large" }], reindex: true },
+  { key: "boost", label: "Boost", type: "switch", default: true },
+];
+await Bun.write(join(paths.plugins, "srvset.ts"), `export default { id: "srvset", name: "Set", settings: ${JSON.stringify(fields)}, render: () => "" };`);
+const engineFile = join(paths.plugins, "srveng.ts");
+await Bun.write(engineFile, `export const engine = { id: "srveng", name: "Eng", settings: ${JSON.stringify(fields)}, index: async () => {}, remove: async () => {}, query: async () => [] };`);
 
 let finishSignIn = () => {};
 const access = {
@@ -23,7 +31,8 @@ const access = {
 } as unknown as Access;
 const media = { save: mock(), usage: mock(async () => ({})), delete: mock(async (_id?: string) => {}) } as unknown as Media;
 let searchIds: string[] = [];
-const index = { upsert: mock(), remove: mock(async (_id: string) => {}), search: mock(async () => searchIds) } as unknown as SearchIndex;
+// The real core for state and set; what touches bookmarks is stubbed.
+const index: SearchIndex = Object.assign(createSearchIndex(), { upsert: mock(), remove: mock(async (_id: string) => {}), search: mock(async () => searchIds) });
 const sync = {
   start: mock(),
   run: mock(async (_id: string) => {}),
@@ -33,9 +42,14 @@ const sync = {
 } as unknown as Sync;
 
 const server = serve({ access, media, index, sync }, 0);
-afterAll(() => server.stop());
+afterAll(() => {
+  server.stop();
+  rmSync(engineFile); // the other files' search tests list every engine
+});
 const api = (path: string, init?: RequestInit) => fetch(server.url + path, init);
-const post = (path: string, body: unknown) => api(path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+const send = (method: string) => (path: string, body: unknown) => api(path, { method, body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+const post = send("POST");
+const put = send("PUT");
 
 const bookmark = (accountId: string, plugin: string, n: number, text: string, collections: string[] = [], tags: string[] = []): Bookmark => ({
   id: `${accountId}:${n}`, accountId, plugin, externalId: String(n), url: `https://x/${n}`, text, savedAt: `2026-01-0${n}T00:00:00Z`, attachments: [], meta: {}, collections, tags,
@@ -67,6 +81,33 @@ test("creating an account signs in, then goes idle and syncs", async () => {
 
 test("plugins list their login URL and whether they read single posts", async () => {
   expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srv", name: "SRV", loginUrl: "https://srv.test/login", canFetch: false });
+});
+
+test("plugin settings: the declaration with its values; saved by key, checked against the declaration; an engine's reindex field rebuilds its index", async () => {
+  expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srvset", name: "Set", canFetch: false, settings: fields, values: { model: "small", boost: true } });
+  const save = async (id: string, values: unknown) => {
+    const res = await put(`/api/plugins/${id}/settings`, values);
+    return res.ok ? res.json() : res.status;
+  };
+  expect(await save("srvset", { boost: false })).toEqual({ model: "small", boost: false });
+  for (const bad of [{ model: "huge" }, { boost: "yes" }, { nope: 1 }]) expect(await save("srvset", bad)).toBe(400);
+  for (const id of ["srv", "nope"]) expect(await save(id, {})).toBe(404); // srv declares none
+
+  const reindex = spyOn(index, "reindex").mockResolvedValue();
+  expect(await save("srvset", { model: "large" })).toEqual({ model: "large", boost: false }); // a platform has no index
+  expect(await save("srveng", { boost: false })).toEqual({ model: "small", boost: false });
+  expect(reindex).not.toHaveBeenCalled();
+  expect(await save("srveng", { model: "large" })).toEqual({ model: "large", boost: false });
+  expect(await save("srveng", { model: "large" })).toEqual({ model: "large", boost: false }); // unchanged
+  expect(reindex.mock.calls).toEqual([["srveng"]]);
+  reindex.mockRestore();
+});
+
+test("search: the Text engine is on, plugin engines are listed off, unknown ids are refused", async () => {
+  expect((await (await api("/api/search")).json()).engines).toMatchObject([{ id: "text", enabled: true }, { id: "srveng", name: "Eng", enabled: false, settings: fields }]);
+  expect((await put("/api/search", { engines: ["nope"] })).status).toBe(400);
+  expect((await put("/api/search", { reranker: "nope" })).status).toBe(400);
+  expect((await put("/api/search", { engines: "text" })).status).toBe(400);
 });
 
 test("the accounts list carries each account's identity and saved count", async () => {
@@ -277,7 +318,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["add_bookmark", "cancel_sync", "capture", "connect_account", "create_page", "delete_page", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_pages", "list_plugins", "list_sources", "read_page", "read_plugin", "refresh_bookmark", "resume_account", "tag_bookmarks", "test_sync", "update_page", "write_plugin"],
+    ["add_bookmark", "cancel_sync", "capture", "connect_account", "create_page", "delete_page", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_pages", "list_plugins", "list_search_engines", "list_sources", "read_page", "read_plugin", "refresh_bookmark", "reindex_search", "resume_account", "set_search", "tag_bookmarks", "test_sync", "update_page", "write_plugin"],
   );
 
   const source = plugin("srvnew", "return html`new`;");
@@ -289,6 +330,11 @@ test("MCP tools over HTTP", async () => {
   const inspected = text(await client.callTool({ name: "inspect_account", arguments: { accountId: "feed" } }));
   expect(inspected.pluginSource).toContain('id: "srv"');
   expect(inspected.log).toEqual(["line 1"]);
+
+  expect(text(await client.callTool({ name: "list_search_engines", arguments: {} })).engines[0]).toMatchObject({ id: "text", enabled: true });
+  const set = (args: Record<string, unknown>) => client.callTool({ name: "set_search", arguments: args });
+  expect(text(await set({ engines: ["text"], settings: { id: "srveng", values: { boost: true } } })).engines).toMatchObject([{ id: "text", enabled: true }, { id: "srveng", enabled: false, values: { boost: true } }]);
+  expect((await set({ engines: ["nope"] })).isError).toBe(true);
 
   store.saveBookmark(bookmark("mcp", "mcp", 1, "x".repeat(500), [], ["kept"]));
   store.saveBookmark(bookmark("mcp", "mcp", 2, "two"));
