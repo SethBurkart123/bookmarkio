@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 745 466" fill="none">
+  <g transform="translate(197.42 -23.08) scale(2.8846)">
+    <rect x="8" y="8" width="104" height="104" rx="28" fill="#2563EB"/>
+    <path d="M40 28h40v68l-20-16-20 16z" fill="#FFFFFF"/>
+  </g>
+  <g transform="translate(0 360)" stroke="#171717" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6.5 6.5V93.5M6.5 6.5H33a21.75 21.75 0 0 1 0 43.5H6.5M6.5 50H36a21.75 21.75 0 0 1 0 43.5H6.5"/>
+    <circle cx="116.25" cy="65" r="28.5"/>
+    <circle cx="203.25" cy="65" r="28.5"/>
+    <path d="M262.75 6.5V93.5M262.75 70L296.75 36.5M276.75 55L300.75 93.5"/>
+    <path d="M328.75 36.5V93.5M328.75 57.5a21 21 0 0 1 42 0V93.5M370.75 57.5a21 21 0 0 1 42 0V93.5"/>
+    <circle cx="472.25" cy="65" r="28.5"/>
+    <path d="M500.75 36.5V93.5"/>
+    <path d="M533.75 36.5V93.5M533.75 62a24 24 0 0 1 24-25.5"/>
+    <path d="M579.75 6.5V93.5M579.75 70L613.75 36.5M593.75 55L617.75 93.5"/>
+    <path d="M643.75 36.5V93.5"/>
+    <circle cx="701.25" cy="65" r="28.5"/>
+  </g>
+  <path d="M635.75 360h16v22l-8-6-8 6z" fill="#2563EB"/>
+</svg>

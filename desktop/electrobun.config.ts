@@ -12,7 +12,7 @@ export default {
     // Staged by `bun run stage`: the server's source, UI, plugins and production node_modules, less what it never loads
     // (other platforms' onnxruntime, onnxruntime-web which transformers inlines, a model cache Bun's package cache may carry).
     copy: { server: "server" },
-    mac: { bundleCEF: false },
+    mac: { bundleCEF: false, icons: "../brand/final/icon-composer/icon.aup3.icon" },
   },
   runtime: { exitOnLastWindowClosed: false },
 } satisfies ElectrobunConfig;

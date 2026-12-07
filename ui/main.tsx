@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import type { Api, AppEvent, Facets } from "../src/contracts.ts";
 import { Add } from "./add.tsx";
 import { api } from "./api.ts";
+import { BrandMark, Wordmark } from "./brand.tsx";
 import { Feed, type Filter } from "./feed.tsx";
 import { MediaViewer } from "./media.tsx";
 import { combine, Filters, type Single } from "./filters.tsx";
@@ -163,6 +164,10 @@ function App() {
       <Sidebar variant="inset" rail={false}>
         {/* In the desktop window the strip above the button is the title bar: it drags and clears the traffic lights. */}
         <SidebarHeader data-drag-region className="in-data-desktop:pt-10">
+          <div className="flex h-8 items-center gap-2 px-2">
+            <BrandMark className="size-5 shrink-0" />
+            <Wordmark className="h-4 w-auto" />
+          </div>
           <AddMenu onLink={() => setAdding(true)} />
         </SidebarHeader>
         <SidebarContent>
