@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { html, mediaSrc, NeedsAuth, type Attachment, type Feed, type Item, type Plugin, type SyncContext } from "../src/contracts";
+import { html, mediaSrc, NeedsAuth, type Feed, type Item, type Plugin, type SyncContext } from "../src/contracts";
 
 const origin = "https://www.youtube.com";
 type Page = SyncContext["page"];
@@ -153,7 +153,7 @@ function video(row: Row, position: number): Item {
   const byline = v.shortBylineText?.runs?.[0];
   const channel = field(byline ?? author ?? metadata?.image, "browseEndpoint");
   const path = channel?.canonicalBaseUrl ?? byline?.navigationEndpoint?.commandMetadata?.webCommandMetadata?.url;
-  const parts: string[] = label(v.videoInfo)?.split(/\s*•\s*/) ?? texts.filter(t => t !== author).map(t => t.content);
+  const parts: string[] = label(v.videoInfo)?.split(/\s*\u2022\s*/) ?? texts.filter(t => t !== author).map(t => t.content);
   const badge = field(thumbnail?.overlays, "thumbnailBadgeViewModel");
   const durationText = label(v.lengthText) ?? badge?.text;
   const views = label(v.viewCountText) ?? parts?.find(s => /^([\d,.]+[KMB]?)(?: views?)?$/i.test(s) || /^no views$/i.test(s));
@@ -170,7 +170,7 @@ function video(row: Row, position: number): Item {
     durationText,
     viewCount: count ? Math.round(Number(count[1]) * (unit[count[2]!.toUpperCase()] ?? 1)) : /^no views$/i.test(views ?? "") ? 0 : undefined,
     viewCountText: views,
-    publishedText: label(v.publishedTimeText) ?? parts?.find(s => /ago|^\d+[smhdwy]$/i.test(s)),
+    publishedText: label(v.publishedTimeText) ?? parts?.find(s => /\bago\b|^\d+(?:[smhdwy]|mo)$/.test(s)), // case-sensitive: "136M" is a view count,
     isShort: style === "SHORTS" || badge?.badgeStyle?.endsWith("_SHORTS") === true || Boolean(field(card?.rendererContext?.commandContext, "reelWatchEndpoint")) || Boolean(v.navigationEndpoint?.reelWatchEndpoint),
     isLive: style === "LIVE" || badge?.badgeStyle?.endsWith("_LIVE") === true || Boolean(v.badges?.some((b: Row) => b.metadataBadgeRenderer?.style === "BADGE_STYLE_TYPE_LIVE_NOW")),
     unavailable: v.isPlayable === false || /^\[(Private|Deleted) video\]$/i.test(title),
@@ -207,10 +207,10 @@ async function* sync({ page, log }: SyncContext, feed: Feed) {
   }
 }
 
-const attachment = (a: Attachment) =>
-  a.type === "image" ? html`<img src="${mediaSrc(a)}" alt="" />`
-  : a.type === "video" ? html`<video controls src="${mediaSrc(a)}"></video>`
-  : html`<a href="${mediaSrc(a)}">${a.url}</a>`;
+const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const play = html`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></svg>`;
+const linked = (text: string) =>
+  text.split(/(https?:\/\/\S+)/).map((part, i) => (i % 2 ? html`<a href="${part}">${part.replace(/^https?:\/\/(www\.)?/, "")}</a>` : part));
 
 export default {
   id: "youtube",
@@ -218,12 +218,56 @@ export default {
   loginUrl: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
   feeds,
   sync,
+  // Card: thumbnail beside the text, stacked once the text would get narrower than 55%. Detail: everything at full width.
+  css: `
+.youtube-card { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
+.youtube-card > .youtube-thumb { flex: 1 1 168px; }
+.youtube-info { flex: 999 1 0; min-width: 55%; }
+.youtube-info > .meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.youtube-watch { display: block; }
+.youtube-thumb { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: var(--muted); }
+.plugin-body .youtube-thumb img { height: 100%; }
+.youtube-badge, .youtube-play { position: absolute; color: #fff; background: rgb(0 0 0 / 0.65); }
+.youtube-badge { right: 6px; bottom: 6px; padding: 0 4px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums; }
+.youtube-play { inset: 0; display: grid; place-items: center; width: 48px; height: 48px; margin: auto; border-radius: 9999px; }
+.plugin-body .youtube-play .icon { width: 20px; height: 20px; fill: currentColor; stroke: none; }
+.plugin-body .youtube-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15px; font-weight: 500; }
+.plugin-body .youtube-off .youtube-title { color: var(--muted-foreground); }
+.youtube-facts { display: flex; gap: 12px; font-variant-numeric: tabular-nums; }
+.youtube-detail > * + * { margin-top: 12px; }
+.plugin-body[data-view="detail"] .youtube-title { display: block; font-size: 18px; font-weight: 600; }
+.youtube-by { display: flex; align-items: center; gap: 12px; }
+.plugin-body .youtube-by .avatar { width: 40px; height: 40px; border-radius: 9999px; }
+.plugin-body .youtube-by a { color: inherit; font-weight: 500; }
+`,
   render(b, view) {
-    const attachments = view === "card" ? b.attachments.filter((a) => a.type === "image").slice(0, 1) : b.attachments;
-    return html`
-      ${b.title && html`<h3>${b.title}</h3>`}
-      ${view === "detail" && b.author && html`<p>${b.author}</p>`}
-      <p>${b.text}</p>
-      ${attachments.map(attachment)}`;
+    const m = b.meta as Meta;
+    const image = !m.unavailable && b.attachments.find((a) => a.type === "image");
+    const badge = m.isLive ? "LIVE" : m.isShort ? "Short" : m.durationText;
+    const views = m.viewCount != null && `${compact.format(m.viewCount)} ${m.viewCount === 1 ? "view" : "views"}`;
+    // Sync stores the view count as publishedText on some rows.
+    const published = m.publishedText !== m.viewCountText && m.publishedText;
+    const facts = (views || published) && html`<p class="meta youtube-facts">${views && html`<span>${views}</span>`}${published && html`<span>${published}</span>`}</p>`;
+    const channel = b.author ?? m.channelHandle;
+    const thumb = html`<div class="youtube-thumb">
+      ${image && html`<img src="${mediaSrc(image)}" alt="" width="480" height="270" loading="lazy" />`}
+      ${view === "detail" && !m.unavailable && html`<span class="youtube-play">${play}</span>`}
+      ${badge && html`<span class="youtube-badge">${badge}</span>`}
+    </div>`;
+    const title = html`<h3 class="youtube-title" dir="auto">${b.title}</h3>`;
+    if (view === "card")
+      return html`<article class="youtube-card${m.unavailable ? " youtube-off" : ""}">
+        ${thumb}
+        <div class="youtube-info">${title}${channel && html`<p class="meta">${channel}</p>`}${facts}</div>
+      </article>`;
+    return html`<article class="youtube-detail${m.unavailable ? " youtube-off" : ""}">
+      <a class="youtube-watch" href="${b.url}" aria-label="Watch ${b.title}">${thumb}</a>
+      ${title}
+      ${(channel || facts) && html`<div class="youtube-by">
+        ${m.channelAvatar && html`<img class="avatar" src="${m.channelAvatar}" alt="" width="40" height="40" loading="lazy" />`}
+        <div>${channel && (m.channelUrl ? html`<a href="${m.channelUrl}">${channel}</a>` : html`<b>${channel}</b>`)}${facts}</div>
+      </div>`}
+      ${b.text && html`<p class="text" dir="auto">${linked(b.text)}</p>`}
+    </article>`;
   },
 } satisfies Plugin;
