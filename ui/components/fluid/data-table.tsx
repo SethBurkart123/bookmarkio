@@ -55,6 +55,7 @@ import {
   motion,
   Reorder,
   usePresence,
+  useIsPresent,
   useDragControls,
   useMotionValue,
   useReducedMotion,
@@ -7281,40 +7282,51 @@ function RowRevealPart({ children }: { children: ReactNode }) {
  *  blurs out when removed (inside an AnimatePresence). The outer box is
  *  the one that slides when its neighbors come and go; the inner one
  *  carries the enter, so the two never write the same transform. */
-const RevealItem = forwardRef<
-  HTMLSpanElement,
-  { id: string; order?: number; /** What closes the row (the +): one step after the last item. */ after?: boolean; children: ReactNode }
->(
-  function RevealItem({ id, order = 0, after = false, children }, ref) {
-    const row = useContext(RowRevealContext);
-    const reduceMotion = useReducedMotion();
-    // Read once, as it mounts.
-    const [start] = useState(() => ({ still: !row || row.still(), withRow: !!row?.withRow() }));
-    // The cap holds for the items; what closes the row still comes one
-    // step after the last of them, so it reads as the end of the run.
-    const stagger = after
-      ? Math.min(Math.max(order - 1, 0) * ITEM_STAGGER, ITEM_STAGGER_CAP) + ITEM_STAGGER
-      : Math.min(order * ITEM_STAGGER, ITEM_STAGGER_CAP);
-    const delay = start.withRow ? ITEM_ROW_WAIT + stagger : 0;
-    const [landed, setLanded] = useState(start.still);
-    return (
-      <span ref={ref} data-reveal-item={id} className="inline-flex min-w-0 max-w-full">
-        <motion.span
-          className="inline-flex min-w-0 max-w-full origin-left"
-          initial={start.still || reduceMotion ? false : ITEM_HIDDEN}
-          animate={ITEM_SHOWN}
-          exit={reduceMotion ? { opacity: 0 } : { ...ITEM_HIDDEN, transition: { ...spring.moderate.exit, ease: "easeIn" } }}
-          transition={{ ...spring.moderate, delay }}
-          onAnimationComplete={() => setLanded(true)}
-        >
-          <RevealWaitContext.Provider value={landed || reduceMotion ? 0 : ITEM_POPUP_WAIT + delay * 1000}>
-            {children}
-          </RevealWaitContext.Provider>
-        </motion.span>
-      </span>
-    );
-  }
-);
+function RevealItem({
+  id,
+  order = 0,
+  after = false,
+  children,
+}: { id: string; order?: number; /** What closes the row (the +): one step after the last item. */ after?: boolean; children: ReactNode }) {
+  const row = useContext(RowRevealContext);
+  const reduceMotion = useReducedMotion();
+  // Read once, as it mounts.
+  const [start] = useState(() => ({ still: !row || row.still(), withRow: !!row?.withRow() }));
+  // The cap holds for the items; what closes the row still comes one
+  // step after the last of them, so it reads as the end of the run.
+  const stagger = after
+    ? Math.min(Math.max(order - 1, 0) * ITEM_STAGGER, ITEM_STAGGER_CAP) + ITEM_STAGGER
+    : Math.min(order * ITEM_STAGGER, ITEM_STAGGER_CAP);
+  const delay = start.withRow ? ITEM_ROW_WAIT + stagger : 0;
+  const [landed, setLanded] = useState(start.still);
+  // Leaving, it is lifted out of the flow where it was, so the rest slide
+  // into its room while it blurs out. (AnimatePresence's popLayout does
+  // this with a <style> tag, which a strict CSP blocks.)
+  const ref = useRef<HTMLSpanElement>(null);
+  const present = useIsPresent();
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (present || !el) return;
+    Object.assign(el.style, { position: "absolute", left: `${el.offsetLeft}px`, top: `${el.offsetTop}px`, width: `${el.offsetWidth}px` });
+    return () => Object.assign(el.style, { position: "", left: "", top: "", width: "" });
+  }, [present]);
+  return (
+    <span ref={ref} data-reveal-item={id} data-leaving={present ? undefined : ""} className="inline-flex min-w-0 max-w-full">
+      <motion.span
+        className="inline-flex min-w-0 max-w-full origin-left"
+        initial={start.still || reduceMotion ? false : ITEM_HIDDEN}
+        animate={ITEM_SHOWN}
+        exit={reduceMotion ? { opacity: 0 } : { ...ITEM_HIDDEN, transition: { ...spring.moderate.exit, ease: "easeIn" } }}
+        transition={{ ...spring.moderate, delay }}
+        onAnimationComplete={() => setLanded(true)}
+      >
+        <RevealWaitContext.Provider value={landed || reduceMotion ? 0 : ITEM_POPUP_WAIT + delay * 1000}>
+          {children}
+        </RevealWaitContext.Provider>
+      </motion.span>
+    </span>
+  );
+}
 
 /** The filters set on the table, one chip each (the column, what it
  *  matches, the value, and × to remove it), on a row of their own between
@@ -7382,7 +7394,7 @@ function DataTableFilterChips<TData>({
     if (!row) return;
     row.querySelectorAll<HTMLElement>("[data-reveal-item]").forEach((el) => {
       // One on its way out is out of the flow, where it was.
-      if (el.dataset.motionPopId !== undefined) return;
+      if (el.dataset.leaving !== undefined) return;
       const at = { left: el.offsetLeft, top: el.offsetTop };
       next.set(el.dataset.revealItem!, at);
       const old = before.get(el.dataset.revealItem!);
@@ -7413,9 +7425,7 @@ function DataTableFilterChips<TData>({
       >
         {/* One bubble for the row: it glides from chip to chip. */}
         <TooltipGroup>
-          {/* popLayout: a removed chip leaves the flow at once and blurs
-              out where it was, while the rest slide into its room. */}
-          <AnimatePresence mode="popLayout">
+          <AnimatePresence>
             {active.flatMap((f, i) => {
               const entry = filterable.find(({ column }) => column.id === f.id);
               if (!entry) return [];
@@ -7517,9 +7527,17 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
     // Once, as it mounts: the wait ends when the chip lands.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Opened as it is added, its field takes focus (a date's, as a click on it does).
+  useEffect(() => {
+    if (open && autoOpen) boxRef.current?.querySelector("input")?.focus();
+  }, [open, autoOpen]);
   const [typing, setTyping] = useState(false);
   // A chip whose editor closes with nothing in it was never wanted.
   const closeEmpty = (empty: boolean) => empty && onRemove();
+  const openChange = (next: boolean, empty: boolean) => {
+    setOpen(next);
+    closeEmpty(!next && empty);
+  };
   // What `suggest` offers for the text typed, a pause after the last key.
   const suggest = filter.type === "text" ? filter.suggest : undefined;
   const query = value.kind === "text" ? value.query : "";
@@ -7667,7 +7685,7 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
       const day = single ?? value.from ?? value.to;
       onChange(next === "to" ? { kind: "date", op: next, to: day } : { kind: "date", op: next, from: day });
     };
-    const onOpenChange = (open: boolean) => closeEmpty(!open && !value.from && !value.to);
+    const onOpenChange = (next: boolean) => openChange(next, !value.from && !value.to);
     opControl = (
       <OpMenu
         triggerRef={verbRef}
@@ -7694,6 +7712,7 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
           // Typed like the text chips' values, or picked.
           fitLabel
           typeable
+          open={open}
           onOpenChange={onOpenChange}
           onValueChange={(next) =>
             onChange({
@@ -7716,6 +7735,7 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
           placeholder="any day"
           fitLabel
           typeable
+          open={open}
           onOpenChange={onOpenChange}
           onValueChange={(next) => {
             const day = next instanceof Date ? toIsoDay(next) : undefined;
@@ -7754,10 +7774,7 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
       <DropdownMenu
         size={size}
         open={open}
-        onOpenChange={(next) => {
-          setOpen(next);
-          closeEmpty(!next && !value.values.length);
-        }}
+        onOpenChange={(next) => openChange(next, !value.values.length)}
       >
         <DropdownTrigger
           render={
@@ -7835,6 +7852,9 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
       transition={reduceMotion ? { duration: 0 } : spring.moderate}
       data-typing={typing || undefined}
       onFocus={(e) => setTyping(e.target instanceof HTMLInputElement)}
+      // A press on the chip's own text (its column, its edges) keeps focus
+      // where it is: blurring an empty field would remove the chip.
+      onMouseDown={(e) => !(e.target as Element).closest("button, input, [tabindex]") && e.preventDefault()}
       onBlur={() => setTyping(false)}
       {...hover.handlers}
     >
