@@ -44,9 +44,8 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
   const logs = new Map<string, string[]>();
   const failures = new Map<string, number>();
   const lastAttempt = new Map<string, number>();
-  const queued = new Set<string>();
+  const running = new Set<string>();
   const cancelled = new Set<string>();
-  let queue = Promise.resolve();
   const saveMedia = inBackground("media", (b) => deps.media.save(b));
   const index = inBackground("index", (b) => deps.index.upsert(b));
 
@@ -219,25 +218,23 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     log(`${done} completed, ${store.count({ ownerId: accountId, partial: true })} left`);
   }
 
+  // Accounts run side by side; the browser profile an account signs in with is serialised in access, not here.
   function run(accountId: string): Promise<void> {
-    if (queued.has(accountId)) return Promise.resolve();
-    queued.add(accountId);
+    if (running.has(accountId)) return Promise.resolve();
+    running.add(accountId);
     lastAttempt.set(accountId, Date.now());
-    // One queue for every account: one browser at a time. The catch only fires if the account vanished mid-run.
-    queue = queue
-      .then(() => syncNow(accountId))
+    return syncNow(accountId)
       .then(async (fresh) => {
         if (fresh !== undefined) await complete(accountId, fresh);
       })
-      .catch((e) => void logs.get(accountId)?.push(`aborted: ${errorText(e)}`))
+      .catch((e) => void logs.get(accountId)?.push(`aborted: ${errorText(e)}`)) // only if the account vanished mid-run
       .finally(() => {
-        queued.delete(accountId);
+        running.delete(accountId);
         cancelled.delete(accountId);
         // Failures and sign-outs set their own status; a finished or cancelled run goes back to idle.
         const a = store.account(accountId);
         if (a) store.updateAccount(accountId, { status: a.status === "syncing" ? "idle" : a.status, progress: undefined });
       });
-    return queue;
   }
 
   function tick() {
@@ -266,7 +263,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     run,
 
     cancel(accountId) {
-      if (queued.has(accountId)) cancelled.add(accountId);
+      if (running.has(accountId)) cancelled.add(accountId);
     },
 
     async test(accountId, limit = 5) {

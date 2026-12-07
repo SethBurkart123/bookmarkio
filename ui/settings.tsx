@@ -96,8 +96,11 @@ function Panes({ accounts, plugins, apply, section }: Props) {
             {list.map((p) => {
               const own = accounts.filter((a) => a.plugin === p.id);
               const on = own.some((a) => a.enabled);
-              const toggle = { label: `Sync ${p.name}`, on, onToggle: () => own.forEach((a) => a.enabled === on && update(a.id, { enabled: !on })) };
-              return row(p.id, <PlatformIcon plugin={p} />, p.name, cue(own, waiting), own.length > 0 && !on, own.length > 0 ? toggle : undefined);
+              // A local plugin needs no sign-in, so its switch exists before an account does: turning it on connects.
+              const connectable = !p.loginUrl && p.canSync && p.available;
+              const onToggle = own.length ? () => own.forEach((a) => a.enabled === on && update(a.id, { enabled: !on })) : () => api("POST /api/accounts", { body: { plugin: p.id } }).then(signIn);
+              const toggle = own.length || connectable ? { label: `Sync ${p.name}`, on, onToggle } : undefined;
+              return row(p.id, <PlatformIcon plugin={p} />, p.name, cue(own, waiting), !!toggle && !on, toggle);
             })}
             {row("add", <PlusIcon />, "Add platform")}
           </div>

@@ -417,7 +417,7 @@ test("cancel stops at the next item, keeps what is stored, and is no failure; th
   expect(store.account("cancel")?.lastSyncedAt).toEqual(expect.any(String));
 });
 
-test("cancel drops a queued run and stops the completion pass at the next post", async () => {
+test("cancel stops a run before its first item and stops the completion pass at the next post", async () => {
   account("first");
   account("waiting");
   let release = () => {};
@@ -461,4 +461,20 @@ test("progress rides on account events about once a second and is gone after the
   expect(changes).toEqual([{ feed: "Saved", seen: 0, fresh: 0 }, { feed: "Saved", seen: 11, fresh: 10 }]);
   expect(seen.at(-1)).toBeUndefined();
   expect(store.account("prog")?.progress).toBeUndefined();
+});
+
+test("accounts sync side by side: the second finishes while the first is still running", async () => {
+  account("long");
+  account("short");
+  let release!: () => void;
+  stepFeed("long", 1, () => new Promise<void>((done) => (release = done)));
+  feed("short", ["s"]);
+  const long = sync.run("long");
+  await sync.run("short");
+  expect(externalIds("short")).toEqual(["s"]);
+  expect(store.account("long")?.status).toBe("syncing");
+  await until(() => !!release);
+  release();
+  await long;
+  expect(externalIds("long")).toEqual(["p0"]);
 });
