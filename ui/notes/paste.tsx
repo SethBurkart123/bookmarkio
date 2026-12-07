@@ -3,7 +3,7 @@ import { Extension, type Editor as Tiptap } from "@tiptap/core";
 import { NodeSelection, Plugin as ProseMirrorPlugin, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ReactRenderer } from "@tiptap/react";
-import { Check, ChevronDown, LinkIcon, type LucideIcon } from "lucide-react";
+import { BookmarkPlus, Check, ChevronDown, LinkIcon, type LucideIcon } from "lucide-react";
 import { api } from "../api.ts";
 import { Spinner } from "../components/ui/spinner.tsx";
 import { DISPLAYS, displayOf, insertRef, switchRef } from "./display.tsx";
@@ -96,7 +96,8 @@ function popup(
   return handle;
 }
 
-const PASTE_AS: Choice[] = [...DISPLAYS, { label: "URL", icon: LinkIcon }];
+// URL leads, so Enter keeps the paste as it is; only "Save as bookmark" adds to the library.
+const PASTE_AS: Choice[] = [{ label: "URL", icon: LinkIcon }, ...DISPLAYS, { label: "Save as bookmark", icon: BookmarkPlus }];
 
 /** After a lone link is pasted, offers to turn it into a bookmark reference. Any other key, click or caret move dismisses it. */
 function open(editor: Tiptap, url: string, start: number) {
@@ -117,12 +118,13 @@ function open(editor: Tiptap, url: string, start: number) {
   });
 
   async function pick(i: number) {
-    if (i === DISPLAYS.length) return menu.close();
+    if (!i) return menu.close();
     if (menu.busy() !== undefined) return;
     menu.set({ busy: i });
+    const save = i > DISPLAYS.length;
     const id = await lookup
       .catch(() => undefined)
-      .then((found) => found ?? api("POST /api/bookmarks", { body: { url } }).then((b) => b.id))
+      .then((found) => found ?? (save ? api("POST /api/bookmarks", { body: { url } }).then((b) => b.id) : undefined))
       .catch((e: unknown) => {
         menu.close();
         throw e;
@@ -130,7 +132,8 @@ function open(editor: Tiptap, url: string, start: number) {
     // Dismissed while it saved: the link stays a link.
     if (active !== menu) return;
     menu.close();
-    if (!editor.isDestroyed && to <= editor.state.doc.content.size && editor.state.doc.textBetween(from, to) === url) insertRef(editor, { from, to }, id, i);
+    // Not in the library: the link stays a link.
+    if (id && !editor.isDestroyed && to <= editor.state.doc.content.size && editor.state.doc.textBetween(from, to) === url) insertRef(editor, { from, to }, id, save ? 0 : i - 1);
   }
 }
 
