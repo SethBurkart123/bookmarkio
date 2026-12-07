@@ -79,6 +79,7 @@ function server(deps: Deps) {
         scope: z.array(z.string()).optional().describe('Any of these: "<plugin>" or "<plugin>/<collection>".'),
         tag: z.union([z.string(), z.array(z.string())]).optional().describe("Every one of these."),
         untagged: z.boolean().optional().describe("Only bookmarks with no tags."),
+        author: z.string().optional().describe("Exactly this author (the creator)."),
         sort: z.enum(["saved", "created", "title", "author"]).optional().describe("created: when it was posted; title: the title, else the text."),
         dir: z.enum(["asc", "desc"]).optional().describe("Default desc."),
         offset: z.number().int().min(0).optional(),
@@ -141,8 +142,8 @@ function server(deps: Deps) {
 
   mcp.registerTool(
     "list_accounts",
-    { description: "List accounts (one per signed-in platform profile) with status (idle | syncing | paused | needs_auth) and lastError. A paused account has a broken plugin to repair." },
-    async () => json(store.accounts()),
+    { description: "List accounts (one per signed-in platform profile) with status (idle | syncing | paused | needs_auth), lastError, the signed-in identity and count of saved bookmarks. A paused account has a broken plugin to repair." },
+    async () => json(store.listAccounts()),
   );
 
   mcp.registerTool(

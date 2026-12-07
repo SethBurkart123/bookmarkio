@@ -117,7 +117,7 @@ export function routes(app: Hono) {
 }
 
 const SYNTAX =
-  "Documents are markdown. Reference a bookmark inline with [[bookmark:<id>]], embed it as a card with ![[bookmark:<id>]] on its own line, link a page with [[page:<id>]] on its own line; in an id, whitespace, ] and % are percent-encoded. Ids come from list_bookmarks and list_pages.";
+  "Documents are markdown. Reference a bookmark inline with [[bookmark:<id>]], embed it as a card with ![[bookmark:<id>]] on its own line, link a page with [[page:<id>]] on its own line, mention a creator inline with [[creator:<plugin>:<author>]] (the plugin and author of a bookmark); in an id or author, whitespace, ] and % are percent-encoded. Ids come from list_bookmarks and list_pages.";
 
 export function tools(mcp: McpServer) {
   mcp.registerTool(

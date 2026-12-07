@@ -32,6 +32,13 @@ export interface Account {
   full?: boolean;
   /** Only while syncing, about once a second: the feed being walked, new items so far, and the completion pass once it runs. */
   progress?: { feed?: string; fresh: number; full?: { done: number; left: number } };
+  identity?: Identity; // who the profile is signed in as, from the plugin's whoami at the last sync
+}
+
+export interface Identity {
+  name: string;
+  handle?: string;
+  avatar?: string; // URL
 }
 
 export interface Attachment {
@@ -110,6 +117,8 @@ export interface Plugin {
    * The runner stops pulling a feed after 20 items in a row it already has from that feed, so a first sync may scroll to the end.
    */
   sync?(ctx: SyncContext, feed: Feed): AsyncIterable<Item>;
+  /** Who the page is signed in as. Called before feeds on each sync (which also follows each sign-in); a throw keeps the last answer. */
+  whoami?(ctx: SyncContext): Promise<Identity | undefined>;
   /**
    * A pasted link this plugin owns, as an Item, or undefined to pass. url is the link as pasted, page its fetched metadata.
    * Plugins are asked before web, which takes every link; the same externalId as sync merges a pasted link with its synced copy.
@@ -270,7 +279,7 @@ export interface Api {
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
   "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; canFetch: boolean }[] };
-  "GET /api/accounts": { out: Account[] };
+  "GET /api/accounts": { out: (Account & { count: number })[] };
   /** Creates the account and opens its sign-in window. */
   "POST /api/accounts": { in: { plugin: string }; out: Account };
   /** Removes the account with its profile, bookmarks and media. */
@@ -289,9 +298,11 @@ export interface Api {
    * The X-Total-Count header holds the number of matches before offset and limit. html is the card view.
    */
   "GET /api/bookmarks": {
-    query: { q?: string; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; sort?: BookmarkSort; dir?: "asc" | "desc"; offset?: number; limit?: number };
+    query: { q?: string; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; author?: string; sort?: BookmarkSort; dir?: "asc" | "desc"; offset?: number; limit?: number };
     out: RenderedBookmark[];
   };
+  /** Distinct (plugin, author) pairs whose author contains q (any case), most saved first; limit defaults to 8, at most 50. */
+  "GET /api/creators": { query: { q?: string; limit?: number }; out: { plugin: string; author: string; count: number }[] };
   /** html is the view asked for, detail by default. */
   "GET /api/bookmarks/:id": { query: { view?: "card" | "detail" }; out: RenderedBookmark };
   /** note "" removes it. addTags and removeTags change the stored tags; tags replaces them. */
@@ -305,6 +316,7 @@ export interface Api {
   "GET /api/facets": { out: Facets };
   /** A key left out stays as it is; null clears it. The tag need not be on any bookmark yet. */
   "PUT /api/tags/:name": { in: { color?: TagColor | null; icon?: string | null }; out: {} };
+  "DELETE /api/tags/:name": {};
   "GET /api/media/policy": { out: MediaPolicy };
   "PUT /api/media/policy": { in: MediaPolicy; out: MediaPolicy };
   "GET /api/media/usage": { out: { total: number; accounts: Record<string, number> } };

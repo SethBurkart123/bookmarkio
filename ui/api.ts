@@ -6,6 +6,9 @@ type Options<R extends Route> = (R extends `${string}:id${string}` ? { id: strin
   (Api[R] extends { query: infer Q } ? { query?: Q } : {});
 type Output<R extends Route> = Api[R] extends { out: infer O } ? O : void;
 
+/** The X-Total-Count the server sent with a list (GET /api/bookmarks), keyed by that list. */
+export const totals = new WeakMap<object, number>();
+
 /** Calls a route of the server's Api, checked against the contract: api("POST /api/accounts", { body: { plugin } }). */
 export async function api<R extends Route>(
   route: R,
@@ -23,7 +26,11 @@ export async function api<R extends Route>(
   });
   const text = await res.text();
   if (!res.ok) throw new Error(errorMessage(text) || `${route} failed (${res.status})`);
-  return text ? JSON.parse(text) : (undefined as Output<R>);
+  if (!text) return undefined as Output<R>;
+  const out = JSON.parse(text);
+  const total = res.headers.get("x-total-count");
+  if (total) totals.set(out, Number(total));
+  return out;
 }
 
 function errorMessage(text: string): string {

@@ -69,6 +69,15 @@ test("plugins list their login URL and whether they read single posts", async ()
   expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srv", name: "SRV", loginUrl: "https://srv.test/login", canFetch: false });
 });
 
+test("the accounts list carries each account's identity and saved count", async () => {
+  store.saveAccount({ id: "cnt", plugin: "srv", profile: "cnt", status: "idle", enabled: true, identity: { name: "Ann", handle: "@ann" } });
+  store.saveAccount({ id: "cnt-2", plugin: "srv", profile: "cnt-2", status: "idle", enabled: true });
+  for (const n of [1, 2]) store.saveBookmark(bookmark("cnt", "srv", n, "x"));
+  const list = (await (await api("/api/accounts")).json()) as (Account & { count: number })[];
+  expect(list.filter((a) => a.id.startsWith("cnt"))).toMatchObject([{ id: "cnt", count: 2, identity: { name: "Ann", handle: "@ann" } }, { id: "cnt-2", count: 0 }]);
+  for (const id of ["cnt", "cnt-2"]) store.deleteAccount(id);
+});
+
 test("PATCH sets media, enabled, feedsOff and full independently; switching an account back on syncs it", async () => {
   store.saveAccount({ id: "sw", plugin: "srv", profile: "sw", status: "idle", enabled: true });
   const patch = async (body: unknown) => {

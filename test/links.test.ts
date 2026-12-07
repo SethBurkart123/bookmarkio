@@ -172,7 +172,7 @@ test("a 100 MB page is read only up to the cap", async () => {
 
 test("web needs no account: plugins, connect, accounts, facets and sync", async () => {
   const plugins = await (await fetch(server.url + "/api/plugins")).json();
-  expect(plugins).toContainEqual({ id: "web", name: "Links" });
+  expect(plugins).toContainEqual({ id: "web", name: "Links", canFetch: false });
   expect(await json(await post("/api/accounts", { plugin: "web" }))).toEqual({ status: 400, body: { error: "Cannot connect web: web has nothing to sign in to" } });
   expect(store.accounts().some((a) => a.plugin === "web")).toBe(false);
   const facets: Facets = await (await fetch(server.url + "/api/facets")).json();

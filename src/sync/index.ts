@@ -1,4 +1,4 @@
-import type { Access, Account, Bookmark, Feed, Item, Media, SearchIndex, Sync } from "../contracts";
+import type { Access, Account, Bookmark, Feed, Identity, Item, Media, SearchIndex, Sync } from "../contracts";
 import { reload } from "../links";
 import { loadPlugin } from "../plugins";
 import { store } from "../store";
@@ -58,7 +58,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
   async function pull(
     account: Account,
     log: (m: string) => void,
-    listed: (feeds: Feed[]) => void,
+    listed: (feeds: Feed[], identity?: Identity) => void,
     startFeed: (feed: Feed) => ((item: Item) => boolean) | undefined,
     walked?: (feed: Feed) => void,
   ) {
@@ -66,8 +66,9 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     if (!plugin.feeds || !plugin.sync) throw new Error(`${plugin.name} has nothing to sync`);
     await deps.access.withPage(account.profile, async (page) => {
       const ctx = { page, account, log };
+      const identity = await plugin.whoami?.(ctx).catch(() => undefined);
       const feeds = await plugin.feeds!(ctx);
-      listed(feeds);
+      listed(feeds, identity);
       for (const feed of feeds) {
         const onItem = startFeed(feed);
         if (!onItem) continue;
@@ -97,7 +98,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
       const account = update({ status: "syncing" });
       log(`started ${account.plugin} sync`);
       // Stored before any item, so the UI shows a switch per feed while a first sync is still running.
-      const listed = (feeds: Feed[]) => void update({ feeds });
+      const listed = (feeds: Feed[], identity?: Identity) => void update({ feeds, identity: identity ?? account.identity });
       // Stopping on known items is only safe in a feed walked to its end before: an interrupted first walk resumes past them.
       const walked = (feed: Feed) => {
         const done = ours().feedsDone ?? [];

@@ -26,6 +26,7 @@ const BookmarksQuery = z.object({
   tag: z.array(z.string()).optional(),
   scope: z.array(z.string()).optional(),
   url: z.string().optional(),
+  author: z.string().optional(),
   sort: z.enum(["saved", "created", "title", "author"]).optional(),
   dir: z.enum(["asc", "desc"]).optional(),
   offset: z.coerce.number().int().min(0).default(0),
@@ -78,12 +79,16 @@ export async function signIn(deps: Deps, id: string) {
 
 /**
  * The one write path for tags and notes (REST and MCP): tags trimmed, de-duplicated, empties dropped; note "" removes it.
+ * Tags match without regard to case, and take the spelling the tag already has.
  * addTags and removeTags apply to the stored tags, so a stale view never drops another writer's tag.
  */
 export async function edit(deps: Deps, id: string, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string }) {
   const b = bookmark(id);
-  const drop = new Set(patch.removeTags?.map((t) => t.trim()));
-  const tags = [...(patch.tags ?? b.tags), ...(patch.addTags ?? [])].map((t) => t.trim());
+  const known = [...store.facets().tags.map((t) => t.name), ...Object.keys(store.setting<Record<string, TagStyle>>("tags", {}))];
+  const spelling = new Map(known.map((t) => [t.toLowerCase(), t]));
+  const spell = (t: string) => spelling.get(t.trim().toLowerCase()) ?? t.trim();
+  const drop = new Set(patch.removeTags?.map((t) => spell(t)));
+  const tags = [...(patch.tags ?? b.tags), ...(patch.addTags ?? [])].map(spell);
   b.tags = [...new Set(tags)].filter((t) => t && !drop.has(t));
   if (patch.note === "") delete b.note;
   else if (patch.note !== undefined) b.note = patch.note;
@@ -220,7 +225,7 @@ export function serve(deps: Deps, port = PORT) {
     return c.json({});
   });
 
-  app.get("/api/accounts", (c) => c.json(store.accounts()));
+  app.get("/api/accounts", (c) => c.json(store.listAccounts()));
 
   app.post("/api/accounts", async (c) => {
     const { plugin } = await body(c, z.object({ plugin: z.string() }));
@@ -275,6 +280,11 @@ export function serve(deps: Deps, port = PORT) {
     return c.json(await render(store.bookmarks({ ids, ...where, offset, limit }), "card"));
   });
 
+  app.get("/api/creators", (c) => {
+    const { q, limit } = parse(z.object({ q: z.string().default(""), limit: z.coerce.number().int().min(1).max(50).default(8) }), c.req.query());
+    return c.json(store.creators(q, limit));
+  });
+
   app.get("/api/bookmarks/:id", async (c) => {
     return c.json((await render([bookmark(c.req.param("id"))], c.req.query("view") === "card" ? "card" : "detail"))[0]);
   });
@@ -300,7 +310,21 @@ export function serve(deps: Deps, port = PORT) {
     const names = new Map((await loadPlugins()).map((p) => [p.id, p.name]));
     const styles = store.setting<Record<string, TagStyle>>("tags", {});
     const { plugins, tags } = store.facets();
-    return c.json({ plugins: plugins.map((p) => ({ ...p, name: names.get(p.id) ?? p.id })), tags: tags.map((t) => ({ ...t, ...styles[t.name] })) });
+    // A styled tag outlives its last post (count 0), so the picker can still reach it.
+    const unused = Object.entries(styles).filter(([name, s]) => (s.color || s.icon) && !tags.some((t) => t.name === name));
+    return c.json({
+      plugins: plugins.map((p) => ({ ...p, name: names.get(p.id) ?? p.id })),
+      tags: [...tags.map((t) => ({ ...t, ...styles[t.name] })), ...unused.map(([name, s]) => ({ name, count: 0, ...s }))],
+    });
+  });
+
+  /** Removes a tag from every post and forgets its style. */
+  app.delete("/api/tags/:name", async (c) => {
+    const name = c.req.param("name");
+    const { [name]: _, ...styles } = store.setting<Record<string, TagStyle>>("tags", {});
+    store.setSetting("tags", styles);
+    for (const b of store.bookmarks({ tag: name })) await edit(deps, b.id, { removeTags: [name] });
+    return c.json({});
   });
 
   app.put("/api/tags/:name", async (c) => {

@@ -1,5 +1,5 @@
 import { ArrowUpRightIcon, CheckIcon, LinkIcon, RefreshCwIcon, XIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Icon, type Plugin, type Reach } from "./feed.tsx";
@@ -7,6 +7,7 @@ import { Backlinks } from "./notes/backlinks.tsx";
 import { Note } from "./notes/note.tsx";
 import { PILL, TagPicker } from "./tags.tsx";
 import { Button } from "@/components/ui/button";
+import { toastManager } from "@/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +33,9 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
   const [copied, setCopied] = useState(false);
   const [reloading, setReloading] = useState<string>(); // the id being reloaded, so switching posts doesn't spin the next one
   const shown = b?.id === id;
+  const showing = useRef<string | undefined>(id); // the post on screen, cleared when the pane closes
+  showing.current = id;
+  useEffect(() => () => void (showing.current = undefined), []);
 
   useEffect(() => {
     let current = true;
@@ -77,12 +81,17 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     });
-  // Through the signed-in account: brings a thread's remaining posts and fresh numbers. Failures reach the error toast.
+  // Through the signed-in account: brings a thread's remaining posts and fresh numbers. A slow platform can take half a minute,
+  // so nothing waits on it, and a failure speaks up only while its post is still open.
   const reload = () => {
-    setReloading(b.id);
-    void api("POST /api/bookmarks/:id/refresh", { id: b.id })
-      .then((next) => setB((prev) => (prev?.id === next.id ? next : prev)))
-      .finally(() => setReloading(undefined));
+    const at = b.id;
+    setReloading(at);
+    void api("POST /api/bookmarks/:id/refresh", { id: at })
+      .then(
+        (next) => setB((prev) => (prev?.id === next.id ? next : prev)),
+        (e: Error) => void (showing.current === at && toastManager.add({ type: "error", title: e.message })),
+      )
+      .finally(() => setReloading((r) => (r === at ? undefined : r)));
   };
   const site = platform(b.plugin);
   return (
@@ -95,7 +104,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
           </span>
         ))}
         <span className="ms-auto flex gap-1">
-          {site.loginUrl && (
+          {site.canFetch && (
             <IconButton label="Load full post" disabled={reloading === b.id} onClick={reload}>
               <RefreshCwIcon className={cn(reloading === b.id && "animate-spin")} />
             </IconButton>
