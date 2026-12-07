@@ -22,7 +22,6 @@ globalThis.fetch = (async (input: string | URL) => {
 outbound.allowPrivate = true; // the stubbed fetch answers; skip the DNS check
 afterAll(() => {
   globalThis.fetch = realFetch;
-  outbound.allowPrivate = false;
 });
 
 const page = (url: string): LinkMeta => ({ url, title: "Page title", siteName: "SoundCloud", description: "Page description", image: "https://i1.sndcdn.com/og.jpg" });

@@ -29,7 +29,6 @@ globalThis.fetch = (async (url: string | URL) => {
 outbound.allowPrivate = true; // the stubbed fetch answers; skip the DNS check
 afterAll(() => {
   globalThis.fetch = realFetch;
-  outbound.allowPrivate = false;
 });
 
 const page = (url: string): LinkMeta => ({ url, title: "Page title", siteName: "Lobsters", description: "Page text" });

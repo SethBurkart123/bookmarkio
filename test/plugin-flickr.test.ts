@@ -16,7 +16,6 @@ globalThis.fetch = (async (input: string | URL) => {
 }) as typeof fetch;
 afterAll(() => {
   globalThis.fetch = realFetch;
-  outbound.allowPrivate = false;
 });
 
 const page = (url: string): LinkMeta => ({ url, title: "Flickr", siteName: "Flickr", description: "A photo", image: "https://example.com/og.jpg" });

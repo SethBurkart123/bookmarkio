@@ -26,7 +26,6 @@ globalThis.fetch = (async (url: string | URL) => {
 outbound.allowPrivate = true; // the stubbed fetch answers; skip the DNS check
 afterAll(() => {
   globalThis.fetch = realFetch;
-  outbound.allowPrivate = false;
 });
 
 const page = { url: "https://doi.org/10.1234/abc.5", siteName: "doi.org", title: "Fallback title", description: "Fallback text" } as LinkMeta;

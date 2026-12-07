@@ -16,7 +16,6 @@ globalThis.fetch = (async (input: string | URL | Request) => {
 }) as typeof fetch;
 afterAll(() => {
   globalThis.fetch = realFetch;
-  outbound.allowPrivate = false;
 });
 
 const page: LinkMeta = { url: "https://music.apple.com/", siteName: "Apple Music", title: "Page title", image: "https://example.com/og.jpg" };

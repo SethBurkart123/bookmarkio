@@ -19,7 +19,6 @@ globalThis.fetch = (async (input: string | URL | Request) => {
 }) as typeof fetch;
 afterAll(() => {
   globalThis.fetch = realFetch;
-  outbound.allowPrivate = false;
 });
 
 const page = { url: "", siteName: "GitLab", title: "Page title", description: "Page text" };

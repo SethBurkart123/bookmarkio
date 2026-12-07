@@ -14,7 +14,7 @@ let calls = 0;
 let fail = false;
 globalThis.fetch = (async () => { calls++; return fail ? new Response("", { status: 503 }) : Response.json(BODY); }) as unknown as typeof fetch;
 outbound.allowPrivate = true;
-afterAll(() => { globalThis.fetch = realFetch; outbound.allowPrivate = false; });
+afterAll(() => { globalThis.fetch = realFetch; });
 
 const page: LinkMeta = { title: "teacup", description: "From the page" } as LinkMeta;
 
