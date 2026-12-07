@@ -30,7 +30,7 @@ import {
   ZapIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { TAG_COLORS, type Api, type Facets, type TagStyle } from "../src/contracts.ts";
 import { Button } from "@/components/ui/button";
 import { Combobox, ComboboxList, ComboboxPopup } from "@/components/ui/combobox";
@@ -65,8 +65,8 @@ const ICONS: Record<string, LucideIcon> = {
   globe: GlobeIcon,
 };
 
-/** A fully rounded chip: dot or icon, then a label. */
-export const PILL = "inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-full border bg-background px-2 font-medium text-foreground text-xs";
+/** The app's one pill: 28 px tall, 13 px medium text, a 14 px dot or icon, then the label. */
+export const PILL = "inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full border bg-background px-2.5 font-medium text-[13px] text-foreground";
 
 /** A tag's identity: its icon in its colour, else a dot in its colour; neutral grey until one is picked. Pass a facets tag as is. */
 export function TagMark({ color, icon }: TagStyle) {
@@ -85,7 +85,8 @@ export function TagPill({ name, style, onClick, children }: { name: string; styl
       {...(onClick && { type: "button" as const, onClick })}
       style={{ "--tag": style?.color ? `var(--tag-${style.color})` : "var(--color-neutral-500)" } as CSSProperties}
       className={cn(
-        "inline-flex h-6 min-w-0 max-w-full shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-medium text-[13px]",
+        PILL,
+        "shrink-0",
         "border-[color-mix(in_oklab,var(--tag)_36%,transparent)] bg-[color-mix(in_oklab,var(--tag)_14%,transparent)]",
         "text-[color-mix(in_oklab,var(--tag)_62%,black)] dark:text-[color-mix(in_oklab,var(--tag)_50%,white)]",
         onClick && "hover:bg-[color-mix(in_oklab,var(--tag)_22%,transparent)]",
@@ -98,14 +99,20 @@ export function TagPill({ name, style, onClick, children }: { name: string; styl
   );
 }
 
-type Props = { value: string[]; onChange(next: string[]): void; tags: Tag[]; id?: string };
+type Props = {
+  value: string[];
+  onChange(next: string[]): void;
+  tags: Tag[];
+  id?: string;
+  /** Opens the list from this element instead of the "+", and leaves showing the value to the caller. */
+  trigger?: ReactElement;
+};
 
 /**
  * A "+" that opens the list, then the value as removable pills (the "+" leads so the list never moves as pills change): toggle known tags, create new ones (Enter or comma), and
- * restyle a tag from its mark or with Tab. The style editor covers the list in the same popover, which is sized for both views,
- * so nothing moves when it opens.
+ * restyle a tag from its mark or with Tab. The style editor covers the list from the same top edge, so the rows stay put.
  */
-export function TagPicker({ value, onChange, tags, id }: Props) {
+export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
   const [input, setInput] = useState("");
   const [editing, setEditing] = useState<string>();
   // Shown at once, before the refetched facets confirm them; a new tag's style waits here until it is created.
@@ -147,103 +154,106 @@ export function TagPicker({ value, onChange, tags, id }: Props) {
     onChange(next);
   };
 
+  const picker = (
+    <Combobox
+      multiple
+      autoHighlight
+      items={items}
+      value={value}
+      onValueChange={pick}
+      inputValue={input}
+      onInputValueChange={setInput}
+      onItemHighlighted={(t) => (highlighted.current = t)}
+      onOpenChange={(open, details) => {
+        // Escape in the style editor steps back to the list instead of closing.
+        if (!open && editing !== undefined && details.reason === "escape-key") {
+          details.cancel();
+          back();
+        } else if (!open) setEditing(undefined);
+      }}
+    >
+      <ComboboxPrimitive.Trigger
+        ref={anchor}
+        id={id}
+        render={
+          trigger ??
+          (value.length ? (
+            <Button variant="ghost" size="icon-xs" className="rounded-full text-muted-foreground" aria-label="Add tag">
+              <PlusIcon />
+            </Button>
+          ) : (
+            <Button variant="ghost" size="xs" className="-ms-2 rounded-full text-muted-foreground">
+              <PlusIcon />
+              Add tag
+            </Button>
+          ))
+        }
+      />
+      <ComboboxPopup anchor={anchor} className="w-72 rounded-xl">
+        <div className="flex items-center gap-2 border-b px-3">
+          <ComboboxPrimitive.Input
+            ref={field}
+            aria-label="Tags"
+            placeholder="Add or change tags"
+            className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            onKeyDown={(e) => {
+              // Tab styles the highlighted tag; comma adds what was typed.
+              if (e.key === "Tab" && highlighted.current !== undefined) setEditing(highlighted.current);
+              else if (e.key === "," && typed) pick([...new Set([...value, typed])]);
+              else return;
+              e.preventDefault();
+            }}
+          />
+          <kbd className="rounded border px-1.5 text-muted-foreground text-xs">T</kbd>
+        </div>
+        {/* Both views share one grid cell: the popover fits the list, and grows down to fit the editor while it shows. */}
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
+          <div className={cn("col-start-1 row-start-1 min-h-0", editing && "invisible")}>
+            <ComboboxList>
+              {(t: string) => (
+                <ComboboxPrimitive.Item
+                  key={t}
+                  value={t}
+                  className="group flex h-8 items-center gap-2 rounded-md ps-2 pe-2 text-sm outline-none data-highlighted:bg-accent"
+                >
+                  {t === fresh ? (
+                    <PlusIcon className="size-4 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <span className="grid size-4 shrink-0 place-items-center rounded-[4px] border border-input group-data-selected:border-primary group-data-selected:bg-primary group-data-selected:text-primary-foreground">
+                      <CheckIcon className="invisible size-3 group-data-selected:visible" strokeWidth={3} />
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={`Colour and icon of ${t}`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditing(t);
+                    }}
+                  >
+                    <TagMark {...style(t)} />
+                  </button>
+                  <span className="min-w-0 flex-1 truncate">{t === fresh ? `Create “${t}”` : t}</span>
+                </ComboboxPrimitive.Item>
+              )}
+            </ComboboxList>
+          </div>
+          {editing !== undefined && <Editor name={editing} style={style(editing)} onStyle={(next) => restyle(editing, next)} onBack={back} />}
+        </div>
+      </ComboboxPopup>
+    </Combobox>
+  );
+  if (trigger) return picker;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      <Combobox
-        multiple
-        autoHighlight
-        items={items}
-        value={value}
-        onValueChange={pick}
-        inputValue={input}
-        onInputValueChange={setInput}
-        onItemHighlighted={(t) => (highlighted.current = t)}
-        onOpenChange={(open, details) => {
-          // Escape in the style editor steps back to the list instead of closing.
-          if (!open && editing !== undefined && details.reason === "escape-key") {
-            details.cancel();
-            back();
-          } else if (!open) setEditing(undefined);
-        }}
-      >
-        <ComboboxPrimitive.Trigger
-          ref={anchor}
-          id={id}
-          render={
-            value.length ? (
-              <Button variant="ghost" size="icon-xs" className="rounded-full text-muted-foreground" aria-label="Add tag" />
-            ) : (
-              <Button variant="ghost" size="xs" className="-ms-2 rounded-full text-muted-foreground" />
-            )
-          }
-        >
-          <PlusIcon />
-          {!value.length && "Add tag"}
-        </ComboboxPrimitive.Trigger>
-        <ComboboxPopup anchor={anchor} className="w-72 rounded-xl">
-          <div className="flex items-center gap-2 border-b px-3">
-            <ComboboxPrimitive.Input
-              ref={field}
-              aria-label="Tags"
-              placeholder="Add or change tags"
-              className="h-10 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-              onKeyDown={(e) => {
-                // Tab styles the highlighted tag; comma adds what was typed.
-                if (e.key === "Tab" && highlighted.current !== undefined) setEditing(highlighted.current);
-                else if (e.key === "," && typed) pick([...new Set([...value, typed])]);
-                else return;
-                e.preventDefault();
-              }}
-            />
-            <kbd className="rounded border px-1.5 text-muted-foreground text-xs">T</kbd>
-          </div>
-          {/* Both views share one grid cell, so the popover is as tall as the taller of the two whichever is showing. */}
-          <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
-            <div className={cn("col-start-1 row-start-1 min-h-0", editing && "invisible")}>
-              <ComboboxList>
-                {(t: string) => (
-                  <ComboboxPrimitive.Item
-                    key={t}
-                    value={t}
-                    className="group flex h-8 items-center gap-2 rounded-md ps-2 pe-2 text-sm outline-none data-highlighted:bg-accent"
-                  >
-                    {t === fresh ? (
-                      <PlusIcon className="size-4 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <span className="grid size-4 shrink-0 place-items-center rounded-[4px] border border-input group-data-selected:border-primary group-data-selected:bg-primary group-data-selected:text-primary-foreground">
-                        <CheckIcon className="invisible size-3 group-data-selected:visible" strokeWidth={3} />
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                      aria-label={`Colour and icon of ${t}`}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEditing(t);
-                      }}
-                    >
-                      <TagMark {...style(t)} />
-                    </button>
-                    <span className="min-w-0 flex-1 truncate">{t === fresh ? `Create “${t}”` : t}</span>
-                  </ComboboxPrimitive.Item>
-                )}
-              </ComboboxList>
-            </div>
-            {editing !== undefined && <Editor name={editing} style={style(editing)} onStyle={(next) => restyle(editing, next)} onBack={back} />}
-            {/* Reserves the editor's height in the shared cell, so opening it never resizes the popover. */}
-            <div aria-hidden className="invisible col-start-1 row-start-1">
-              <Editor name="" style={{}} onStyle={() => {}} onBack={() => {}} />
-            </div>
-          </div>
-        </ComboboxPopup>
-      </Combobox>
+      {picker}
       {value.map((t) => (
         <TagPill key={t} name={t} style={style(t)}>
           <button
             type="button"
-            className="-me-1 grid size-4 shrink-0 place-items-center rounded-full opacity-70 hover:bg-[color-mix(in_oklab,var(--tag)_24%,transparent)] hover:opacity-100"
+            className="-me-1.5 grid size-5 shrink-0 place-items-center rounded-full opacity-70 hover:bg-[color-mix(in_oklab,var(--tag)_24%,transparent)] hover:opacity-100"
             aria-label={`Remove tag ${t}`}
             onClick={() => onChange(value.filter((v) => v !== t))}
           >
@@ -283,7 +293,7 @@ function Editor({ name, style, onStyle, onBack }: EditorProps) {
       </div>
       <div className="grid grid-cols-9 gap-1" role="group" aria-label="Colour">
         {TAG_COLORS.map((c, i) => (
-          <Swatch key={c} label={c} on={style.color === c} autoFocus={name !== "" && (style.color ? style.color === c : i === 0)} onPick={() => onStyle({ ...style, color: c })}>
+          <Swatch key={c} label={c} on={style.color === c} autoFocus={style.color ? style.color === c : i === 0} onPick={() => onStyle({ ...style, color: c })}>
             <span className="size-4 rounded-full" style={{ background: `var(--tag-${c})` }} />
           </Swatch>
         ))}

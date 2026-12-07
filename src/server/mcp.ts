@@ -4,6 +4,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { z } from "zod";
 import { activeFiles, loadPlugin, pluginFile } from "../plugins";
 import { install, sources } from "../sources";
+import { tools } from "../pages";
 import { store } from "../store";
 import { add, connect, edit, refreshBookmark, resume, type Deps } from "./index";
 
@@ -43,9 +44,13 @@ B. Add a new platform
 7. write_plugin render (card and detail) and css.
 8. resume_account for a real sync.
 
-Tagging: list_bookmarks with untagged: true (page with offset) -> tag_bookmarks in bulk, reusing the user's existing tags.`;
+Tagging: list_bookmarks with untagged: true (page with offset) -> tag_bookmarks in bulk, reusing the user's existing tags.
 
-const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
+Notes: pages are the user's own notes, nested to any depth; each document is markdown. References: [[bookmark:<id>]] mentions
+a bookmark inline, ![[bookmark:<id>]] on its own line embeds it as a card, [[page:<id>]] on its own line links a page.
+Ids come from list_bookmarks and list_pages.`;
+
+export const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
 
 /** Bun's syntax errors keep their line in position, and a file with several comes as an AggregateError. */
 function loadError(e: any): string {
@@ -66,13 +71,16 @@ function server(deps: Deps) {
     "list_bookmarks",
     {
       description:
-        "List the user's bookmarks newest first, or search them best match first when query is set (top 200 matches). Filters combine. Returns compact rows (text cut to 300 chars); page with offset until fewer than limit come back.",
+        "List the user's bookmarks newest saved first, or search them best match first when query is set (top 200 matches); sort orders either by a field (ties by id). Filters combine. Returns compact rows (text cut to 300 chars); page with offset until fewer than limit come back.",
       inputSchema: {
         query: z.string().optional(),
         plugin: z.string().optional(),
         collection: z.string().optional(),
-        tag: z.string().optional(),
+        scope: z.array(z.string()).optional().describe('Any of these: "<plugin>" or "<plugin>/<collection>".'),
+        tag: z.union([z.string(), z.array(z.string())]).optional().describe("Every one of these."),
         untagged: z.boolean().optional().describe("Only bookmarks with no tags."),
+        sort: z.enum(["saved", "created", "title", "author"]).optional().describe("created: when it was posted; title: the title, else the text."),
+        dir: z.enum(["asc", "desc"]).optional().describe("Default desc."),
         offset: z.number().int().min(0).optional(),
         limit: z.number().int().min(1).max(200).optional(),
       },
@@ -100,11 +108,9 @@ function server(deps: Deps) {
     async ({ ids, add = [], remove = [] }) => {
       const missing = ids.filter((id) => !store.has(id));
       if (missing.length) throw new Error(`Unknown bookmarks: ${missing.join(", ")}. Nothing was changed.`);
-      const drop = new Set(remove.map((t) => t.trim()));
       const results = [];
       for (const id of ids) {
-        const tags = [...store.bookmark(id)!.tags, ...add].filter((t) => !drop.has(t.trim()));
-        const { tags: saved } = await edit(deps, id, { tags });
+        const { tags: saved } = await edit(deps, id, { addTags: add, removeTags: remove });
         results.push({ id, tags: saved });
       }
       return json(results);
@@ -246,6 +252,17 @@ function server(deps: Deps) {
       return json(store.account(accountId));
     },
   );
+
+  mcp.registerTool(
+    "cancel_sync",
+    { description: "Stop the account's running or queued sync; what it stored so far stays.", inputSchema: { accountId: z.string() } },
+    async ({ accountId }) => {
+      deps.sync.cancel(account(accountId).id);
+      return json(store.account(accountId));
+    },
+  );
+
+  tools(mcp);
 
   return mcp;
 }

@@ -1,10 +1,11 @@
 import { ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, GlobeIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { Account, Api, Bookmark, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Detail, IconButton } from "./detail.tsx";
 import { PlatformIcon } from "./filters.tsx";
-import { TagPill, type Tag } from "./tags.tsx";
+import { BookmarkTable } from "./table.tsx";
+import { TagPicker, TagPill, type Tag } from "./tags.tsx";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
@@ -22,8 +23,8 @@ const INTERACTIVE = "a, button, details, video, audio, input, textarea, select, 
 const STEPS: Record<string, number> = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 };
 const number = new Intl.NumberFormat();
 
-/** One plugin or collection, plus one tag. */
-export type Filter = { plugin?: string; collection?: string; tag?: string };
+/** scope is a plugin id or "<plugin id>/<collection>"; several values mean any of the scopes and every tag. */
+export type Filter = { scope?: string | string[]; tag?: string | string[] };
 type Query = Omit<Api["GET /api/bookmarks"]["query"], "offset" | "limit">;
 export type Plugin = { id: string; name: string; loginUrl?: string };
 type Props = {
@@ -33,17 +34,16 @@ type Props = {
   onFilter(filter: Filter): void;
   tags: Tag[];
   refresh: number;
-  /** shortcut: "table" shows the feed until ui/table.tsx exists; then it swaps in for <Timeline> with the same props. */
   view: "feed" | "table";
 };
-/** What the reading pane should reach for once the post is open: the tag picker or the note. */
-export type Reach = "tags" | "note";
+/** What the reading pane should reach for once the post is open: the note. Tags are edited where they are asked for. */
+export type Reach = "note";
 
 const typing = (el: Element) => el.closest("input, textarea, select, [contenteditable]");
 const row = (id?: string) => (id ? document.querySelector<HTMLElement>(`article[data-id="${CSS.escape(id)}"]`) : null);
 
 /** The library: a centred column of posts that slides left to make room for the opened one (a sheet on narrow windows). */
-export function Feed({ plugins, accounts, filter, onFilter, tags, refresh }: Props) {
+export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view }: Props) {
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<string>();
   const [sheet, setSheet] = useState(false);
@@ -62,6 +62,11 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh }: Pro
     if (!wide) setSheet(true);
   };
   const close = () => (wide ? setSelected(undefined) : setSheet(false));
+  // A new filter or search starts over: the open post closes, as the list returns to its top.
+  useEffect(() => setSelected(undefined), [q, JSON.stringify(filter)]);
+  // Saves from a row or the pane, so both show the post's latest tags and note.
+  const saved = (b: Bookmark) => setEdits((all) => ({ ...all, [b.id]: b }));
+  const retag = useCallback((id: string, tags: string[]) => void api("PATCH /api/bookmarks/:id", { id, body: { tags } }).then(saved), []);
 
   // The top bar searches and opens posts here, since this view owns that state, and shows the count it reports back.
   useEffect(() => {
@@ -82,7 +87,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh }: Pro
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (e.metaKey || e.ctrlKey || e.altKey || (sheet && !wide)) return; // the sheet handles its own Escape
-      if (typing(el)) return e.key === "Escape" && el.blur();
+      if (typing(el)) return e.key === "Escape" && !e.defaultPrevented && el.blur(); // an editor menu that took the Escape keeps the caret
       if (e.key === "Escape") {
         if (pane.current?.contains(el)) row(selected)?.focus() ?? el.blur();
         else setSelected(undefined);
@@ -90,9 +95,15 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh }: Pro
         const id = el === document.body ? selected : el.closest<HTMLElement>("article[data-id]")?.dataset.id;
         if (!id) return;
         setSelected(id);
-        if (wide) focusPane.current = true;
-        else setSheet(true);
-      } else if ((e.key === "t" || e.key === "n") && selected) click(selected, e.key === "t" ? "tags" : "note");
+        // The post already open takes focus now; another one once its pane mounts.
+        if (!wide) setSheet(true);
+        else if (id === selected) pane.current?.focus();
+        else focusPane.current = true;
+      } else if (e.key === "t" && selected) {
+        // The picker of whatever holds focus: the pane's, else the selected row's own.
+        const pick = pane.current?.contains(el) ? document.getElementById("tags") : row(selected)?.querySelector<HTMLElement>('[aria-label="Add tag"]');
+        pick?.click();
+      } else if (e.key === "n" && selected) click(selected, "note");
       else return;
       e.preventDefault();
     };
@@ -108,17 +119,18 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh }: Pro
   const platform = (id: string) => plugins.find((p) => p.id === id) ?? { id, name: id };
   const syncing = accounts.find((a) => a.status === "syncing");
   const open = wide && !!selected;
+  const List = view === "table" ? BookmarkTable : Timeline;
   const detail = selected && (
     <Detail
       id={selected}
       refresh={refresh}
       tags={tags}
       platform={platform}
-      sheet={!wide}
       reach={reach}
       onReached={() => setReach(undefined)}
       onClose={close}
-      onSaved={(b) => setEdits((all) => ({ ...all, [b.id]: b }))}
+      edit={edits[selected]}
+      onSaved={saved}
     />
   );
 
@@ -136,7 +148,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh }: Pro
   else if (q)
     end = (
       <Notice icon={<SearchIcon />} text={`No posts match “${q}”`}>
-        {(filter.plugin || filter.tag) && (
+        {(filter.scope || filter.tag) && (
           <Button variant="outline" size="sm" onClick={() => onFilter({})}>
             Search all posts
           </Button>
@@ -144,7 +156,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh }: Pro
       </Notice>
     );
   else if (syncing) end = <Notice icon={<Spinner />} text={`Syncing ${platform(syncing.plugin).name}`} />;
-  else if (accounts.length === 0 && !filter.plugin && !filter.tag)
+  else if (accounts.length === 0 && !filter.scope && !filter.tag)
     end = (
       <Notice icon={<PlugIcon />} text="Nothing saved yet">
         <Button size="sm" onClick={() => dispatchEvent(new Event("bookmarkest:settings"))}>
@@ -158,29 +170,30 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh }: Pro
     <div className="@container h-full">
       {/* One column width per window size, open or not, so rows never reflow; opening only moves the column. */}
       <div className="relative h-full [--col:clamp(420px,100cqw-480px,680px)]">
-        <Timeline
+        <List
           t={t}
           edits={edits}
           selected={selected}
           marks={marks}
-          platform={filter.plugin ? undefined : platform}
+          platform={new Set([filter.scope ?? []].flat().map((s) => s.split("/", 1)[0])).size === 1 ? undefined : platform}
           column={cn(
             "mx-auto max-w-170 min-[800px]:border-x",
-            wide && "mx-0 w-(--col) max-w-none transition-transform duration-200 ease-out",
+            wide && "mx-0 w-(--col) max-w-none",
             wide && !open && "translate-x-[calc((100cqw-var(--col))/2)]",
           )}
           onSelect={setSelected}
           onClick={click}
+          onTags={retag}
           onTag={(tag) => onFilter({ ...filter, tag })}
         >
           {end}
-        </Timeline>
+        </List>
         {open && (
           <aside
             ref={pane}
             tabIndex={-1}
             aria-label="Post"
-            className="absolute inset-y-0 start-(--col) end-0 flex flex-col overflow-y-auto overscroll-contain bg-background outline-none transition-[opacity,translate] duration-200 ease-out [scrollbar-gutter:stable] starting:translate-x-6 starting:opacity-0"
+            className="absolute inset-y-0 start-(--col) end-0 flex flex-col overflow-y-auto overscroll-contain bg-background outline-none [scrollbar-gutter:stable]"
           >
             {detail}
           </aside>
@@ -279,7 +292,7 @@ function useTimeline(query: Query, scope: string, refresh: number) {
   return { ...list, loading: list.key !== key, more, merge };
 }
 
-type TimelineProps = {
+export type TimelineProps = {
   t: ReturnType<typeof useTimeline>;
   edits: Record<string, Bookmark>;
   selected?: string;
@@ -290,12 +303,13 @@ type TimelineProps = {
   platform?: (id: string) => Plugin;
   onSelect(id: string): void;
   onClick(id: string, to?: Reach): void;
+  onTags(id: string, tags: string[]): void;
   onTag(tag: string): void;
   children: ReactNode;
 };
 
 /** Renders only the rows near the viewport, placed by their measured heights, so the DOM stays small at any depth. */
-function Timeline({ t, edits, selected, marks, column, platform, onSelect, onClick, onTag, children }: TimelineProps) {
+function Timeline({ t, edits, selected, marks, column, platform, onSelect, onClick, onTags, onTag, children }: TimelineProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const [heights] = useState(() => new Map<string, number>());
   const [view, setView] = useState({ top: 0, height: 0 });
@@ -394,6 +408,7 @@ function Timeline({ t, edits, selected, marks, column, platform, onSelect, onCli
               platform={platform?.(b.plugin)}
               observer={observer}
               onClick={onClick}
+              onTags={onTags}
               onTag={onTag}
             />
           ))}
@@ -412,13 +427,14 @@ type RowProps = {
   platform?: Plugin;
   observer: ResizeObserver;
   onClick(id: string, to?: Reach): void;
+  onTags(id: string, tags: string[]): void;
   onTag(tag: string): void;
 };
 
 // Quiet at rest, as bright as the text on the row's hover or focus, brightest on its own hover.
 const ACTION = "rounded-full text-muted-foreground/64 group-hover/row:text-muted-foreground group-focus-within/row:text-muted-foreground hover:text-foreground!";
 
-const Row = memo(function Row({ b, position, selected, marks, platform, observer, onClick, onTag }: RowProps) {
+const Row = memo(function Row({ b, position, selected, marks, platform, observer, onClick, onTags, onTag }: RowProps) {
   return (
     <article
       ref={(el) => {
@@ -430,14 +446,11 @@ const Row = memo(function Row({ b, position, selected, marks, platform, observer
       aria-posinset={position}
       aria-setsize={-1}
       aria-current={selected || undefined}
-      className={cn(
-        "group/row relative border-b p-4 outline-none [--row-actions:5.25rem] hover:bg-accent focus-visible:not-aria-current:ring-2 focus-visible:not-aria-current:ring-ring focus-visible:not-aria-current:ring-inset",
-        // Selected: a tint, and an accent bar on the leading edge that holds 3:1 against the row on its own.
-        "before:absolute before:inset-y-0 before:start-0 before:w-0.5 aria-current:bg-brand/8 aria-current:before:bg-brand",
-      )}
+      // Hover and selection use the sidebar's neutral surfaces, one step apart, so selection reads the same everywhere.
+      className="group/row relative border-b p-4 outline-none [--row-actions:5.25rem] hover:bg-sidebar-accent/50 aria-current:bg-sidebar-accent focus-visible:not-aria-current:ring-2 focus-visible:not-aria-current:ring-ring focus-visible:not-aria-current:ring-inset"
       onClick={(e) => {
-        // A drag that selected text is not a click on the post.
-        if ((e.target as Element).closest(INTERACTIVE) || getSelection()?.toString()) return;
+        // A drag that selected text is not a click on the post, nor is a click in the row's tag picker, which React bubbles here from its portal.
+        if (!e.currentTarget.contains(e.target as Node) || (e.target as Element).closest(INTERACTIVE) || getSelection()?.toString()) return;
         onClick(b.id);
       }}
     >
@@ -451,9 +464,16 @@ const Row = memo(function Row({ b, position, selected, marks, platform, observer
           dangerouslySetInnerHTML={{ __html: b.html }}
         />
         <div className="absolute -end-1.5 bottom-0 flex h-7 items-center">
-          <IconButton label="Add tag" size="icon-sm" className={ACTION} onClick={() => onClick(b.id, "tags")}>
-            <TagIcon />
-          </IconButton>
+          <TagPicker
+            value={b.tags}
+            tags={Object.values(marks)}
+            onChange={(next) => onTags(b.id, next)}
+            trigger={
+              <IconButton label="Add tag" size="icon-sm" className={ACTION}>
+                <TagIcon />
+              </IconButton>
+            }
+          />
           <IconButton label={b.note || "Add note"} size="icon-sm" className={cn(ACTION, b.note && "text-foreground!")} onClick={() => onClick(b.id, "note")}>
             <NotebookPenIcon />
           </IconButton>

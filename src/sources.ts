@@ -38,14 +38,21 @@ function inside(root: string, file: string) {
   }
 }
 
-/** Names from plugins.json at the root, so listing a catalogue never runs plugin code. */
-function described(root: string) {
+/** Names from plugins.json at the root, so listing a catalogue never runs plugin code. A bad one leaves the ids as names and is the source's error. */
+function described(root: string): { names: Map<string, z.infer<typeof Described>[number]>; error?: string } {
   const file = join(root, "plugins.json");
+  if (!inside(root, file)) return { names: new Map() };
+  // Listing reads it on the server thread, so a huge one is refused unread.
+  if (statSync(file).size > 256 * 1024) return { names: new Map(), error: "plugins.json is larger than 256 KB" };
   let json: unknown;
   try {
-    json = inside(root, file) && JSON.parse(readFileSync(file, "utf8"));
-  } catch {} // a broken plugins.json leaves the ids as names
-  return new Map(Described.safeParse(json).data?.map((p) => [p.id, p]));
+    json = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return { names: new Map(), error: "plugins.json is not valid JSON" };
+  }
+  const parsed = Described.safeParse(json);
+  if (!parsed.success) return { names: new Map(), error: "plugins.json is not a list of { id, name } entries" };
+  return { names: new Map(parsed.data.map((p) => [p.id, p])) };
 }
 
 /** Runs git without a shell or prompts: a private repository uses the user's SSH keys or credential helper, and a missing login fails at once. */
@@ -82,13 +89,13 @@ export async function sources(errors = new Map<string, string>()): Promise<Sourc
   const record = installed();
 
   const local = locations().map((location): Source => {
-    const names = described(location);
+    const { names, error } = described(location);
     return {
       kind: location.endsWith(".ts") ? "file" : "folder",
       location,
       name: location === paths.personal ? "Your plugins" : location === paths.plugins ? "Built in" : nameOf(location),
       removable: userLocations().includes(location),
-      error: existsSync(location) ? undefined : "Not found",
+      error: existsSync(location) ? error : "Not found",
       plugins: [...filesIn(location)].map(([id, file]) => ({
         ...names.get(id),
         id,
@@ -100,14 +107,14 @@ export async function sources(errors = new Map<string, string>()): Promise<Sourc
 
   const remote = gitSources().map((url): Source => {
     const dir = cloneOf(url);
-    const names = described(dir);
+    const { names, error } = described(dir);
     const plugins = [...filesIn(dir)].filter(([, file]) => inside(dir, file));
     return {
       kind: "git",
       location: url,
       name: nameOf(url),
       removable: true,
-      error: errors.get(url),
+      error: errors.get(url) ?? error,
       plugins: plugins.map(([id, file]) => ({
         ...names.get(id),
         id,

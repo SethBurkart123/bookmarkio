@@ -1,11 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import type { Access, Account, Bookmark, Feed, Item, SyncContext } from "../src/contracts";
 import { NeedsAuth } from "../src/contracts";
 import { pluginFile } from "../src/plugins";
-import { store } from "../src/store";
+import { store, subscribe } from "../src/store";
 import { createSync } from "../src/sync";
 
-type Fake = { feeds(ctx: SyncContext): Promise<Feed[]>; sync(ctx: SyncContext, feed: Feed): AsyncGenerator<Item> };
+type Fake = { feeds(ctx: SyncContext): Promise<Feed[]>; sync(ctx: SyncContext, feed: Feed): AsyncGenerator<Item>; fetch?(ctx: SyncContext, url: URL): Promise<Item | undefined> };
 const fakes: Record<string, Fake> = ((globalThis as any).syncTestFakes = {});
 
 // One plugin file that plays whatever feeds the test set for the account.
@@ -13,7 +13,8 @@ await Bun.write(
   pluginFile("sync-fake"),
   `export default { id: "sync-fake", name: "Fake", loginUrl: "about:blank", render: () => "",
      feeds: (ctx) => globalThis.syncTestFakes[ctx.account.id].feeds(ctx),
-     sync: (ctx, feed) => globalThis.syncTestFakes[ctx.account.id].sync(ctx, feed) };`,
+     sync: (ctx, feed) => globalThis.syncTestFakes[ctx.account.id].sync(ctx, feed),
+     fetch: (ctx, url) => globalThis.syncTestFakes[ctx.account.id].fetch(ctx, url) };`,
 );
 
 const media: string[] = [];
@@ -24,6 +25,7 @@ const sync = createSync({
   access,
   media: { save: async (b: Bookmark) => void media.push(b.id) } as any,
   index: { upsert: async (b: Bookmark) => void indexed.push(b.id) } as any,
+  pauseMs: 0,
 });
 
 function account(id: string, patch: Partial<Account> = {}) {
@@ -89,6 +91,65 @@ test("syncs on the account's profile, and stores nothing once the account is del
   await sync.run("gone");
   expect(profiles.at(-1)).toBe("shared");
   expect(store.bookmarks({ accountId: "gone" })).toEqual([]);
+});
+
+test("a first walk cut short resumes past its known items; only a walked feed stops on them", async () => {
+  account("cut");
+  let fail = true;
+  let pulled = 0;
+  fakes.cut = {
+    feeds: async () => [{ id: "saved", name: "Saved" }],
+    async *sync() {
+      for (const [i, externalId] of ids(25).entries()) {
+        if (fail && i === 20) throw new Error("interrupted");
+        pulled++;
+        yield { externalId, url: "u", text: "t" };
+      }
+    },
+  };
+  await sync.run("cut");
+  expect(store.account("cut")?.lastError).toContain("interrupted");
+  fail = false;
+  await sync.run("cut");
+  expect(externalIds("cut")).toHaveLength(25);
+  expect(store.account("cut")?.lastError).toBeUndefined();
+  expect(store.account("cut")?.feedsDone).toEqual(["saved"]);
+  pulled = 0;
+  await sync.run("cut");
+  expect(pulled).toBe(20);
+});
+
+test("a run never writes to a new account given its deleted account's id", async () => {
+  account("re", { uid: "old" });
+  fakes.re = {
+    feeds: async () => [{ id: "saved", name: "Saved" }],
+    async *sync() {
+      yield { externalId: "r0", url: "u", text: "t" };
+      store.deleteAccount("re");
+      account("re", { uid: "new", status: "needs_auth" });
+      yield { externalId: "r1", url: "u", text: "t" };
+    },
+  };
+  await sync.run("re");
+  expect(externalIds("re")).toEqual([]);
+  expect(store.account("re")).toEqual({ id: "re", plugin: "sync-fake", profile: "re", status: "needs_auth", enabled: true, uid: "new" });
+});
+
+test("indexing and media queued for a deleted account's bookmarks write nothing back", async () => {
+  const gate = Promise.withResolvers<void>();
+  const written: string[] = [];
+  const gated = createSync({
+    access,
+    media: { save: async (b: Bookmark) => (written.push(`media ${b.id}`), gate.promise) } as any,
+    index: { upsert: async (b: Bookmark) => (written.push(`index ${b.id}`), gate.promise) } as any,
+  });
+  account("del");
+  feed("del", ids(5));
+  await gated.run("del");
+  store.deleteAccount("del");
+  gate.resolve();
+  await Bun.sleep(20);
+  expect(written).toEqual(["media del:p0", "index del:p0"]);
 });
 
 test("a post in two feeds is one bookmark in both collections; each feed stops on its own known items", async () => {
@@ -224,8 +285,14 @@ test("start() resets stuck accounts and runs the due, enabled ones once", async 
     const pulled = feed("due", ["x"]);
     feed("stuck", ["y"]);
     feed("off", ["z"]);
+    const feedList = [{ id: "saved", name: "Saved" }, { id: "likes", name: "Likes" }];
+    account("synced", { lastSyncedAt: new Date().toISOString(), feeds: feedList, feedsOff: ["likes"] });
+    account("failed", { lastSyncedAt: new Date().toISOString(), lastError: "interrupted", feeds: feedList });
 
     sync.start();
+    // Libraries from before feedsDone: only a last sync that succeeded counts as walked, and not its feeds that were off.
+    expect(store.account("synced")?.feedsDone).toEqual(["saved"]);
+    expect(store.account("failed")?.feedsDone).toBeUndefined();
     expect(store.account("stuck")?.status).toBe("idle");
     await until(() => store.account("due")?.lastSyncedAt !== undefined);
     expect(externalIds("stuck")).toEqual([]);
@@ -239,4 +306,149 @@ test("start() resets stuck accounts and runs the due, enabled ones once", async 
   } finally {
     globalThis.setInterval = realSetInterval;
   }
+});
+
+/** n partial posts, newest first; fetch(externalId) completes one. Returns the externalIds fetched, in order. */
+function partialFeed(id: string, n: number, fetch: (externalId: string) => Promise<Item | undefined>) {
+  const fetched: string[] = [];
+  fakes[id] = {
+    feeds: async () => [{ id: "saved", name: "Saved" }],
+    async *sync() {
+      for (const externalId of ids(n)) yield { externalId, url: `https://x/${externalId}`, text: externalId, partial: true };
+    },
+    fetch: async (_ctx, url) => fetch(url.pathname.slice(1)).finally(() => fetched.push(url.pathname.slice(1))),
+  };
+  return fetched;
+}
+const complete = async (externalId: string): Promise<Item> => ({ externalId, url: `https://x/${externalId}`, text: `${externalId} in full` });
+const partial = (accountId: string) => store.bookmarks({ accountId, partial: true }).length;
+
+test("with full on, each sync completes partial posts newest saved first, 40 a run, keeping the user's edits", async () => {
+  account("full");
+  let fetched = partialFeed("full", 45, complete);
+  await sync.run("full");
+  expect(fetched).toEqual([]);
+  expect(partial("full")).toBe(45);
+
+  const edited = { ...store.bookmark("full:p0")!, tags: ["ui"], note: "read later" };
+  store.saveBookmark(edited);
+  store.updateAccount("full", { full: true });
+  await sync.run("full");
+  expect(fetched).toEqual(ids(40));
+  expect(sync.log("full")).toContain("40 completed, 5 left");
+  const { partial: _, ...kept } = edited;
+  expect(store.bookmark("full:p0")).toEqual({ ...kept, text: "p0 in full" });
+
+  fetched = partialFeed("full", 45, async (externalId) => (externalId === "p44" ? undefined : complete(externalId)));
+  await sync.run("full");
+  expect(fetched).toEqual(ids(45).slice(40));
+  expect(store.bookmark("full:p44")).toEqual(expect.objectContaining({ text: "p44" })); // deleted: kept as it was
+  expect(partial("full")).toBe(0); // and not retried
+  expect(sync.log("full")).toContain("5 completed, 0 left");
+});
+
+test("the pass stops when switched off, after 3 failures in a row without pausing, and on NeedsAuth", async () => {
+  account("stop", { full: true });
+  let fetched = partialFeed("stop", 10, async (externalId) => {
+    store.updateAccount("stop", { full: false });
+    return complete(externalId);
+  });
+  await sync.run("stop");
+  expect(fetched).toEqual(["p0"]);
+
+  store.updateAccount("stop", { full: true });
+  for (let run = 0; run < 3; run++) {
+    fetched = partialFeed("stop", 10, async () => {
+      throw new Error("selector gone");
+    });
+    await sync.run("stop");
+    expect(fetched).toEqual(["p1", "p2", "p3"]);
+  }
+  expect(store.account("stop")?.status).toBe("idle");
+  expect(store.account("stop")?.lastError).toBeUndefined();
+  expect(sync.log("stop")).toContain("0 completed, 9 left");
+
+  fetched = partialFeed("stop", 10, async () => {
+    throw new NeedsAuth("logged out");
+  });
+  await sync.run("stop");
+  expect(fetched).toEqual(["p1"]);
+  expect(store.account("stop")?.status).toBe("needs_auth");
+});
+
+/** n posts; after(i) runs once the i-th has been taken. */
+function stepFeed(id: string, n: number, after: (i: number) => void | Promise<void>) {
+  fakes[id] = {
+    feeds: async () => [{ id: "saved", name: "Saved" }],
+    async *sync() {
+      for (const [i, externalId] of ids(n).entries()) {
+        yield { externalId, url: `https://x/${externalId}`, text: externalId };
+        await after(i);
+      }
+    },
+  };
+}
+
+test("cancel stops at the next item, keeps what is stored, and is no failure; the next run carries on", async () => {
+  account("cancel");
+  for (let run = 0; run < 3; run++) {
+    stepFeed("cancel", 10, (i) => void (i === 2 && sync.cancel("cancel")));
+    await sync.run("cancel");
+    expect(sync.log("cancel")).toContain("cancelled");
+  }
+  expect(externalIds("cancel")).toEqual(ids(3));
+  expect(store.account("cancel")).toMatchObject({ status: "idle" });
+  expect(store.account("cancel")?.lastSyncedAt).toBeUndefined();
+  expect(store.account("cancel")?.feedsDone).toBeUndefined();
+
+  stepFeed("cancel", 10, () => {});
+  await sync.run("cancel");
+  expect(externalIds("cancel").sort()).toEqual(ids(10));
+  expect(store.account("cancel")?.lastSyncedAt).toEqual(expect.any(String));
+});
+
+test("cancel drops a queued run and stops the completion pass at the next post", async () => {
+  account("first");
+  account("waiting");
+  let release = () => {};
+  stepFeed("first", 1, () => new Promise<void>((done) => (release = done)));
+  feed("waiting", ["w"]);
+  const first = sync.run("first");
+  const waiting = sync.run("waiting");
+  sync.cancel("waiting");
+  sync.cancel("idle-account"); // not running: nothing happens
+  await Bun.sleep(5);
+  release();
+  await Promise.all([first, waiting]);
+  expect(externalIds("first")).toEqual(["p0"]);
+  expect(externalIds("waiting")).toEqual([]);
+  expect(store.account("waiting")?.status).toBe("idle");
+
+  account("pass", { full: true });
+  const fetched = partialFeed("pass", 5, async (externalId) => {
+    sync.cancel("pass");
+    return complete(externalId);
+  });
+  await sync.run("pass");
+  expect(fetched).toEqual(["p0"]);
+  expect(sync.log("pass")).toContain("cancelled");
+  expect(store.account("pass")).toMatchObject({ status: "idle", lastSyncedAt: expect.any(String) });
+});
+
+test("progress rides on account events about once a second and is gone after the run", async () => {
+  account("prog");
+  const seen: unknown[] = [];
+  const unsubscribe = subscribe((e) => void (e.type === "account" && e.account.id === "prog" && seen.push(e.account.progress)));
+  stepFeed("prog", 20, (i) => void (i === 9 && setSystemTime(new Date(Date.now() + 1_500))));
+  try {
+    await sync.run("prog");
+  } finally {
+    setSystemTime();
+    unsubscribe();
+  }
+  // Other updates in between carry the last progress along until the run clears it.
+  const changes = seen.filter((p, i) => p && JSON.stringify(p) !== JSON.stringify(seen[i - 1]));
+  expect(changes).toEqual([{ feed: "Saved", fresh: 0 }, { feed: "Saved", fresh: 10 }]);
+  expect(seen.at(-1)).toBeUndefined();
+  expect(store.account("prog")?.progress).toBeUndefined();
 });

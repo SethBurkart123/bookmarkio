@@ -1,4 +1,4 @@
-import type { Page } from "playwright-core";
+import type { Page as BrowserPage } from "playwright-core";
 
 export type AccountStatus = "idle" | "syncing" | "paused" | "needs_auth";
 
@@ -26,6 +26,12 @@ export interface Account {
   enabled: boolean;
   feeds?: Feed[]; // the saved lists its plugin reported at the last run
   feedsOff?: string[]; // ids of feeds the user turned off; kept even while a feed is missing
+  feedsDone?: string[]; // ids of feeds walked to their end at least once; only those stop early on known items
+  uid?: string; // set at creation, so a run can tell its account from a new one given the same id
+  /** On: after each sync the runner completes its partial bookmarks through the plugin's fetch, a few per run. */
+  full?: boolean;
+  /** Only while syncing, about once a second: the feed being walked, new items so far, and the completion pass once it runs. */
+  progress?: { feed?: string; fresh: number; full?: { done: number; left: number } };
 }
 
 export interface Attachment {
@@ -46,6 +52,8 @@ export interface Item {
   savedAt?: string; // when the user saved it, if the platform says
   attachments?: Attachment[];
   meta?: Record<string, unknown>; // whatever render() needs
+  /** Set by sync when fetch would add more (the rest of a thread, a description); a fetched item clears it. */
+  partial?: true;
 }
 
 export interface Bookmark extends Item {
@@ -70,7 +78,7 @@ export interface Feed {
 }
 
 export interface SyncContext {
-  page: Page; // headless, on the account's signed-in profile
+  page: BrowserPage; // headless, on the account's signed-in profile
   account: Account;
   log(message: string): void;
 }
@@ -172,7 +180,7 @@ export interface Access {
   /** Opens a visible browser on the profile; resolves when the user closes it. */
   signIn(profile: string, url: string): Promise<void>;
   /** Runs fn headlessly on the profile. Calls for one profile never overlap. */
-  withPage<T>(profile: string, fn: (page: Page) => Promise<T>): Promise<T>;
+  withPage<T>(profile: string, fn: (page: BrowserPage) => Promise<T>): Promise<T>;
   capture(profile: string, url: string, opts?: { waitMs?: number; scrolls?: number }): Promise<Capture>;
   /** Deletes the profile with its identity and captures. */
   deleteProfile(profile: string): Promise<void>;
@@ -188,7 +196,7 @@ export interface Media {
 }
 
 export interface SearchIndex {
-  /** Idempotent, and cheap when the bookmark is unchanged. */
+  /** Idempotent, and cheap when the bookmark is unchanged. Never rejects: a failed embedding is logged and retried by the next upsert. */
   upsert(bookmark: Bookmark): Promise<void>;
   remove(id: string): Promise<void>;
   /** Bookmark ids, best match first. */
@@ -200,6 +208,8 @@ export interface Sync {
   start(): void;
   /** Syncs one account now. Records the outcome on the account; never throws. */
   run(accountId: string): Promise<void>;
+  /** Stops the account's run at the next item or post, keeping what it stored; a queued run is dropped. Not a failure. */
+  cancel(accountId: string): void;
   /** Dry run with the plugin freshly loaded from disk: nothing is stored. */
   test(accountId: string, limit?: number): Promise<{ feeds: { feed: Feed; items: Item[] }[]; log: string[]; error?: string }>;
   /** Log lines of the account's last run. */
@@ -211,9 +221,25 @@ export interface Sync {
 export type AppEvent =
   | { type: "account"; account: Account }
   | { type: "account.deleted"; id: string }
-  | { type: "bookmark"; id: string; accountId: string };
+  | { type: "bookmark"; id: string; accountId: string }
+  | { type: "page"; page: PageSummary } // created or changed (title, icon, document, parent, position)
+  | { type: "page.deleted"; ids: string[] }; // the page and every page under it
 
 export type RenderedBookmark = Bookmark & { html: string };
+export type BookmarkSort = "saved" | "created" | "title" | "author";
+
+/** A note page. Pages nest to any depth through parentId. */
+export interface Page {
+  id: string;
+  parentId?: string; // absent: top level
+  title: string; // "" is shown as "Untitled"
+  icon?: string; // an emoji
+  markdown: string; // the document; search matches it
+  position: number; // order among siblings, ascending
+  createdAt: string;
+  updatedAt: string;
+}
+export type PageSummary = Omit<Page, "markdown">;
 
 export const TAG_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"] as const;
 export type TagColor = (typeof TAG_COLORS)[number];
@@ -242,25 +268,34 @@ export interface Source {
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp. */
 export interface Api {
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
-  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string }[] };
+  /** canFetch: the plugin can read single posts (refresh, and Account.full). */
+  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; canFetch: boolean }[] };
   "GET /api/accounts": { out: Account[] };
   /** Creates the account and opens its sign-in window. */
   "POST /api/accounts": { in: { plugin: string }; out: Account };
   /** Removes the account with its profile, bookmarks and media. */
   "DELETE /api/accounts/:id": {};
   /** Each key is optional. media null clears the override; enabled true also starts a sync. */
-  "PATCH /api/accounts/:id": { in: { media?: MediaPolicy | null; enabled?: boolean; feedsOff?: string[] }; out: Account };
+  "PATCH /api/accounts/:id": { in: { media?: MediaPolicy | null; enabled?: boolean; feedsOff?: string[]; full?: boolean }; out: Account };
   /** These three return at once; progress arrives as events. */
   "POST /api/accounts/:id/signin": {};
   "POST /api/accounts/:id/sync": {};
   "POST /api/accounts/:id/resume": {};
-  /** Newest first, or best match first when q is set. */
-  /** html is the card view. */
-  "GET /api/bookmarks": { query: { q?: string; plugin?: string; collection?: string; tag?: string; offset?: number; limit?: number }; out: RenderedBookmark[] };
-  /** html is the detail view. */
-  "GET /api/bookmarks/:id": { out: RenderedBookmark };
-  /** note "" removes it. */
-  "PATCH /api/bookmarks/:id": { in: { tags?: string[]; note?: string }; out: Bookmark };
+  /** Stops a running or queued sync (Sync.cancel); a no-op when there is none. */
+  "POST /api/accounts/:id/cancel": {};
+  /**
+   * Newest saved first, or best match first when q is set (q searches the top 200 matches); sort orders either by a field, ties by id.
+   * title sorts by the title, else the text. scope ("<plugin>" or "<plugin>/<collection>") and tag repeat: any scope, every tag.
+   * The X-Total-Count header holds the number of matches before offset and limit. html is the card view.
+   */
+  "GET /api/bookmarks": {
+    query: { q?: string; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; sort?: BookmarkSort; dir?: "asc" | "desc"; offset?: number; limit?: number };
+    out: RenderedBookmark[];
+  };
+  /** html is the view asked for, detail by default. */
+  "GET /api/bookmarks/:id": { query: { view?: "card" | "detail" }; out: RenderedBookmark };
+  /** note "" removes it. addTags and removeTags change the stored tags; tags replaces them. */
+  "PATCH /api/bookmarks/:id": { in: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string }; out: Bookmark };
   /** What the link would be saved as; html is the detail view. Stores nothing. */
   "POST /api/bookmarks/preview": { in: { url: string }; out: RenderedBookmark };
   /** Saves a link (http/https). An already saved link comes back with the new tags merged in. */
@@ -285,5 +320,14 @@ export interface Api {
   "POST /api/plugins/install": { in: { location: string; id: string }; out: { id: string; changed: boolean } };
   /** Only a plugin installed from a Git source and used by no account (409). */
   "DELETE /api/plugins/:id": {};
+  /** Every page, parents before children, siblings by position. With q: pages whose title or text contains it, title matches first. With bookmark: pages that reference that bookmark id. */
+  "GET /api/pages": { query: { q?: string; bookmark?: string }; out: PageSummary[] };
+  "GET /api/pages/:id": { out: Page };
+  /** Added last among its siblings. */
+  "POST /api/pages": { in: { parentId?: string; title?: string; icon?: string; markdown?: string }; out: Page };
+  /** Each key optional. icon null clears it; parentId null moves it to the top level; 400 when the new parent is the page itself or under it. */
+  "PATCH /api/pages/:id": { in: { title?: string; icon?: string | null; markdown?: string; parentId?: string | null; position?: number }; out: Page };
+  /** Removes the page and every page under it; ids lists all of them. */
+  "DELETE /api/pages/:id": { out: { ids: string[] } };
   "POST /api/shutdown": {};
 }

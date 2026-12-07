@@ -14,7 +14,7 @@ export async function api<R extends Route>(
   const { id = "", body, query = {} } = (options ?? {}) as { id?: string; body?: unknown; query?: Record<string, unknown> };
   const [method, path] = route.split(" ") as [string, string];
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(query)) if (value != null && value !== "") params.set(key, String(value));
+  for (const [key, value] of Object.entries(query)) for (const v of [value].flat()) if (v != null && v !== "") params.append(key, String(v));
   const url = path.replace(":id", encodeURIComponent(id)) + (params.size ? `?${params}` : "");
   const res = await fetch(url, {
     method,

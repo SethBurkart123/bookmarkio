@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_MEDIA_POLICY, type Attachment, type Bookmark, type Media } from "../contracts";
+import { fetchPublic } from "../outbound";
 import { paths } from "../paths";
 import { store } from "../store";
 
@@ -35,7 +36,7 @@ function extension(url: string, contentType: string): string {
 
 /** Downloads one attachment into dir and returns its file name. Throws when it fails or is too big. */
 async function download(a: Attachment, dir: string, maxBytes: number): Promise<string> {
-  const res = await fetch(a.url);
+  const res = await fetchPublic(a.url);
   if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
   if (Number(res.headers.get("content-length")) > maxBytes) throw new Error("over the size limit");
   const contentType = res.headers.get("content-type") ?? "";
@@ -47,6 +48,11 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
     return ytdlp(a.url, dir, name, maxBytes);
   }
 
+  // A page or script under an image name stays out; /media/* serves only passive types inline anyway.
+  if (/html|xml|script/i.test(contentType)) {
+    await res.body.cancel();
+    throw new Error(`refused ${contentType}`);
+  }
   const file = `${name}.${extension(a.url, contentType)}`;
   const writer = Bun.file(join(dir, file)).writer();
   let bytes = 0;

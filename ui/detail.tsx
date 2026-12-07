@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Icon, type Plugin, type Reach } from "./feed.tsx";
+import { Backlinks } from "./notes/backlinks.tsx";
 import { Note } from "./notes/note.tsx";
 import { PILL, TagPicker } from "./tags.tsx";
 import { Button } from "@/components/ui/button";
@@ -16,17 +17,17 @@ type Props = {
   refresh: number;
   tags: Facets["tags"];
   platform(id: string): Plugin;
-  /** Shown in a sheet, which gets a close button; the reading pane has none. */
-  sheet: boolean;
-  /** Opens the tag picker or focuses the note once this post is showing. */
+  /** Focuses the note once this post is showing. */
   reach?: Reach;
+  /** The post's latest save from elsewhere (its row's tag picker), shown here too. */
+  edit?: Bookmark;
   onReached(): void;
   onClose(): void;
   onSaved(b: Bookmark): void;
 };
 
 /** The opened post, with the owner's tags and note. The previous post stays until the next one arrives. */
-export function Detail({ id, refresh, tags, platform, sheet, reach, onReached, onClose, onSaved }: Props) {
+export function Detail({ id, refresh, tags, platform, reach, edit, onReached, onClose, onSaved }: Props) {
   const [b, setB] = useState<RenderedBookmark | null>(); // null: removed
   const [copied, setCopied] = useState(false);
   const [reloading, setReloading] = useState<string>(); // the id being reloaded, so switching posts doesn't spin the next one
@@ -47,12 +48,12 @@ export function Detail({ id, refresh, tags, platform, sheet, reach, onReached, o
 
   useEffect(() => {
     if (!reach || !shown) return;
-    const el = document.getElementById(reach);
-    reach === "tags" ? el?.click() : el?.focus();
+    document.getElementById(reach)?.focus();
     onReached();
   }, [reach, shown]);
+  useEffect(() => edit && setB((prev) => (prev?.id === edit.id ? { ...prev, ...edit } : prev)), [edit]);
 
-  const close = sheet && (
+  const close = (
     <IconButton label="Close" onClick={onClose}>
       <XIcon />
     </IconButton>
@@ -89,7 +90,7 @@ export function Detail({ id, refresh, tags, platform, sheet, reach, onReached, o
       <Bar>
         <Icon plugin={site} />
         {b.collections.map((c) => (
-          <span key={c} className={cn(PILL, "font-normal text-muted-foreground")}>
+          <span key={c} className={cn(PILL, "text-muted-foreground")}>
             {c}
           </span>
         ))}
@@ -118,12 +119,17 @@ export function Detail({ id, refresh, tags, platform, sheet, reach, onReached, o
                 id="tags"
                 value={b.tags}
                 tags={tags}
-                onChange={(next) => void api("PATCH /api/bookmarks/:id", { id: b.id, body: { tags: next } }).then(saved)}
+                // Sent as a change, so a tag another writer added since this view loaded stays.
+                onChange={(next) => {
+                  const body = { addTags: next.filter((t) => !b.tags.includes(t)), removeTags: b.tags.filter((t) => !next.includes(t)) };
+                  void api("PATCH /api/bookmarks/:id", { id: b.id, body }).then(saved);
+                }}
               />
             </Group>
             <Group label="Note">
               <Note id={b.id} note={b.note ?? ""} onSaved={saved} />
             </Group>
+            <Backlinks id={b.id} />
             <p className="text-muted-foreground text-xs tabular-nums">Saved {day.format(new Date(b.savedAt))}</p>
           </div>
         </div>

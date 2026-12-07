@@ -1,5 +1,7 @@
-import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { expect, spyOn, test } from "bun:test";
 import type { Bookmark } from "../src/contracts";
+import { paths } from "../src/paths";
 import { createSearchIndex } from "../src/search";
 
 const bookmark = (externalId: string, text: string, extra: Partial<Bookmark> = {}): Bookmark => ({
@@ -122,3 +124,33 @@ test("a query mid-backlog returns quickly", async () => {
   const search = await timed(() => index.search("weekend gardening"));
   console.log(`search over ${backlog.length + docs.length} vectors: ${search.ms.toFixed(0)}ms`);
 }, 120_000);
+
+test("a failing model never rejects an upsert, logs once, and the next upsert retries", async () => {
+  const RealWorker = globalThis.Worker;
+  let posts = 0;
+  globalThis.Worker = class {
+    onmessage?: (e: { data: { error: string } }) => void;
+    postMessage() {
+      posts++;
+      queueMicrotask(() => this.onmessage!({ data: { error: "model unavailable" } }));
+    }
+  } as any;
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const broken = createSearchIndex();
+    const quokka = bookmark("offline-a", "quokka");
+    await Promise.all([broken.upsert(quokka), broken.upsert(bookmark("offline-b", "wombat"))]);
+    const before = posts;
+    await broken.upsert(quokka);
+    expect(posts).toBe(before + 1);
+    expect(errors).toHaveBeenCalledTimes(1);
+  } finally {
+    globalThis.Worker = RealWorker;
+    errors.mockRestore();
+  }
+});
+
+test("an index opened with the library's ids drops entries for bookmarks that are gone", () => {
+  createSearchIndex([docs[0]!.id]);
+  expect(new Database(paths.searchDb).query("SELECT id FROM docs").all()).toEqual([{ id: docs[0]!.id }]);
+});

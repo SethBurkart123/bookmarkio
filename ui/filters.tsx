@@ -49,7 +49,20 @@ const COLLECTION_ICONS: Record<string, LucideIcon> = {
   "watch later": ClockIcon,
 };
 
-type FiltersProps = { facets: Facets; filter: Filter; onFilter(filter: Filter): void; accounts?: Account[]; plugins?: Plugin[] };
+/** What one sidebar row selects: a platform, a collection or a tag. The search can combine several. */
+export type Single = { plugin?: string; collection?: string; tag?: string };
+/** The selection as one query: a bookmark must be in any of the scopes (a platform, or one of its collections) and carry every tag. */
+export function combine(filters: Single[]): Filter {
+  const all = (values: string[]) => {
+    const unique = [...new Set(values)];
+    return unique.length > 1 ? unique : unique[0];
+  };
+  return {
+    scope: all(filters.flatMap((f) => (f.plugin ? [f.collection ? `${f.plugin}/${f.collection}` : f.plugin] : []))),
+    tag: all(filters.flatMap((f) => f.tag ?? [])),
+  };
+}
+type FiltersProps = { facets: Facets; filter: Single; onFilter(filter: Single): void; accounts?: Account[]; plugins?: Plugin[] };
 type Plugin = { id: string; name: string; loginUrl?: string };
 
 /** A platform's collections, minus a lone one holding every post of the platform: it would only repeat the platform. */
@@ -67,7 +80,7 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
     }
   });
   const [allTags, setAllTags] = useState(false);
-  const pick = (next: Filter) => {
+  const pick = (next: Single) => {
     onFilter(next);
     setOpenMobile(false);
   };
@@ -80,7 +93,7 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
   };
   const { tag } = filter;
   // A row is one place to go: it shows as selected only when it is the whole selection (search can combine more).
-  const at = (f: Filter) => filter.plugin === f.plugin && filter.collection === f.collection && filter.tag === f.tag;
+  const at = (f: Single) => filter.plugin === f.plugin && filter.collection === f.collection && filter.tag === f.tag;
   const tagsOpen = !closed.includes(TAGS);
   const total = facets.plugins.reduce((sum, p) => sum + p.count, 0);
   // Keep a selected tag listed after its last post loses it, so it can still be unselected.
