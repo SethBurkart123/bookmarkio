@@ -83,6 +83,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
                     <Switch
                       className="absolute end-2 top-1/2 -translate-y-1/2"
                       checked={on}
+                      tabIndex={0} // inside the tab list Base UI leaves it out of the Tab order
                       aria-label={`Sync ${p.name}`}
                       onCheckedChange={(enabled) => own.forEach((a) => a.enabled !== enabled && update(a.id, { enabled }))}
                     />
