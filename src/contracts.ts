@@ -1,0 +1,184 @@
+import type { Page } from "playwright-core";
+
+export type AccountStatus = "idle" | "syncing" | "paused" | "needs_auth";
+
+export interface MediaPolicy {
+  enabled: boolean;
+  images: boolean;
+  videos: boolean;
+  other: boolean;
+  maxMb: number;
+}
+
+/** The global policy lives in store.setting("media", DEFAULT_MEDIA_POLICY). */
+export const DEFAULT_MEDIA_POLICY: MediaPolicy = { enabled: true, images: true, videos: false, other: false, maxMb: 50 };
+
+export interface Account {
+  id: string; // also names its browser profile and media folder
+  plugin: string;
+  status: AccountStatus;
+  lastError?: string;
+  lastSyncedAt?: string;
+  media?: MediaPolicy; // overrides the global policy when set
+}
+
+export interface Attachment {
+  type: "image" | "video" | "other";
+  url: string;
+  path?: string; // relative to the media dir, once saved
+  bytes?: number;
+}
+
+/** What a plugin yields for one saved post. */
+export interface Item {
+  externalId: string;
+  url: string;
+  text: string;
+  title?: string;
+  author?: string;
+  createdAt?: string; // when it was posted
+  savedAt?: string; // when the user saved it, if the platform says
+  attachments?: Attachment[];
+  meta?: Record<string, unknown>; // whatever render() needs
+}
+
+export interface Bookmark extends Item {
+  id: string; // `${accountId}:${externalId}`
+  accountId: string;
+  plugin: string;
+  savedAt: string;
+  attachments: Attachment[];
+  meta: Record<string, unknown>;
+}
+
+// ---- plugins ----
+
+export interface SyncContext {
+  page: Page; // headless, on the account's signed-in profile
+  account: Account;
+  log(message: string): void;
+}
+
+export interface Plugin {
+  id: string;
+  name: string;
+  loginUrl: string;
+  /** Yield saved items newest-saved first. Throw NeedsAuth when logged out; any other error counts as breakage. */
+  sync(ctx: SyncContext): AsyncIterable<Item>;
+  /** Card body for the feed. Build it with html`` so text is escaped. */
+  render(bookmark: Bookmark): Html;
+  css?: string;
+}
+
+export class NeedsAuth extends Error {
+  override name = "NeedsAuth";
+}
+
+export class Html {
+  constructor(readonly value: string) {}
+  toString() {
+    return this.value;
+  }
+}
+
+const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+/** Tagged template that escapes every interpolation except nested html`` (or arrays of it). */
+export function html(strings: TemplateStringsArray, ...values: unknown[]): Html {
+  const part = (v: unknown): string =>
+    v instanceof Html ? v.value
+    : Array.isArray(v) ? v.map(part).join("")
+    : v == null || v === false ? ""
+    : String(v).replace(/[&<>"']/g, (c) => ESCAPES[c]!);
+  return new Html(strings.reduce((out, s, i) => out + part(values[i - 1]) + s));
+}
+
+/** Where the UI loads an attachment from: the saved copy if there is one. */
+export const mediaSrc = (a: Attachment) => (a.path ? `/media/${a.path}` : a.url);
+
+// ---- sections ----
+
+export interface CapturedResponse {
+  method: string;
+  url: string;
+  status: number;
+  requestHeaders: Record<string, string>;
+  postData?: string;
+  bytes: number;
+  file: string; // absolute path of the saved response body
+}
+
+export interface Capture {
+  dir: string;
+  html: string; // path of the saved DOM
+  screenshot: string; // path of a PNG of the page
+  responses: CapturedResponse[]; // JSON fetch/xhr responses seen while the page loaded
+}
+
+export interface Access {
+  /** Opens a visible browser on the account's profile; resolves when the user closes it. */
+  signIn(accountId: string, url: string): Promise<void>;
+  /** Runs fn headlessly on the same profile. Calls for one account never overlap. */
+  withPage<T>(accountId: string, fn: (page: Page) => Promise<T>): Promise<T>;
+  capture(accountId: string, url: string, opts?: { waitMs?: number; scrolls?: number }): Promise<Capture>;
+  deleteProfile(accountId: string): Promise<void>;
+}
+
+export interface Media {
+  /** Downloads the attachments the account's policy allows and stores their path/bytes on the bookmark. */
+  save(bookmark: Bookmark): Promise<void>;
+  /** Bytes on disk per account id. */
+  usage(): Promise<Record<string, number>>;
+  /** Deletes saved media for one account, or all of it. */
+  delete(accountId?: string): Promise<void>;
+}
+
+export interface SearchIndex {
+  /** Idempotent, and cheap when the bookmark is unchanged. */
+  upsert(bookmark: Bookmark): Promise<void>;
+  remove(id: string): Promise<void>;
+  /** Bookmark ids, best match first. */
+  search(query: string, limit?: number): Promise<string[]>;
+}
+
+export interface Sync {
+  /** Starts the schedule. */
+  start(): void;
+  /** Syncs one account now. Records the outcome on the account; never throws. */
+  run(accountId: string): Promise<void>;
+  /** Dry run with the plugin freshly loaded from disk: nothing is stored. */
+  test(accountId: string, limit?: number): Promise<{ items: Item[]; log: string[]; error?: string }>;
+  /** Log lines of the account's last run. */
+  log(accountId: string): string[];
+}
+
+// ---- HTTP API: the server implements it, the UI consumes it ----
+
+export type AppEvent =
+  | { type: "account"; account: Account }
+  | { type: "account.deleted"; id: string }
+  | { type: "bookmark"; id: string; accountId: string };
+
+export type RenderedBookmark = Bookmark & { html: string };
+
+/** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp. */
+export interface Api {
+  "GET /api/plugins": { out: { id: string; name: string }[] };
+  "GET /api/accounts": { out: Account[] };
+  /** Creates the account and opens its sign-in window. */
+  "POST /api/accounts": { in: { plugin: string }; out: Account };
+  /** Removes the account with its profile, bookmarks and media. */
+  "DELETE /api/accounts/:id": {};
+  "PATCH /api/accounts/:id": { in: { media: MediaPolicy | null }; out: Account };
+  /** These three return at once; progress arrives as events. */
+  "POST /api/accounts/:id/signin": {};
+  "POST /api/accounts/:id/sync": {};
+  "POST /api/accounts/:id/resume": {};
+  /** Newest first, or best match first when q is set. */
+  "GET /api/bookmarks": { query: { q?: string; plugin?: string; offset?: number; limit?: number }; out: RenderedBookmark[] };
+  "GET /api/media/policy": { out: MediaPolicy };
+  "PUT /api/media/policy": { in: MediaPolicy; out: MediaPolicy };
+  "GET /api/media/usage": { out: { total: number; accounts: Record<string, number> } };
+  "DELETE /api/media": { query: { account?: string } };
+  "POST /api/shutdown": {};
+}
