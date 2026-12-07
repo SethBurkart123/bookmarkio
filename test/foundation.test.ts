@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { beforeAll, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import type { Account, AppEvent, Bookmark } from "../src/contracts";
 import { html } from "../src/contracts";
@@ -61,15 +61,15 @@ test("bookmarks filter by collection and tag", () => {
 });
 
 // Three posts: posted in Jan, Feb and Mar (the last only saved), each with something to tell it apart.
-const query = (() => {
+const query = (q: object) => store.bookmarks({ accountId: "f-query", ...q }).map((b) => b.externalId);
+beforeAll(() => {
   const id = "f-query";
   store.saveAccount(account(id));
   const video = { type: "video" as const, url: "https://v" };
-  store.saveBookmark(bookmark(id, "jan", "2026-03-10T09:00:00Z", { createdAt: "2026-01-15T23:00:00Z", author: "Ada Lovelace (@ada)", collections: ["Likes"], tags: ["ai"], attachments: [video] }));
+  store.saveBookmark(bookmark(id, "jan", "2026-03-10T09:00:00Z", { createdAt: "2026-01-15T23:00:00Z", author: "Mary Somerville (@mary)", collections: ["Likes"], tags: ["ai"], attachments: [video] }));
   store.saveBookmark(bookmark(id, "feb", "2026-02-20T00:00:00Z", { createdAt: "2026-02-01T00:00:00Z", author: "Grace (@hopper)", tags: ["ui"], attachments: [{ type: "image", url: "https://i" }] }));
   store.saveBookmark(bookmark(id, "mar", "2026-03-31T23:59:59Z", { author: "100%_real" }));
-  return (q: object) => store.bookmarks({ accountId: id, ...q }).map((b) => b.externalId);
-})();
+});
 
 test("posted: a range of days, both included, posted else saved", () => {
   expect(query({ posted: "2026-01-15..2026-02-01" })).toEqual(["feb", "jan"]);
@@ -88,7 +88,7 @@ test("media: an attachment of any of the types", () => {
 });
 
 test("authorHas: the author contains it, any case, the name or the handle, wildcards literal", () => {
-  expect(query({ authorHas: "lovel" })).toEqual(["jan"]);
+  expect(query({ authorHas: "somer" })).toEqual(["jan"]);
   expect(query({ authorHas: "HOPPER" })).toEqual(["feb"]);
   expect(query({ authorHas: "0%_" })).toEqual(["mar"]);
   expect(query({ authorHas: "%" })).toEqual(["mar"]);

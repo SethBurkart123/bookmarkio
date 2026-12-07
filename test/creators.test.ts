@@ -22,7 +22,7 @@ test("creators: distinct plugin and author, any case, most saved first, wildcard
   ]);
   expect(await get("/api/creators?q=a_l")).toEqual([{ plugin: "x", author: "Ada_Lovelace", count: 2, avatar: null }]);
   expect(await get("/api/creators?limit=1")).toHaveLength(1);
-  expect(await get("/api/creators")).toHaveLength(2);
+  expect((await get("/api/creators")).every((c: { author: string }) => c.author)).toBe(true);
 });
 
 test("bookmarks filter by author, combined with the other filters", async () => {

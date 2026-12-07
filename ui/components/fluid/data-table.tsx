@@ -127,6 +127,7 @@ import {
   type CommandMenuItemData,
 } from "@/components/fluid/command-menu";
 import { Elevated } from "@/lib/elevated";
+import { Autocomplete, AutocompleteItem, AutocompleteList, AutocompletePopup, AutocompletePrimitive } from "@/components/ui/autocomplete";
 import { badgeColors, type BadgeColor } from "@/components/fluid/badge";
 
 // ---------------------------------------------------------------------------
@@ -232,8 +233,11 @@ type DataTableFilterKind =
   | "text"
   | "number"
   | "date"
-  // bookmarkest: `all` for a filter that keeps rows with every value picked; its chip reads "is all of".
-  | { type: "options"; options: readonly DataTableSelectOption[]; all?: boolean };
+  // bookmarkest: `all` for a filter that keeps rows with every value picked; its chip reads "is all of". `ops` narrows
+  // the words to the ones the data can answer; `suggest` offers values as text is typed (a pick reads "is").
+  | { type: "text"; ops?: readonly DataTableTextOp[]; suggest?: (query: string) => Promise<DataTableSuggestion[]> }
+  | { type: "options"; options: readonly DataTableSelectOption[]; all?: boolean; ops?: readonly ("is" | "is not")[] };
+type DataTableSuggestion = { value: string; image?: string };
 
 /** A column's filter value, as DataTableFilters sets it. A plain string
  *  (DataTableSearch on one column) means "contains". */
@@ -254,9 +258,9 @@ type DataTableFilterValue =
   | { kind: "number"; min?: number; max?: number }
   | {
       kind: "date";
-      /** Between `from` and `to` (both days included), before `to`, or
-       *  after `from`. @default "between" */
-      op?: "between" | "before" | "after";
+      /** Between `from` and `to`, from `from` on, or up to `to` (the days
+       *  included). @default "between" */
+      op?: "between" | "from" | "to";
       from?: string;
       to?: string;
     };
@@ -6965,18 +6969,19 @@ function dataTableFilterFn<TData>(row: Row<TData>, columnId: string, filter: Dat
     return (filter.min === undefined || n >= filter.min) && (filter.max === undefined || n <= filter.max);
   }
   const dateOp = filter.op ?? "between";
-  const bound = dateOp === "before" ? filter.to : dateOp === "after" ? filter.from : filter.from || filter.to;
+  const bound = dateOp === "to" ? filter.to : dateOp === "from" ? filter.from : filter.from || filter.to;
   if (!bound) return true;
   const day = dayOf(value);
   if (!day) return false;
-  if (dateOp === "before") return day < filter.to!;
-  if (dateOp === "after") return day > filter.from!;
+  if (dateOp === "to") return day <= filter.to!;
+  if (dateOp === "from") return day >= filter.from!;
   return (!filter.from || day >= filter.from) && (!filter.to || day <= filter.to);
 }
 
 type ResolvedFilter =
-  | { type: "text" | "number" | "date" }
-  | { type: "options"; options: { value: string; label: string; color?: BadgeColor }[]; all?: boolean };
+  | { type: "number" | "date" }
+  | Exclude<DataTableFilterKind, string | { type: "options" }>
+  | { type: "options"; options: { value: string; label: string; color?: BadgeColor }[]; all?: boolean; ops?: readonly ("is" | "is not")[] };
 
 const optionOf = (o: DataTableSelectOption) =>
   typeof o === "string" ? { value: o, label: o } : { value: o.value, label: o.label ?? o.value, color: o.color };
@@ -6987,9 +6992,8 @@ function filterOf<TData>(table: TanStackTable<TData>, column: Column<TData, unkn
   const meta = column.columnDef.meta;
   if (meta?.filter === false) return null;
   if (meta?.filter) {
-    return typeof meta.filter === "string"
-      ? { type: meta.filter }
-      : { type: "options", options: meta.filter.options.map(optionOf), all: meta.filter.all };
+    if (typeof meta.filter === "string") return { type: meta.filter };
+    return meta.filter.type === "text" ? meta.filter : { ...meta.filter, options: meta.filter.options.map(optionOf) };
   }
   const editor = meta?.editor;
   if (editor) {
@@ -7514,6 +7518,21 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [typing, setTyping] = useState(false);
+  // A chip whose editor closes with nothing in it was never wanted.
+  const closeEmpty = (empty: boolean) => empty && onRemove();
+  // What `suggest` offers for the text typed, a pause after the last key.
+  const suggest = filter.type === "text" ? filter.suggest : undefined;
+  const query = value.kind === "text" ? value.query : "";
+  const [found, setFound] = useState<DataTableSuggestion[]>([]);
+  useEffect(() => {
+    if (!suggest) return;
+    let live = true;
+    const timer = setTimeout(() => suggest(query).then((next) => live && setFound(next)), 150);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [suggest, query]);
   // The DatePicker field's recipe: a hairline box, its parts 2px inside
   // with corners nested in its radius (8 - 3 = 5px, 20 - 3 = 17px), and one
   // fluid hover gliding between the filter and its ×.
@@ -7569,23 +7588,45 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
         label={label}
         word={textOp}
         size={size}
-        ops={TEXT_OPS}
+        ops={(filter.type === "text" && filter.ops) || TEXT_OPS}
         current={textOp}
         onPick={(next) => onChange({ ...value, op: next as DataTableTextOp })}
       />
     );
+    const field = {
+      "aria-label": `${label} ${textOp}`,
+      autoFocus: autoOpen,
+      placeholder: "text",
+      // Left for somewhere outside the chip (not its word or ×) with nothing typed.
+      onBlur: (e: React.FocusEvent) => closeEmpty(!value.query && !boxRef.current?.contains(e.relatedTarget)),
+      // Hugs what's typed (the placeholder when empty).
+      className: cn(CHIP_FIELD, sizeClasses.field, "[field-sizing:content] max-w-48 min-w-6"),
+    };
     // "Is empty" and "is not empty" need no text.
-    control = textOp === "is empty" || textOp === "is not empty" ? null : (
-      <input
-        aria-label={`${label} ${textOp}`}
-        autoFocus={autoOpen}
-        value={value.query}
-        placeholder="text"
-        onChange={(e) => onChange({ ...value, query: e.target.value })}
-        // Hugs what's typed (the placeholder when empty).
-        className={cn(CHIP_FIELD, sizeClasses.field, "[field-sizing:content] max-w-48 min-w-6")}
-      />
-    );
+    if (textOp === "is empty" || textOp === "is not empty") control = null;
+    else if (!suggest) control = <input {...field} value={value.query} onChange={(e) => onChange({ ...value, query: e.target.value })} />;
+    else
+      control = (
+        <Autocomplete
+          items={found}
+          mode="none"
+          value={value.query}
+          onValueChange={(next, { reason }) => onChange({ kind: "text", query: next, op: reason === "item-press" ? "is" : textOp })}
+          itemToStringValue={(s) => (s as DataTableSuggestion).value}
+        >
+          <AutocompletePrimitive.Input {...field} />
+          <AutocompletePopup anchor={boxRef} sideOffset={6} className="w-72">
+            <AutocompleteList>
+              {(s: DataTableSuggestion) => (
+                <AutocompleteItem key={s.value} value={s} className="gap-2">
+                  {s.image ? <img src={s.image} alt="" className="size-5 shrink-0 rounded-full bg-muted object-cover" /> : <span className="size-5 shrink-0 rounded-full bg-muted" />}
+                  <span className="min-w-0 truncate">{s.value}</span>
+                </AutocompleteItem>
+              )}
+            </AutocompleteList>
+          </AutocompletePopup>
+        </Autocomplete>
+      );
   } else if (value.kind === "number") {
     op = "from";
     const num = (raw: string) => (raw === "" || Number.isNaN(Number(raw)) ? undefined : Number(raw));
@@ -7616,22 +7657,17 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
   } else if (value.kind === "date") {
     const dateOp = value.op ?? "between";
     op = dateOp;
-    const single = dateOp === "before" ? value.to : dateOp === "after" ? value.from : undefined;
+    const single = dateOp === "to" ? value.to : dateOp === "from" ? value.from : undefined;
     const range =
       value.from || value.to
         ? { from: value.from ? toDate(value.from) : undefined, to: value.to ? toDate(value.to) : undefined }
         : undefined;
     // Changing the word keeps the day: "between" starts its range there.
-    const setOp = (next: "between" | "before" | "after") => {
+    const setOp = (next: "between" | "from" | "to") => {
       const day = single ?? value.from ?? value.to;
-      onChange(
-        next === "before"
-          ? { kind: "date", op: next, to: day }
-          : next === "after"
-            ? { kind: "date", op: next, from: day }
-            : { kind: "date", op: next, from: day }
-      );
+      onChange(next === "to" ? { kind: "date", op: next, to: day } : { kind: "date", op: next, from: day });
     };
+    const onOpenChange = (open: boolean) => closeEmpty(!open && !value.from && !value.to);
     opControl = (
       <OpMenu
         triggerRef={verbRef}
@@ -7639,9 +7675,9 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
         label={label}
         word={dateOp}
         size={size}
-        ops={["between", "before", "after"]}
+        ops={["between", "from", "to"]}
         current={dateOp}
-        onPick={(next) => setOp(next as "between" | "before" | "after")}
+        onPick={(next) => setOp(next as "between" | "from" | "to")}
       />
     );
     control =
@@ -7658,6 +7694,7 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
           // Typed like the text chips' values, or picked.
           fitLabel
           typeable
+          onOpenChange={onOpenChange}
           onValueChange={(next) =>
             onChange({
               kind: "date",
@@ -7679,9 +7716,10 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
           placeholder="any day"
           fitLabel
           typeable
+          onOpenChange={onOpenChange}
           onValueChange={(next) => {
             const day = next instanceof Date ? toIsoDay(next) : undefined;
-            onChange(dateOp === "before" ? { kind: "date", op: "before", to: day } : { kind: "date", op: "after", from: day });
+            onChange(dateOp === "to" ? { kind: "date", op: "to", to: day } : { kind: "date", op: "from", from: day });
           }}
           // The chip's inner row, like its other parts: 2px inside its
           // border, so the date's fill sits where the word's does.
@@ -7706,14 +7744,21 @@ function FilterChip({ label, filter, value, autoOpen, compact, size, onChange, o
         label={label}
         word={op}
         size={size}
-        ops={["is", "is not"]}
+        ops={(filter.type === "options" && filter.ops) || ["is", "is not"]}
         current={negate ? "is not" : "is"}
         onPick={(next) => onChange({ ...value, op: next as "is" | "is not" })}
       />
     );
     control = (
       <>
-      <DropdownMenu size={size} open={open} onOpenChange={setOpen}>
+      <DropdownMenu
+        size={size}
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          closeEmpty(!next && !value.values.length);
+        }}
+      >
         <DropdownTrigger
           render={
             <button
@@ -8641,6 +8686,7 @@ export type {
   UseUndoableRowsOptions,
   DataTableFilterKind,
   DataTableFilterValue,
+  DataTableSuggestion,
   DataTableSearchValue,
   DataTableViewOptionsProps,
   DataTableRowActionsProps,

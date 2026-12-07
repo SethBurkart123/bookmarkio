@@ -15,7 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { Account, Facets } from "../src/contracts.ts";
+import type { Account, Api, Attachment, Facets } from "../src/contracts.ts";
 import type { Filter } from "./feed.tsx";
 import { TagMark } from "./tags.tsx";
 import {
@@ -46,18 +46,29 @@ const COLLECTION_ICONS: Record<string, LucideIcon> = {
   "watch later": ClockIcon,
 };
 
-/** What one sidebar row selects: a platform, a collection or a tag. The search can combine several. */
-export type Single = { plugin?: string; collection?: string; tag?: string; author?: string };
-/** The selection as one query: a bookmark must be in any of the scopes (a platform, or one of its collections) and carry every tag. */
-export function combine(filters: Single[]): Filter {
-  const all = (values: string[]) => {
+/** What one sidebar row selects: a platform, a collection or a tag; the search and the filter chips combine several, and add
+ * the rest: not in a platform or without a tag, part of an author's name, days posted or saved ("<from>..<to>"), a kind of media. */
+export type Single = { plugin?: string; collection?: string; tag?: string; author?: string; not?: boolean; authorHas?: string; posted?: string; saved?: string; media?: Attachment["type"] };
+/** The selection as one query: a bookmark must be in any of the scopes (a platform, or one of its collections), carry every tag,
+ * and be in none of the scopes and carry none of the tags picked with not. */
+export function combine(filters: Single[]): Filter & Omit<Api["GET /api/bookmarks"]["query"], "q" | "sort" | "dir" | "offset" | "limit"> {
+  const all = <T,>(values: T[]) => {
     const unique = [...new Set(values)];
     return unique.length > 1 ? unique : unique[0];
   };
+  const [not, is] = [filters.filter((f) => f.not), filters.filter((f) => !f.not)];
+  const scopes = (list: Single[]) => all(list.flatMap((f) => (f.plugin ? [f.collection ? `${f.plugin}/${f.collection}` : f.plugin] : [])));
+  const one = (key: "author" | "authorHas" | "posted" | "saved") => filters.find((f) => f[key])?.[key]; // a post has one author and day, so a second would match nothing
   return {
-    scope: all(filters.flatMap((f) => (f.plugin ? [f.collection ? `${f.plugin}/${f.collection}` : f.plugin] : []))),
-    tag: all(filters.flatMap((f) => f.tag ?? [])),
-    author: filters.find((f) => f.author)?.author, // a post has one author, so a second would match nothing
+    scope: scopes(is),
+    notScope: scopes(not),
+    tag: all(is.flatMap((f) => f.tag ?? [])),
+    notTag: all(not.flatMap((f) => f.tag ?? [])),
+    author: one("author"),
+    authorHas: one("authorHas"),
+    posted: one("posted"),
+    saved: one("saved"),
+    media: all(filters.flatMap((f) => f.media ?? [])),
   };
 }
 /** children: a section shown between All posts and the platforms (the Notes tree). */
@@ -92,7 +103,7 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
   };
   const { tag } = filter;
   // A row is one place to go: it shows as selected only when it is the whole selection (search can combine more).
-  const at = (f: Single) => filter.plugin === f.plugin && filter.collection === f.collection && filter.tag === f.tag && filter.author === f.author;
+  const at = (f: Single) => Object.keys({ ...filter, ...f }).every((k) => filter[k as keyof Single] === f[k as keyof Single]);
   const tagsOpen = !closed.includes(TAGS);
   const total = facets.plugins.reduce((sum, p) => sum + p.count, 0);
   // Tags without posts live in the tag picker only; a selected one stays listed, so it can still be unselected.

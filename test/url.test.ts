@@ -19,3 +19,10 @@ test("the address round-trips every piece of navigation state", () => {
   expect(parse(search)).toEqual(nav);
   expect(serialize(parse(""))).toBe("");
 });
+
+test("the filter chips' fields round-trip too", () => {
+  const filters = [{ plugin: "x", not: true }, { tag: "ai", not: true }, { authorHas: "ada" }, { posted: "2026-01-01.." }, { saved: "..2026-02-01" }, { media: "video" as const }];
+  const search = serialize({ filters, q: "", sort: {} });
+  expect(search).toBe("?notScope=x&notTag=ai&authorHas=ada&posted=2026-01-01..&saved=..2026-02-01&media=video");
+  expect(parse(search).filters).toEqual(filters);
+});

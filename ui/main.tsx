@@ -8,6 +8,7 @@ import { api } from "./api.ts";
 import { BrandMark, Wordmark } from "./brand.tsx";
 import { Feed, type Filter } from "./feed.tsx";
 import { MediaViewer } from "./media.tsx";
+import { FilterBar, useFilterBar } from "./filterbar.tsx";
 import { combine, Filters, type Single } from "./filters.tsx";
 import { AddMenu } from "./notes/add.tsx";
 import { Browse } from "./notes/browse.tsx";
@@ -20,6 +21,7 @@ import { Settings } from "./settings.tsx";
 import { Syncing } from "./syncing.tsx";
 import { TopBar } from "./topbar.tsx";
 import { leave, navigate, useNav } from "./url.ts";
+import { DataTableFilterChips } from "@/components/fluid/data-table";
 import {
   Sidebar,
   SidebarContent,
@@ -43,6 +45,7 @@ function App() {
   const nav = useNav();
   const { filters, page, settings } = nav;
   const filter = useMemo(() => combine(filters), [filters]);
+  const bar = useFilterBar(facets);
   const [bookmarksChanged, setBookmarksChanged] = useState(0);
   const [online, setOnline] = useState(true);
   const view = nav.view ?? "feed";
@@ -51,7 +54,7 @@ function App() {
   const browsing = page === "notes" || pages?.find((p) => p.id === page)?.kind === "folder";
   const [before, setBefore] = useState<string>();
   if (page && page !== "graph" && !browsing && pages && page !== before) setBefore(page);
-  const name = page ? pages?.find((p) => p.id === page)?.title : filters.map((f) => f.collection ?? f.tag ?? f.author ?? plugins.find((p) => p.id === f.plugin)?.name).join(", ");
+  const name = page ? pages?.find((p) => p.id === page)?.title : filters.map((f) => f.collection ?? f.tag ?? f.author ?? plugins.find((p) => p.id === f.plugin)?.name).filter(Boolean).join(", ");
   useEffect(() => void (document.title = name || "bookmarkest"), [name]);
   const [adding, setAdding] = useState(false);
   const { setOpenMobile } = useSidebar();
@@ -206,9 +209,11 @@ function App() {
           onFilters={pickFilters}
           onAdd={() => setAdding(true)}
           onSettings={openSettings}
+          bar={page ? undefined : bar}
           view={view}
           onView={(view) => navigate({ view })}
         />
+        {!page && <DataTableFilterChips table={bar} size="compact" className="px-3 py-2" />}
         <div className="min-h-0 flex-1">
           {browsing ? (
             <Browse folder={page === "notes" ? undefined : page} view={view} />
@@ -219,7 +224,9 @@ function App() {
               {page === "graph" ? <Graph current={before} /> : pages && <PageView id={page} />}
             </Pane>
           ) : accounts && (
-            <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} facets={facets} refresh={bookmarksChanged} view={view} />
+            <FilterBar.Provider value={bar}>
+              <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} facets={facets} refresh={bookmarksChanged} view={view} />
+            </FilterBar.Provider>
           )}
         </div>
       </SidebarInset>

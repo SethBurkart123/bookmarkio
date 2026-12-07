@@ -7,15 +7,20 @@ import type { View } from "./topbar.tsx";
 /** What the address carries, so a reload restores the screen and Back/Forward step through it. */
 export type Nav = { filters: Single[]; q: string; sort: Sort; post?: string; page?: string; view?: View; settings?: string };
 
-/** `?scope=x%2FLikes&tag=cat&author=x%2Fjack&q=rust&post=<id>&page=<id>&view=grid&sort=title&dir=asc&settings=` */
+/** Filters that are their value alone, as the API takes them. */
+const PLAIN = ["authorHas", "posted", "saved", "media"] as const;
+
+/** `?scope=x%2FLikes&notTag=cat&author=x%2Fjack&posted=2026-01-01..&q=rust&post=<id>&page=<id>&view=grid&sort=title&dir=asc&settings=` */
 export function parse(search: string): Nav {
   const nav: Nav = { filters: [], q: "", sort: {} };
   for (const [key, value] of new URLSearchParams(search)) {
     const slash = value.indexOf("/");
     const [plugin, rest] = slash < 0 ? [value] : [value.slice(0, slash), value.slice(slash + 1)];
-    if (key === "scope") nav.filters.push(rest ? { plugin, collection: rest } : { plugin });
+    const not = key.startsWith("not") ? { not: true } : {};
+    if (key === "scope" || key === "notScope") nav.filters.push({ plugin, ...(rest && { collection: rest }), ...not });
     else if (key === "author") nav.filters.push({ plugin, author: rest });
-    else if (key === "tag") nav.filters.push({ tag: value });
+    else if (key === "tag" || key === "notTag") nav.filters.push({ tag: value, ...not });
+    else if (PLAIN.some((k) => k === key)) nav.filters.push({ [key]: value });
     else if (key === "sort") nav.sort.sort = value as BookmarkSort;
     else if (key === "dir") nav.sort.dir = value === "asc" ? "asc" : "desc";
     else if (key === "view") nav.view = value === "table" || value === "grid" ? value : "feed";
@@ -28,8 +33,9 @@ export function serialize(nav: Nav): string {
   const params = new URLSearchParams();
   for (const f of nav.filters) {
     if (f.author) params.append("author", `${f.plugin ?? ""}/${f.author}`);
-    else if (f.tag) params.append("tag", f.tag);
-    else if (f.plugin) params.append("scope", f.collection ? `${f.plugin}/${f.collection}` : f.plugin);
+    else if (f.tag) params.append(f.not ? "notTag" : "tag", f.tag);
+    else if (f.plugin) params.append(f.not ? "notScope" : "scope", f.collection ? `${f.plugin}/${f.collection}` : f.plugin);
+    else for (const key of PLAIN) if (f[key]) params.append(key, f[key]);
   }
   const rest = { q: nav.q || undefined, ...nav.sort, post: nav.post, page: nav.page, view: nav.view, settings: nav.settings };
   for (const [key, value] of Object.entries(rest)) if (value !== undefined) params.append(key, value);
