@@ -76,14 +76,25 @@
   --warning: var(--color-amber-500);
   --warning-foreground: var(--color-amber-700);
   --radius: 0.5rem;
-  --sidebar: var(--color-neutral-50);
-  --sidebar-accent: --alpha(var(--color-black) / 4%);
+  /* The window: the sidebar sits on it; the content is a white panel above it. */
+  --sidebar: color-mix(in srgb, var(--color-neutral-100) 80%, var(--color-white));
+  --sidebar-accent: --alpha(var(--color-black) / 6%);
   --sidebar-accent-foreground: var(--color-neutral-800);
   --sidebar-border: --alpha(var(--color-black) / 6%);
-  --sidebar-foreground: color-mix(in srgb, var(--color-neutral-800) 64%, var(--sidebar));
+  --sidebar-foreground: color-mix(in srgb, var(--color-neutral-800) 80%, var(--sidebar));
   --sidebar-primary: var(--color-neutral-800);
   --sidebar-primary-foreground: var(--color-neutral-50);
   --sidebar-ring: var(--ring);
+  /* Tag identity colours, used as var(--tag-<name>). */
+  --tag-red: var(--color-red-500);
+  --tag-orange: var(--color-orange-500);
+  --tag-yellow: var(--color-amber-400);
+  --tag-green: var(--color-green-500);
+  --tag-teal: var(--color-teal-500);
+  --tag-blue: var(--color-blue-500);
+  --tag-purple: var(--color-violet-500);
+  --tag-pink: var(--color-pink-500);
+  --tag-gray: var(--color-neutral-400);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -91,8 +102,8 @@
     --accent: --alpha(var(--color-white) / 4%);
     --accent-foreground: var(--color-neutral-100);
     --background: color-mix(in srgb, var(--color-neutral-950) 95%, var(--color-white));
-    --border: --alpha(var(--color-white) / 6%);
-    --card: color-mix(in srgb, var(--background) 98%, var(--color-white));
+    --border: --alpha(var(--color-white) / 8%);
+    --card: color-mix(in srgb, var(--color-neutral-950) 93%, var(--color-white));
     --card-foreground: var(--color-neutral-100);
     --destructive: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
     --destructive-foreground: var(--color-red-400);
@@ -101,8 +112,8 @@
     --info-foreground: var(--color-blue-400);
     --input: --alpha(var(--color-white) / 8%);
     --muted: --alpha(var(--color-white) / 4%);
-    --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 90%, var(--color-white));
-    --popover: color-mix(in srgb, var(--background) 98%, var(--color-white));
+    --muted-foreground: var(--color-neutral-400);
+    --popover: color-mix(in srgb, var(--color-neutral-950) 91%, var(--color-white));
     --popover-foreground: var(--color-neutral-100);
     --primary: var(--color-neutral-100);
     --primary-foreground: var(--color-neutral-800);
@@ -113,11 +124,11 @@
     --success-foreground: var(--color-emerald-400);
     --warning: var(--color-amber-500);
     --warning-foreground: var(--color-amber-400);
-    --sidebar: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --sidebar-accent: --alpha(var(--color-white) / 4%);
+    --sidebar: color-mix(in srgb, var(--color-neutral-950) 99%, var(--color-white));
+    --sidebar-accent: --alpha(var(--color-white) / 7%);
     --sidebar-accent-foreground: var(--color-neutral-100);
-    --sidebar-border: --alpha(var(--color-white) / 5%);
-    --sidebar-foreground: color-mix(in srgb, var(--color-neutral-100) 64%, var(--sidebar));
+    --sidebar-border: --alpha(var(--color-white) / 6%);
+    --sidebar-foreground: color-mix(in srgb, var(--color-neutral-100) 78%, var(--sidebar));
     --sidebar-primary: var(--color-neutral-100);
     --sidebar-primary-foreground: var(--color-neutral-800);
   }
@@ -132,20 +143,18 @@
     *, ::before, ::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
   }
   code, kbd, samp, pre { font-family: var(--font-mono); }
+  /* Everything clickable says so, once, here. */
+  :is(button, a[href], summary, select, [role="button"], [role="switch"], [role="checkbox"], [role="tab"], [role="option"], [role="menuitem"], label:has(input, button)):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
 }
 
 /* Base UI's scrollbar-hiding rule, normally injected as a <style> tag (disabled via CSPProvider). */
 .base-ui-disable-scrollbar { scrollbar-width: none; }
 .base-ui-disable-scrollbar::-webkit-scrollbar { display: none; }
 
-/* Sidebar rows look the same whichever lane renders them: 28 px, no gaps, the selected row tinted with the accent. */
-[data-sidebar="menu"], [data-sidebar="menu-sub"] { gap: 0; }
-[data-sidebar="menu-button"], [data-sidebar="menu-sub-button"] { height: 28px; font-size: 14px; }
-:is([data-sidebar="menu-button"], [data-sidebar="menu-sub-button"])[data-active="true"] {
-  background: color-mix(in oklab, var(--brand) 8%, transparent);
-  color: var(--foreground);
+/* The Add dialog is anchored by its link bar, so a preview grows it upward and Save never moves. */
+@media (min-width: 40rem) {
+  [data-slot="dialog-viewport"]:has(> [data-add]) { grid-template-rows: 1fr auto; padding-bottom: 36vh; }
 }
-
-/* The palette snaps open and shut, 20vh from the top. */
-[data-slot="command-dialog-backdrop"] { transition: none; backdrop-filter: none; }
-[data-slot="command-dialog-viewport"] { padding-top: 20vh; }
+[data-add] .plugin-body img { background: var(--muted); }

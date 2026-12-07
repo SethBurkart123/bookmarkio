@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Trash2Icon } from "lucide-react";
+import { useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import type { MediaPolicy } from "../src/contracts.ts";
 import {
   AlertDialog,
@@ -11,35 +12,77 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "@/components/ui/number-field";
-import { SidebarTrigger } from "@/components/ui/sidebar";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
-/** The bar at the top of every view; the trigger opens the sidebar on narrow windows. */
-export function PageHeader({ children }: { children: ReactNode }) {
+/** A settings pane: a header (icon tile, title, an optional line under it, actions) that stays put over the scrolling content. */
+export function Pane({ icon, title, meta, actions, children }: { icon: ReactNode; title: string; meta?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-3 border-b bg-background px-4">
-      <SidebarTrigger className="md:hidden" />
-      {children}
-    </header>
+    <>
+      <header className="flex shrink-0 flex-wrap items-center gap-3 px-6 pt-6 pb-4 max-sm:px-4 max-sm:pt-1 sm:pe-16">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl border bg-card shadow-xs/5 *:size-5! [&>svg]:text-muted-foreground">{icon}</span>
+        <div className="grid min-w-40 flex-1 justify-items-start gap-0.5">
+          <h2 className="truncate font-semibold text-lg leading-6">{title}</h2>
+          {meta}
+        </div>
+        {actions && <div className="flex items-center gap-2">{actions}</div>}
+      </header>
+      <ScrollArea scrollFade overscrollContain className="flex-1">
+        <div className="grid gap-8 px-6 pt-4 pb-8 max-sm:px-4">{children}</div>
+      </ScrollArea>
+    </>
+  );
+}
+
+/** A titled card of rows; the rows' dividers run its full width. */
+export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="grid gap-2">
+      <div className="flex h-7 items-center justify-between ps-1">
+        <h3 className="font-medium text-muted-foreground text-sm">{title}</h3>
+        {action}
+      </div>
+      <Card className="divide-y">{children}</Card>
+    </section>
+  );
+}
+
+/** A settings row: an optional icon and the label on the left, the control on the right. As a label, the whole row drives its control. */
+export function SettingRow({ label, icon, as: Row = "div", className, children }: { label: ReactNode; icon?: ReactNode; as?: "div" | "label"; className?: string; children?: ReactNode }) {
+  return (
+    <Row
+      className={cn(
+        "flex min-h-12 items-center gap-3 px-4 py-2 has-data-disabled:text-muted-foreground [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground",
+        Row === "label" && "hover:bg-accent/50 has-data-disabled:hover:bg-transparent",
+        className,
+      )}
+    >
+      {icon}
+      <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+      {children && <div className="flex items-center gap-2">{children}</div>}
+    </Row>
+  );
+}
+
+/** A quiet round icon button; its label is the tooltip. */
+export function IconButton({ label, children, ...props }: { label: string; children: ReactNode } & ComponentProps<typeof Button>) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Button variant="outline" size="icon" className="rounded-full before:rounded-full" aria-label={label} {...props} />}>{children}</TooltipTrigger>
+      <TooltipPopup>{label}</TooltipPopup>
+    </Tooltip>
   );
 }
 
 /**
- * A quiet destructive button that asks first; window.confirm is not reliable inside the desktop webview.
+ * A quiet delete button that asks first; window.confirm is not reliable inside the desktop webview.
  * If onConfirm returns a promise, the dialog stays open with a spinner until it settles.
  */
-export function Confirm({
-  label,
-  question,
-  description,
-  onConfirm,
-}: {
-  label: string;
-  question: string;
-  description?: string;
-  onConfirm(): void | Promise<unknown>;
-}) {
+export function Confirm({ label, question, description, onConfirm }: { label: string; question: string; description?: string; onConfirm(): void | Promise<unknown> }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const confirm = () => {
@@ -49,13 +92,15 @@ export function Confirm({
       setOpen(false);
     });
   };
+  const trigger: ReactElement = <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:bg-destructive/8 hover:text-destructive-foreground" aria-label={label} />;
   return (
     <AlertDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
-      <AlertDialogTrigger
-        render={<Button variant="ghost" size="sm" className="text-muted-foreground hover:bg-destructive/4 hover:text-destructive-foreground" />}
-      >
-        {label}
-      </AlertDialogTrigger>
+      <Tooltip>
+        <TooltipTrigger render={<AlertDialogTrigger render={trigger} />}>
+          <Trash2Icon />
+        </TooltipTrigger>
+        <TooltipPopup>{label}</TooltipPopup>
+      </Tooltip>
       <AlertDialogPopup>
         <AlertDialogHeader>
           <AlertDialogTitle>{question}</AlertDialogTitle>
@@ -72,61 +117,46 @@ export function Confirm({
   );
 }
 
-/** A settings row: the label on the left, the control on the right. As a label, the whole row drives its control. */
-export function SettingRow({ label, as: Row = "div", children }: { label: string; as?: "div" | "label"; children: ReactNode }) {
-  return (
-    <Row className="flex min-h-12 items-center gap-4 py-2 has-data-disabled:text-muted-foreground">
-      <span className="min-w-0 flex-1 truncate font-medium text-sm">{label}</span>
-      {children}
-    </Row>
-  );
-}
-
 const DEPENDENT_SWITCHES = [
   ["images", "Images"],
   ["videos", "Videos"],
   ["other", "Other files"],
 ] as const;
 
+/** Rows for a card: the media switch, then the rules it governs, indented under it. */
 export function MediaControls({ policy, onChange }: { policy: MediaPolicy; onChange(policy: MediaPolicy): void }) {
   // Local so the field can be typed in; on commit it shows the saved value until a save lands, as the switches do.
   const [maxMb, setMaxMb] = useState<number | null>(policy.maxMb);
   useEffect(() => setMaxMb(policy.maxMb), [policy.maxMb]);
   return (
-    <div className="divide-y">
+    <>
       <SettingRow as="label" label="Save media">
         <Switch checked={policy.enabled} onCheckedChange={(enabled) => onChange({ ...policy, enabled })} />
       </SettingRow>
-      <div className="ml-6 divide-y">
-        {DEPENDENT_SWITCHES.map(([key, label]) => (
-          <SettingRow key={key} as="label" label={label}>
-            <Switch
-              checked={policy[key]}
-              disabled={!policy.enabled}
-              onCheckedChange={(checked) => onChange({ ...policy, [key]: checked })}
-            />
-          </SettingRow>
-        ))}
-        <SettingRow as="label" label="Skip files larger than">
-          <NumberField
-            className="w-auto flex-row items-center"
-            size="sm"
-            min={1}
-            value={maxMb}
-            disabled={!policy.enabled}
-            onValueChange={setMaxMb}
-            onValueCommitted={(value) => {
-              setMaxMb(policy.maxMb);
-              if (value && value !== policy.maxMb) onChange({ ...policy, maxMb: value });
-            }}
-          >
-            <NumberFieldGroup className="w-16">
-              <NumberFieldInput onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-            </NumberFieldGroup>
-            <span className="text-muted-foreground text-sm">MB</span>
-          </NumberField>
+      {DEPENDENT_SWITCHES.map(([key, label]) => (
+        <SettingRow key={key} as="label" label={label} className="ps-10">
+          <Switch checked={policy[key]} disabled={!policy.enabled} onCheckedChange={(checked) => onChange({ ...policy, [key]: checked })} />
         </SettingRow>
-      </div>
-    </div>
+      ))}
+      <SettingRow as="label" label="Skip files larger than" className="ps-10">
+        <NumberField
+          className="w-auto flex-row items-center"
+          size="sm"
+          min={1}
+          value={maxMb}
+          disabled={!policy.enabled}
+          onValueChange={setMaxMb}
+          onValueCommitted={(value) => {
+            setMaxMb(policy.maxMb);
+            if (value && value !== policy.maxMb) onChange({ ...policy, maxMb: value });
+          }}
+        >
+          <NumberFieldGroup className="w-16">
+            <NumberFieldInput className="text-end tabular-nums" onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+          </NumberFieldGroup>
+          <span className="text-muted-foreground text-sm">MB</span>
+        </NumberField>
+      </SettingRow>
+    </>
   );
 }

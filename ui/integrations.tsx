@@ -1,207 +1,227 @@
-import { ChevronLeftIcon, CirclePauseIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
-import type { Account, Api, AppEvent } from "../src/contracts.ts";
+import {
+  ArrowBigUpIcon,
+  BookmarkIcon,
+  CheckIcon,
+  CirclePauseIcon,
+  ClockIcon,
+  CopyIcon,
+  DownloadIcon,
+  FileCodeIcon,
+  FolderIcon,
+  GitBranchIcon,
+  GlobeIcon,
+  HeartIcon,
+  ListIcon,
+  LogInIcon,
+  PlayIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  Repeat2Icon,
+  StarIcon,
+  ThumbsUpIcon,
+  TriangleAlertIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { useEffect, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
+import type { Account, Api, AppEvent, MediaPolicy, Source } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
-import { Confirm, MediaControls, PageHeader } from "./controls.tsx";
+import { Confirm, IconButton, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogDescription, DialogHeader, DialogPanel, DialogPopup, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Empty, EmptyContent, EmptyDescription, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
-type Plugin = { id: string; name: string; loginUrl?: string };
-type Props = { accounts: Account[]; plugins: Plugin[]; apply(e: AppEvent): void };
-type Update = (id: string, body: Api["PATCH /api/accounts/:id"]["in"]) => void;
+export type Plugin = { id: string; name: string; loginUrl?: string };
+export type Update = (id: string, body: Api["PATCH /api/accounts/:id"]["in"]) => void;
+type Props = { plugin: Plugin; accounts: Account[]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
 
-export function Integrations({ accounts, plugins: initial, apply }: Props) {
-  const [plugins, setPlugins] = useState(initial);
-  const [selected, setSelected] = useState<string>(); // unset on a narrow window shows the list
-  const [waiting, setWaiting] = useState<string[]>([]); // accounts whose sign-in window this page opened
+const FEED_ICONS: Record<string, LucideIcon> = {
+  bookmarks: BookmarkIcon,
+  saved: BookmarkIcon,
+  likes: HeartIcon,
+  favorites: StarIcon,
+  favourites: StarIcon,
+  reposts: Repeat2Icon,
+  upvoted: ArrowBigUpIcon,
+  WL: ClockIcon,
+  LL: ThumbsUpIcon,
+};
 
-  // There is no event for a plugin an agent just wrote, so the list reloads when the window regains focus.
-  useEffect(() => {
-    const reload = () => api("GET /api/plugins").then(setPlugins);
-    reload();
-    addEventListener("focus", reload);
-    return () => removeEventListener("focus", reload);
-  }, []);
-  useEffect(() => setWaiting((ids) => ids.filter((id) => accounts.some((a) => a.id === id && a.status === "needs_auth"))), [accounts]);
-
-  // Accounts whose plugin file is gone still get a row, so they can be removed.
-  const byId = new Map(plugins.map((p) => [p.id, p]));
-  for (const a of accounts) if (!byId.has(a.plugin)) byId.set(a.plugin, { id: a.plugin, name: a.plugin });
-  const list = [...byId.values()];
-  const current = byId.get(selected ?? "") ?? list[0];
-
-  const update: Update = (id, body) => api("PATCH /api/accounts/:id", { id, body }).then((account) => apply({ type: "account", account }));
-  const signIn = (account: Account) => {
-    setWaiting((ids) => [...ids, account.id]);
-    apply({ type: "account", account });
-  };
-
-  return (
-    <div className="@container flex min-h-0 flex-1 flex-col">
-      <PageHeader>
-        <h1 className="font-semibold">Integrations</h1>
-        <AddPlatform />
-      </PageHeader>
-      <div className="flex min-h-0 flex-1">
-        <ul className={cn("w-72 shrink-0 overflow-y-auto overscroll-contain border-e [scrollbar-gutter:stable] @max-2xl:w-full", selected && "@max-2xl:hidden")}>
-          {list.map((p) => {
-            const own = accounts.filter((a) => a.plugin === p.id);
-            const on = own.some((a) => a.enabled);
-            return (
-              <li key={p.id} className={cn("flex h-12 items-center gap-3 border-b pe-4 hover:bg-accent", p === current && "@2xl:bg-accent")}>
-                <button
-                  type="button"
-                  className={cn(
-                    "flex h-full min-w-0 flex-1 items-center gap-3 ps-4 text-start font-medium text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                    !on && "opacity-50",
-                  )}
-                  aria-current={p === current ? "true" : undefined}
-                  onClick={() => setSelected(p.id)}
-                >
-                  {cue(own, waiting) ?? <SiteIcon plugin={p} />}
-                  <span className="truncate">{p.name}</span>
-                </button>
-                {own.length > 0 && (
-                  <Switch checked={on} aria-label={`Sync ${p.name}`} onCheckedChange={(enabled) => own.forEach((a) => a.enabled !== enabled && update(a.id, { enabled }))} />
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        {current && (
-          <section className={cn("min-w-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]", !selected && "@max-2xl:hidden")}>
-            <Pane plugin={current} accounts={accounts.filter((a) => a.plugin === current.id)} waiting={waiting} update={update} signIn={signIn} apply={apply} back={() => setSelected(undefined)} />
-          </section>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** What a plugin's row shows in place of its icon: its worst problem, else that it is busy, else nothing. */
-function cue(own: Account[], waiting: string[]): ReactNode {
-  const busy = (a: Account) => a.status === "syncing" || waiting.includes(a.id);
-  if (own.some((a) => a.status === "paused")) return <CirclePauseIcon role="img" aria-label="Paused" className="size-5 shrink-0 text-destructive" />;
-  if (own.some((a) => !busy(a) && (a.status === "needs_auth" || a.lastError)))
-    return <TriangleAlertIcon role="img" aria-label="Needs attention" className="size-5 shrink-0 text-warning" />;
-  if (own.some(busy)) return <Spinner className="size-5 shrink-0 text-muted-foreground" />;
-}
-
-type PaneProps = { plugin: Plugin; accounts: Account[]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void; back(): void };
-
-function Pane({ plugin, accounts: own, waiting, update, signIn, apply, back }: PaneProps) {
+/** One platform: what its account is doing, what it saves, its media rules and its accounts. */
+export function Platform({ plugin, accounts: own, waiting, update, signIn, apply }: Props) {
+  const [selected, setSelected] = useState<string>();
+  const [global, setGlobal] = useState<MediaPolicy>();
+  useEffect(() => void api("GET /api/media/policy").then(setGlobal), []);
+  const a = own.find((x) => x.id === selected) ?? own[0];
   const connect = () => api("POST /api/accounts", { body: { plugin: plugin.id } }).then(signIn);
-  const remove = (a: Account) => (
-    <Confirm
-      label="Remove"
-      question={`Remove ${a.id}?`}
-      description={`Deletes its posts with their tags and notes, and its saved media. Nothing changes on ${plugin.name}.`}
-      onConfirm={() => api("DELETE /api/accounts/:id", { id: a.id }).then(() => apply({ type: "account.deleted", id: a.id }))}
-    />
-  );
-  return (
-    <div className="grid max-w-2xl px-6 pt-2 pb-12">
-      <Button variant="ghost" size="sm" className="-ms-2 justify-self-start @2xl:hidden" onClick={back}>
-        <ChevronLeftIcon />
-        {plugin.name}
-      </Button>
-      {own.map((a) => (
-        <div key={a.id} className="grid gap-4 border-b py-5">
-          {own.length > 1 && (
-            <div className="flex items-center gap-3">
-              <Label className={cn("me-auto gap-3", !a.enabled && "text-muted-foreground")}>
-                {a.id}
-                <Switch checked={a.enabled} onCheckedChange={(enabled) => update(a.id, { enabled })} />
-              </Label>
-              {remove(a)}
-            </div>
-          )}
-          <Status account={a} waiting={waiting.includes(a.id)} signIn={signIn} />
-          {!!a.feeds?.length && (
-            <div className="flex flex-wrap gap-x-6 gap-y-3">
-              {a.feeds.map((f) => (
-                <Label key={f.id} className="font-normal">
-                  {f.name}
-                  <Switch
-                    checked={!a.feedsOff?.includes(f.id)}
-                    onCheckedChange={(on) => update(a.id, { feedsOff: on ? a.feedsOff?.filter((x) => x !== f.id) : [...(a.feedsOff ?? []), f.id] })}
-                  />
-                </Label>
-              ))}
-            </div>
-          )}
-          <Label className="font-normal">
-            Custom media settings
-            <Switch checked={!!a.media} onCheckedChange={(custom) => (custom ? api("GET /api/media/policy").then((media) => update(a.id, { media })) : update(a.id, { media: null }))} />
-          </Label>
-          {a.media && <MediaControls policy={a.media} onChange={(media) => update(a.id, { media })} />}
-        </div>
-      ))}
-      <div className="flex gap-2 pt-4">
-        {own.length === 1 && remove(own[0]!)}
-        <Button size="sm" variant={own.length ? "ghost" : "default"} className={cn(own.length && "text-muted-foreground")} onClick={connect}>
-          {own.length ? "Add account" : "Connect"}
-        </Button>
-      </div>
-    </div>
-  );
-}
 
-/** The one thing an account's state asks for: sign in, a fix, or nothing but the time of its last sync. */
-function Status({ account: a, waiting, signIn }: { account: Account; waiting: boolean; signIn(a: Account): void }) {
+  if (!a)
+    return (
+      <Empty>
+        <EmptyMedia variant="icon">
+          <SiteIcon plugin={plugin} />
+        </EmptyMedia>
+        <EmptyTitle>{plugin.name}</EmptyTitle>
+        {plugin.loginUrl ? (
+          <EmptyContent>
+            <Button onClick={connect}>
+              <LogInIcon />
+              Connect
+            </Button>
+          </EmptyContent>
+        ) : (
+          <EmptyDescription>Links you add are saved here.</EmptyDescription>
+        )}
+      </Empty>
+    );
+
   const id = a.id;
   const [error, ...trace] = a.lastError?.split("\n") ?? [];
+  const toggleFeed = (feed: string, on: boolean) => update(id, { feedsOff: on ? a.feedsOff?.filter((x) => x !== feed) : [...(a.feedsOff ?? []), feed] });
+  const synced = a.lastSyncedAt && `Synced ${ago(a.lastSyncedAt)}`;
+  const busy = a.status === "syncing" || waiting.includes(id);
+  const remove = (x: Account, name: string) => (
+    <Confirm
+      label="Remove account"
+      question={`Remove ${name}?`}
+      description={`Deletes its posts with their tags and notes, and its saved media. Nothing changes on ${plugin.name}.`}
+      onConfirm={() => api("DELETE /api/accounts/:id", { id: x.id }).then(() => apply({ type: "account.deleted", id: x.id }))}
+    />
+  );
+
   return (
-    <div className="grid gap-3">
-      {error && (
-        <details className={cn("text-xs", a.status === "paused" ? "text-destructive-foreground" : "text-warning-foreground")}>
-          <summary className="cursor-default select-none">{error}</summary>
-          {trace.length > 0 && (
-            <pre className="mt-2 max-h-40 overflow-auto overscroll-contain whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-muted-foreground [overflow-wrap:anywhere]">{trace.join("\n")}</pre>
-          )}
-        </details>
-      )}
-      <div className="flex flex-wrap items-center gap-3">
-        {a.status === "needs_auth" ? (
-          <Button size="sm" loading={waiting} onClick={() => api("POST /api/accounts/:id/signin", { id }).then(() => signIn(a))}>
+    <Pane
+      icon={<SiteIcon plugin={plugin} />}
+      title={plugin.name}
+      meta={
+        a.status === "needs_auth" || a.status === "paused" ? (
+          synced && <p className="text-muted-foreground text-sm tabular-nums">{synced}</p>
+        ) : (
+          <Button variant="ghost" size="xs" className="-ms-2 text-muted-foreground tabular-nums" disabled={busy} onClick={() => api("POST /api/accounts/:id/sync", { id })}>
+            {busy ? <Spinner /> : <RefreshCwIcon />}
+            {synced || "Sync now"}
+          </Button>
+        )
+      }
+      actions={
+        a.status === "needs_auth" ? (
+          <Button loading={waiting.includes(id)} onClick={() => api("POST /api/accounts/:id/signin", { id }).then(() => signIn(a))}>
+            <LogInIcon />
             Sign in
           </Button>
-        ) : a.status === "paused" ? (
-          <>
-            <CopyButton size="sm" text={() => fixPrompt(a)}>
-              Copy fix prompt
-            </CopyButton>
-            <Button size="sm" variant="outline" onClick={() => api("POST /api/accounts/:id/resume", { id })}>
-              Resume
-            </Button>
-          </>
         ) : (
-          <>
-            <Button size="sm" variant="outline" loading={a.status === "syncing"} onClick={() => api("POST /api/accounts/:id/sync", { id })}>
-              Sync now
-            </Button>
-            {a.lastSyncedAt && <span className="text-muted-foreground text-xs tabular-nums">{ago(a.lastSyncedAt)}</span>}
-          </>
+          a.status === "paused" && (
+            <>
+              <IconButton label="Resume" onClick={() => api("POST /api/accounts/:id/resume", { id })}>
+                <PlayIcon />
+              </IconButton>
+              <CopyButton text={() => fixPrompt(a)}>Copy fix prompt</CopyButton>
+            </>
+          )
+        )
+      }
+    >
+      {own.length > 1 && (
+        <Tabs value={a.id} onValueChange={setSelected}>
+          <TabsList>
+            {own.map((x) => (
+              <TabsTab key={x.id} value={x.id}>
+                {x.id}
+              </TabsTab>
+            ))}
+          </TabsList>
+        </Tabs>
+      )}
+
+      {error && (
+        <Alert variant={a.status === "paused" ? "error" : "warning"}>
+          {a.status === "paused" ? <CirclePauseIcon /> : <TriangleAlertIcon />}
+          <AlertTitle className="[overflow-wrap:anywhere]">{error}</AlertTitle>
+          {trace.length > 0 && (
+            <AlertDescription>
+              <pre className="max-h-40 overflow-auto overscroll-contain whitespace-pre-wrap font-mono text-xs [overflow-wrap:anywhere]">{trace.map((line) => line.trim()).join("\n")}</pre>
+            </AlertDescription>
+          )}
+        </Alert>
+      )}
+
+      <Section title="What to save">
+        {a.feeds?.length ? (
+          a.feeds.map((f) => {
+            const Icon = FEED_ICONS[f.id] ?? ListIcon;
+            return (
+              <SettingRow key={f.id} as="label" icon={<Icon />} label={f.name}>
+                <Switch checked={!a.feedsOff?.includes(f.id)} onCheckedChange={(on) => toggleFeed(f.id, on)} />
+              </SettingRow>
+            );
+          })
+        ) : (
+          <p className="px-4 py-3.5 text-muted-foreground text-sm">Lists appear after the first sync.</p>
         )}
+      </Section>
+
+      {global && (
+        <Section
+          title="Media"
+          action={
+            a.media && (
+              <IconButton label="Use Storage settings" size="icon-sm" onClick={() => update(id, { media: null })}>
+                <RotateCcwIcon />
+              </IconButton>
+            )
+          }
+        >
+          <MediaControls policy={a.media ?? global} onChange={(media) => update(id, { media })} />
+        </Section>
+      )}
+
+      {own.length > 1 && (
+        <Section title="Accounts">
+          {own.map((x) => (
+            <SettingRow key={x.id} label={<span className="font-medium">{x.id}</span>} className="pe-2">
+              <Switch checked={x.enabled} aria-label={`Sync ${x.id}`} onCheckedChange={(enabled) => update(x.id, { enabled })} />
+              {remove(x, x.id)}
+            </SettingRow>
+          ))}
+        </Section>
+      )}
+
+      <div className="flex items-center justify-between">
+        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={connect}>
+          <PlusIcon />
+          Add account
+        </Button>
+        {own.length === 1 && remove(a, plugin.name)}
       </div>
-    </div>
+    </Pane>
   );
+}
+
+/** What a platform's nav row shows after its name: its worst problem, else that it is busy, else nothing. */
+export function cue(own: Account[], waiting: string[]): ReactNode {
+  const busy = (a: Account) => a.status === "syncing" || waiting.includes(a.id);
+  if (own.some((a) => a.status === "paused")) return <CirclePauseIcon role="img" aria-label="Paused" className="size-4 shrink-0 text-destructive" />;
+  if (own.some((a) => !busy(a) && (a.status === "needs_auth" || a.lastError)))
+    return <TriangleAlertIcon role="img" aria-label="Needs attention" className="size-4 shrink-0 text-warning" />;
+  if (own.some(busy)) return <Spinner className="size-4 shrink-0 text-muted-foreground" />;
 }
 
 /** The favicon of the site the plugin signs in to, with its initial behind it for when that fails to load. */
-function SiteIcon({ plugin }: { plugin: Plugin }) {
+export function SiteIcon({ plugin }: { plugin: Plugin }) {
   // A login page on another host (YouTube's is accounts.google.com) names the site it returns to in a query value.
-  const url = plugin.loginUrl && new URL(plugin.loginUrl);
-  const site = url && new URL([...url.searchParams.values()].find((v) => /^https?:\/\//.test(v)) ?? url).origin;
+  if (!plugin.loginUrl) return <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />;
+  const url = new URL(plugin.loginUrl);
+  const site = new URL([...url.searchParams.values()].find((v) => /^https?:\/\//.test(v)) ?? url).origin;
   return (
-    <span className="relative grid size-5 shrink-0 place-items-center rounded bg-muted font-medium text-[11px] text-muted-foreground uppercase">
+    <span aria-hidden className="relative grid size-4 shrink-0 place-items-center rounded-sm bg-muted font-semibold text-[10px] text-muted-foreground uppercase">
       {plugin.name[0]}
-      {site && <img src={`${site}/favicon.ico`} alt="" className="absolute inset-0 size-5 rounded" onError={(e) => e.currentTarget.remove()} />}
+      <img src={`${site}/favicon.ico`} alt="" className="absolute inset-0 size-full rounded-sm" onError={(e) => e.currentTarget.remove()} />
     </span>
   );
 }
@@ -215,32 +235,136 @@ function CopyButton({ text, children, ...props }: { text(): string; children: Re
     });
   return (
     <Button {...props} onClick={copy}>
+      {copied ? <CheckIcon /> : <CopyIcon />}
       {copied ? "Copied" : children}
     </Button>
   );
 }
 
-function AddPlatform() {
+/** Add a platform: install one from a Git source, add a folder or file of plugins, or have an agent build one. */
+export function AddPlatform({ onInstalled }: { onInstalled(id: string): void }) {
+  const [sources, setSources] = useState<Source[]>([]);
+  const [location, setLocation] = useState("");
+  const [busy, setBusy] = useState<string>(); // what is loading: "add", "refresh" or an install's key
   const [site, setSite] = useState("");
+  useEffect(() => void api("GET /api/sources").then(setSources), []);
+
+  // Settings' platform list reloads on window focus, and a changed source can change it.
+  const changed = (next: Source[]) => {
+    setSources(next);
+    dispatchEvent(new Event("focus"));
+  };
+  const reload = () => api("GET /api/sources").then(changed);
+  const run = (key: string, work: Promise<unknown>) => {
+    setBusy(key);
+    return work.finally(() => setBusy(undefined));
+  };
+  const add = (e: FormEvent) => {
+    e.preventDefault();
+    run("add", api("POST /api/sources", { body: { location } }).then(() => setLocation("")).then(reload));
+  };
+  const install = (key: string, source: Source, id: string) =>
+    run(key, api("POST /api/plugins/install", { body: { location: source.location, id } }).then(reload).then(() => onInstalled(id)));
+
+  const available = sources.flatMap((s) => s.plugins.filter((p) => p.state === "available" || p.state === "update").map((p) => ({ ...p, source: s, key: `${s.location} ${p.id}` })));
+  const hasGit = sources.some((s) => s.kind === "git");
   return (
-    <Dialog>
-      <DialogTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Add a platform" title="Add a platform" />}>
-        <PlusIcon />
-      </DialogTrigger>
-      <DialogPopup>
-        <DialogHeader>
-          <DialogTitle>Add a platform</DialogTitle>
-          <DialogDescription>Paste this into your coding agent.</DialogDescription>
-        </DialogHeader>
-        <DialogPanel className="grid gap-3">
-          <Input placeholder="youtube.com" value={site} onChange={(e) => setSite(e.target.value)} aria-label="Site" />
-          <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-xs [overflow-wrap:anywhere]">{platformPrompt(site.trim() || "…")}</pre>
-          <CopyButton className="justify-self-end" disabled={!site.trim()} text={() => platformPrompt(site.trim())}>
-            Copy
+    <Pane icon={<PlusIcon />} title="Add platform" meta={<p className="text-muted-foreground text-sm">A plugin can read the accounts you sign in to. Only add sources you trust.</p>}>
+
+      {available.length > 0 && (
+        <Section title="Available">
+          {available.map(({ source, key, ...p }) => (
+            <SettingRow
+              key={key}
+              icon={<SiteIcon plugin={{ id: p.id, name: p.name, loginUrl: p.site }} />}
+              label={<TwoLines first={p.name} second={p.description} />}
+              className="pe-3"
+            >
+              <Button variant="outline" size="sm" loading={busy === key} onClick={() => install(key, source, p.id)}>
+                {p.state === "update" ? <RefreshCwIcon /> : <DownloadIcon />}
+                {p.state === "update" ? "Update" : "Install"}
+              </Button>
+            </SettingRow>
+          ))}
+        </Section>
+      )}
+
+      <Section
+        title="Sources"
+        action={
+          hasGit && (
+            <IconButton label="Check sources for updates" size="icon-sm" loading={busy === "refresh"} onClick={() => run("refresh", api("POST /api/sources/refresh").then(changed))}>
+              <RefreshCwIcon />
+            </IconButton>
+          )
+        }
+      >
+        {sources.map((s) => {
+          const Icon = s.error ? TriangleAlertIcon : SOURCE_ICONS[s.kind];
+          return (
+            <SettingRow
+              key={s.location}
+              icon={<Icon className={cn(s.error && "text-warning!")} />}
+              label={<TwoLines first={s.name} second={s.error ?? s.location} warn={!!s.error} />}
+              className="pe-2"
+            >
+              {s.kind !== "git" && <Badge variant="outline">Live</Badge>}
+              {s.removable ? (
+                <Confirm
+                  label="Remove"
+                  question={`Remove ${s.name}?`}
+                  description={s.kind === "git" ? "Plugins you installed from it stay." : "Its plugins stop loading. Accounts that use them stay."}
+                  onConfirm={() => api("DELETE /api/sources", { body: { location: s.location } }).then(reload)}
+                />
+              ) : (
+                <span className="size-8 sm:size-7" /> // keeps the badges in one column
+              )}
+            </SettingRow>
+          );
+        })}
+        <form className="flex items-center gap-2 p-2 ps-4" onSubmit={add}>
+          <PlusIcon className="size-4 shrink-0 text-muted-foreground" />
+          <Input
+            aria-label="Folder, plugin file or Git URL"
+            placeholder="Folder, plugin file or Git URL"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            className="flex-1 border-0 bg-transparent shadow-none before:hidden dark:bg-transparent"
+          />
+          <Button type="submit" size="sm" disabled={!location.trim()} loading={busy === "add"}>
+            Add
+          </Button>
+        </form>
+      </Section>
+
+      <Section title="Build one with your agent">
+        <div className="flex items-center gap-2 p-2 ps-4">
+          <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />
+          <Input
+            aria-label="Site"
+            placeholder="youtube.com"
+            value={site}
+            onChange={(e) => setSite(e.target.value)}
+            className="flex-1 border-0 bg-transparent shadow-none before:hidden dark:bg-transparent"
+          />
+          <CopyButton variant="outline" size="sm" disabled={!site.trim()} text={() => platformPrompt(site.trim())}>
+            Copy prompt
           </CopyButton>
-        </DialogPanel>
-      </DialogPopup>
-    </Dialog>
+        </div>
+        <pre className="whitespace-pre-wrap bg-muted/40 p-4 font-mono text-muted-foreground text-xs leading-5 [overflow-wrap:anywhere]">{platformPrompt(site.trim() || "…")}</pre>
+      </Section>
+    </Pane>
+  );
+}
+
+const SOURCE_ICONS: Record<Source["kind"], LucideIcon> = { folder: FolderIcon, file: FileCodeIcon, git: GitBranchIcon };
+
+function TwoLines({ first, second, warn }: { first: string; second?: string; warn?: boolean }) {
+  return (
+    <span className="grid">
+      <span className="truncate font-medium">{first}</span>
+      {second && <span className={cn("truncate text-muted-foreground text-xs", warn && "text-warning-foreground")}>{second}</span>}
+    </span>
   );
 }
 

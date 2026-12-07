@@ -3,3 +3,7 @@ preload = ["./test/setup.ts"]
 
 [serve.static]
 plugins = ["bun-plugin-tailwind"]
+
+# Plugins load from any folder; a package they import must be installed here, never fetched from npm at run time.
+[install]
+auto = "disable"

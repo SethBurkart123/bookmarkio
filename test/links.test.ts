@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Access, AppEvent, Bookmark, Facets, RenderedBookmark, Sync } from "../src/contracts";
+import { NeedsAuth, type Access, type AppEvent, type Bookmark, type Facets, type Item, type RenderedBookmark, type Sync } from "../src/contracts";
 import { createMedia } from "../src/media";
 import { paths } from "../src/paths";
 import { createSearchIndex } from "../src/search";
@@ -21,15 +21,27 @@ export default { id: "tube", name: "Tube", loginUrl: "https://tube.test/login", 
   fromUrl: (url, page) => url.pathname === "/watch" ? { externalId: url.searchParams.get("v"), url: url.href, title: page.title, text: "" } : undefined,
   render: (b) => html\`<p class="tube">\${b.title}</p>\` };`,
 );
+// A platform plugin that reads /post links through the signed-in page, like X: the test's stub page answers.
+await Bun.write(
+  join(paths.plugins, "post.ts"),
+  `import { html } from "${contracts}";
+export default { id: "post", name: "Post",
+  fromUrl: (url, page) => url.pathname.startsWith("/post/") ? { externalId: url.pathname.slice(6), url: url.href, title: page.title, text: "public" } : undefined,
+  fetch: async (ctx, url) => ctx.page.read(url.pathname.slice(6)),
+  render: (b) => html\`<p class="post">\${b.text}</p>\` };`,
+);
 
 const PNG = new Uint8Array(100).fill(7);
 const MB = 1024 * 1024;
 let hugeSent = 0;
 const page = (head: string) => new Response(`<!doctype html><html><head>${head}</head><body><p>body</p></body></html>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+const requested: string[] = [];
 const site = Bun.serve({
   port: 0,
   fetch(req) {
     const path = new URL(req.url).pathname;
+    requested.push(path);
+    if (path.startsWith("/post/")) return page('<meta property="og:title" content="Public post">');
     if (path === "/article")
       return page(`<title>Ignored title</title>
         <meta property="og:title" content="Fixture &amp; Article">
@@ -59,7 +71,15 @@ const site = Bun.serve({
   },
 });
 
-const access = { signIn: mock(async () => {}), withPage: mock(), capture: mock(), deleteProfile: mock(async () => {}) } as unknown as Access;
+// The stub page of the post plugin: read(id) answers from posts, or throws what is there.
+const posts: Record<string, Item | Error | undefined> = {};
+const read = async (id: string) => {
+  const answer = posts[id];
+  if (answer instanceof Error) throw answer;
+  return answer;
+};
+const withPage = mock(async (_profile: string, fn: (page: unknown) => Promise<unknown>) => fn({ read }));
+const access = { signIn: mock(async () => {}), withPage, capture: mock(), deleteProfile: mock(async () => {}) } as unknown as Access;
 const media = createMedia();
 const index = createSearchIndex();
 const sync = { start: mock(), run: mock(async () => {}), test: mock(), log: mock(() => []) } as unknown as Sync;
@@ -88,7 +108,7 @@ test("preview renders what a link would be saved as and stores nothing", async (
     createdAt: "2026-03-04T05:06:07.000Z",
     attachments: [{ type: "image", url: at("/img.png?a=1&b=2") }],
     meta: { siteName: "Fixture Times", favicon: at("/icon.png") },
-    collections: ["Links"],
+    collections: ["Added"],
     tags: [],
   });
   expect(b.html).toContain('class="web-detail"');
@@ -129,7 +149,7 @@ test("a plugin that owns the link takes it, under its account, merging with the 
   store.saveAccount({ id: "tube-acc", plugin: "tube", profile: "tube", status: "idle", enabled: true });
   store.saveBookmark({ id: "tube-acc:abc", accountId: "tube-acc", plugin: "tube", externalId: "abc", url: "https://tube.test/watch?v=abc", text: "", savedAt: "2026-01-01T00:00:00Z", attachments: [], meta: {}, collections: ["Liked"], tags: ["music"] });
   const { body } = await json(await post("/api/bookmarks", { url: at("/watch?v=abc"), tags: ["new"] }));
-  expect(body).toMatchObject({ id: "tube-acc:abc", plugin: "tube", collections: ["Liked"], tags: ["music", "new"] });
+  expect(body).toMatchObject({ id: "tube-acc:abc", plugin: "tube", collections: ["Liked", "Added"], tags: ["music", "new"] });
   expect((await json(await post("/api/bookmarks/preview", { url: at("/watch?v=xyz") }))).body).toMatchObject({ id: "tube-acc:xyz", title: "Tube video", html: '<p class="tube">Tube video</p>' });
   store.deleteAccount("tube-acc");
 }, 60_000);
@@ -155,7 +175,7 @@ test("web needs no account: plugins, connect, accounts, facets and sync", async 
   expect(await json(await post("/api/accounts", { plugin: "web" }))).toEqual({ status: 400, body: { error: "Cannot connect web: web has nothing to sign in to" } });
   expect(store.accounts().some((a) => a.plugin === "web")).toBe(false);
   const facets: Facets = await (await fetch(server.url + "/api/facets")).json();
-  expect(facets.plugins.find((p) => p.id === "web")).toMatchObject({ name: "Links", collections: [{ name: "Links", count: 2 }] });
+  expect(facets.plugins.find((p) => p.id === "web")).toMatchObject({ name: "Links", collections: [{ name: "Added", count: 2 }] });
 
   // An account made by hand for web fails its sync with a reason instead of crashing the runner.
   store.saveAccount({ id: "web-hand", plugin: "web", profile: "web-hand", status: "idle", enabled: true });
@@ -191,5 +211,86 @@ test("MCP add_bookmark and list_plugins", async () => {
   expect((await call("add_bookmark", { url: "ftp://x" })).isError).toBe(true);
   const listed = JSON.parse((await call("list_plugins")).content[0].text);
   expect(listed.find((p: any) => p.id === "web")).toEqual({ id: "web", name: "Links", file: join(paths.plugins, "web.ts"), loads: true });
+  await client.close();
+}, 60_000);
+
+const postAccount = () => store.saveAccount({ id: "post-acc", plugin: "post", profile: "pp", status: "idle", enabled: true });
+const synced = (n: string, extra: Partial<Bookmark> = {}): Bookmark => ({
+  id: `post-acc:${n}`, accountId: "post-acc", plugin: "post", externalId: n, url: at(`/post/${n}`), text: "old", savedAt: "2026-01-01T00:00:00.000Z",
+  attachments: [], meta: {}, collections: ["Likes"], tags: ["keep"], ...extra,
+});
+const refresh = (id: string) => post(`/api/bookmarks/${encodeURIComponent(id)}/refresh`, {});
+
+test("a pasted link a plugin can fetch is read through its account, never from the public page, and merges with the synced copy", async () => {
+  postAccount();
+  store.saveBookmark(synced("1"));
+  posts["1"] = { externalId: "1", url: at("/post/1"), text: "the whole thread", meta: { thread: ["second"] } };
+  posts["2"] = { externalId: "2", url: at("/post/2"), text: "a fresh post" };
+  requested.length = 0;
+
+  const preview = (await json(await post("/api/bookmarks/preview", { url: at("/post/2") }))).body;
+  expect(preview).toMatchObject({ id: "post-acc:2", accountId: "post-acc", plugin: "post", text: "a fresh post", collections: ["Added"], html: '<p class="post">a fresh post</p>' });
+  expect(store.has("post-acc:2")).toBe(false);
+
+  const { body } = await json(await post("/api/bookmarks", { url: at("/post/1"), tags: ["new"] }));
+  expect(body).toMatchObject({ id: "post-acc:1", text: "the whole thread", meta: { thread: ["second"] }, collections: ["Likes", "Added"], tags: ["keep", "new"], savedAt: "2026-01-01T00:00:00.000Z" });
+  expect(withPage).toHaveBeenLastCalledWith("pp", expect.any(Function));
+  expect(requested.filter((p) => p.startsWith("/post/"))).toEqual([]);
+}, 60_000);
+
+test("without a usable account a pasted link falls back to the public page, still under its plugin", async () => {
+  store.deleteAccount("post-acc");
+  expect((await json(await post("/api/bookmarks/preview", { url: at("/post/3") }))).body).toMatchObject({ id: "post:3", title: "Public post", text: "public", collections: ["Added"] });
+
+  postAccount();
+  posts["3"] = new NeedsAuth();
+  expect((await json(await post("/api/bookmarks/preview", { url: at("/post/3") }))).body).toMatchObject({ id: "post-acc:3", text: "public" });
+  expect(store.account("post-acc")?.status).toBe("needs_auth");
+  expect(requested).toContain("/post/3");
+}, 60_000);
+
+test("refresh merges the fresh read and keeps tags, note, collections, savedAt and saved media", async () => {
+  postAccount();
+  const image = { type: "image" as const, url: at("/img.png"), path: "post-acc/kept.png", bytes: 100 };
+  store.saveBookmark(synced("4", { note: "mine", attachments: [image] }));
+  posts["4"] = { externalId: "4", url: at("/post/4"), title: "Thread", text: "zebra walrus thread", attachments: [{ type: "image", url: at("/img.png") }], savedAt: "2030-01-01T00:00:00.000Z" };
+  const events: AppEvent[] = [];
+  const unsubscribe = subscribe((e) => events.push(e));
+  const { status, body } = await json(await refresh("post-acc:4"));
+  unsubscribe();
+
+  expect(status).toBe(200);
+  expect(body).toMatchObject({ id: "post-acc:4", title: "Thread", text: "zebra walrus thread", note: "mine", tags: ["keep"], collections: ["Likes"], savedAt: "2026-01-01T00:00:00.000Z", attachments: [image] });
+  expect(body.html).toBe('<p class="post">zebra walrus thread</p>');
+  expect(store.bookmark("post-acc:4")).toMatchObject({ text: "zebra walrus thread", attachments: [image] });
+  expect(events).toContainEqual({ type: "bookmark", id: "post-acc:4", accountId: "post-acc" });
+  const found = (await (await fetch(server.url + "/api/bookmarks?q=zebra%20quokka")).json()) as Bookmark[];
+  expect(found.map((b) => b.id)).toContain("post-acc:4");
+}, 60_000);
+
+test("refresh refuses a plugin without fetch (400), a signed-out account (409) and a vanished post (404)", async () => {
+  expect(await json(await refresh(`web:${at("/article")}`))).toEqual({ status: 400, body: { error: "Links cannot reload single posts" } });
+
+  postAccount();
+  store.saveBookmark(synced("5"));
+  posts["5"] = new NeedsAuth();
+  expect(await json(await refresh("post-acc:5"))).toEqual({ status: 409, body: { error: "Post is signed out" } });
+  expect(store.account("post-acc")?.status).toBe("needs_auth");
+
+  postAccount();
+  posts["5"] = undefined;
+  expect(await json(await refresh("post-acc:5"))).toEqual({ status: 404, body: { error: "The post is no longer available" } });
+  expect(store.bookmark("post-acc:5")).toEqual(synced("5"));
+});
+
+test("MCP refresh_bookmark", async () => {
+  postAccount();
+  store.saveBookmark(synced("6"));
+  posts["6"] = { externalId: "6", url: at("/post/6"), text: "read by an agent" };
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
+  const call = async (args: Record<string, unknown>) => client.callTool({ name: "refresh_bookmark", arguments: args }) as Promise<any>;
+  expect(JSON.parse((await call({ id: "post-acc:6" })).content[0].text)).toMatchObject({ id: "post-acc:6", text: "read by an agent", collections: ["Likes"] });
+  expect((await call({ id: `web:${at("/article")}` })).isError).toBe(true);
   await client.close();
 }, 60_000);

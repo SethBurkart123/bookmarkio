@@ -1,20 +1,12 @@
-import { XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowUpRightIcon, CheckIcon, LinkIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
+import { Icon, type Plugin, type Reach } from "./feed.tsx";
+import { PILL, TagPicker } from "./tags.tsx";
 import { Button } from "@/components/ui/button";
-import {
-  Combobox,
-  ComboboxChip,
-  ComboboxChips,
-  ComboboxChipsInput,
-  ComboboxEmpty,
-  ComboboxItem,
-  ComboboxList,
-  ComboboxPopup,
-  ComboboxValue,
-} from "@/components/ui/combobox";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -23,15 +15,22 @@ type Props = {
   id: string;
   refresh: number;
   tags: Facets["tags"];
+  platform(id: string): Plugin;
   /** Shown in a sheet, which gets a close button; the reading pane has none. */
   sheet: boolean;
+  /** Opens the tag picker or focuses the note once this post is showing. */
+  reach?: Reach;
+  onReached(): void;
   onClose(): void;
   onSaved(b: Bookmark): void;
 };
 
 /** The opened post, with the owner's tags and note. The previous post stays until the next one arrives. */
-export function Detail({ id, refresh, tags, sheet, onClose, onSaved }: Props) {
+export function Detail({ id, refresh, tags, platform, sheet, reach, onReached, onClose, onSaved }: Props) {
   const [b, setB] = useState<RenderedBookmark | null>(); // null: removed
+  const [copied, setCopied] = useState(false);
+  const [reloading, setReloading] = useState<string>(); // the id being reloaded, so switching posts doesn't spin the next one
+  const shown = b?.id === id;
 
   useEffect(() => {
     let current = true;
@@ -46,103 +45,113 @@ export function Detail({ id, refresh, tags, sheet, onClose, onSaved }: Props) {
     return () => void (current = false);
   }, [id, refresh]);
 
+  useEffect(() => {
+    if (!reach || !shown) return;
+    const el = document.getElementById(reach);
+    reach === "tags" ? el?.click() : el?.focus();
+    onReached();
+  }, [reach, shown]);
+
+  const close = sheet && (
+    <IconButton label="Close" onClick={onClose}>
+      <XIcon />
+    </IconButton>
+  );
   if (b === null)
     return (
-      <div className="flex h-full flex-col items-center justify-center p-6 text-muted-foreground text-sm">
-        This post was removed with its account.
-        <Button variant="outline" className="mt-4" onClick={onClose}>
-          Close
-        </Button>
-      </div>
+      <>
+        <Bar>{close}</Bar>
+        <p className="p-6 text-muted-foreground text-sm">This post was removed with its account.</p>
+      </>
     );
-  if (!b) return null;
+  if (!b) return <Bar>{close}</Bar>;
 
   // A save that lands after switching posts belongs to the previous one.
   const saved = (next: Bookmark) => {
     setB((prev) => (prev?.id === next.id ? { ...prev, ...next } : prev));
     onSaved(next);
   };
+  const copy = () =>
+    navigator.clipboard.writeText(b.url).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  // Through the signed-in account: brings a thread's remaining posts and fresh numbers. Failures reach the error toast.
+  const reload = () => {
+    setReloading(b.id);
+    void api("POST /api/bookmarks/:id/refresh", { id: b.id })
+      .then((next) => setB((prev) => (prev?.id === next.id ? next : prev)))
+      .finally(() => setReloading(undefined));
+  };
+  const site = platform(b.plugin);
   return (
     <>
-      {sheet && (
-        <Button variant="ghost" size="icon-sm" className="absolute end-3 top-3 z-10" aria-label="Close" onClick={onClose}>
-          <XIcon />
-        </Button>
-      )}
-      <div className={cn("mx-auto max-w-150 p-6", sheet && "pt-12")}>
-        <div data-view="detail" className="plugin-body" dangerouslySetInnerHTML={{ __html: b.html }} />
-        <div className="mt-3 flex items-center justify-between text-muted-foreground text-xs tabular-nums">
-          Saved {day.format(new Date(b.savedAt))}
-          <Button variant="ghost" size="sm" className="-me-2.5 text-muted-foreground" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
-            Open original ↗
-          </Button>
-        </div>
-        <div key={b.id} className="mt-3 grid gap-3 border-t pt-6">
-          <Tags id={b.id} tags={b.tags} known={tags.map((t) => t.name)} onSaved={saved} />
-          <Note id={b.id} note={b.note ?? ""} onSaved={saved} />
+      <Bar>
+        <Icon plugin={site} />
+        {b.collections.map((c) => (
+          <span key={c} className={cn(PILL, "font-normal text-muted-foreground")}>
+            {c}
+          </span>
+        ))}
+        <span className="ms-auto flex gap-1">
+          {site.loginUrl && (
+            <IconButton label="Load full post" disabled={reloading === b.id} onClick={reload}>
+              <RefreshCwIcon className={cn(reloading === b.id && "animate-spin")} />
+            </IconButton>
+          )}
+          <IconButton label="Open original" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
+            <ArrowUpRightIcon />
+          </IconButton>
+          <IconButton label={copied ? "Copied" : "Copy link"} onClick={copy}>
+            {copied ? <CheckIcon /> : <LinkIcon />}
+          </IconButton>
+          {close}
+        </span>
+      </Bar>
+      <div className="@container">
+        <div className="mx-auto grid max-w-240 gap-8 p-6 @4xl:grid-cols-[minmax(0,1fr)_15rem] @4xl:gap-12 @4xl:p-8">
+          <div data-view="detail" className="plugin-body min-w-0" dangerouslySetInnerHTML={{ __html: b.html }} />
+          {/* The owner's own layer: a properties column beside the post when there is room, under it when not. */}
+          <div key={b.id} className="grid content-start gap-6 border-t pt-6 @4xl:border-t-0 @4xl:pt-1">
+            <Group label="Tags">
+              <TagPicker
+                id="tags"
+                value={b.tags}
+                tags={tags}
+                onChange={(next) => void api("PATCH /api/bookmarks/:id", { id: b.id, body: { tags: next } }).then(saved)}
+              />
+            </Group>
+            <Group label="Note">
+              <Note id={b.id} note={b.note ?? ""} onSaved={saved} />
+            </Group>
+            <p className="text-muted-foreground text-xs tabular-nums">Saved {day.format(new Date(b.savedAt))}</p>
+          </div>
         </div>
       </div>
     </>
   );
 }
 
-type TagsProps = { id: string; tags: string[]; known: string[]; onSaved(b: Bookmark): void };
+/** The pane's top bar, as tall as the timeline's search bar so their hairlines meet in one line. */
+function Bar({ children }: { children: ReactNode }) {
+  return <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-1.5 border-b bg-inherit px-4">{children}</header>;
+}
 
-/** Pick a known tag from the list, or type a new one (commas split several) and press Enter. */
-function Tags({ id, tags, known, onSaved }: TagsProps) {
-  const [input, setInput] = useState("");
-  const highlighted = useRef<string>(undefined);
-  const save = (next: string[]) => api("PATCH /api/bookmarks/:id", { id, body: { tags: next } }).then(onSaved);
-  const add = () => {
-    const added = input.split(",").map((t) => t.trim()).filter(Boolean);
-    setInput("");
-    if (added.some((t) => !tags.includes(t))) void save([...new Set([...tags, ...added])]);
-  };
+function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Combobox
-      multiple
-      items={[...new Set([...tags, ...known])]}
-      value={tags}
-      onValueChange={(next) => void save(next)}
-      inputValue={input}
-      onInputValueChange={setInput}
-      onItemHighlighted={(t) => (highlighted.current = t)}
-    >
-      <ComboboxChips>
-        <ComboboxValue>
-          {(value: string[]) =>
-            value.map((t) => (
-              <ComboboxChip key={t} removeProps={{ "aria-label": `Remove tag ${t}` }}>
-                {t}
-              </ComboboxChip>
-            ))
-          }
-        </ComboboxValue>
-        <ComboboxChipsInput
-          id="tags"
-          aria-label="Tags"
-          placeholder={tags.length ? undefined : "Add tag"}
-          onKeyDown={(e) => {
-            // With the list closed, Base UI's Escape would clear every tag; here it only leaves the field.
-            if (e.key === "Escape" && e.currentTarget.getAttribute("aria-expanded") !== "true") return e.preventBaseUIHandler();
-            // Enter on a highlighted suggestion picks it; otherwise it creates what was typed.
-            if (!(e.key === "," || (e.key === "Enter" && highlighted.current === undefined))) return;
-            e.preventDefault();
-            add();
-          }}
-        />
-      </ComboboxChips>
-      <ComboboxPopup>
-        {input.trim() && <ComboboxEmpty>Add “{input.trim()}”</ComboboxEmpty>}
-        <ComboboxList>
-          {(t: string) => (
-            <ComboboxItem key={t} value={t}>
-              {t}
-            </ComboboxItem>
-          )}
-        </ComboboxList>
-      </ComboboxPopup>
-    </Combobox>
+    <section className="grid gap-2">
+      <h3 className="font-medium text-muted-foreground text-xs">{label}</h3>
+      {children}
+    </section>
+  );
+}
+
+export function IconButton({ label, ...props }: { label: string } & React.ComponentProps<typeof Button>) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" className="rounded-full text-muted-foreground hover:text-foreground" aria-label={label} {...props} />} />
+      <TooltipPopup>{label}</TooltipPopup>
+    </Tooltip>
   );
 }
 

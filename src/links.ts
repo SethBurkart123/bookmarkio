@@ -1,4 +1,4 @@
-import type { Bookmark, LinkMeta } from "./contracts";
+import type { Access, Account, Bookmark, Item, LinkMeta, Plugin } from "./contracts";
 import { loadPlugins } from "./plugins";
 import { store } from "./store";
 
@@ -92,30 +92,64 @@ async function readMeta(url: URL): Promise<LinkMeta> {
   };
 }
 
-/** What a pasted link would be stored as: the stored bookmark if it is already saved. Throws a readable error otherwise. */
-export async function resolveLink(href: string): Promise<Bookmark> {
+/** The collection of everything added by link, under whichever plugin owns it. */
+export const ADDED = "Added";
+
+/** One post through the account's signed-in page. Signed out marks the account needs_auth, as a sync does. */
+export async function fetchPost(access: Access, plugin: Plugin, account: Account, url: URL) {
+  try {
+    return await access.withPage(account.profile, (page) => plugin.fetch!({ page, account, log: () => {} }, url));
+  } catch (e) {
+    if (e instanceof Error && e.name === "NeedsAuth") store.updateAccount(account.id, { status: "needs_auth" });
+    throw e;
+  }
+}
+
+/** A stored bookmark with a fresh read's content; the user's tags and note, its collections, savedAt and saved media stay. */
+export function merge(stored: Bookmark, item: Item): Bookmark {
+  const saved = new Map(stored.attachments.map((a) => [a.url, a]));
+  return {
+    ...stored,
+    ...item,
+    externalId: stored.externalId,
+    savedAt: stored.savedAt,
+    attachments: (item.attachments ?? []).map((a) => saved.get(a.url) ?? a),
+    meta: item.meta ?? {},
+  };
+}
+
+/** The item as a bookmark in ADDED: the stored one if it is saved already, with the item's content if it was fetched. */
+function added(item: Item, plugin: string, accountId: string, fetched: boolean): Bookmark {
+  const id = `${accountId}:${item.externalId}`;
+  const stored = store.bookmark(id);
+  const b = stored
+    ? fetched ? merge(stored, item) : stored
+    : { ...item, id, accountId, plugin, savedAt: new Date().toISOString(), attachments: item.attachments ?? [], meta: item.meta ?? {}, collections: [], tags: [] };
+  return b.collections.includes(ADDED) ? b : { ...b, collections: [...b.collections, ADDED] };
+}
+
+/** What a pasted link would be stored as; stores nothing. Throws a readable error. */
+export async function resolveLink(href: string, access: Access): Promise<Bookmark> {
   const url = httpUrl(href);
   if (!url) throw new Error(`Not an http(s) link: ${href}`);
-  const page = await readMeta(url);
   // web takes every link, so the others are asked first.
   const plugins = (await loadPlugins()).sort((a, b) => Number(a.id === "web") - Number(b.id === "web"));
+
+  const bare: LinkMeta = { url: normalise(url), title: url.hostname, siteName: url.hostname };
+  for (const plugin of plugins) {
+    const account = store.accounts().find((a) => a.plugin === plugin.id && a.status !== "needs_auth");
+    if (!plugin.fetch || !account || !plugin.fromUrl?.(url, bare)) continue;
+    const item = await fetchPost(access, plugin, account, url).catch((e) => void console.warn(`${plugin.id} could not read ${url}: ${e}`));
+    if (item) return added(item, plugin.id, account.id, true);
+  }
+
+  const page = await readMeta(url);
   for (const plugin of plugins) {
     const item = plugin.fromUrl?.(url, page);
     if (!item) continue;
     // Under the plugin's account when there is one, so the link merges with its synced copy.
     const accountId = store.accounts().find((a) => a.plugin === plugin.id)?.id ?? plugin.id;
-    const id = `${accountId}:${item.externalId}`;
-    return store.bookmark(id) ?? {
-      ...item,
-      id,
-      accountId,
-      plugin: plugin.id,
-      savedAt: new Date().toISOString(),
-      attachments: item.attachments ?? [],
-      meta: item.meta ?? {},
-      collections: ["Links"],
-      tags: [],
-    };
+    return added(item, plugin.id, accountId, false);
   }
   throw new Error("No plugin takes links: plugins/web.ts is missing");
 }

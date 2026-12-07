@@ -7,21 +7,24 @@ type Page = SyncContext["page"];
 type Row = Record<string, any>;
 type Client = { context: Row; key?: string; name: number; session?: string };
 
-/** Playlist row metadata. Optional values are absent when YouTube omits them. */
+/** Metadata from playlist rows and watch pages. */
 export type Meta = {
   channelId?: string;
   channelUrl?: string;
   channelHandle?: string; // Includes the leading @.
   channelAvatar?: string;
+  subscribersText?: string; // As displayed on the watch page.
   durationSeconds?: number;
   durationText?: string;
   viewCount?: number; // Approximate when YouTube abbreviates the count.
   viewCountText?: string;
+  likeCount?: number;
+  liked?: true; // The signed-in account liked this video.
   publishedText?: string; // As displayed, often relative.
-  isShort: boolean; // True when the row identifies a Short.
+  isShort: boolean;
   isLive: boolean; // Currently live.
   unavailable: boolean; // Visible but unplayable. YouTube can also hide rows entirely.
-  playlistPosition: number; // One-based, in the playlist where the item was first stored.
+  playlistPosition?: number; // One-based, in the playlist where the item was first stored.
 };
 
 function field(data: any, key: string): any {
@@ -44,7 +47,7 @@ function label(value?: Row): string | undefined {
 
 function check(status: number, url: string) {
   if ([401, 403].includes(status) || new URL(url).hostname === "accounts.google.com")
-    throw new NeedsAuth("Sign in to YouTube to read this playlist");
+    throw new NeedsAuth("Sign in to YouTube");
   if (status === 429) throw new Error("YouTube rate limited the request (429), stopping");
   if (status !== 200) throw new Error(`YouTube expected HTTP 200, received ${status}`);
 }
@@ -54,26 +57,29 @@ async function open(page: Page, path: string) {
   const response = await page.goto(origin + path, { waitUntil: "domcontentloaded" });
   check(response?.status() ?? 0, page.url());
   // Camoufox isolates page globals. Read the same bootstrap JSON from its script elements.
-  const { data, loggedIn, client } = await page.evaluate(() => {
+  const watch = path.startsWith("/watch?");
+  const { data, player, loggedIn, client } = await page.evaluate(watch => {
     const scripts = Array.from(document.scripts, script => script.textContent ?? "");
     const bootstrap = scripts.find(s => s.includes("var ytInitialData = "))?.match(/var ytInitialData = (\{.*\});\s*$/s);
+    const player = watch && scripts.find(s => s.includes("var ytInitialPlayerResponse = "))
+      ?.match(/var ytInitialPlayerResponse = (\{.*\});/s);
     const config = scripts.find(s => s.includes('ytcfg.set({') && s.includes('"INNERTUBE_CONTEXT"'))
       ?.match(/ytcfg\.set\((\{.*?\})\);/s);
     const cfg = config ? JSON.parse(config[1]!) : {};
-    return { data: bootstrap ? JSON.parse(bootstrap[1]!) as Row : undefined, loggedIn: cfg.LOGGED_IN,
+    return { data: bootstrap ? JSON.parse(bootstrap[1]!) as Row : undefined, player: player ? JSON.parse(player[1]!) as Row : undefined, loggedIn: cfg.LOGGED_IN,
       client: { context: cfg.INNERTUBE_CONTEXT, key: cfg.INNERTUBE_API_KEY,
         name: cfg.INNERTUBE_CONTEXT_CLIENT_NAME, session: cfg.SESSION_INDEX } as Client };
-  });
+  }, watch);
   if (loggedIn === false) throw new NeedsAuth("YouTube reports that the account is signed out");
   if (!data || loggedIn !== true) expected("signed-in ytcfg and ytInitialData", data);
-  for (const alert of data.alerts ?? []) {
+  for (const alert of watch ? [] : data.alerts ?? []) {
     const error = alert.alertRenderer;
     if (error?.type !== "ERROR") continue;
     if (/private|does not exist|sign in|access/i.test(label(error.text) ?? ""))
       throw new NeedsAuth("YouTube denied access to the requested playlist");
     expected("a playlist without an error alert", error);
   }
-  return { data, client };
+  return { data, client, player };
 }
 
 async function* pages(page: Page, rows: unknown, client: Client) {
@@ -135,7 +141,7 @@ function largest(images?: Row[]): string | undefined {
   return images?.reduce<Row | undefined>((best, img) => !best || img.width > best.width ? img : best, undefined)?.url;
 }
 
-function video(row: Row, position: number): Item {
+function video(row: Row, position: number, liked: boolean): Item {
   const card = row.lockupViewModel;
   const v = row.playlistVideoRenderer ?? {};
   if (!row.playlistVideoRenderer && card?.contentType !== "LOCKUP_CONTENT_TYPE_VIDEO")
@@ -175,6 +181,7 @@ function video(row: Row, position: number): Item {
     isLive: style === "LIVE" || badge?.badgeStyle?.endsWith("_LIVE") === true || Boolean(v.badges?.some((b: Row) => b.metadataBadgeRenderer?.style === "BADGE_STYLE_TYPE_LIVE_NOW")),
     unavailable: v.isPlayable === false || /^\[(Private|Deleted) video\]$/i.test(title),
     playlistPosition: Number(label(v.index)) || position,
+    liked: liked || undefined,
   };
   const image = largest(v.thumbnail?.thumbnails ?? thumbnail?.image?.sources);
   // ytimg serves the original asset at this path; sqp/rs select a resized variant.
@@ -202,15 +209,76 @@ async function* sync({ page, log }: SyncContext, feed: Feed) {
   for await (const rows of pages(page, entries, client)) {
     log(`${feed.name}: page ${++number}, ${rows.length} rows`);
     for (const row of rows) {
-      yield video(row, ++position);
+      yield video(row, ++position, feed.id === "LL");
     }
   }
 }
 
+function videoId(url: URL) {
+  return url.hostname === "youtu.be" ? url.pathname.slice(1)
+    : /(^|\.)youtube\.com$/.test(url.hostname) ? url.searchParams.get("v") ?? url.pathname.match(/^\/shorts\/([\w-]+)/)?.[1] : undefined;
+}
+
+async function fetchVideo({ page }: SyncContext, url: URL): Promise<Item | undefined> {
+  const id = videoId(url);
+  if (!id) return;
+  const path = "/watch?v=" + encodeURIComponent(id);
+  const { data, player } = await open(page, path);
+  const status = player?.playabilityStatus;
+  if (status?.status !== "OK") {
+    const reason = [status?.reason, label(field(status?.errorScreen, "subreason"))].join(" ");
+    if (/private|deleted|removed|unavailable|no longer available/i.test(reason)) return;
+    expected("OK or a known unavailable playabilityStatus (got " + (status?.status ?? "missing") + ")", status);
+  }
+  const v = player?.videoDetails;
+  if (v?.videoId !== id || !v.title || !v.author || !v.channelId || typeof v.shortDescription !== "string")
+    expected("videoDetails for the requested id with title, author, channelId and shortDescription", v);
+  const m = player?.microformat?.playerMicroformatRenderer;
+  const date = Date.parse(m?.publishDate ?? m?.uploadDate);
+  if (!Number.isFinite(date)) expected("microformat publishDate or uploadDate", m);
+  if (!/^\d+$/.test(v.lengthSeconds) || !/^\d+$/.test(v.viewCount)) expected("numeric lengthSeconds and viewCount", v);
+  const owner = field(data.contents, "videoOwnerRenderer");
+  const primary = field(data.contents, "videoPrimaryInfoRenderer");
+  if (!owner || !primary) expected("watch page owner and primary info renderers", data.contents);
+  const like = field(primary.videoActions, "likeButtonViewModel");
+  const likes = m.likeCount ?? field(like, "accessibilityText")?.match(/([\d,]+) other people/i)?.[1]?.replaceAll(",", "");
+  const seconds = Number(v.lengthSeconds);
+  const minutes = Math.floor(seconds / 60);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const channelUrl = m.ownerProfileUrl ?? origin + "/channel/" + v.channelId;
+  const meta: Meta = {
+    channelId: v.channelId, channelUrl, channelHandle: new URL(channelUrl).pathname.match(/^\/(@[^/]+)/)?.[1],
+    channelAvatar: largest(owner.thumbnail?.thumbnails), subscribersText: label(owner.subscriberCountText),
+    durationSeconds: seconds,
+    durationText: (minutes >= 60 ? Math.floor(minutes / 60) + ":" + pad(minutes % 60) : minutes) + ":" + pad(seconds % 60),
+    viewCount: Number(v.viewCount), likeCount: /^\d+$/.test(likes) ? Number(likes) : undefined,
+    liked: field(like, "likeStatus") === "LIKE" || field(like, "isToggled") === true || undefined,
+    publishedText: label(primary.relativeDateText),
+    isShort: m.canonicalUrl?.includes("/shorts/") ?? url.pathname.startsWith("/shorts/"),
+    isLive: v.isLive === true || m.liveBroadcastDetails?.isLiveNow === true, unavailable: false,
+  };
+  const images = [...v.thumbnail?.thumbnails ?? [], ...m.thumbnail?.thumbnails ?? []];
+  const image = largest(images.filter(i => i.url.includes("/maxresdefault."))) ?? largest(images);
+  if (!image) expected("a watch page thumbnail", v.thumbnail);
+  return { externalId: id, url: origin + path, title: v.title, author: v.author, text: v.shortDescription,
+    createdAt: new Date(date).toISOString(), attachments: [{ type: "image", url: image }], meta };
+}
+
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const full = new Intl.NumberFormat();
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const UNITS = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]] as const;
+const ago = (date: Date) => {
+  const seconds = (date.getTime() - Date.now()) / 1000;
+  const [unit, size] = UNITS.find(([, size]) => Math.abs(seconds) >= size) ?? UNITS[5];
+  return relative.format(Math.round(seconds / size), unit);
+};
 const play = html`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></svg>`;
+const thumbUp = (label: string) => html`<svg class="icon" viewBox="0 0 24 24" role="img" aria-label="${label}"><path d="M7 10v12" /><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" /></svg>`;
+// A link ends before trailing punctuation, as in "(see https://example.com)."
 const linked = (text: string) =>
-  text.split(/(https?:\/\/\S+)/).map((part, i) => (i % 2 ? html`<a href="${part}">${part.replace(/^https?:\/\/(www\.)?/, "")}</a>` : part));
+  text.split(/(https?:\/\/[^\s<>"]*[^\s<>"'.,:;!?)\]])/).map((part, i) => (i % 2 ? html`<a href="${part}">${part.replace(/^https?:\/\/(www\.)?/, "")}</a>` : part));
 
 export default {
   id: "youtube",
@@ -218,10 +286,10 @@ export default {
   loginUrl: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
   feeds,
   sync,
+  fetch: fetchVideo,
   // A pasted link becomes the same bookmark a sync would store, so the two merge. The public page gives no duration or views.
   fromUrl(url, page) {
-    const id = url.hostname === "youtu.be" ? url.pathname.slice(1)
-      : /(^|\.)youtube\.com$/.test(url.hostname) ? url.searchParams.get("v") ?? url.pathname.match(/^\/shorts\/([\w-]+)/)?.[1] : undefined;
+    const id = videoId(url);
     if (!id) return;
     return {
       externalId: id, url: origin + "/watch?v=" + encodeURIComponent(id), title: page.title, author: page.author, text: page.description ?? "",
@@ -244,7 +312,8 @@ export default {
 .plugin-body .youtube-play .icon { width: 20px; height: 20px; fill: currentColor; stroke: none; }
 .plugin-body .youtube-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15px; font-weight: 500; }
 .plugin-body .youtube-off .youtube-title { color: var(--muted-foreground); }
-.youtube-facts { display: flex; gap: 12px; font-variant-numeric: tabular-nums; }
+.plugin-body .metrics .youtube-liked { color: var(--tag-red); }
+.plugin-body .youtube-liked .icon { fill: currentColor; }
 .youtube-detail > * + * { margin-top: 12px; }
 .plugin-body[data-view="detail"] .youtube-title { display: block; font-size: 18px; font-weight: 600; }
 .youtube-by { display: flex; align-items: center; gap: 12px; }
@@ -255,14 +324,21 @@ export default {
     const m = b.meta as Meta;
     const image = !m.unavailable && b.attachments.find((a) => a.type === "image");
     const badge = m.isLive ? "LIVE" : m.isShort ? "Short" : m.durationText;
-    const views = m.viewCount != null && `${compact.format(m.viewCount)} ${m.viewCount === 1 ? "view" : "views"}`;
-    // Sync stores the view count as publishedText on some rows.
-    const published = m.publishedText !== m.viewCountText && m.publishedText;
-    const facts = (views || published) && html`<p class="meta youtube-facts">${views && html`<span>${views}</span>`}${published && html`<span>${published}</span>`}</p>`;
+    const detail = view === "detail";
+    const count = detail ? full : compact;
+    const views = m.viewCount != null && html`<span title="${full.format(m.viewCount)} views">${count.format(m.viewCount)} ${m.viewCount === 1 ? "view" : "views"}</span>`;
+    const created = b.createdAt ? new Date(b.createdAt) : undefined;
+    // Older syncs stored the view count as publishedText on some rows.
+    const published = created && !isNaN(created.getTime())
+      ? html`<time datetime="${b.createdAt}">${detail ? day.format(created) : ago(created)}</time>`
+      : m.publishedText !== m.viewCountText && m.publishedText;
+    const liked = m.liked || b.collections.includes("Liked videos");
+    const likes = (liked || m.likeCount != null) && html`<span class="${liked && "youtube-liked"}">${thumbUp(liked ? "Liked" : "Likes")}<b>${m.likeCount ? count.format(m.likeCount) : ""}</b></span>`;
+    const facts = (views || published || likes) && html`<footer class="metrics">${views}${published && html`<span>${published}</span>`}${likes}</footer>`;
     const channel = b.author ?? m.channelHandle;
     const thumb = html`<div class="youtube-thumb">
       ${image && html`<img src="${mediaSrc(image)}" alt="" width="480" height="270" loading="lazy" />`}
-      ${view === "detail" && !m.unavailable && html`<span class="youtube-play">${play}</span>`}
+      ${detail && !m.unavailable && html`<span class="youtube-play">${play}</span>`}
       ${badge && html`<span class="youtube-badge">${badge}</span>`}
     </div>`;
     const title = html`<h3 class="youtube-title" dir="auto">${b.title}</h3>`;
@@ -274,10 +350,11 @@ export default {
     return html`<article class="youtube-detail${m.unavailable ? " youtube-off" : ""}">
       <a class="youtube-watch" href="${b.url}" aria-label="Watch ${b.title}">${thumb}</a>
       ${title}
-      ${(channel || facts) && html`<div class="youtube-by">
+      ${channel && html`<div class="youtube-by">
         ${m.channelAvatar && html`<img class="avatar" src="${m.channelAvatar}" alt="" width="40" height="40" loading="lazy" />`}
-        <div>${channel && (m.channelUrl ? html`<a href="${m.channelUrl}">${channel}</a>` : html`<b>${channel}</b>`)}${facts}</div>
+        <div>${m.channelUrl ? html`<a href="${m.channelUrl}">${channel}</a>` : html`<b>${channel}</b>`}${m.subscribersText && html`<p class="meta">${m.subscribersText}</p>`}</div>
       </div>`}
+      ${facts}
       ${b.text && html`<p class="text" dir="auto">${linked(b.text)}</p>`}
     </article>`;
   },

@@ -1,18 +1,18 @@
-import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { paths } from "../paths";
-import { loadPlugin, pluginFile } from "../plugins";
+import { activeFiles, loadPlugin, pluginFile } from "../plugins";
+import { install, sources } from "../sources";
 import { store } from "../store";
-import { add, connect, edit, resume, type Deps } from "./index";
+import { add, connect, edit, refreshBookmark, resume, type Deps } from "./index";
 
 const CONTRACTS = join(import.meta.dir, "../contracts.ts");
 
 const INSTRUCTIONS = `bookmarkest pulls a user's saved posts from platforms into one local database. Each platform is a plugin:
-one TypeScript file that default-exports the Plugin interface from ${CONTRACTS} (read it: Plugin, Feed, SyncContext, Item,
-NeedsAuth, html). feeds(ctx) lists the account's saved lists (Bookmarks, Likes, playlists); sync(ctx, feed) drives the
+one TypeScript file that default-exports the Plugin interface, imported from "bookmarkest" (its source is ${CONTRACTS}; read it:
+Plugin, Feed, SyncContext, Item, NeedsAuth, html). Bundled plugins import it as "../src/contracts"; a plugin you write must
+import "bookmarkest", which resolves in any folder. feeds(ctx) lists the account's saved lists (Bookmarks, Likes, playlists); sync(ctx, feed) drives the
 signed-in Playwright page ctx.page and yields that feed's Items newest-saved first; render(bookmark, "card" | "detail")
 returns the timeline entry and the opened post.
 
@@ -31,6 +31,7 @@ A. Repair a paused account
 5. resume_account.
 
 B. Add a new platform
+0. list_sources: a Git source may already offer it (state "available"); then install_plugin it and go on at step 3.
 1. read_plugin an existing plugin (list_plugins) as the example; the contract is ${CONTRACTS}.
 2. write_plugin a first version under a new id: name, loginUrl, feeds (ids must stay stable: the user's on/off switches
    key on them), and a sync that throws new Error("not built yet"). list_plugins must show it loading.
@@ -121,6 +122,18 @@ function server(deps: Deps) {
   );
 
   mcp.registerTool(
+    "refresh_bookmark",
+    {
+      description: "Re-read one bookmark's post in full (a thread, latest numbers) through its account's signed-in browser, keeping its tags, note and collections. Takes several seconds. Returns the bookmark.",
+      inputSchema: { id: z.string() },
+    },
+    async ({ id }) => {
+      const { html, ...b } = await refreshBookmark(deps, id);
+      return json(b);
+    },
+  );
+
+  mcp.registerTool(
     "list_accounts",
     { description: "List accounts (one per signed-in platform profile) with status (idle | syncing | paused | needs_auth) and lastError. A paused account has a broken plugin to repair." },
     async () => json(store.accounts()),
@@ -156,10 +169,7 @@ function server(deps: Deps) {
         "List every plugin file with its id, name, loginUrl, file path and whether it loads. A file that fails to load (syntax error, no default export) is listed with its error.",
     },
     async () => {
-      const files = (await readdir(paths.plugins)).filter((f) => f.endsWith(".ts"));
-      const plugins = files.map(async (f) => {
-        const id = f.slice(0, -3);
-        const file = join(paths.plugins, f);
+      const plugins = [...activeFiles()].map(async ([id, file]) => {
         try {
           const { name, loginUrl } = await loadPlugin(id);
           return { id, name, loginUrl, file, loads: true };
@@ -169,6 +179,24 @@ function server(deps: Deps) {
       });
       return json(await Promise.all(plugins));
     },
+  );
+
+  mcp.registerTool(
+    "list_sources",
+    {
+      description:
+        "List where plugins come from: local folders and files in load order (state active, or shadowed by an earlier one with the same id), then Git sources with the plugins they offer (state available, installed or update).",
+    },
+    async () => json(await sources()),
+  );
+
+  mcp.registerTool(
+    "install_plugin",
+    {
+      description: "Install (or update) a plugin from a Git source listed by list_sources: copies it into the user's plugin folder. Returns whether the file changed.",
+      inputSchema: { location: z.string().describe("The Git source's location, as list_sources gives it."), id: z.string() },
+    },
+    async ({ location, id }) => json(install(location, id)),
   );
 
   mcp.registerTool(
@@ -190,7 +218,7 @@ function server(deps: Deps) {
   mcp.registerTool(
     "write_plugin",
     {
-      description: `Create or replace a plugin's TypeScript source (the whole file); a new id creates a new plugin. It must default-export a Plugin (${CONTRACTS}). Takes effect on the next sync with no restart; run test_sync to check it before resume_account.`,
+      description: `Create or replace a plugin's TypeScript source (the whole file); a new id creates a new plugin in the user's plugin folder. It must import from "bookmarkest" and default-export a Plugin (${CONTRACTS}). Takes effect on the next sync with no restart; run test_sync to check it before resume_account.`,
       inputSchema: { id: z.string(), source: z.string() },
     },
     async ({ id, source }) => {

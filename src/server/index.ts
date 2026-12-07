@@ -5,9 +5,10 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
 import { DEFAULT_MEDIA_POLICY, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type Sync, type TagStyle } from "../contracts";
-import { resolveLink } from "../links";
+import { fetchPost, merge, resolveLink } from "../links";
 import { PORT, paths } from "../paths";
 import { loadPlugin, loadPlugins } from "../plugins";
+import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
 import { store, subscribe } from "../store";
 import { mcp } from "./mcp";
 
@@ -15,6 +16,7 @@ export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Syn
 
 const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
 const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional() });
+const Location = z.object({ location: z.string() });
 const TagPatch = z.object({ color: z.enum(TAG_COLORS).nullable().optional(), icon: z.string().regex(/^[a-z0-9-]{1,40}$/).nullable().optional() });
 const BookmarksQuery = z.object({
   q: z.string().optional(),
@@ -78,18 +80,35 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; not
 }
 
 /** A pasted link's bookmark; a bad or unreachable link is the caller's error. */
-const link = (url: string) => resolveLink(url).catch((e) => {
+const link = (deps: Deps, url: string) => resolveLink(url, deps.access).catch((e) => {
   throw new HTTPException(400, { message: message(e) });
 });
 
-/** Saves a pasted link (REST and MCP) like a synced item; an already saved link only gains the tags (and note). */
+/** Saves a pasted link (REST and MCP) like a synced item; an already saved link gains the tags (and note) and the Added collection. */
 export async function add(deps: Deps, input: { url: string; tags?: string[]; note?: string }) {
-  const b = await link(input.url);
-  if (!store.has(b.id)) {
-    store.saveBookmark(b);
-    void deps.media.save(b);
-  }
+  const b = await link(deps, input.url);
+  store.saveBookmark(b);
+  void deps.media.save(b);
   return edit(deps, b.id, { tags: [...b.tags, ...(input.tags ?? [])], note: input.note });
+}
+
+/** Re-reads a stored post through its plugin's fetch and merges it in (REST and MCP); returns the detail view. */
+export async function refreshBookmark(deps: Deps, id: string) {
+  const stored = bookmark(id);
+  const plugin = await loadPlugin(stored.plugin);
+  const owner = store.account(stored.accountId);
+  if (!plugin.fetch || !owner) throw new HTTPException(400, { message: `${plugin.name} cannot reload single posts` });
+  const signedOut = new HTTPException(409, { message: `${plugin.name} is signed out` });
+  if (owner.status === "needs_auth") throw signedOut;
+  const item = await fetchPost(deps.access, plugin, owner, new URL(stored.url)).catch((e) => {
+    throw e instanceof Error && e.name === "NeedsAuth" ? signedOut : e;
+  });
+  if (!item) throw new HTTPException(404, { message: "The post is no longer available" });
+  const b = merge(bookmark(id), item); // re-read: the fetch may have waited behind a sync that changed it
+  store.saveBookmark(b);
+  void deps.media.save(b);
+  await deps.index.upsert(b);
+  return (await render([b], "detail"))[0]!;
 }
 
 /** Creates an account for the plugin and opens its sign-in window; returns before the user has signed in. */
@@ -172,6 +191,23 @@ export function serve(deps: Deps, port = PORT) {
 
   app.get("/api/plugins", async (c) => c.json((await loadPlugins()).map(({ id, name, loginUrl }) => ({ id, name, loginUrl }))));
 
+  app.get("/api/sources", async (c) => c.json(await sources()));
+  app.post("/api/sources", async (c) => c.json(await addSource((await body(c, Location)).location)));
+  app.delete("/api/sources", async (c) => {
+    removeSource((await body(c, Location)).location);
+    return c.json({});
+  });
+  app.post("/api/sources/refresh", async (c) => c.json(await refresh()));
+
+  app.post("/api/plugins/install", async (c) => {
+    const { location, id } = await body(c, z.object({ location: z.string(), id: z.string() }));
+    return c.json(install(location, id));
+  });
+  app.delete("/api/plugins/:id", (c) => {
+    uninstall(c.req.param("id"));
+    return c.json({});
+  });
+
   app.get("/api/accounts", (c) => c.json(store.accounts()));
 
   app.post("/api/accounts", async (c) => {
@@ -231,8 +267,10 @@ export function serve(deps: Deps, port = PORT) {
 
   app.post("/api/bookmarks/preview", async (c) => {
     const { url } = await body(c, z.object({ url: z.string() }));
-    return c.json((await render([await link(url)], "detail"))[0]);
+    return c.json((await render([await link(deps, url)], "detail"))[0]);
   });
+
+  app.post("/api/bookmarks/:id/refresh", async (c) => c.json(await refreshBookmark(deps, c.req.param("id"))));
 
   app.post("/api/bookmarks", async (c) => {
     return c.json(await add(deps, await body(c, z.object({ url: z.string(), tags: z.array(z.string()).optional(), note: z.string().optional() }))));

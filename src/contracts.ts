@@ -105,8 +105,15 @@ export interface Plugin {
   /**
    * A pasted link this plugin owns, as an Item, or undefined to pass. url is the link as pasted, page its fetched metadata.
    * Plugins are asked before web, which takes every link; the same externalId as sync merges a pasted link with its synced copy.
+   * A plugin with fetch and a signed-in account is first asked with the URL alone (page.title and siteName are the hostname):
+   * if it claims the link, fetch reads the post and the public page is never loaded.
    */
   fromUrl?(url: URL, page: LinkMeta): Item | undefined;
+  /**
+   * One post, complete (a thread, exact dates), read through the signed-in page: refreshes a stored post and reads pasted links.
+   * undefined when the post is gone or the URL is not this plugin's. Throw NeedsAuth when logged out.
+   */
+  fetch?(ctx: SyncContext, url: URL): Promise<Item | undefined>;
   /**
    * "card" is the entry in the timeline; "detail" is the opened post with everything saved about it.
    * Build with html`` so text is escaped. No scripts: use <details>, <video controls> and links for interaction.
@@ -218,6 +225,20 @@ export interface Facets {
   tags: ({ name: string; count: number } & TagStyle)[];
 }
 
+/**
+ * Where plugins come from. A folder or file is live: its plugins load straight from disk, and the first location with an id wins.
+ * A Git source is a catalogue: its plugins run only once installed, which copies them into the personal folder.
+ */
+export interface Source {
+  kind: "folder" | "file" | "git";
+  location: string; // an absolute path, or the Git URL
+  name: string;
+  removable: boolean; // the personal and bundled folders are not
+  error?: string;
+  /** active: loaded from here; shadowed: an earlier location has the same id; available, installed, update: a Git source's. */
+  plugins: { id: string; name: string; description?: string; site?: string; state: "active" | "shadowed" | "available" | "installed" | "update" }[];
+}
+
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp. */
 export interface Api {
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
@@ -244,6 +265,8 @@ export interface Api {
   "POST /api/bookmarks/preview": { in: { url: string }; out: RenderedBookmark };
   /** Saves a link (http/https). An already saved link comes back with the new tags merged in. */
   "POST /api/bookmarks": { in: { url: string; tags?: string[]; note?: string }; out: Bookmark };
+  /** Re-reads the post through its plugin's fetch, keeping tags, note, collections and savedAt; html is the detail view. 400: the plugin cannot; 409: signed out; 404: gone. */
+  "POST /api/bookmarks/:id/refresh": { out: RenderedBookmark };
   "GET /api/facets": { out: Facets };
   /** A key left out stays as it is; null clears it. The tag need not be on any bookmark yet. */
   "PUT /api/tags/:name": { in: { color?: TagColor | null; icon?: string | null }; out: {} };
@@ -251,5 +274,16 @@ export interface Api {
   "PUT /api/media/policy": { in: MediaPolicy; out: MediaPolicy };
   "GET /api/media/usage": { out: { total: number; accounts: Record<string, number> } };
   "DELETE /api/media": { query: { account?: string } };
+  /** Locations in load order, then Git sources; a Git source not cloned yet is cloned first. */
+  "GET /api/sources": { out: Source[] };
+  /** An absolute path (a folder, or a .ts file named by its id) is added as a live location; a Git URL (https, ssh, scp-style or file) is cloned. */
+  "POST /api/sources": { in: { location: string }; out: Source };
+  /** A removed Git source's installed plugins stay. */
+  "DELETE /api/sources": { in: { location: string } };
+  "POST /api/sources/refresh": { out: Source[] };
+  /** Copies a Git source's plugin into the personal folder; again on an installed one updates it. changed: the file was new or differed. */
+  "POST /api/plugins/install": { in: { location: string; id: string }; out: { id: string; changed: boolean } };
+  /** Only a plugin installed from a Git source and used by no account (409). */
+  "DELETE /api/plugins/:id": {};
   "POST /api/shutdown": {};
 }

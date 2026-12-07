@@ -1,41 +1,185 @@
-/* Plugin-rendered HTML (cards and the detail view). Tailwind's reset strips element styling, so the basics come back here. */
+/* Plugin-rendered HTML (cards and the detail view). Tailwind's reset strips element styling, so the basics come back here.
+   Shared building blocks for every plugin: .text, .meta, .avatar, .media, .quote, .metrics, .icon. */
 
 .plugin-body {
   overflow-wrap: anywhere;
-  line-height: 1.6;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+/* The opened post reads at a larger size. */
+.plugin-body[data-view="detail"] {
+  font-size: 16px;
+  line-height: 1.5;
 }
 
 .plugin-body > * + * {
-  margin-top: 0.625rem;
+  margin-top: 0.75rem;
 }
 
-.plugin-body :is(h1, h2, h3, h4) {
+.plugin-body h1,
+.plugin-body h2,
+.plugin-body h3,
+.plugin-body h4 {
   font-weight: 600;
   line-height: 1.35;
 }
 
-.plugin-body :is(h1, h2) {
+.plugin-body h1,
+.plugin-body h2 {
   font-size: 1.125em;
 }
 
-.plugin-body a {
-  color: var(--info-foreground);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+/* Post prose: line breaks kept, clamped to 8 lines in the timeline. */
+.plugin-body .text {
+  white-space: pre-line;
 }
 
-.plugin-body :is(img, video, iframe) {
-  max-width: 100%;
-  border-radius: calc(var(--radius) + 2px);
-  border: 1px solid var(--border);
+.plugin-body[data-view="card"] .text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  overflow: hidden;
+}
+
+/* WebKit's line clamp pulls a link that ends the text up beside the ellipsis; trailing text stops it. */
+.plugin-body[data-view="card"] .text::after {
+  content: "\200b";
+}
+
+/* Secondary facts: handle, time, domain. */
+.plugin-body .meta {
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+/* 36 px circle; a grey disc when the image is missing. */
+.plugin-body .avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 9999px;
+  background: var(--muted);
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+
+.plugin-body a {
+  color: var(--brand);
+  text-decoration: none;
+}
+
+.plugin-body a:hover {
+  text-decoration: underline;
+}
+
+/* Images and videos: full width, height reserved from their width/height attributes, an inset hairline instead of a border. */
+.plugin-body img:not(.avatar),
+.plugin-body video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+  object-fit: cover;
+}
+
+.plugin-body[data-view="card"] img:not(.avatar),
+.plugin-body[data-view="card"] video {
+  max-height: 512px;
 }
 
 .plugin-body video {
-  width: 100%;
-  background: black;
+  background: var(--muted);
 }
 
-.plugin-body :is(ul, ol) {
+/* A media group: 2 columns with a 2 px gap; the radius and hairline are on the group. */
+.plugin-body .media {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  border-radius: 12px;
+  overflow: hidden;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+
+.plugin-body .media > :only-child {
+  grid-column: span 2;
+}
+
+.plugin-body .media img,
+.plugin-body .media video {
+  height: 100%;
+  border-radius: 0;
+  outline: none;
+}
+
+/* An embedded post: its own header, text, media. */
+.plugin-body .quote {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  font-size: 14px;
+}
+
+.plugin-body[data-view="card"] .quote .text {
+  -webkit-line-clamp: 4;
+}
+
+.plugin-body[data-view="card"] .quote .media,
+.plugin-body[data-view="card"] .quote img:not(.avatar),
+.plugin-body[data-view="card"] .quote video {
+  max-height: 240px;
+}
+
+/* The card's last line: counts as icon + number, left-aligned. The frame sets --row-actions to keep its buttons on the same line. */
+.plugin-body .metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  padding-inline-end: var(--row-actions, 0px);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-body .metrics > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.plugin-body .metrics b {
+  font-weight: 400;
+}
+
+.plugin-body[data-view="detail"] .metrics {
+  font-size: 14px;
+}
+
+.plugin-body[data-view="detail"] .metrics b {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+/* Lucide-style stroke icon, 16 px. */
+.plugin-body .icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.plugin-body ul,
+.plugin-body ol {
   padding-left: 1.25rem;
   list-style: disc;
 }
@@ -50,15 +194,23 @@
   color: var(--muted-foreground);
 }
 
-.plugin-body :is(pre, code) {
+.plugin-body pre,
+.plugin-body code {
   font-family: var(--font-mono);
   font-size: 0.875em;
   background: var(--muted);
-  border-radius: calc(var(--radius) - 4px);
+  border-radius: 8px;
 }
 
 .plugin-body code {
   padding: 0.1em 0.3em;
+}
+
+/* A code block's lines share the block's background. */
+.plugin-body pre code {
+  padding: 0;
+  background: none;
+  font-size: 1em;
 }
 
 .plugin-body pre {
@@ -68,7 +220,7 @@
 
 .plugin-body details {
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 8px;
   padding: 0.5rem 0.75rem;
 }
 

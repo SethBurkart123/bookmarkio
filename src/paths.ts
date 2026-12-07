@@ -10,5 +10,7 @@ export const paths = {
   profiles: join(HOME, "profiles"),
   media: join(HOME, "media"),
   captures: join(HOME, "captures"),
+  personal: join(HOME, "plugins"), // the user's own plugins: written over MCP or installed from a Git source
+  sources: join(HOME, "sources"), // clones of Git sources
   plugins: process.env.BOOKMARKEST_PLUGINS ?? join(import.meta.dir, "../plugins"),
 };

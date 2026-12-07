@@ -192,7 +192,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["add_bookmark", "capture", "connect_account", "inspect_account", "list_accounts", "list_bookmarks", "list_plugins", "read_plugin", "resume_account", "tag_bookmarks", "test_sync", "write_plugin"],
+    ["add_bookmark", "capture", "connect_account", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_plugins", "list_sources", "read_plugin", "refresh_bookmark", "resume_account", "tag_bookmarks", "test_sync", "write_plugin"],
   );
 
   const source = plugin("srvnew", "return html`new`;");
@@ -234,7 +234,7 @@ test("MCP: an agent adds a new platform end to end", async () => {
   expect(await listed("srvbroken")).toMatchObject({ id: "srvbroken", loads: false, error: expect.stringContaining('line 2:19 Expected identifier but found ","') });
   rmSync(join(paths.plugins, "srvbroken.ts"));
 
-  expect(await call("write_plugin", { id: "srvadd", source: plugin("srvadd", "return html`a`;") })).toMatchObject({ file: join(paths.plugins, "srvadd.ts") });
+  expect(await call("write_plugin", { id: "srvadd", source: plugin("srvadd", "return html`a`;") })).toMatchObject({ file: join(paths.personal, "srvadd.ts") });
   expect(await listed("srvadd")).toMatchObject({ name: "SRVADD", loginUrl: "https://srvadd.test/login", loads: true });
 
   expect(await call("connect_account", { plugin: "srvadd" })).toEqual({ id: "srvadd", plugin: "srvadd", profile: "default", status: "needs_auth", enabled: true });

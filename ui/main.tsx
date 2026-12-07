@@ -1,15 +1,20 @@
 import { CSPProvider } from "@base-ui/react/csp-provider";
-import { CircleAlertIcon } from "lucide-react";
+import { PlusIcon, SettingsIcon, TriangleAlertIcon, WifiOffIcon } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
-import type { Account, AppEvent, Facets } from "../src/contracts.ts";
+import type { Account, Api, AppEvent, Facets } from "../src/contracts.ts";
+import { Add } from "./add.tsx";
 import { api } from "./api.ts";
-import { Integrations } from "./integrations.tsx";
-import { Palette, type View } from "./palette.tsx";
+import { Feed, type Filter } from "./feed.tsx";
+import { Filters, ROW } from "./filters.tsx";
+import { Settings } from "./settings.tsx";
+import { TopBar, type View } from "./topbar.tsx";
+import { Button } from "@/components/ui/button";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
+  SidebarHeader,
   SidebarInset,
   SidebarMenu,
   SidebarMenuButton,
@@ -18,20 +23,26 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { ToastProvider, toastManager } from "@/components/ui/toast";
-import { Feed, Filters, type Filter } from "./feed.tsx";
-import { Storage } from "./storage.tsx";
 
-// Matches no row of the tree, so nothing in it looks selected while Integrations or Storage is open.
-const ELSEWHERE: Filter = { plugin: "\u0000" };
+const VIEW = "bookmarkest.view";
 
 function App() {
-  const [view, setView] = useState<View>("Library");
-  const [plugins, setPlugins] = useState<{ id: string; name: string }[]>([]);
+  const [plugins, setPlugins] = useState<Api["GET /api/plugins"]["out"]>([]);
   const [accounts, setAccounts] = useState<Account[]>();
   const [facets, setFacets] = useState<Facets>();
   const [filter, setFilter] = useState<Filter>({});
   const [bookmarksChanged, setBookmarksChanged] = useState(0);
   const [online, setOnline] = useState(true);
+  // null while closed; otherwise the section Settings opens on ("" for its default).
+  const [settings, setSettings] = useState<string | null>(null);
+  const [view, setView] = useState<View>(() => {
+    try {
+      return localStorage.getItem(VIEW) === "table" ? "table" : "feed";
+    } catch {
+      return "feed";
+    }
+  });
+  const [adding, setAdding] = useState(false);
   const { setOpenMobile } = useSidebar();
 
   function apply(e: AppEvent) {
@@ -44,16 +55,19 @@ function App() {
     }
   }
 
-  const show = (v: View) => {
-    setView(v);
+  const openSettings = (section = "") => {
+    setSettings(section);
     setOpenMobile(false);
   };
-  const pick = (f: Filter) => {
-    setFilter(f);
-    show("Library");
-  };
 
-  useEffect(() => void api("GET /api/facets").then(setFacets), [bookmarksChanged]);
+  const loadFacets = () => api("GET /api/facets").then(setFacets);
+  useEffect(() => void loadFacets(), [bookmarksChanged]);
+  const pickView = (next: View) => {
+    setView(next);
+    try {
+      localStorage.setItem(VIEW, next);
+    } catch {}
+  };
 
   useEffect(() => {
     const loadAccounts = () => api("GET /api/accounts").then(setAccounts);
@@ -85,49 +99,75 @@ function App() {
       const unreachable = reason instanceof TypeError && /load failed|fetch/i.test(reason.message);
       toastManager.add({ type: "error", title: unreachable ? "Can't reach the server." : reason instanceof Error ? reason.message : String(reason) });
     };
+    // Asked for by views that cannot reach this state: the empty library's "Connect", a tag's new colour.
+    const onSettings = () => openSettings();
     addEventListener("unhandledrejection", onRejection);
     addEventListener("focus", loadPlugins);
+    addEventListener("bookmarkest:settings", onSettings);
+    addEventListener("bookmarkest:tags", loadFacets);
     return () => {
       events.close();
       clearTimeout(refresh);
       removeEventListener("unhandledrejection", onRejection);
       removeEventListener("focus", loadPlugins);
+      removeEventListener("bookmarkest:settings", onSettings);
+      removeEventListener("bookmarkest:tags", loadFacets);
     };
   }, []);
 
-  const names = Object.fromEntries(plugins.map((p) => [p.id, p.name]));
-  const stuck = accounts?.some((a) => a.status === "paused" || a.status === "needs_auth");
+  const stuck = accounts?.find((a) => a.status === "paused" || a.status === "needs_auth");
   return (
     <>
       {/* Served by the API, not bundled; React 19 hoists it into <head>. */}
       <link rel="stylesheet" href="/plugins.css" precedence="plugins" />
-      <Palette facets={facets} accounts={accounts ?? []} names={names} onView={show} onFilter={pick} />
-      <Sidebar>
-        <SidebarContent>{facets && <Filters facets={facets} accounts={accounts} filter={view === "Library" ? filter : ELSEWHERE} onFilter={pick} />}</SidebarContent>
-        <SidebarFooter className="border-t">
+      <Add open={adding} onOpenChange={setAdding} />
+      {accounts && <Settings open={settings !== null} onOpenChange={() => setSettings(null)} accounts={accounts} plugins={plugins} apply={apply} section={settings || undefined} />}
+      <Sidebar variant="inset">
+        {/* In the desktop window the strip above the button is the title bar: it drags and clears the traffic lights. */}
+        <SidebarHeader data-drag-region className="in-data-desktop:pt-10">
+          <Button className="w-full justify-start" onClick={() => setAdding(true)}>
+            <PlusIcon />
+            Add link
+            <kbd className="ms-auto font-sans text-xs opacity-64">C</kbd>
+          </Button>
+        </SidebarHeader>
+        <SidebarContent>{facets && <Filters facets={facets} accounts={accounts} plugins={plugins} filter={filter} onFilter={setFilter} />}</SidebarContent>
+        <SidebarFooter>
           <SidebarMenu>
             {!online && (
-              <SidebarMenuItem className="flex h-7 items-center px-2 text-warning-foreground text-xs" role="status">
+              <SidebarMenuItem className="flex h-8 items-center gap-2 px-2 text-sm text-warning-foreground" role="status">
+                <WifiOffIcon className="size-4" />
                 Offline
               </SidebarMenuItem>
             )}
-            {(["Integrations", "Storage"] as const).map((v) => (
-              <SidebarMenuItem key={v}>
-                <SidebarMenuButton isActive={view === v} aria-current={view === v ? "page" : undefined} onClick={() => show(v)}>
-                  {v}
-                  {v === "Integrations" && stuck && <CircleAlertIcon className="ms-auto text-warning" aria-label="Needs attention" role="img" />}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
+            <SidebarMenuItem>
+              <SidebarMenuButton className={ROW} onClick={() => openSettings(stuck?.plugin)}>
+                <SettingsIcon className="text-muted-foreground" />
+                Settings
+                {stuck && <TriangleAlertIcon className="ms-auto text-warning-foreground" aria-label="Needs attention" role="img" />}
+              </SidebarMenuButton>
+            </SidebarMenuItem>
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className="h-svh min-w-0 overflow-y-auto">
-        {view === "Library" && accounts && (
-          <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={pick} tags={facets?.tags ?? []} refresh={bookmarksChanged} onConnect={() => show("Integrations")} />
-        )}
-        {view === "Integrations" && accounts && <Integrations accounts={accounts} plugins={plugins} apply={apply} />}
-        {view === "Storage" && <Storage />}
+      {/* The content is one inset panel on the darker window, like a sheet of paper on a desk. */}
+      <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-[calc(100svh-1rem)] md:border">
+        <TopBar
+          facets={facets}
+          accounts={accounts ?? []}
+          plugins={plugins}
+          filter={filter}
+          onFilter={setFilter}
+          onAdd={() => setAdding(true)}
+          onSettings={openSettings}
+          view={view}
+          onView={pickView}
+        />
+        <div className="min-h-0 flex-1">
+          {accounts && (
+            <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={setFilter} tags={facets?.tags ?? []} refresh={bookmarksChanged} view={view} />
+          )}
+        </div>
       </SidebarInset>
     </>
   );

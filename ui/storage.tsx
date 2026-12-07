@@ -1,13 +1,15 @@
+import { HardDriveIcon, PowerIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Api, MediaPolicy } from "../src/contracts.ts";
+import type { Account, Api, MediaPolicy } from "../src/contracts.ts";
 import { api, bytes } from "./api.ts";
-import { Confirm, MediaControls, PageHeader, SettingRow } from "./controls.tsx";
+import { Confirm, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
+import { SiteIcon, type Plugin } from "./integrations.tsx";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const KEPT = "Posts stay in your library and show their media from the original site.";
 
-export function Storage() {
+export function Storage({ accounts, plugins }: { accounts: Account[]; plugins: Plugin[] }) {
   const [policy, setPolicy] = useState<MediaPolicy>();
   const [usage, setUsage] = useState<Api["GET /api/media/usage"]["out"]>();
   const [stopped, setStopped] = useState(false);
@@ -18,46 +20,43 @@ export function Storage() {
     api("GET /api/media/policy").then(setPolicy);
     loadUsage();
   }, []);
-  const accounts = Object.entries(usage?.accounts ?? {}).sort(([, a], [, b]) => b - a);
+  const used = Object.entries(usage?.accounts ?? {}).sort(([, a], [, b]) => b - a);
+  const pluginOf = (account: string) => {
+    const id = accounts.find((a) => a.id === account)?.plugin ?? account;
+    return plugins.find((p) => p.id === id) ?? { id, name: id };
+  };
+  // An account is named by its platform unless that platform has several.
+  const nameOf = (account: string) => {
+    const plugin = pluginOf(account);
+    return accounts.filter((a) => a.plugin === plugin.id).length > 1 ? account : plugin.name;
+  };
 
+  if (stopped) return <p className="m-auto text-muted-foreground text-sm">Server stopped. You can close this window.</p>;
   return (
-    <>
-      <PageHeader>
-        <h1 className="font-semibold text-sm">Storage</h1>
-      </PageHeader>
-      {stopped ? (
-        <p className="m-auto p-6 text-muted-foreground text-sm">Server stopped. You can close this window.</p>
-      ) : (
-        <div className="flex w-full max-w-180 flex-1 flex-col gap-6 px-6 py-4">
-          {policy && <MediaControls policy={policy} onChange={(p) => api("PUT /api/media/policy", { body: p }).then(setPolicy)} />}
+    <Pane icon={<HardDriveIcon />} title="Storage" meta={<p className="text-muted-foreground text-sm tabular-nums">{usage ? `${bytes(usage.total)} of media` : <Skeleton className="h-5 w-24" />}</p>}>
+      <Section title="Media">{policy ? <MediaControls policy={policy} onChange={(p) => api("PUT /api/media/policy", { body: p }).then(setPolicy)} /> : <Skeleton className="h-60 rounded-2xl" />}</Section>
 
-          <section className="divide-y border-t">
-            <SettingRow label="Disk usage">
-              <span className="text-sm tabular-nums">
-                {usage ? bytes(usage.total) : <Skeleton className="h-4 w-14 transition-opacity delay-200 duration-0 starting:opacity-0" />}
+      {usage && usage.total > 0 && (
+        <Section
+          title="Disk usage"
+          action={used.length > 1 && <Confirm label="Delete all" question={`Delete all ${bytes(usage.total)} of saved media?`} description={`Removes the files of every account. ${KEPT}`} onConfirm={() => deleteMedia()} />}
+        >
+          {used.map(([account, n]) => (
+            <SettingRow key={account} icon={<SiteIcon plugin={pluginOf(account)} />} label={<span className="font-medium">{nameOf(account)}</span>} className="pe-2">
+              <span className="h-1.5 w-24 overflow-hidden rounded-full bg-muted max-sm:hidden">
+                <span className="block h-full rounded-full bg-brand/70" style={{ width: `${(n / usage.total) * 100}%` }} />
               </span>
-              {usage && usage.total > 0 && (
-                <Confirm label="Delete" question={`Delete all ${bytes(usage.total)} of saved media?`} description={`Removes the files of every account. ${KEPT}`} onConfirm={() => deleteMedia()} />
-              )}
+              <span className="w-16 text-end text-muted-foreground text-sm tabular-nums">{bytes(n)}</span>
+              <Confirm label="Delete media" question={`Delete ${bytes(n)} of media from ${nameOf(account)}?`} description={KEPT} onConfirm={() => deleteMedia(account)} />
             </SettingRow>
-            {accounts.length > 1 && (
-              <ul className="ml-6 divide-y text-sm">
-                {accounts.map(([account, n]) => (
-                  <li key={account} className="flex min-h-12 items-center gap-4 py-2">
-                    <span className="min-w-0 flex-1 truncate">{account}</span>
-                    <span className="text-muted-foreground tabular-nums">{bytes(n)}</span>
-                    <Confirm label="Delete" question={`Delete ${bytes(n)} of media from ${account}?`} description={KEPT} onConfirm={() => deleteMedia(account)} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <Button variant="ghost" size="sm" className="mt-auto -ms-2.5 self-start text-muted-foreground" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
-            Stop server
-          </Button>
-        </div>
+          ))}
+        </Section>
       )}
-    </>
+
+      <Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
+        <PowerIcon />
+        Stop server
+      </Button>
+    </Pane>
   );
 }
