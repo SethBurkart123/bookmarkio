@@ -237,7 +237,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           )}
         />
         {/* bookmarkest: stretches with the button and takes its justify, so `w-full justify-start` puts the label left and the key hint right */}
-        <span className="relative inline-flex flex-1 items-center justify-[inherit] gap-[inherit]">
+        <span className="relative inline-flex flex-1 items-center [justify-content:inherit] gap-[inherit]">
           {loading ? (
             <>
               <span className="flex items-center justify-center gap-[inherit] opacity-0">

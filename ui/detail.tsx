@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, CheckIcon, LinkIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, ChevronsRightIcon, LinkIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, Moment, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
@@ -71,7 +71,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
 
   const close = (
     <IconButton label="Close" onClick={onClose}>
-      <XIcon />
+      <ChevronsRightIcon />
     </IconButton>
   );
   const retry = failed === id && (
@@ -143,6 +143,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
   return (
     <>
       <Bar>
+        {close}
         <PlatformIcon plugin={site} />
         {[...new Set(b.memberships?.map((m) => m.collection) ?? b.collections)].filter(Boolean).map((c) => (
           <span key={c} className={cn(PILL, "text-muted-foreground")}>
@@ -164,7 +165,6 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
           <IconButton label={copied ? "Copied" : "Copy link"} onClick={copy}>
             {copied ? <CheckIcon /> : <LinkIcon />}
           </IconButton>
-          {close}
         </span>
       </Bar>
       <div className="@container">
