@@ -34,17 +34,22 @@ type Doc = { doc: string };
 type Count = { name: string; count: number };
 
 /** v1 documents have no collections or tags. */
+/** Accounts from before shared profiles live in a profile named after their id. */
+const toAccount = (r: Doc): Account => {
+  const a = JSON.parse(r.doc);
+  return { profile: a.id, ...a };
+};
 const toBookmark = (r: Doc): Bookmark => ({ collections: [], tags: [], ...JSON.parse(r.doc) });
 const hasValue = (field: string) => `EXISTS (SELECT 1 FROM json_each(b.doc, '$.${field}') WHERE value = ?)`;
 
 export const store = {
   accounts(): Account[] {
-    return db.query<Doc, []>("SELECT doc FROM accounts ORDER BY id").all().map((r) => JSON.parse(r.doc));
+    return db.query<Doc, []>("SELECT doc FROM accounts ORDER BY id").all().map(toAccount);
   },
 
   account(id: string): Account | undefined {
     const row = db.query<Doc, [string]>("SELECT doc FROM accounts WHERE id = ?").get(id);
-    return row ? JSON.parse(row.doc) : undefined;
+    return row ? toAccount(row) : undefined;
   },
 
   saveAccount(a: Account): void {

@@ -107,7 +107,7 @@ function server(deps: Deps) {
         "Open a URL headlessly in the account's signed-in browser profile and save what it loads: every JSON fetch/xhr response (url, method, request headers, post data, body file), the DOM and a screenshot. Returns an index of files on disk; read them to find the data the plugin should pull. scrolls loads more of an infinite feed.",
       inputSchema: { accountId: z.string(), url: z.string().url(), waitMs: z.number().int().min(0).optional(), scrolls: z.number().int().min(0).optional() },
     },
-    async ({ accountId, url, waitMs, scrolls }) => json(await deps.access.capture(account(accountId).id, url, { waitMs, scrolls })),
+    async ({ accountId, url, waitMs, scrolls }) => json(await deps.access.capture(account(accountId).profile, url, { waitMs, scrolls })),
   );
 
   mcp.registerTool(

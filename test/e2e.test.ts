@@ -57,12 +57,12 @@ const BASE = `http://127.0.0.1:${site.port}`;
 
 const PARSE_V1 = `const items = body.items.map((p) => ({ externalId: p.id, text: p.text, author: p.author, image: p.image })); const next = body.next;`;
 const PARSE_V2 = `const items = body.data.entries.map((p) => ({ externalId: p.rest_id, text: p.full_text, author: p.user.screen_name, image: p.media_url })); const next = body.cursor;`;
-const pluginSource = (parse: string) => `import { NeedsAuth, html, mediaSrc } from "${join(import.meta.dir, "../src/contracts.ts")}";
+const pluginSource = (parse: string, id = "e2efix", loginPath = "/login") => `import { NeedsAuth, html, mediaSrc } from "${join(import.meta.dir, "../src/contracts.ts")}";
 const BASE = "${BASE}";
 export default {
-  id: "e2efix",
+  id: "${id}",
   name: "Fixture",
-  loginUrl: BASE + "/login",
+  loginUrl: BASE + "${loginPath}",
   feeds: () => [{ id: "bookmarks", name: "Bookmarks" }, { id: "likes", name: "Likes" }],
   async *sync(ctx, feed) {
     await ctx.page.goto(BASE + "/");
@@ -87,16 +87,19 @@ export default {
 };
 `;
 await Bun.write(join(paths.plugins, "e2efix.ts"), pluginSource(PARSE_V1));
+// Another platform behind the same login; its own sign-in page sets no cookie.
+await Bun.write(join(paths.plugins, "e2efix2.ts"), pluginSource(PARSE_V1, "e2efix2", "/"));
 
 // ---- the real sections; only the headed sign-in window is replaced by setting the cookie headlessly ----
 
 const realAccess = createAccess();
-const access = { ...realAccess, signIn: (id: string, url: string) => realAccess.withPage(id, async (page) => void (await page.goto(url))) };
+const access = { ...realAccess, signIn: (profile: string, url: string) => realAccess.withPage(profile, async (page) => void (await page.goto(url))) };
 const index = createSearchIndex();
 const media = createMedia();
 const sync = createSync({ access, media, index });
 const server = serve({ access, media, index, sync }, 0);
 const ID = "e2efix";
+const ID2 = "e2efix2";
 
 const api = (path: string, init?: RequestInit) => fetch(server.url + path, init);
 const getJson = async <T = any>(path: string): Promise<T> => (await api(path)).json() as Promise<T>;
@@ -128,8 +131,8 @@ void (async () => {
 await until("the event stream", () => api("/api/health").then((r) => r.ok));
 
 /** The account as it was at the end of the first sync run that started after event number `from`. */
-function runEnded(from: number): Account | undefined {
-  const states = events.slice(from).flatMap((e) => (e.type === "account" && e.account.id === ID ? [e.account] : []));
+function runEnded(from: number, id = ID): Account | undefined {
+  const states = events.slice(from).flatMap((e) => (e.type === "account" && e.account.id === id ? [e.account] : []));
   const started = states.findIndex((a) => a.status === "syncing");
   return started < 0 ? undefined : states.slice(started).find((a) => a.status !== "syncing");
 }
@@ -150,7 +153,7 @@ afterAll(async () => {
 test("1-2. creating an account signs in and syncs every post once, rendered, with collection facets", async () => {
   const t = performance.now();
   const from = events.length;
-  expect(await send("POST", "/api/accounts", { plugin: "e2efix" })).toMatchObject({ id: ID, status: "needs_auth" });
+  expect(await send("POST", "/api/accounts", { plugin: "e2efix" })).toMatchObject({ id: ID, profile: "default", status: "needs_auth" });
   expect(await until("first sync", () => runEnded(from))).toMatchObject({ status: "idle" });
   timings.firstSync5Posts = performance.now() - t;
 
@@ -167,6 +170,13 @@ test("1-2. creating an account signs in and syncs every post once, rendered, wit
   expect(facets.plugins.find((p) => p.id === "e2efix")).toEqual({
     id: "e2efix", name: "Fixture", count: 5, collections: [{ name: "Bookmarks", count: 4 }, { name: "Likes", count: 3 }],
   });
+});
+
+test("2b. an account of another plugin joins profile default and syncs on the login already there", async () => {
+  const from = events.length;
+  expect(await send("POST", "/api/accounts", { plugin: ID2 })).toMatchObject({ id: ID2, profile: "default", status: "needs_auth" });
+  expect(await until("the second account's first sync", () => runEnded(from, ID2))).toMatchObject({ status: "idle" });
+  expect(await getJson<RenderedBookmark[]>(`/api/bookmarks?plugin=${ID2}`)).toHaveLength(5);
 });
 
 test("3. images are downloaded and served", async () => {
@@ -203,7 +213,7 @@ test("6. the event stream carried account and bookmark events", () => {
 });
 
 test("7. an expired session asks for sign-in, and signing in recovers", async () => {
-  await access.withPage(ID, (page) => page.context().clearCookies());
+  await access.withPage("default", (page) => page.context().clearCookies());
   expect(await syncOverHttp()).toMatchObject({ status: "needs_auth" });
   const recovered = await syncOverHttp(`/api/accounts/${ID}/signin`);
   expect(recovered).toMatchObject({ status: "idle" });
@@ -264,6 +274,8 @@ test("9. deleting the account leaves nothing behind", async () => {
   expect(await send("DELETE", `/api/accounts/${ID}`)).toEqual({});
   expect(await fixtureBookmarks()).toEqual([]);
   expect(existsSync(join(paths.media, ID))).toBe(false);
-  expect(existsSync(join(paths.profiles, ID))).toBe(false);
+  expect(existsSync(join(paths.profiles, "default"))).toBe(true); // still signed in for e2efix2
   expect((await index.search("sourdough rye flour")).filter((id) => id.startsWith(`${ID}:`))).toEqual([]);
+  expect(await send("DELETE", `/api/accounts/${ID2}`)).toEqual({});
+  expect(existsSync(join(paths.profiles, "default"))).toBe(false);
 });

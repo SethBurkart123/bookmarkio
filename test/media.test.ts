@@ -45,7 +45,7 @@ const url = (path: string) => `${server.url.origin}${path}`;
 let n = 0;
 /** Stores a bookmark on a fresh account and returns it. */
 function bookmark(attachments: [Attachment["type"], string][], accountPolicy?: MediaPolicy, accountId = `acc${++n}`): Bookmark {
-  if (!store.account(accountId)) store.saveAccount({ id: accountId, plugin: "test", status: "idle", media: accountPolicy });
+  if (!store.account(accountId)) store.saveAccount({ id: accountId, plugin: "test", profile: accountId, status: "idle", media: accountPolicy });
   const b: Bookmark = {
     id: `${accountId}:${++n}`,
     accountId,

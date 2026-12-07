@@ -47,8 +47,8 @@ const body = <T>(c: Context, schema: z.ZodType<T>) => c.req.json().then((v) => p
 /** Signs in, then syncs. Never rejects: a failure becomes the account's lastError. */
 export async function signIn(deps: Deps, id: string) {
   try {
-    const plugin = await loadPlugin(account(id).plugin);
-    await deps.access.signIn(id, plugin.loginUrl);
+    const { plugin, profile } = account(id);
+    await deps.access.signIn(profile, (await loadPlugin(plugin)).loginUrl);
     store.updateAccount(id, { status: "idle" });
     await deps.sync.run(id);
   } catch (e) {
@@ -139,7 +139,11 @@ export function serve(deps: Deps, port = PORT) {
     });
     let id = plugin;
     for (let n = 2; store.account(id); n++) id = `${plugin}-${n}`;
-    const created: Account = { id, plugin, status: "needs_auth" };
+    // Accounts of one plugin would overwrite each other's cookies, so each takes the first profile its plugin is not in yet.
+    const taken = new Set(store.accounts().filter((a) => a.plugin === plugin).map((a) => a.profile));
+    let profile = "default";
+    for (let n = 2; taken.has(profile); n++) profile = `default-${n}`;
+    const created: Account = { id, plugin, profile, status: "needs_auth" };
     store.saveAccount(created);
     void signIn(deps, id);
     return c.json(created);
@@ -152,11 +156,12 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.delete("/api/accounts/:id", async (c) => {
-    const id = account(c.req.param("id")).id;
-    // deleteProfile waits out a running sync, so nothing is stored for the account after the cleanup below.
-    await deps.access.deleteProfile(id);
-    await Promise.all(store.bookmarks({ accountId: id }).map((b) => deps.index.remove(b.id)));
-    store.deleteAccount(id);
+    const { id, profile } = account(c.req.param("id"));
+    const bookmarks = store.bookmarks({ accountId: id });
+    store.deleteAccount(id); // a running sync of this account stops at its next item
+    await Promise.all(bookmarks.map((b) => deps.index.remove(b.id)));
+    // The profile goes with its last account; until then it holds the other accounts' sessions.
+    if (!store.accounts().some((a) => a.profile === profile)) await deps.access.deleteProfile(profile);
     await deps.media.delete(id);
     return c.json({});
   });

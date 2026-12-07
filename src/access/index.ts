@@ -9,17 +9,17 @@ const HOST_OS = process.platform === "darwin" ? "macos" : process.platform === "
 
 type Identity = { config: Record<string, unknown>; firefox_user_prefs: Record<string, unknown> };
 
-function profileDir(accountId: string) {
-  // The id names a directory we later delete recursively, so it must not escape paths.profiles.
-  if (!/^[\w-]+$/.test(accountId)) throw new Error(`invalid account id: ${accountId}`);
-  return join(paths.profiles, accountId);
+function profileDir(profile: string) {
+  // The name is a directory we later delete recursively, so it must not escape paths.profiles.
+  if (!/^[\w-]+$/.test(profile)) throw new Error(`invalid profile name: ${profile}`);
+  return join(paths.profiles, profile);
 }
 
-const identityFile = (accountId: string) => `${profileDir(accountId)}.fingerprint.json`;
+const identityFile = (profile: string) => `${profileDir(profile)}.fingerprint.json`;
 
 /** The device this profile presents, generated on first use and replayed on every launch after. */
-async function identity(accountId: string): Promise<Identity> {
-  const file = Bun.file(identityFile(accountId));
+async function identity(profile: string): Promise<Identity> {
+  const file = Bun.file(identityFile(profile));
   if (await file.exists()) return file.json();
   // Camoufox re-randomizes WebGL, seeds and window position on each launch, so keep its whole
   // generated config (CAMOU_CONFIG_<n> env chunks), not just the BrowserForge fingerprint.
@@ -35,21 +35,21 @@ async function identity(accountId: string): Promise<Identity> {
   return id;
 }
 
-/** A profile can be open in only one process, so every operation on one account runs after the previous one. */
+/** A profile can be open in only one process, so every operation on one profile runs after the previous one. */
 const queues = new Map<string, Promise<unknown>>();
-function exclusive<T>(accountId: string, fn: () => Promise<T>): Promise<T> {
-  const run = (queues.get(accountId) ?? Promise.resolve()).then(fn);
-  queues.set(accountId, run.catch(() => {}));
+function exclusive<T>(profile: string, fn: () => Promise<T>): Promise<T> {
+  const run = (queues.get(profile) ?? Promise.resolve()).then(fn);
+  queues.set(profile, run.catch(() => {}));
   return run;
 }
 
-/** Opens the account's browser for the length of fn; it never outlives the call. */
-function session<T>(accountId: string, headless: boolean, fn: (context: BrowserContext) => Promise<T>): Promise<T> {
-  return exclusive(accountId, async () => {
-    const user_data_dir = profileDir(accountId);
+/** Opens the profile's browser for the length of fn; it never outlives the call. */
+function session<T>(profile: string, headless: boolean, fn: (context: BrowserContext) => Promise<T>): Promise<T> {
+  return exclusive(profile, async () => {
+    const user_data_dir = profileDir(profile);
     await mkdir(user_data_dir, { recursive: true });
     // Saved keys win over Camoufox's fresh random ones; i_know_what_im_doing silences its manual-config warnings.
-    const context = await Camoufox({ headless, user_data_dir, os: HOST_OS, ...(await identity(accountId)), i_know_what_im_doing: true });
+    const context = await Camoufox({ headless, user_data_dir, os: HOST_OS, ...(await identity(profile)), i_know_what_im_doing: true });
     try {
       return await fn(context);
     } finally {
@@ -62,14 +62,14 @@ function session<T>(accountId: string, headless: boolean, fn: (context: BrowserC
 const firstPage = async (context: BrowserContext) => context.pages()[0] ?? (await context.newPage());
 
 export function createAccess(): Access {
-  const withPage = <T>(accountId: string, fn: (page: Page) => Promise<T>) =>
-    session(accountId, true, async (context) => fn(await firstPage(context)));
+  const withPage = <T>(profile: string, fn: (page: Page) => Promise<T>) =>
+    session(profile, true, async (context) => fn(await firstPage(context)));
 
   return {
     withPage,
 
-    signIn: (accountId, url) =>
-      session(accountId, false, async (context) => {
+    signIn: (profile, url) =>
+      session(profile, false, async (context) => {
         // Closing a window on macOS need not quit the browser, so "done" means every tab and popup is closed.
         const done = new Promise<void>((resolve) => {
           const watch = (page: Page) => page.on("close", () => context.pages().length === 0 && resolve());
@@ -82,9 +82,9 @@ export function createAccess(): Access {
         await done;
       }),
 
-    capture: (accountId, url, { waitMs = 5000, scrolls = 0 } = {}) =>
-      withPage(accountId, async (page) => {
-        const dir = join(paths.captures, `${accountId}-${Date.now()}`);
+    capture: (profile, url, { waitMs = 5000, scrolls = 0 } = {}) =>
+      withPage(profile, async (page) => {
+        const dir = join(paths.captures, `${profile}-${Date.now()}`);
         await mkdir(dir, { recursive: true });
         const saved: Promise<CapturedResponse | undefined>[] = [];
         page.on("response", (response) => {
@@ -122,12 +122,12 @@ export function createAccess(): Access {
         return { dir, html, screenshot, responses };
       }),
 
-    deleteProfile: (accountId) =>
-      exclusive(accountId, async () => {
-        await rm(profileDir(accountId), { recursive: true, force: true });
-        await rm(identityFile(accountId), { force: true });
-        // Captures hold signed-in responses; "<id>-<timestamp>" so that deleting "x" leaves "x-2" alone.
-        const captures = new RegExp(`^${accountId}-\\d+$`);
+    deleteProfile: (profile) =>
+      exclusive(profile, async () => {
+        await rm(profileDir(profile), { recursive: true, force: true });
+        await rm(identityFile(profile), { force: true });
+        // Captures hold signed-in responses; "<profile>-<timestamp>" so that deleting "x" leaves "x-2" alone.
+        const captures = new RegExp(`^${profile}-\\d+$`);
         for (const dir of await readdir(paths.captures).catch(() => []))
           if (captures.test(dir)) await rm(join(paths.captures, dir), { recursive: true });
       }),

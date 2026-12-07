@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Access, Bookmark, Capture, Facets, Media, SearchIndex, Sync } from "../src/contracts";
+import type { Access, Account, Bookmark, Capture, Facets, Media, SearchIndex, Sync } from "../src/contracts";
 import { paths } from "../src/paths";
 import { serve } from "../src/server";
 import { store } from "../src/store";
@@ -50,18 +50,21 @@ test("host and origin checks", async () => {
 
 test("creating an account signs in, then goes idle and syncs", async () => {
   const res = await post("/api/accounts", { plugin: "srv" });
-  expect(await res.json()).toMatchObject({ id: "srv", status: "needs_auth" });
-  expect(access.signIn).toHaveBeenCalledWith("srv", "https://srv.test/login");
+  expect(await res.json()).toMatchObject({ id: "srv", profile: "default", status: "needs_auth" });
+  expect(access.signIn).toHaveBeenCalledWith("default", "https://srv.test/login");
   finishSignIn();
   await Bun.sleep(20);
   expect(store.account("srv")?.status).toBe("idle");
   expect(sync.run).toHaveBeenCalledWith("srv");
-  expect(await (await post("/api/accounts", { plugin: "srv" })).json()).toMatchObject({ id: "srv-2" });
+  // One profile per plugin per account: a second srv account moves on, the first srvbad account shares "default".
+  expect(await (await post("/api/accounts", { plugin: "srv" })).json()).toMatchObject({ id: "srv-2", profile: "default-2" });
+  expect(await (await post("/api/accounts", { plugin: "srvbad" })).json()).toMatchObject({ id: "srvbad", profile: "default" });
+  for (const id of ["srv", "srv-2", "srvbad"]) store.deleteAccount(id); // frees "default" for e2e.test.ts, which shares this store
   expect((await post("/api/accounts", { plugin: "nope" })).status).toBe(400);
 });
 
 test("bookmarks render through plugins, escape, fall back, and follow search order", async () => {
-  store.saveAccount({ id: "feed", plugin: "srv", status: "idle" });
+  store.saveAccount({ id: "feed", plugin: "srv", profile: "feed", status: "idle" });
   store.saveBookmark(bookmark("feed", "srv", 1, "hi <script>x</script>"));
   store.saveBookmark(bookmark("feed", "srvbad", 2, "bad <b>"));
   const feed: any[] = await (await api("/api/bookmarks?plugin=srv")).json();
@@ -115,7 +118,7 @@ test("events stream store changes", async () => {
   const controller = new AbortController();
   const res = await api("/api/events", { signal: controller.signal });
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
-  store.saveAccount({ id: "evt", plugin: "srv", status: "idle" });
+  store.saveAccount({ id: "evt", plugin: "srv", profile: "evt", status: "idle" });
   let text = "";
   while (!text.includes('"evt"')) text += (await reader.read()).value;
   expect(text).toContain('data: {"type":"account","account":{"id":"evt"');
@@ -135,15 +138,24 @@ test("media: traversal refused, ranges served", async () => {
   expect(await ranged.text()).toBe("2345");
 });
 
-test("deleting an account removes everything", async () => {
-  store.saveAccount({ id: "gone", plugin: "srv", status: "idle" });
+test("deleting an account removes everything; its profile goes with the last account in it", async () => {
+  store.saveAccount({ id: "gone", plugin: "srv", profile: "shared", status: "idle" });
+  store.saveAccount({ id: "stays", plugin: "srvbad", profile: "shared", status: "idle" });
   store.saveBookmark(bookmark("gone", "srv", 1, "a"));
   expect((await api("/api/accounts/gone", { method: "DELETE" })).status).toBe(200);
   expect(index.remove).toHaveBeenCalledWith("gone:1");
   expect(media.delete).toHaveBeenCalledWith("gone");
-  expect(access.deleteProfile).toHaveBeenCalledWith("gone");
+  expect(access.deleteProfile).not.toHaveBeenCalled();
   expect(store.account("gone")).toBeUndefined();
   expect((await api("/api/accounts/gone", { method: "DELETE" })).status).toBe(404);
+  expect((await api("/api/accounts/stays", { method: "DELETE" })).status).toBe(200);
+  expect(access.deleteProfile).toHaveBeenCalledWith("shared");
+});
+
+test("an account stored before shared profiles keeps a profile named after its id", async () => {
+  store.saveAccount({ id: "legacy", plugin: "srv", status: "idle" } as Account);
+  expect(store.account("legacy")?.profile).toBe("legacy");
+  expect(((await (await api("/api/accounts")).json()) as Account[]).find((a) => a.id === "legacy")?.profile).toBe("legacy");
 });
 
 test("MCP tools over HTTP", async () => {

@@ -14,8 +14,10 @@ export interface MediaPolicy {
 export const DEFAULT_MEDIA_POLICY: MediaPolicy = { enabled: true, images: true, videos: false, other: false, maxMb: 50 };
 
 export interface Account {
-  id: string; // also names its browser profile and media folder
+  id: string; // also names its media folder
   plugin: string;
+  /** The browser profile it is signed in on, shared with accounts of other plugins (one Google login covers them all). */
+  profile: string;
   status: AccountStatus;
   lastError?: string;
   lastSyncedAt?: string;
@@ -135,13 +137,15 @@ export interface Capture {
   responses: CapturedResponse[]; // JSON fetch/xhr responses seen while the page loaded
 }
 
+/** Browser profiles by name (`Account.profile`), not by account: every account in a profile shares its cookies and device. */
 export interface Access {
-  /** Opens a visible browser on the account's profile; resolves when the user closes it. */
-  signIn(accountId: string, url: string): Promise<void>;
-  /** Runs fn headlessly on the same profile. Calls for one account never overlap. */
-  withPage<T>(accountId: string, fn: (page: Page) => Promise<T>): Promise<T>;
-  capture(accountId: string, url: string, opts?: { waitMs?: number; scrolls?: number }): Promise<Capture>;
-  deleteProfile(accountId: string): Promise<void>;
+  /** Opens a visible browser on the profile; resolves when the user closes it. */
+  signIn(profile: string, url: string): Promise<void>;
+  /** Runs fn headlessly on the profile. Calls for one profile never overlap. */
+  withPage<T>(profile: string, fn: (page: Page) => Promise<T>): Promise<T>;
+  capture(profile: string, url: string, opts?: { waitMs?: number; scrolls?: number }): Promise<Capture>;
+  /** Deletes the profile with its identity and captures. */
+  deleteProfile(profile: string): Promise<void>;
 }
 
 export interface Media {

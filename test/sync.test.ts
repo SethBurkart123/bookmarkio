@@ -18,7 +18,8 @@ await Bun.write(
 
 const media: string[] = [];
 const indexed: string[] = [];
-const access = { withPage: (_id: string, fn: (page: any) => Promise<unknown>) => fn({}) } as unknown as Access;
+const profiles: string[] = [];
+const access = { withPage: (profile: string, fn: (page: any) => Promise<unknown>) => (profiles.push(profile), fn({})) } as unknown as Access;
 const sync = createSync({
   access,
   media: { save: async (b: Bookmark) => void media.push(b.id) } as any,
@@ -26,7 +27,7 @@ const sync = createSync({
 });
 
 function account(id: string, patch: Partial<Account> = {}) {
-  store.saveAccount({ id, plugin: "sync-fake", status: "idle", ...patch });
+  store.saveAccount({ id, plugin: "sync-fake", profile: id, status: "idle", ...patch });
 }
 
 /** Feeds named by the keys of lists, looked up when the run starts, counting how many items each one pulled. */
@@ -73,6 +74,21 @@ test("first sync stores the whole feed in order; the next one is incremental", a
   await sync.run("inc");
   expect(externalIds("inc")).toEqual([...ids(3, "n"), ...ids(100)]);
   expect(pulled.Saved).toBe(3 + 20);
+});
+
+test("syncs on the account's profile, and stores nothing once the account is deleted mid-run", async () => {
+  account("gone", { profile: "shared" });
+  fakes.gone = {
+    feeds: async () => [{ id: "saved", name: "Saved" }],
+    async *sync() {
+      yield { externalId: "g0", url: "u", text: "t" };
+      store.deleteAccount("gone");
+      yield { externalId: "g1", url: "u", text: "t" };
+    },
+  };
+  await sync.run("gone");
+  expect(profiles.at(-1)).toBe("shared");
+  expect(store.bookmarks({ accountId: "gone" })).toEqual([]);
 });
 
 test("a post in two feeds is one bookmark in both collections; each feed stops on its own known items", async () => {

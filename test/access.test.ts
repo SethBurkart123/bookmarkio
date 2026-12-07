@@ -51,18 +51,25 @@ test("same device on every launch, matching the host OS", async () => {
   expect(first.ua).toContain({ darwin: "Macintosh", win32: "Windows", linux: "Linux" }[process.platform as string]!);
 });
 
-test("one account runs serially, different accounts concurrently", async () => {
+test("accounts in one profile share one session and run serially; other profiles run concurrently, apart", async () => {
   const spans: Record<string, [number, number]> = {};
-  const hold = (key: string) => async () => {
+  /** One account signing in: sets its own cookie, holds the browser, then reports every cookie the profile has. */
+  const account = (key: string) => async (page: Page) => {
     const start = performance.now();
-    await Bun.sleep(2000); // longer than launch-time jitter, so concurrent accounts must overlap
+    await page.goto(server.url.href);
+    await page.evaluate((key) => (document.cookie = `${key}=signed-in; max-age=3600`), key);
+    await Bun.sleep(2000); // longer than launch-time jitter, so concurrent profiles must overlap
     spans[key] = [start, performance.now()];
+    return page.evaluate(() => document.cookie);
   };
-  await Promise.all([
-    access.withPage("serial", hold("a1")),
-    access.withPage("serial", hold("a2")),
-    access.withPage("parallel", hold("b")),
+  const [, a2, b] = await Promise.all([
+    access.withPage("shared", account("a1")),
+    access.withPage("shared", account("a2")),
+    access.withPage("apart", account("b")),
   ]);
+  expect(a2).toContain("a1=signed-in"); // a2's sign-in kept a1's session
+  expect(a2).toContain("a2=signed-in");
+  expect(b).toBe("b=signed-in");
   const overlap = (x: [number, number], y: [number, number]) => x[0] < y[1] && y[0] < x[1];
   expect(overlap(spans.a1!, spans.a2!)).toBe(false);
   expect(overlap(spans.a1!, spans.b!) || overlap(spans.a2!, spans.b!)).toBe(true);
@@ -91,5 +98,5 @@ test("deleteProfile removes the profile and its fingerprint", async () => {
     return page.evaluate(() => document.cookie);
   });
   expect(cookie).toBe("");
-  await expect(access.deleteProfile("../escape")).rejects.toThrow("invalid account id");
+  await expect(access.deleteProfile("../escape")).rejects.toThrow("invalid profile name");
 });

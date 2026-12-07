@@ -33,7 +33,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
   /** Loads the plugin fresh and, feed by feed, hands each item to the feed's handler until the feed ends or the handler returns true. */
   async function pull(account: Account, log: (m: string) => void, startFeed: (feed: Feed) => (item: Item) => boolean) {
     const plugin = await loadPlugin(account.plugin);
-    await deps.access.withPage(account.id, async (page) => {
+    await deps.access.withPage(account.profile, async (page) => {
       const ctx = { page, account, log };
       for (const feed of await plugin.feeds(ctx)) {
         const onItem = startFeed(feed);
@@ -55,6 +55,8 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
         log(`feed ${feed.name}`);
         let known = 0;
         return (item) => {
+          // Deleting an account in a shared profile does not wait for its run, so the run stops itself.
+          if (!store.account(accountId)) throw new Error("account deleted");
           const id = `${accountId}:${item.externalId}`;
           const stored = store.bookmark(id);
           if (stored?.collections.includes(feed.name)) {
