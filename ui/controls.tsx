@@ -1,25 +1,47 @@
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { MediaPolicy } from "../src/contracts.ts";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { NumberField, NumberFieldDecrement, NumberFieldGroup, NumberFieldIncrement, NumberFieldInput } from "@/components/ui/number-field";
+import { SidebarTrigger } from "@/components/ui/sidebar";
+import { Switch } from "@/components/ui/switch";
 
-/** A destructive button that asks inline; window.confirm is not reliable inside the desktop webview. */
-export function Confirm({ label, question, onConfirm }: { label: string; question: string; onConfirm(): void }) {
-  const [asking, setAsking] = useState(false);
-  if (!asking) return <button onClick={() => setAsking(true)}>{label}</button>;
+/** The bar at the top of every view; the trigger opens the sidebar on narrow windows. */
+export function PageHeader({ children }: { children: ReactNode }) {
   return (
-    <span className="confirm" role="group" aria-label={question}>
-      {question}
-      <button
-        className="danger"
-        autoFocus
-        onClick={() => {
-          setAsking(false);
-          onConfirm();
-        }}
-      >
-        {label}
-      </button>
-      <button onClick={() => setAsking(false)}>Cancel</button>
-    </span>
+    <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur">
+      <SidebarTrigger className="md:hidden" />
+      {children}
+    </header>
+  );
+}
+
+/** A destructive button that asks first; window.confirm is not reliable inside the desktop webview. */
+export function Confirm({ label, question, onConfirm }: { label: string; question: string; onConfirm(): void }) {
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger render={<Button variant="destructive-outline" size="sm" />}>{label}</AlertDialogTrigger>
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{question}</AlertDialogTitle>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+          <AlertDialogClose render={<Button variant="destructive" />} onClick={onConfirm}>
+            {label}
+          </AlertDialogClose>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
   );
 }
 
@@ -31,36 +53,39 @@ const SWITCHES = [
 ] as const;
 
 export function MediaControls({ policy, onChange }: { policy: MediaPolicy; onChange(policy: MediaPolicy): void }) {
+  // Local so an emptied field can snap back to the saved value.
+  const [maxMb, setMaxMb] = useState<number | null>(policy.maxMb);
+  useEffect(() => setMaxMb(policy.maxMb), [policy.maxMb]);
   return (
-    <fieldset className="media">
+    <fieldset className="flex flex-wrap items-center gap-x-6 gap-y-3">
       {SWITCHES.map(([key, label]) => (
-        <label key={key}>
-          <input
-            type="checkbox"
+        <Label key={key} className="font-normal">
+          <Switch
             checked={policy[key]}
             disabled={key !== "enabled" && !policy.enabled}
-            onChange={(e) => onChange({ ...policy, [key]: e.target.checked })}
+            onCheckedChange={(checked) => onChange({ ...policy, [key]: checked })}
           />
           {label}
-        </label>
+        </Label>
       ))}
-      <label>
+      <div className="inline-flex items-center gap-2 text-sm">
         Max file size
-        <input
-          type="number"
-          min="1"
-          key={policy.maxMb}
-          defaultValue={policy.maxMb}
+        <NumberField
+          className="w-32"
+          min={1}
+          value={maxMb}
           disabled={!policy.enabled}
-          onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-          onBlur={(e) => {
-            const maxMb = e.target.valueAsNumber;
-            if (maxMb > 0 && maxMb !== policy.maxMb) onChange({ ...policy, maxMb });
-            else e.target.value = String(policy.maxMb);
-          }}
-        />
+          onValueChange={setMaxMb}
+          onValueCommitted={(value) => (value && value !== policy.maxMb ? onChange({ ...policy, maxMb: value }) : setMaxMb(policy.maxMb))}
+        >
+          <NumberFieldGroup>
+            <NumberFieldDecrement />
+            <NumberFieldInput aria-label="Max file size in MB" onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+            <NumberFieldIncrement />
+          </NumberFieldGroup>
+        </NumberField>
         MB
-      </label>
+      </div>
     </fieldset>
   );
 }

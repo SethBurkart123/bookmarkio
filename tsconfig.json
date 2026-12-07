@@ -10,7 +10,8 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
-    "types": ["bun"]
+    "types": ["bun"],
+    "paths": { "@/*": ["./ui/*"] }
   },
   "include": ["src", "plugins", "ui", "test"],
   "exclude": ["desktop", "node_modules"]

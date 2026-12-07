@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import type { Api, MediaPolicy } from "../src/contracts.ts";
 import { api, bytes } from "./api.ts";
-import { Confirm, MediaControls } from "./controls.tsx";
+import { Confirm, MediaControls, PageHeader } from "./controls.tsx";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardDescription, CardHeader, CardPanel, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export function Storage() {
   const [policy, setPolicy] = useState<MediaPolicy>();
@@ -17,39 +20,59 @@ export function Storage() {
 
   return (
     <>
-      <h1>Storage</h1>
-      <section>
-        <h2>Media</h2>
-        <p className="muted">What every account saves to disk, unless the account sets its own.</p>
-        {policy && <MediaControls policy={policy} onChange={(p) => api("PUT /api/media/policy", { body: p }).then(setPolicy)} />}
-      </section>
+      <PageHeader>
+        <h1 className="font-semibold">Storage</h1>
+      </PageHeader>
+      <div className="mx-auto grid w-full max-w-3xl gap-4 px-4 py-6">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Media</CardTitle>
+            <CardDescription>What every account saves to disk, unless the account sets its own.</CardDescription>
+          </CardHeader>
+          <CardPanel>{policy ? <MediaControls policy={policy} onChange={(p) => api("PUT /api/media/policy", { body: p }).then(setPolicy)} /> : <Skeleton className="h-8" />}</CardPanel>
+        </Card>
 
-      <section>
-        <h2>Disk usage</h2>
-        {usage && (
-          <>
-            <p>
-              Total <strong>{bytes(usage.total)}</strong>
-            </p>
-            <ul className="usage">
-              {Object.entries(usage.accounts).map(([account, n]) => (
-                <li key={account}>
-                  <span>{account}</span>
-                  <span className="muted">{bytes(n)}</span>
-                  <Confirm label="Delete media" question={`Delete ${account}'s saved media?`} onConfirm={() => deleteMedia(account)} />
-                </li>
-              ))}
-            </ul>
-            <Confirm label="Delete all media" question="Delete every saved file?" onConfirm={() => deleteMedia()} />
-          </>
-        )}
-      </section>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Disk usage</CardTitle>
+            <CardDescription>{usage ? `${bytes(usage.total)} in total` : "Measuring…"}</CardDescription>
+            {usage && (
+              <CardAction>
+                <Confirm label="Delete all media" question="Delete every saved file?" onConfirm={() => deleteMedia()} />
+              </CardAction>
+            )}
+          </CardHeader>
+          {usage && Object.keys(usage.accounts).length > 0 && (
+            <CardPanel>
+              <ul className="divide-y">
+                {Object.entries(usage.accounts).map(([account, n]) => (
+                  <li key={account} className="flex items-center gap-3 py-2.5 text-sm">
+                    <span className="min-w-0 flex-1 truncate">{account}</span>
+                    <span className="text-muted-foreground tabular-nums">{bytes(n)}</span>
+                    <Confirm label="Delete media" question={`Delete ${account}'s saved media?`} onConfirm={() => deleteMedia(account)} />
+                  </li>
+                ))}
+              </ul>
+            </CardPanel>
+          )}
+        </Card>
 
-      <section>
-        <h2>Server</h2>
-        <p className="muted">The server keeps syncing in the background after you close this window.</p>
-        {stopped ? <p>Server stopped. You can close this window.</p> : <button onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>Stop server</button>}
-      </section>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Server</CardTitle>
+            <CardDescription>
+              {stopped ? "Server stopped. You can close this window." : "The server keeps syncing in the background after you close this window."}
+            </CardDescription>
+            {!stopped && (
+              <CardAction>
+                <Button variant="outline" size="sm" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
+                  Stop server
+                </Button>
+              </CardAction>
+            )}
+          </CardHeader>
+        </Card>
+      </div>
     </>
   );
 }

@@ -1,93 +1,171 @@
-import { useEffect, useRef, useState } from "react";
+import { ExternalLinkIcon, NotebookPenIcon, XIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
-import { api } from "./api.ts";
+import { ago, api } from "./api.ts";
+import { Button } from "@/components/ui/button";
+import {
+  Combobox,
+  ComboboxChip,
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxValue,
+} from "@/components/ui/combobox";
+import { Label } from "@/components/ui/label";
+import { Sheet, SheetPanel, SheetPopup, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { useMediaQuery } from "@/hooks/use-media-query";
 
 type Props = { id: string; refresh: number; names: Record<string, string>; tags: Facets["tags"]; onClose(): void };
 
 export function Detail({ id, refresh, names, tags, onClose }: Props) {
   const [b, setB] = useState<RenderedBookmark>();
-  const panel = useRef<HTMLElement>(null);
+  // Beside the timeline when there is room for both, over it otherwise.
+  const wide = useMediaQuery("xl");
 
   useEffect(() => void api("GET /api/bookmarks/:id", { id }).then(setB), [refresh]);
+
+  const saved = (updated: Bookmark) => setB((prev) => prev && { ...prev, ...updated });
+  const content = b ? (
+    <div className="flex flex-col gap-5">
+      <div className="pe-10">
+        <BookmarkMeta b={b} plugin={names[b.plugin] ?? b.plugin} />
+      </div>
+      <div className="plugin-body text-[0.9375rem]" dangerouslySetInnerHTML={{ __html: b.html }} />
+      <p className="text-muted-foreground text-xs">
+        Saved <time dateTime={b.savedAt}>{new Date(b.savedAt).toLocaleString()}</time>
+        {b.collections.length > 0 && ` · in ${b.collections.join(", ")}`}
+      </p>
+      <div className="grid gap-2 border-t pt-5">
+        <Label>Tags</Label>
+        <Tags id={id} tags={b.tags} known={tags.map((t) => t.name)} onSaved={saved} />
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor="note">Note</Label>
+        <Note id={id} note={b.note ?? ""} />
+      </div>
+    </div>
+  ) : (
+    <div className="grid gap-3" aria-busy="true">
+      <Skeleton className="h-4 w-1/3" />
+      <Skeleton className="h-48" />
+      <Skeleton className="h-8" />
+    </div>
+  );
+
+  if (!wide)
+    return (
+      <Sheet open onOpenChange={(open) => !open && onClose()}>
+        <SheetPopup className="max-w-2xl">
+          <SheetTitle className="sr-only">Bookmark</SheetTitle>
+          <SheetPanel>{content}</SheetPanel>
+        </SheetPopup>
+      </Sheet>
+    );
+  return <Aside onClose={onClose}>{content}</Aside>;
+}
+
+function Aside({ onClose, children }: { onClose(): void; children: ReactNode }) {
+  const panel = useRef<HTMLElement>(null);
   useEffect(() => panel.current!.focus(), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, [onClose]);
-
-  const saved = (updated: Bookmark) => setB((prev) => prev && { ...prev, ...updated });
   return (
-    <aside className="detail" ref={panel} tabIndex={-1} aria-label="Bookmark">
-      <header>
-        {b && (
-          <>
-            <span className="plugin">{names[b.plugin] ?? b.plugin}</span>
-            {b.author && <span className="author">{b.author}</span>}
-            <a href={b.url} target="_blank" rel="noreferrer">
-              Open original
-            </a>
-          </>
-        )}
-        <button className="close" aria-label="Close" onClick={onClose}>
-          ×
-        </button>
-      </header>
-      {b && (
-        <>
-          <p className="muted">
-            Saved <time dateTime={b.savedAt}>{new Date(b.savedAt).toLocaleString()}</time>
-            {b.collections.length > 0 && ` · in ${b.collections.join(", ")}`}
-          </p>
-          <div className="body" dangerouslySetInnerHTML={{ __html: b.html }} />
-          <h2>Tags</h2>
-          <Tags id={id} tags={b.tags} suggestions={tags.map((t) => t.name).filter((t) => !b.tags.includes(t))} onSaved={saved} />
-          <h2>Note</h2>
-          <Note id={id} note={b.note ?? ""} />
-        </>
-      )}
+    <aside
+      ref={panel}
+      tabIndex={-1}
+      aria-label="Bookmark"
+      className="sticky top-20 max-h-[calc(100svh-6.5rem)] w-[min(40rem,45%)] shrink-0 self-start overflow-y-auto rounded-2xl border bg-card p-6 shadow-xs/5 outline-none"
+    >
+      <Button variant="ghost" size="icon-sm" className="absolute end-4 top-4" aria-label="Close" onClick={onClose}>
+        <XIcon />
+      </Button>
+      {children}
     </aside>
   );
 }
 
-type TagsProps = { id: string; tags: string[]; suggestions: string[]; onSaved(b: Bookmark): void };
+/** Platform · author · when, and the way out to the original. */
+export function BookmarkMeta({ b, plugin }: { b: RenderedBookmark; plugin: string }) {
+  return (
+    <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+      <span className="font-medium text-foreground/80">{plugin}</span>
+      {b.author && <span className="truncate">· {b.author}</span>}
+      <span>·</span>
+      <time className="whitespace-nowrap" dateTime={b.savedAt} title={new Date(b.savedAt).toLocaleString()}>
+        {ago(b.savedAt)}
+      </time>
+      {b.note && <NotebookPenIcon className="size-3.5" aria-label="Has a note" />}
+      <Button variant="ghost" size="xs" className="ms-auto text-muted-foreground" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
+        Open original <ExternalLinkIcon />
+      </Button>
+    </div>
+  );
+}
 
-function Tags({ id, tags, suggestions, onSaved }: TagsProps) {
+type TagsProps = { id: string; tags: string[]; known: string[]; onSaved(b: Bookmark): void };
+
+/** Pick a known tag from the list, or type a new one (commas split several) and press Enter. */
+function Tags({ id, tags, known, onSaved }: TagsProps) {
   const [input, setInput] = useState("");
+  const highlighted = useRef<string>(undefined);
   const save = (next: string[]) => api("PATCH /api/bookmarks/:id", { id, body: { tags: next } }).then(onSaved);
   const add = () => {
     const added = input.split(",").map((t) => t.trim()).filter(Boolean);
     setInput("");
-    if (added.some((t) => !tags.includes(t))) void save([...tags, ...added]);
+    if (added.some((t) => !tags.includes(t))) void save([...new Set([...tags, ...added])]);
   };
   return (
-    <div className="tags">
-      {tags.map((t) => (
-        <span key={t} className="tag">
-          #{t}
-          <button aria-label={`Remove tag ${t}`} onClick={() => save(tags.filter((x) => x !== t))}>
-            ×
-          </button>
-        </span>
-      ))}
-      <input
-        list="tag-suggestions"
-        placeholder="Add tag"
-        aria-label="Add tag"
-        value={input}
-        onChange={(e) => setInput(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key !== "Enter" && e.key !== ",") return;
-          e.preventDefault();
-          add();
-        }}
-      />
-      <datalist id="tag-suggestions">
-        {suggestions.map((t) => (
-          <option key={t} value={t} />
-        ))}
-      </datalist>
-    </div>
+    <Combobox
+      multiple
+      items={[...new Set([...tags, ...known])]}
+      value={tags}
+      onValueChange={(next) => void save(next)}
+      inputValue={input}
+      onInputValueChange={setInput}
+      onItemHighlighted={(t) => (highlighted.current = t)}
+    >
+      <ComboboxChips>
+        <ComboboxValue>
+          {(value: string[]) => (
+            <>
+              {value.map((t) => (
+                <ComboboxChip key={t} removeProps={{ "aria-label": `Remove tag ${t}` }}>
+                  #{t}
+                </ComboboxChip>
+              ))}
+              <ComboboxChipsInput
+                aria-label="Add tag"
+                placeholder={value.length ? undefined : "Add tag"}
+                onKeyDown={(e) => {
+                  // Enter on a highlighted suggestion picks it; otherwise it creates what was typed.
+                  if (!(e.key === "," || (e.key === "Enter" && highlighted.current === undefined))) return;
+                  e.preventDefault();
+                  add();
+                }}
+              />
+            </>
+          )}
+        </ComboboxValue>
+      </ComboboxChips>
+      <ComboboxPopup>
+        <ComboboxEmpty>{input.trim() ? `Press Enter to add “${input.trim()}”` : "No tags yet. Type one and press Enter."}</ComboboxEmpty>
+        <ComboboxList>
+          {(t: string) => (
+            <ComboboxItem key={t} value={t}>
+              #{t}
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxPopup>
+    </Combobox>
   );
 }
 
@@ -123,10 +201,9 @@ function Note({ id, note }: { id: string; note: string }) {
   }, [note]);
 
   return (
-    <textarea
+    <Textarea
       ref={field}
-      className="note"
-      aria-label="Note"
+      id="note"
       placeholder="Add a note"
       rows={4}
       value={text}
