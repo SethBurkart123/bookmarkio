@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import type { RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogPopup, DialogTitle } from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { Button } from "@/components/fluid/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/fluid/dialog";
+import { ScrollArea } from "@/components/fluid/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 
 type Props = { open: boolean; onOpenChange(open: boolean): void };
@@ -51,10 +51,10 @@ export function Add({ open, onOpenChange }: Props) {
   // The link bar stays put (index.css pins it to the bottom of a centred box); what the link would be saved as grows above it.
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogPopup data-add showCloseButton={false} className="max-w-2xl">
+      <DialogContent data-add position="top" showCloseButton={false} className="flex max-w-2xl flex-col p-0">
         <DialogTitle className="sr-only">Add a link</DialogTitle>
         {url && (
-          <ScrollArea scrollFade className="h-auto min-h-0">
+          <ScrollArea className="flex min-h-0 flex-col">
             <div ref={hideBroken} className="p-5 pb-4">
               {error ? (
                 <p className="text-destructive-foreground text-sm">{error}</p>
@@ -81,12 +81,11 @@ export function Add({ open, onOpenChange }: Props) {
             aria-label="Link"
             className="h-9 min-w-0 flex-1 bg-transparent font-medium text-base outline-none placeholder:text-muted-foreground/72"
           />
-          <Button className="rounded-full" disabled={!url} loading={saving} onClick={() => void save()}>
+          <Button disabled={!url} loading={saving} shortcut="↵" onClick={() => void save()}>
             Save
-            <kbd className="text-xs opacity-64">↵</kbd>
           </Button>
         </div>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }
