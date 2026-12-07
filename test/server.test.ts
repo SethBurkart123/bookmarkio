@@ -32,7 +32,7 @@ const access = {
 const media = { save: mock(), usage: mock(async () => ({})), delete: mock(async (_id?: string) => {}) } as unknown as Media;
 let searchIds: string[] = [];
 // The real core for state and set; what touches bookmarks is stubbed.
-const index: SearchIndex = Object.assign(createSearchIndex(), { upsert: mock(), remove: mock(async (_id: string) => {}), search: mock(async () => searchIds) });
+const index: SearchIndex = Object.assign(createSearchIndex(), { upsert: mock(), remove: mock(async (_id: string) => {}), search: mock(async () => searchIds.map(id => ({ id, at: 8 }))) });
 const sync = {
   start: mock(),
   run: mock(async (_id: string) => {}),
@@ -106,8 +106,10 @@ test("plugin settings: the declaration with its values; saved by key, checked ag
   reindex.mockRestore();
 });
 
-test("search: the Text engine is on, plugin engines are listed off, unknown ids are refused", async () => {
-  expect((await (await api("/api/search")).json()).engines).toMatchObject([{ id: "text", enabled: true }, { id: "images", enabled: false }, { id: "srveng", name: "Eng", enabled: false, settings: fields }]);
+test("search: the Keyword engine is on, plugin engines are listed off, unknown ids are refused", async () => {
+  expect((await (await api("/api/search")).json()).engines).toMatchObject([{ id: "keyword", enabled: true }, { id: "semantic", enabled: false }, { id: "srveng", name: "Eng", enabled: false, settings: fields }]);
+  expect((await put("/api/search", { weights: { keyword: -1 } })).status).toBe(400);
+  expect((await put("/api/search", { weights: { missing: 1 } })).status).toBe(400);
   expect((await put("/api/search", { engines: ["nope"] })).status).toBe(400);
   expect((await put("/api/search", { reranker: "nope" })).status).toBe(400);
   expect((await put("/api/search", { engines: "text" })).status).toBe(400);
@@ -165,7 +167,7 @@ test("bookmarks render through plugins, escape, fall back, and follow search ord
   expect((await (await api("/api/bookmarks?q=x")).json()).map((b: any) => b.id)).toEqual(["feed:1", "feed:2"]);
   searchIds = ["feed:2", "feed:1"];
   expect((await (await api("/api/bookmarks?q=x")).json()).map((b: any) => b.id)).toEqual(["feed:2", "feed:1"]);
-  expect((await (await api("/api/bookmarks?q=x&limit=1&offset=1")).json()).map((b: any) => b.id)).toEqual(["feed:1"]);
+  expect(await (await api("/api/bookmarks?q=x&limit=1&offset=1")).json()).toMatchObject([{ id: "feed:1", at: 8 }]);
 });
 
 test("collection and tag filters, with and without q", async () => {
@@ -372,9 +374,9 @@ test("MCP tools over HTTP", async () => {
   expect(inspected.pluginSource).toContain('id: "srv"');
   expect(inspected.log).toEqual(["line 1"]);
 
-  expect(text(await client.callTool({ name: "list_search_engines", arguments: {} })).engines[0]).toMatchObject({ id: "text", enabled: true });
+  expect(text(await client.callTool({ name: "list_search_engines", arguments: {} })).engines[0]).toMatchObject({ id: "keyword", enabled: true });
   const set = (args: Record<string, unknown>) => client.callTool({ name: "set_search", arguments: args });
-  expect(text(await set({ engines: ["text"], settings: { id: "srveng", values: { boost: "on" } } })).engines).toMatchObject([{ id: "text", enabled: true }, { id: "images", enabled: false }, { id: "srveng", enabled: false, values: { boost: "on" } }]);
+  expect(text(await set({ engines: ["keyword"], weights: { keyword: 0.5 }, settings: { id: "srveng", values: { boost: "on" } } })).engines).toMatchObject([{ id: "keyword", enabled: true, weight: 0.5 }, { id: "semantic", enabled: false }, { id: "srveng", enabled: false, values: { boost: "on" } }]);
   expect((await set({ engines: ["nope"], settings: { id: "srveng", values: { boost: "off" } } })).isError).toBe(true);
   expect(store.setting("settings:srveng", {})).toMatchObject({ boost: "on" });
 
@@ -382,6 +384,8 @@ test("MCP tools over HTTP", async () => {
   store.saveBookmark(bookmark("mcp", "mcp", 2, "two"));
   store.saveBookmark(bookmark("mcp", "mcp", 3, "three"));
   const list = async (args: Record<string, unknown>) => text(await client.callTool({ name: "list_bookmarks", arguments: { plugin: "mcp", ...args } }));
+  searchIds = ["mcp:2"];
+  expect(await list({ query: "match" })).toMatchObject([{ id: "mcp:2", at: 8 }]);
   expect((await list({ untagged: true })).map((r: any) => r.id)).toEqual(["mcp:3", "mcp:2"]);
   expect((await list({ untagged: true, offset: 1 })).map((r: any) => r.id)).toEqual(["mcp:2"]);
   expect((await list({ tag: "kept" }))[0].text).toHaveLength(300);

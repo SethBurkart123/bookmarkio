@@ -6,7 +6,6 @@ export const PORT = Number(process.env.BOOKMARKEST_PORT ?? 4747);
 
 export const paths = {
   db: join(HOME, "bookmarkest.db"),
-  searchDb: join(HOME, "search.db"), // the Text engine's EmbeddingGemma index, where it has always been
   search: join(HOME, "search"), // a folder per search plugin, its own
   profiles: join(HOME, "profiles"),
   media: join(HOME, "media"),

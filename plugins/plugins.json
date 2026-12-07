@@ -1,4 +1,5 @@
 [
+  { "id": "fuzzy", "name": "Fuzzy", "kind": "search", "description": "Title and text search that tolerates typos" },
   { "id": "x", "name": "X", "description": "Bookmarks, likes and reposts" },
   { "id": "youtube", "name": "YouTube", "description": "Watch later, liked videos and playlists" },
   { "id": "reddit", "name": "Reddit", "description": "Saved and upvoted posts and comments" },

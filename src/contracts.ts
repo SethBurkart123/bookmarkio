@@ -179,7 +179,7 @@ export type SettingField = {
 /** A plugin's current values by field key, defaults filled in. */
 export type Settings = Record<string, boolean | number | string>;
 
-export type SearchHit = { id: string };
+export type SearchHit = { id: string; at?: number }; // start of the matching video window, in seconds
 
 export interface SearchContext {
   dir: string; // <HOME>/search/<id>/, created: the plugin's own, for whatever index or cache it keeps
@@ -221,9 +221,11 @@ export interface Reranker {
 
 type Configurable = { id: string; name: string; settings?: SettingField[]; values: Settings };
 
+export type SearchSelection = { engines?: string[]; weights?: Record<string, number>; reranker?: string | null };
+
 export interface SearchState {
   /** Every engine: the enabled ones first, in the order they are asked. progress: only while its index is being built. error: its last failure, cleared by its next success. */
-  engines: (Configurable & { enabled: boolean; progress?: { done: number; total: number }; error?: string })[];
+  engines: (Configurable & { enabled: boolean; weight: number; progress?: { done: number; total: number }; error?: string })[];
   rerankers: Configurable[];
   reranker?: string; // the enabled one's id
 }
@@ -303,13 +305,13 @@ export interface SearchIndex {
   upsert(bookmark: Bookmark): Promise<void>;
   remove(id: string): Promise<void>;
   /**
-   * Bookmark ids, best match first: each enabled engine's answer fused by reciprocal rank (one engine: its order untouched),
+   * Bookmark hits, best match first: each enabled engine's answer fused by reciprocal rank (one engine: its order untouched),
    * then the enabled reranker over the top 50. An engine that throws is left out; the others answer.
    */
-  search(query: string, limit?: number): Promise<string[]>;
+  search(query: string, limit?: number): Promise<SearchHit[]>;
   state(): Promise<SearchState>;
   /** engines: the enabled ids in the order they are asked; a newly enabled one indexes the library in the background. reranker null: none. Unknown ids throw. */
-  set(change: { engines?: string[]; reranker?: string | null }): Promise<SearchState>;
+  set(change: SearchSelection): Promise<SearchState>;
   /** Feeds the whole library to one enabled engine, or to every enabled one, in the background behind single upserts. Also how a cancelled index resumes. */
   reindex(engine?: string): Promise<void>;
   /** Stops the engine's background indexing and drops its backlog; what it has indexed stays searchable. */
@@ -383,7 +385,7 @@ export interface Source {
   removable: boolean; // the personal and bundled folders are not
   error?: string;
   /** active: loaded from here; shadowed: an earlier location has the same id; available, installed, update: a Git source's. */
-  plugins: { id: string; name: string; description?: string; site?: string; state: "active" | "shadowed" | "available" | "installed" | "update" }[];
+  plugins: { id: string; name: string; kind?: "search"; description?: string; site?: string; state: "active" | "shadowed" | "available" | "installed" | "update" }[];
 }
 
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp. */
@@ -395,7 +397,7 @@ export interface Api {
   "PUT /api/plugins/:id/settings": { in: Settings; out: Settings };
   "GET /api/search": { out: SearchState };
   /** SearchIndex.set. */
-  "PUT /api/search": { in: { engines?: string[]; reranker?: string | null }; out: SearchState };
+  "PUT /api/search": { in: SearchSelection; out: SearchState };
   /** These two return at once; progress arrives as "search" events. */
   "POST /api/search/reindex": { in: { engine?: string } };
   "POST /api/search/cancel": { in: { engine: string } };
@@ -421,7 +423,7 @@ export interface Api {
    */
   "GET /api/bookmarks": {
     query: { q?: string; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; author?: string; sort?: BookmarkSort; dir?: "asc" | "desc"; offset?: number; limit?: number };
-    out: RenderedBookmark[];
+    out: (RenderedBookmark & { at?: number })[];
   };
   /** Distinct (plugin, author) pairs whose author contains q (any case), most saved first; limit defaults to 8, at most 50. */
   "GET /api/creators": { query: { q?: string; limit?: number }; out: { plugin: string; author: string; count: number }[] };

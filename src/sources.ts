@@ -5,7 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { Source } from "./contracts";
 import { paths } from "./paths";
-import { activeFiles, filesIn, loadPlugins, loadSearchPlugins, locations, PLUGIN_ID } from "./plugins";
+import { activeFiles, filesIn, loadFile, locations, PLUGIN_ID } from "./plugins";
 import { store } from "./store";
 
 /** Git sources every user starts with; the official repository goes here once it is public. */
@@ -18,7 +18,7 @@ const installed = () => store.setting<Record<string, string>>("installed", {}); 
 // The character after the scheme, and the first of an scp-style user, cannot be "-", so git never reads the URL as an option.
 const GIT_URL = /^((https|ssh):\/\/\w|file:\/\/\/|\w[\w.-]*@\w[\w.-]*:)\S*$/;
 
-const Described = z.array(z.object({ id: z.string(), name: z.string(), description: z.string().optional(), site: z.url({ protocol: /^https?$/ }).optional() }));
+const Described = z.array(z.object({ id: z.string(), name: z.string(), kind: z.literal("search").optional(), description: z.string().optional(), site: z.url({ protocol: /^https?$/ }).optional() }));
 
 function fail(status: 400 | 404 | 409, message: string): never {
   throw new HTTPException(status, { message });
@@ -40,7 +40,7 @@ function inside(root: string, file: string) {
 
 /** Names from plugins.json at the root, so listing a catalogue never runs plugin code. A bad one leaves the ids as names and is the source's error. */
 function described(root: string): { names: Map<string, z.infer<typeof Described>[number]>; error?: string } {
-  const file = join(root, "plugins.json");
+  const file = inside(root, join(root, "plugins.json")) ? join(root, "plugins.json") : join(root, "plugins/plugins.json");
   if (!inside(root, file)) return { names: new Map() };
   // Listing reads it on the server thread, so a huge one is refused unread.
   if (statSync(file).size > 256 * 1024) return { names: new Map(), error: "plugins.json is larger than 256 KB" };
@@ -84,9 +84,12 @@ async function fetchSource(url: string) {
 export async function sources(errors = new Map<string, string>()): Promise<Source[]> {
   // A source without a clone yet (a default one, or one whose first fetch failed) is fetched when first listed.
   await Promise.all(gitSources().filter((url) => !existsSync(cloneOf(url))).map((url) => fetchSource(url).catch((e) => errors.set(url, message(e)))));
-  const { engines, rerankers } = await loadSearchPlugins();
-  const loaded = new Map([...engines, ...rerankers, ...(await loadPlugins())].map((p) => [p.id, p.name])); // a file's platform name wins
   const active = activeFiles();
+  const loaded = new Map(await Promise.all([...active].map(async ([id, file]) => {
+    const mod = await loadFile(file).catch(() => undefined);
+    const entry = mod?.default ?? mod?.engine ?? mod?.reranker;
+    return [id, { name: entry?.name, kind: entry && !mod?.default ? "search" as const : undefined }] as const;
+  })));
   const record = installed();
 
   const local = locations().map((location): Source => {
@@ -98,9 +101,10 @@ export async function sources(errors = new Map<string, string>()): Promise<Sourc
       removable: userLocations().includes(location),
       error: existsSync(location) ? error : "Not found",
       plugins: [...filesIn(location)].map(([id, file]) => ({
+        ...(active.get(id) === file ? loaded.get(id) : {}),
         ...names.get(id),
         id,
-        name: names.get(id)?.name ?? loaded.get(id) ?? id,
+        name: names.get(id)?.name ?? loaded.get(id)?.name ?? id,
         state: active.get(id) === file ? "active" : "shadowed",
       })),
     };

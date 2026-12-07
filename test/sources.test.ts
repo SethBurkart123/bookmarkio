@@ -118,7 +118,7 @@ test("removing a location whose plugin has accounts keeps the accounts; the plug
 test("a file that only exports a search engine is listed under the engine's name", async () => {
   const dir = join(tmp, "engines");
   write(join(dir, "seng.ts"), `export const engine = { id: "seng", name: "Sources Engine", index: async () => {}, remove: async () => {}, query: async () => [] };`);
-  expect((await call("POST /api/sources", { location: dir })).plugins).toEqual([{ id: "seng", name: "Sources Engine", state: "active" }]);
+  expect((await call("POST /api/sources", { location: dir })).plugins).toEqual([{ id: "seng", name: "Sources Engine", kind: "search", state: "active" }]);
   expect((await plugins()).some((p) => p.id === "seng")).toBe(false); // it is no platform
   await call("DELETE /api/sources", { location: dir });
 });

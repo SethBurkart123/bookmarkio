@@ -275,7 +275,7 @@ test("9. deleting the account leaves nothing behind", async () => {
   expect(await fixtureBookmarks()).toEqual([]);
   expect(existsSync(join(paths.media, ID))).toBe(false);
   expect(existsSync(join(paths.profiles, "default"))).toBe(true); // still signed in for e2efix2
-  expect((await index.search("sourdough rye flour")).filter((id) => id.startsWith(`${ID}:`))).toEqual([]);
+  expect((await index.search("sourdough rye flour")).filter(({ id }) => id.startsWith(`${ID}:`))).toEqual([]);
   expect(await send("DELETE", `/api/accounts/${ID2}`)).toEqual({});
   expect(existsSync(join(paths.profiles, "default"))).toBe(false);
 });

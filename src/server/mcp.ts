@@ -2,13 +2,13 @@ import { basename, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { activeFiles, loadPlugin, loadPlugins, pluginFile } from "../plugins";
+import { activeFiles, loadFile, loadPlugins, pluginFile } from "../plugins";
 import { accountName } from "../contracts";
 import { install, sources } from "../sources";
 import { tools } from "../pages";
 import { validateSelection } from "../search";
 import { store } from "../store";
-import { add, addFile, connect, edit, refreshBookmark, resume, saveSettingsOf, SettingValues, type Deps } from "./index";
+import { add, addFile, connect, edit, refreshBookmark, resume, saveSettingsOf, Selection, SettingValues, type Deps } from "./index";
 
 const CONTRACTS = join(import.meta.dir, "../contracts.ts");
 
@@ -92,14 +92,16 @@ function server(deps: Deps) {
       },
     },
     async ({ query, untagged, offset = 0, limit = 50, ...where }) => {
-      const ids = query ? await deps.index.search(query, 200) : undefined;
+      const hits = query ? await deps.index.search(query, 200) : undefined;
+      const ids = hits?.map(h => h.id);
+      const offsets = new Map(hits?.map(h => [h.id, h.at]));
       // shortcut: untagged filters in memory after loading every match; move it into the store's SQL if libraries reach ~100k.
       const rows = untagged
         ? store.bookmarks({ ids, ...where }).filter((b) => !b.tags.length).slice(offset, offset + limit)
         : store.bookmarks({ ids, ...where, offset, limit });
       return json(
         rows.map(({ id, plugin, collections, tags, note, url, title, author, text, createdAt, savedAt }) => ({
-          id, plugin, collections, tags, note, url, title, author, text: text.slice(0, 300), createdAt, savedAt,
+          id, plugin, collections, tags, note, url, title, author, text: text.slice(0, 300), createdAt, savedAt, at: offsets.get(id),
         })),
       );
     },
@@ -190,12 +192,14 @@ function server(deps: Deps) {
     "list_plugins",
     {
       description:
-        "List every plugin file with its id, name, loginUrl, file path and whether it loads. A file that fails to load (syntax error, no default export) is listed with its error.",
+        "List every plugin file with its id, name, loginUrl, file path and whether it loads. A file that fails to load (syntax error, no plugin exports) is listed with its error.",
     },
     async () => {
       const plugins = [...activeFiles()].map(async ([id, file]) => {
         try {
-          const { name, loginUrl } = await loadPlugin(id);
+          const mod = await loadFile(file);
+          const name = (mod.default ?? mod.engine ?? mod.reranker)!.name;
+          const loginUrl = mod.default?.loginUrl;
           return { id, name, loginUrl, file, loads: true };
         } catch (e) {
           return { id, file, loads: false, error: loadError(e) };
@@ -242,7 +246,7 @@ function server(deps: Deps) {
   mcp.registerTool(
     "write_plugin",
     {
-      description: `Create or replace a plugin's TypeScript source (the whole file); a new id creates a new plugin in the user's plugin folder. It must import from "bookmarkest" and default-export a Plugin (${CONTRACTS}). Takes effect on the next sync with no restart; run test_sync to check it before resume_account.`,
+      description: `Create or replace a plugin's TypeScript source (the whole file); a new id creates a new plugin in the user's plugin folder. It must import from "bookmarkest" and export a default Plugin, named engine, or named reranker (${CONTRACTS}). Takes effect on the next sync with no restart; run test_sync to check it before resume_account.`,
       inputSchema: { id: z.string(), source: z.string() },
     },
     async ({ id, source }) => {
@@ -293,8 +297,8 @@ function server(deps: Deps) {
     "set_search",
     {
       description:
-        "Change search (ids from list_search_engines). engines: the enabled engine ids in the order they are asked; a newly enabled one indexes the library in the background. reranker: the one to enable, null for none. settings: values for one plugin's settings (a platform, engine or reranker); keys left out stay. Returns the new state.",
-      inputSchema: { engines: z.array(z.string()).optional(), reranker: z.string().nullable().optional(), settings: z.object({ id: z.string(), values: SettingValues }).optional() },
+        "Change search (ids from list_search_engines). engines: the enabled engine ids in the order they are asked; a newly enabled one indexes the library in the background. weights: per-engine numbers from 0 to 10, default 1. reranker: the one to enable, null for none. settings: values for one plugin's settings (a platform, engine or reranker); keys left out stay. Returns the new state.",
+      inputSchema: { ...Selection, settings: z.object({ id: z.string(), values: SettingValues }).optional() },
     },
     async ({ settings, ...change }) => {
       if (settings) {

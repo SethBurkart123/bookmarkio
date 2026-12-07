@@ -48,9 +48,9 @@ export function pluginFile(id: string): string {
 /** A plugin file's exports: a platform by default, a search engine and a reranker by name; at least one. */
 type Loaded = { default?: Plugin; engine?: SearchEngine; reranker?: Reranker };
 
-const reserved = new Set(["text", "images", "cross-encoder"]);
+const reserved = new Set(["text", "images", "keyword", "semantic", "cross-encoder"]);
 
-async function load(file: string): Promise<Loaded> {
+export async function loadFile(file: string): Promise<Loaded> {
   // A new query string per file version makes Bun import the edited file instead of its cached module.
   const version = Bun.hash(await Bun.file(file).text());
   const mod: Loaded = await import(`${file}?v=${version}`);
@@ -73,14 +73,14 @@ async function load(file: string): Promise<Loaded> {
 
 export async function loadPlugin(id: string): Promise<Plugin> {
   const file = pluginFile(id);
-  const platform = (await load(file)).default;
+  const platform = (await loadFile(file)).default;
   if (!platform) throw new Error(`${file} has no platform: no default export`);
   return platform;
 }
 
 async function loadAll(): Promise<Loaded[]> {
   // A plugin that fails to load (say, mid-repair) is left out rather than taking the others down.
-  const loaded = await Promise.all([...activeFiles().values()].map((f) => load(f).catch((err) => void console.error(`plugin ${f} failed to load`, err))));
+  const loaded = await Promise.all([...activeFiles().values()].map((f) => loadFile(f).catch((err) => void console.error(`plugin ${f} failed to load`, err))));
   return loaded.filter((m) => m !== undefined);
 }
 

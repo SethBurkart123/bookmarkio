@@ -1,6 +1,9 @@
 // The search core alone: fake engines and a fake reranker, written as plugin files the way a user's would be.
 import { afterAll, expect, spyOn, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { addSource, install, removeSource, uninstall } from "../src/sources";
 import type { AppEvent, Bookmark, SearchContext, SettingField, Settings } from "../src/contracts";
 import { loadPlugin, loadPlugins, pluginFile, saveSettings, settingsOf } from "../src/plugins";
 import { createSearchIndex } from "../src/search";
@@ -22,7 +25,7 @@ let gate: Promise<void> | undefined; // an index call waits on it
   async query(engine: string) {
     const answer = answers[engine]!;
     if (answer instanceof Error) throw answer;
-    return answer.map((id, i) => ({ id: `core:${id}`, score: 1 / (i + 1) }));
+    return answer.map((id) => ({ id: `core:${id}`, at: engine === "core-b" && id === "y" ? 0 : undefined }));
   },
 };
 
@@ -53,40 +56,53 @@ async function until(ok: () => boolean | Promise<boolean>) {
 
 afterAll(() => {
   unsubscribe();
-  store.setSetting("search", { engines: ["text"] }); // the store is shared with the other test files
+  store.setSetting("search", { engines: ["keyword"] }); // the store is shared with the other test files
   store.deleteAccount("core");
   for (const file of files) rmSync(file);
 });
 
 test("a plugin file with only an engine loads as one, is no platform, and is off until enabled", async () => {
   const state = await index.state();
-  expect(state.engines[0]).toMatchObject({ id: "text", name: "Text", enabled: true });
-  expect(state.engines.find((e) => e.id === "core-a")).toEqual({ id: "core-a", name: "core-a", settings: FIELDS, values: { mode: "fast" }, enabled: false });
+  expect(state.engines[0]).toMatchObject({ id: "keyword", name: "Keyword", enabled: true });
+  expect(state.engines.find((e) => e.id === "core-a")).toEqual({ id: "core-a", name: "core-a", settings: FIELDS, values: { mode: "fast" }, weight: 1, enabled: false });
   expect(state.rerankers).toContainEqual({ id: "core-reverse", name: "Reverse", values: {} });
   expect(state.reranker).toBeUndefined();
   await expect(loadPlugin("core-a")).rejects.toThrow("no platform");
   expect((await loadPlugins()).map((p) => p.id)).not.toContain("core-a");
 });
 
+test("a saved Text and Images selection migrates without starting a model", async () => {
+  store.setSetting("search", { engines: ["core-a", "text", "images"] });
+  const state = await createSearchIndex().state();
+  expect(state.engines.filter(e => e.enabled).map(e => e.id)).toEqual(["core-a", "keyword"]);
+});
+
 test("several engines fuse by reciprocal rank; one that throws is left out, logged once and shown as its error", async () => {
   await expect(index.set({ engines: ["core-a", "nope"] })).rejects.toThrow("Unknown search engine: nope");
   const state = await index.set({ engines: ["core-a", "core-b"] });
-  expect(state.engines.map((e) => [e.id, e.enabled]).slice(0, 3)).toEqual([["core-a", true], ["core-b", true], ["text", false]]);
+  expect(state.engines.map((e) => [e.id, e.enabled]).slice(0, 3)).toEqual([["core-a", true], ["core-b", true], ["keyword", false]]);
 
   answers["core-a"] = ["x", "y", "z"];
   answers["core-b"] = ["y", "w"];
-  expect(await index.search("q")).toEqual(ids("y", "x", "w", "z")); // y: 1/62 + 1/61; x: 1/61; w: 1/62; z: 1/63
-  expect(await index.search("q", 2)).toEqual(ids("y", "x"));
+  expect((await index.search("q")).map(h => h.id)).toEqual(ids("y", "x", "w", "z")); // y: 1/62 + 1/61; x: 1/61; w: 1/62; z: 1/63
+  expect((await index.search("q", 2)).map(h => h.id)).toEqual(ids("y", "x"));
   answers["core-a"] = ["x"];
   answers["core-b"] = ["w"];
-  expect(await index.search("q")).toEqual(ids("x", "w")); // a tie goes to the earlier engine
+  expect((await index.search("q")).map(h => h.id)).toEqual(ids("x", "w")); // a tie goes to the earlier engine
+
+  await index.set({ weights: { "core-b": 2 } });
+  expect((await index.search("q")).map(h => h.id)).toEqual(ids("w", "x"));
+  await index.set({ weights: { "core-b": 0 } });
+  expect((await index.search("q")).map(h => h.id)).toEqual(ids("x"));
+  await expect(index.set({ weights: { "core-b": 11 } })).rejects.toThrow("Invalid weight");
+  await index.set({ weights: { "core-b": 1 } });
 
   const errors = spyOn(console, "error").mockImplementation(() => {});
   try {
     answers["core-a"] = new Error("model unavailable");
     answers["core-b"] = ["w", "y"];
-    expect(await index.search("q")).toEqual(ids("w", "y"));
-    expect(await index.search("q")).toEqual(ids("w", "y"));
+    expect((await index.search("q")).map(h => h.id)).toEqual(ids("w", "y"));
+    expect((await index.search("q")).map(h => h.id)).toEqual(ids("w", "y"));
     expect(errors).toHaveBeenCalledTimes(1);
     expect((await engineState("core-a")).error).toContain("model unavailable");
     answers["core-a"] = [];
@@ -100,7 +116,7 @@ test("several engines fuse by reciprocal rank; one that throws is left out, logg
 test("one enabled engine's order is returned untouched", async () => {
   await index.set({ engines: ["core-a"] });
   answers["core-a"] = ["z", "x", "x", "y"];
-  expect(await index.search("q")).toEqual(ids("z", "x", "y"));
+  expect((await index.search("q")).map(h => h.id)).toEqual(ids("z", "x", "y"));
 });
 
 test("the enabled reranker reorders the stored top matches; the rest follow in their order", async () => {
@@ -109,9 +125,10 @@ test("the enabled reranker reorders the stored top matches; the rest follow in t
   expect((await index.set({ engines: ["core-a", "core-b"], reranker: "core-reverse" })).reranker).toBe("core-reverse");
   answers["core-a"] = ["x", "y", "z"];
   answers["core-b"] = ["y", "w"];
-  expect(await index.search("q")).toEqual(ids("z", "x", "y", "w")); // fused y x w z; w is not stored, so the reranker never sees it
+  expect((await index.search("q")).map(h => h.id)).toEqual(ids("z", "x", "y", "w")); // fused y x w z; w is not stored, so the reranker never sees it
+  expect((await index.search("q")).find(h => h.id === "core:y")?.at).toBe(0);
   expect((await index.set({ reranker: null })).reranker).toBeUndefined();
-  expect(await index.search("q")).toEqual(ids("y", "x", "w", "z"));
+  expect((await index.search("q")).map(h => h.id)).toEqual(ids("y", "x", "w", "z"));
 });
 
 test("enabling an engine feeds it the library behind single upserts; cancel stops the feed and reindex resumes it", async () => {
@@ -165,4 +182,32 @@ test("settings: defaults until saved, and a save is checked against the declarat
   for (const values of bad) expect(() => saveSettings(thing, values)).toThrow();
   expect(settingsOf(thing)).toEqual({ mode: "deep" });
   expect(settingsOf({ ...thing, settings: [{ ...FIELDS[0]!, options: [{ value: "fast", label: "Fast" }] }] })).toEqual({ mode: "fast" });
+});
+
+test("the catalogue's fuzzy plugin installs from Git and finds a typo without restarting", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "fuzzy-repo-"));
+  const url = `file://${repo}`;
+  try {
+    mkdirSync(join(repo, "plugins"));
+    for (const name of ["plugins.json", "fuzzy.ts"]) {
+      await Bun.write(join(repo, "plugins", name), Bun.file(join(import.meta.dir, "../plugins", name)));
+    }
+    await Bun.$`git -C ${repo} init -q`;
+    await Bun.$`git -C ${repo} add plugins`;
+    await Bun.$`git -C ${repo} -c user.name=Test -c user.email=test@example.com commit -qm fuzzy`;
+    expect((await addSource(url)).plugins).toMatchObject([{ id: "fuzzy", kind: "search", state: "available" }]);
+    install(url, "fuzzy");
+    expect(await engineState("fuzzy")).toMatchObject({ enabled: false, weight: 1 });
+    await index.set({ engines: ["fuzzy"] });
+    const doc = bookmark("banana");
+    await index.upsert(doc);
+    expect(await index.search("bannaa")).toMatchObject([{ id: doc.id }]);
+    await index.remove(doc.id);
+    expect(await index.search("bannaa")).toEqual([]);
+  } finally {
+    await index.set({ engines: [] });
+    uninstall("fuzzy");
+    removeSource(url);
+    rmSync(repo, { recursive: true });
+  }
 });

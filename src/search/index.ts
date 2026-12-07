@@ -1,18 +1,18 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Bookmark, Reranker, SearchContext, SearchEngine, SearchHit, SearchIndex, SearchState } from "../contracts";
+import type { Bookmark, Reranker, SearchContext, SearchEngine, SearchHit, SearchIndex, SearchSelection, SearchState } from "../contracts";
 import { paths } from "../paths";
 import { loadSearchPlugins, settingsOf } from "../plugins";
 import { emit, store } from "../store";
-import { images } from "./images";
+import { createKeyword } from "./keyword";
 import { reranker } from "./rerank";
-import { createText } from "./text";
+import { createSemantic } from "./semantic";
 
 const BATCH = 64; // bookmarks per index call; an engine with a model splits it further by its own measure
 const RANK_K = 60;
 const RERANK_TOP = 50;
 const PROGRESS_MS = 1_000;
-type Config = { engines: string[]; reranker?: string };
+type Config = { engines: string[]; weights?: Record<string, number>; reranker?: string };
 type Job = { bookmark: Bookmark; done: PromiseWithResolvers<void> };
 /** One engine's indexing: single upserts first, the library feed behind them. total: the backlog's size when it was fed. */
 type Runner = { urgent: Map<string, Job>; backlog: Map<string, Bookmark>; total: number; abort: AbortController; running?: Promise<void> };
@@ -20,18 +20,21 @@ type Runner = { urgent: Map<string, Job>; backlog: Map<string, Bookmark>; total:
 async function ranked(answer: Promise<SearchHit[]>) {
   const hits = await answer;
   if (!Array.isArray(hits) || !hits.every(h => typeof h?.id === "string")) throw new Error("Expected ranked bookmark ids");
-  return [...new Set(hits.map(h => h.id))];
+  return hits;
 }
 
-export function validateSelection(change: { engines?: string[]; reranker?: string | null }, engines: { id: string }[], rerankers: { id: string }[]) {
-  for (const id of change.engines ?? []) if (!engines.some(e => e.id === id)) throw new Error(`Unknown search engine: ${id}`);
+export function validateSelection(change: SearchSelection, engines: { id: string }[], rerankers: { id: string }[]) {
+  for (const [id, weight] of Object.entries(change.weights ?? {})) {
+    if (!Number.isFinite(weight) || weight < 0 || weight > 10) throw new Error(`Invalid weight for ${id}: expected 0 to 10`);
+  }
+  for (const id of [...(change.engines ?? []), ...Object.keys(change.weights ?? {})]) if (!engines.some(e => e.id === id)) throw new Error(`Unknown search engine: ${id}`);
   if (change.reranker != null && !rerankers.some(r => r.id === change.reranker)) throw new Error(`Unknown reranker: ${change.reranker}`);
 }
 
 /** library: every bookmark id, so an engine can drop its entries for bookmarks that are gone. */
 export function createSearchIndex(library?: string[]): SearchIndex {
   // Built in. Plugin files add theirs behind these, and the first with an id wins.
-  const builtInEngines: SearchEngine[] = [createText(library), images];
+  const builtInEngines: SearchEngine[] = [createKeyword(), createSemantic(library)];
   const builtInRerankers: Reranker[] = [reranker];
 
   let engines = builtInEngines;
@@ -44,7 +47,12 @@ export function createSearchIndex(library?: string[]): SearchIndex {
   // shortcut: restart to reload a running engine after edits. A deleted engine stays configured and is skipped until restored.
   let ready = refresh();
 
-  const config = () => store.setting<Config>("search", { engines: ["text"] });
+  const prior = store.setting<Config>("search", { engines: [] });
+  if (prior.engines.some(id => id === "text" || id === "images")) {
+    store.setSetting("search", { ...prior, engines: [...new Set(prior.engines.map(id => id === "text" || id === "images" ? "keyword" : id))] });
+  }
+  const config = () => store.setting<Config>("search", { engines: ["keyword"] });
+  const weightOf = (weights: Config["weights"], id: string) => weights && Object.hasOwn(weights, id) ? weights[id]! : 1;
   const enabled = () => config().engines.flatMap((id) => engines.find((e) => e.id === id) ?? []);
 
   const runners = new Map<string, Runner>();
@@ -80,9 +88,10 @@ export function createSearchIndex(library?: string[]): SearchIndex {
   const describe = (p: SearchEngine | Reranker) => ({ id: p.id, name: p.name, settings: p.settings, values: settingsOf(p) });
   function snapshot(): SearchState {
     const on = enabled();
+    const weights = config().weights;
     const progress = (r?: Runner) => (r?.backlog.size ? { done: r.total - r.backlog.size, total: r.total } : undefined);
     return {
-      engines: [...on, ...engines.filter((e) => !on.includes(e))].map((e) => ({ ...describe(e), enabled: on.includes(e), progress: progress(runners.get(e.id)), error: errors.get(e.id) })),
+      engines: [...on, ...engines.filter((e) => !on.includes(e))].map((e) => ({ ...describe(e), enabled: on.includes(e), weight: weightOf(weights, e.id), progress: progress(runners.get(e.id)), error: errors.get(e.id) })),
       rerankers: rerankers.map(describe),
       reranker: rerankers.find((r) => r.id === config().reranker)?.id,
     };
@@ -98,9 +107,10 @@ export function createSearchIndex(library?: string[]): SearchIndex {
   const removed = new Set<string>();
   async function run(engine: SearchEngine, r: Runner) {
     while (r.urgent.size || r.backlog.size) {
-      const jobs = [...r.urgent.values().take(BATCH)];
+      const size = engine.id === "semantic" ? 1 : BATCH; // a saved video can span many inference windows
+      const jobs = [...r.urgent.values().take(size)];
       for (const job of jobs) r.urgent.delete(job.bookmark.id);
-      const batch = jobs.length ? jobs.map((job) => job.bookmark) : [...r.backlog.values().take(BATCH)];
+      const batch = jobs.length ? jobs.map((job) => job.bookmark) : [...r.backlog.values().take(size)];
       await attempt(engine, async ctx => {
         try {
           await engine.index(batch, ctx);
@@ -108,7 +118,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
           const stale = batch.filter(b => removed.has(b.id)).map(b => b.id);
           if (stale.length) await attempt(engine, clean => engine.remove(stale, clean));
         }
-      }, AbortSignal.any([r.abort.signal, AbortSignal.timeout(60_000)]));
+      }, engine.id === "semantic" ? r.abort.signal : AbortSignal.any([r.abort.signal, AbortSignal.timeout(60_000)]));
       for (const job of jobs) job.done.resolve();
       // Only the copy that was fed leaves the backlog: a reindex meanwhile put a fresh one in, which stays.
       for (const b of batch) if (r.backlog.get(b.id) === b) r.backlog.delete(b.id);
@@ -149,21 +159,32 @@ export function createSearchIndex(library?: string[]): SearchIndex {
     async search(query, limit = 50) {
       await ready;
       const deadline = AbortSignal.timeout(5_000);
-      const answers = await Promise.all(enabled().map((engine) => attempt(engine, (ctx) => ranked(engine.query(query, limit, ctx)), deadline)));
+      const weights = config().weights;
+      const answers = await Promise.all(enabled().filter(e => weightOf(weights, e.id) !== 0).map(async engine => ({
+        weight: weightOf(weights, engine.id),
+        hits: await attempt(engine, ctx => ranked(engine.query(query, limit, ctx)), deadline),
+      })));
       // Reciprocal rank: a score only falls with rank, so one engine keeps its order, and the stable sort gives a tie to the earlier engine.
       const scores = new Map<string, number>();
-      for (const hits of answers) hits?.forEach((id, i) => {
-        if (!removed.has(id)) scores.set(id, (scores.get(id) ?? 0) + 1 / (RANK_K + i + 1));
-      });
+      const offsets = new Map<string, number>();
+      for (const { weight, hits } of answers) {
+        const seen = new Set<string>();
+        for (const { id, at } of hits ?? []) {
+          if (seen.has(id) || removed.has(id)) continue;
+          seen.add(id);
+          scores.set(id, (scores.get(id) ?? 0) + weight / (RANK_K + seen.size));
+          if (at !== undefined && Number.isFinite(at) && at >= 0 && !offsets.has(id)) offsets.set(id, at);
+        }
+      }
       let ids = [...scores].sort((a, b) => b[1] - a[1]).map(([id]) => id);
 
       const reranker = rerankers.find((r) => r.id === config().reranker);
       if (reranker) {
         const top = ids.slice(0, RERANK_TOP).flatMap((id) => store.bookmark(id) ?? []);
         const best = await attempt(reranker, (ctx) => ranked(reranker.rerank(query, top, ctx)), deadline);
-        if (best) ids = [...new Set([...best.filter(id => top.some(b => b.id === id)), ...ids])]; // its order, then the rest in theirs
+        if (best) ids = [...new Set([...best.map(h => h.id).filter(id => top.some(b => b.id === id)), ...ids])]; // its order, then the rest in theirs
       }
-      return ids.filter(id => !removed.has(id)).slice(0, limit);
+      return ids.filter(id => !removed.has(id)).slice(0, limit).map(id => ({ id, at: offsets.get(id) }));
     },
 
     async state() {
@@ -176,7 +197,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
       validateSelection(change, engines, rerankers);
       const before = config();
       const on = [...new Set(change.engines ?? before.engines)];
-      store.setSetting("search", { engines: on, reranker: change.reranker === undefined ? before.reranker : (change.reranker ?? undefined) });
+      store.setSetting("search", { engines: on, weights: { ...before.weights, ...change.weights }, reranker: change.reranker === undefined ? before.reranker : (change.reranker ?? undefined) });
       for (const id of before.engines) if (!on.includes(id)) index.cancel(id); // its index stays on disk
       for (const id of on) if (!before.engines.includes(id)) await index.reindex(id);
       report(true);

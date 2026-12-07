@@ -19,6 +19,7 @@ export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Syn
 const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
 const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional(), label: z.string().max(80).optional() });
 const Location = z.object({ location: z.string() });
+export const Selection = { engines: z.array(z.string()).optional(), weights: z.record(z.string(), z.number().min(0).max(10)).optional(), reranker: z.string().nullable().optional() };
 export const SettingValues = z.record(z.string(), z.union([z.boolean(), z.number(), z.string()]));
 const TagPatch = z.object({ color: z.enum(TAG_COLORS).nullable().optional(), icon: z.string().regex(/^[a-z0-9-]{1,40}$/).nullable().optional() });
 const BookmarksQuery = z.object({
@@ -280,7 +281,7 @@ export function serve(deps: Deps, port = PORT) {
 
   app.get("/api/search", async (c) => c.json(await deps.index.state()));
   app.put("/api/search", async (c) => {
-    const change = await body(c, z.object({ engines: z.array(z.string()).optional(), reranker: z.string().nullable().optional() }));
+    const change = await body(c, z.object(Selection));
     return c.json(await deps.index.set(change).catch(badRequest));
   });
   app.post("/api/search/reindex", async (c) => {
@@ -363,9 +364,12 @@ export function serve(deps: Deps, port = PORT) {
   app.get("/api/bookmarks", async (c) => {
     const repeated = { tag: c.req.queries("tag"), scope: c.req.queries("scope") };
     const { q, offset, limit, ...where } = parse(BookmarksQuery, { ...c.req.query(), ...repeated });
-    const ids = q ? await deps.index.search(q, 200) : undefined;
+    const hits = q ? await deps.index.search(q, 200) : undefined;
+    const ids = hits?.map(h => h.id);
+    const offsets = new Map(hits?.map(h => [h.id, h.at]));
     c.header("X-Total-Count", String(store.count({ ids, ...where })));
-    return c.json(await render(store.bookmarks({ ids, ...where, offset, limit }), "card"));
+    const cards = await render(store.bookmarks({ ids, ...where, offset, limit }), "card");
+    return c.json(cards.map(card => ({ ...card, at: offsets.get(card.id) })));
   });
 
   app.get("/api/creators", (c) => {

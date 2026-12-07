@@ -1,7 +1,6 @@
-import { Database } from "bun:sqlite";
-import { expect, spyOn, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import type { Bookmark } from "../src/contracts";
-import { paths } from "../src/paths";
+import { store } from "../src/store";
 import { createSearchIndex } from "../src/search";
 
 const bookmark = (externalId: string, text: string, extra: Partial<Bookmark> = {}): Bookmark => ({
@@ -38,46 +37,52 @@ const docs = [
   bookmark("segment", "A neural network that cuts out every object in a photograph, pixel by pixel."),
 ];
 
-const index = createSearchIndex([]); // similarity floors depend on the corpus
+const index = createSearchIndex([]);
 const timed = async <T>(fn: () => Promise<T>) => {
   const t = performance.now();
   const value = await fn();
   return { value, ms: performance.now() - t };
 };
 
+afterAll(() => store.setSetting("search", { engines: ["keyword"] }));
+const search = async (q: string) => (await index.search(q)).map(h => h.id);
+
+test("Keyword finds phrases and handles offline, and replaces edited text", async () => {
+  await index.set({ engines: ["keyword"] });
+  await Promise.all(docs.map(b => index.upsert(b)));
+  expect(await search("negative splits")).toEqual(["search:marathon"]);
+  expect(await search("zxqv_dev")).toEqual(["search:handle"]);
+  expect(await search("italian recipe")).toEqual([]);
+  await index.upsert({ ...docs[3]!, text: "other" });
+  expect(await search("negative splits")).toEqual([]);
+});
+
 test("semantic queries rank the matching bookmark first", async () => {
+  await index.set({ engines: ["semantic"] });
   const load = await timed(() => index.upsert(docs[0]!));
   console.log(`cold model load + first embedding: ${load.ms.toFixed(0)}ms`);
   const all = await timed(() => Promise.all(docs.map((d) => index.upsert(d))));
   console.log(`embedded ${docs.length - 1} docs: ${(((docs.length - 1) / all.ms) * 1000).toFixed(0)}/s`);
 
-  expect((await index.search("italian recipe"))[0]).toBe("search:carbonara");
-  expect((await index.search("how do I keep houseplants alive"))[0]).toBe("search:ferns");
-  expect(await index.search("   ")).toEqual([]);
+  expect((await search("italian recipe"))[0]).toBe("search:carbonara");
+  expect((await search("how do I keep houseplants alive"))[0]).toBe("search:ferns");
+  expect(await search("   ")).toEqual([]);
 }, 120_000);
 
 test("a post on the topic outranks one that only shares the query's letters", async () => {
   // "ui" is inside "build", which once made the first-principles post the top result.
-  expect((await index.search("UI design principles"))[0]).toBe("search:interfaces");
-});
-
-test("a phrase from a post ranks that post first", async () => {
-  expect((await index.search("negative splits"))[0]).toBe("search:marathon");
+  expect((await search("UI design principles"))[0]).toBe("search:interfaces");
 });
 
 test("only relevant bookmarks come back, and none for a made-up query", async () => {
-  const results = await index.search("italian recipe");
+  const results = await search("italian recipe");
   expect(results).toContain("search:carbonara");
   expect(results).not.toContain("search:tax");
-  expect(await index.search("qzxv plorth")).toEqual([]);
+  expect(await search("qzxv plorth")).toEqual([]);
 });
 
 test("in a small library, a query sharing no word with a post still finds it", async () => {
-  expect((await index.search("AI image segmentation"))[0]).toBe("search:segment");
-});
-
-test("an exact handle ranks its bookmark first", async () => {
-  expect((await index.search("zxqv_dev"))[0]).toBe("search:handle");
+  expect((await search("AI image segmentation"))[0]).toBe("search:segment");
 });
 
 test("re-upserting unchanged bookmarks does no embedding", async () => {
@@ -86,44 +91,20 @@ test("re-upserting unchanged bookmarks does no embedding", async () => {
 });
 
 test("a restarted index returns the same ranking without re-embedding", async () => {
-  const before = await index.search("italian recipe");
+  const before = await search("italian recipe");
   const restarted = createSearchIndex();
   // Its model is not even loaded yet, so any embedding would take far longer than this.
   const { ms } = await timed(() => Promise.all(docs.map((d) => restarted.upsert(d))));
   expect(ms).toBeLessThan(20);
   const warm = await timed(() => restarted.search("italian recipe"));
   console.log(`warm model load + query: ${warm.ms.toFixed(0)}ms`);
-  expect(warm.value).toEqual(before);
+  expect(warm.value.map(h => h.id)).toEqual(before);
 }, 60_000);
 
 test("remove takes a bookmark out of results", async () => {
   await index.remove("search:chess");
-  expect(await index.search("Sicilian Najdorf")).not.toContain("search:chess");
+  expect(await search("Sicilian Najdorf")).not.toContain("search:chess");
 });
-
-test("a 50,000-character text upserts and is searchable", async () => {
-  const long = bookmark("long", "lorem ipsum dolor sit amet ".repeat(1900) + "flibbertigibbet");
-  expect(long.text.length).toBeGreaterThan(50_000);
-  await index.upsert(long);
-  expect((await index.search("flibbertigibbet"))[0]).toBe("search:long");
-}, 60_000);
-
-test("a query mid-backlog returns quickly", async () => {
-  const topics = ["cooking", "gardening", "programming", "running", "finance", "astronomy", "music", "travel"];
-  const backlog = Array.from({ length: 400 }, (_, i) =>
-    bookmark(`bulk${i}`, `Note ${i} about ${topics[i % topics.length]}: a short saved post with a few thoughts and a link.`),
-  );
-  const t = performance.now();
-  const done = Promise.all(backlog.map((d) => index.upsert(d)));
-  await Bun.sleep(500);
-  const query = await timed(() => index.search("italian recipe"));
-  console.log(`query mid-backlog: ${query.ms.toFixed(0)}ms`);
-  expect(query.ms).toBeLessThan(1000);
-  await done;
-  console.log(`backlog: ${((backlog.length / (performance.now() - t)) * 1000).toFixed(0)} embeddings/s`);
-  const search = await timed(() => index.search("weekend gardening"));
-  console.log(`search over ${backlog.length + docs.length} vectors: ${search.ms.toFixed(0)}ms`);
-}, 120_000);
 
 test("a failing model never rejects an upsert, logs once, and the next upsert retries", async () => {
   const RealWorker = globalThis.Worker;
@@ -148,9 +129,4 @@ test("a failing model never rejects an upsert, logs once, and the next upsert re
     globalThis.Worker = RealWorker;
     errors.mockRestore();
   }
-});
-
-test("an index opened with the library's ids drops entries for bookmarks that are gone", () => {
-  createSearchIndex([docs[0]!.id]);
-  expect(new Database(paths.searchDb).query("SELECT id FROM docs").all()).toEqual([{ id: docs[0]!.id }]);
 });

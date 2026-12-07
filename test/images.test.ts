@@ -4,13 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import type { Attachment, Bookmark, SearchContext } from "../src/contracts";
-import { images } from "../src/search/images";
+import { createSemantic } from "../src/search/semantic";
+
+const semantic = createSemantic();
 
 const media = mkdtempSync(join(tmpdir(), "bookmarkest-images-"));
 const logged: string[] = [];
 const ctx: SearchContext = {
   dir: mkdtempSync(join(tmpdir(), "bookmarkest-images-index-")),
-  settings: { model: "Xenova/clip-vit-base-patch32" },
+  settings: {},
   log: (message) => logged.push(message),
   signal: new AbortController().signal,
   mediaFile: (a) => a.path && join(media, a.path),
@@ -34,20 +36,31 @@ test("finds a bookmark by what its saved image shows", async () => {
     bookmark("green", [await square("green", "#00ff00")]),
     bookmark("remote", [{ type: "image", url: "https://example.com/red.png" }]), // never downloaded
   ];
-  await images.index(library, ctx);
-  expect(logged).toEqual(["skipped an unreadable image of images:blue"]);
+  await semantic.index([{ ...library[3]!, text: "Tax returns" }], ctx);
+  const startImages = performance.now();
+  await semantic.index(library, ctx);
+  console.log(`warm image index: ${((performance.now() - startImages) / 3).toFixed(0)} ms/image`);
+  expect(logged).toEqual(["skipped unreadable image of images:blue"]);
 
-  const ids = async (query: string) => (await images.query(query, 10, ctx)).map((hit) => hit.id);
+  const ids = async (query: string) => (await semantic.query(query, 10, ctx)).map((hit) => hit.id);
   expect((await ids("a red square"))[0]).toBe("images:red");
   expect((await ids("a blue square"))[0]).toBe("images:blue");
   expect(await ids("a red square")).not.toContain("images:remote");
 
   // Unchanged bookmarks cost no model call.
   const start = performance.now();
-  await images.index(library, ctx);
+  await semantic.index(library, ctx);
   expect(performance.now() - start).toBeLessThan(20);
   expect(logged).toHaveLength(1);
 
-  await images.remove(["images:red"], ctx);
+  await semantic.remove(["images:red"], ctx);
   expect(await ids("a red square")).not.toContain("images:red");
 }, 300_000);
+
+test.skipIf(!Bun.which("ffmpeg"))("a later window in a locally saved video returns its time", async () => {
+  const path = join(media, "colors.mp4");
+  await Bun.$`ffmpeg -nostdin -v error -f lavfi -i color=red:s=64x64:d=8 -f lavfi -i color=blue:s=64x64:d=2 -filter_complex concat=n=2:v=1:a=0 -y ${path}`;
+  const video = bookmark("film", [{ type: "video", url: "https://example.com/video", path: "colors.mp4" }]);
+  await semantic.index([video], ctx);
+  expect((await semantic.query("a blue square", 10, ctx)).find(h => h.id === video.id)?.at).toBe(8);
+}, 120_000);
