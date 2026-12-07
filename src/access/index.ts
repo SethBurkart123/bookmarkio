@@ -1,4 +1,4 @@
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Camoufox, launchOptions } from "camoufox-js";
 import type { BrowserContext, Page } from "playwright-core";
@@ -126,6 +126,10 @@ export function createAccess(): Access {
       exclusive(accountId, async () => {
         await rm(profileDir(accountId), { recursive: true, force: true });
         await rm(identityFile(accountId), { force: true });
+        // Captures hold signed-in responses; "<id>-<timestamp>" so that deleting "x" leaves "x-2" alone.
+        const captures = new RegExp(`^${accountId}-\\d+$`);
+        for (const dir of await readdir(paths.captures).catch(() => []))
+          if (captures.test(dir)) await rm(join(paths.captures, dir), { recursive: true });
       }),
   };
 }

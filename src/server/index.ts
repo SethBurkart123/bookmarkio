@@ -153,10 +153,11 @@ export function serve(deps: Deps, port = PORT) {
 
   app.delete("/api/accounts/:id", async (c) => {
     const id = account(c.req.param("id")).id;
-    await Promise.all(store.bookmarks({ accountId: id }).map((b) => deps.index.remove(b.id)));
-    await deps.media.delete(id);
+    // deleteProfile waits out a running sync, so nothing is stored for the account after the cleanup below.
     await deps.access.deleteProfile(id);
+    await Promise.all(store.bookmarks({ accountId: id }).map((b) => deps.index.remove(b.id)));
     store.deleteAccount(id);
+    await deps.media.delete(id);
     return c.json({});
   });
 
