@@ -133,7 +133,8 @@ export function merge(stored: Bookmark, item: Item): Bookmark {
     externalId: stored.externalId,
     savedAt: stored.savedAt,
     attachments: [...attachments, ...saved.values()],
-    meta: item.meta ?? {},
+    transcript: item.transcript ?? stored.transcript,
+    meta: { ...(!item.transcript && stored.meta.autoCaptions ? { autoCaptions: stored.meta.autoCaptions } : {}), ...item.meta },
     partial: item.partial,
     needsPageRead: undefined,
   };
