@@ -2,6 +2,7 @@
 @import "./style.css";
 @import "./notes/notes.css";
 @import "./fluid.css";
+@import "@videojs/react/video/skin.css";
 
 /* dark: follow the OS, no .dark class (no inline script under CSP) */
 @custom-variant dark (@media (prefers-color-scheme: dark));
