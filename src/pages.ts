@@ -25,7 +25,7 @@ const decode = (token: string) => {
   }
 };
 /** References in all their forms: [[kind:id]], ![[kind:id]], ![[kind:id|compact]], and creator mentions [[creator:plugin:author]]. */
-const REF = /(!?)\[\[(page|bookmark|creator):([^\]|]+)(?:\|[^\]]*)?\]\]/g;
+const REF = /(!?)\[\[(page|bookmark|creator):([^\]|]+)(?:\|compact)?\]\]/g;
 /** The distinct references in a document, each as "kind:encoded id". */
 const refs = (markdown: string) => new Set(Array.from(markdown.matchAll(REF), (m) => `${m[2]}:${m[3]}`));
 /** What stands for a bookmark in a sentence or a graph: its title, else its first words. */

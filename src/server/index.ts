@@ -5,7 +5,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
 import { DEFAULT_MEDIA_POLICY, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type Sync, type TagStyle } from "../contracts";
-import { ADDED, reload, resolveLink } from "../links";
+import { ADDED, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload } from "../media";
 import { PORT, paths } from "../paths";
 import { loadPlugin, loadPlugins } from "../plugins";
@@ -71,13 +71,15 @@ async function loginUrl(plugin: string) {
 
 /** Signs in, then syncs. Never rejects: a failure becomes the account's lastError. */
 export async function signIn(deps: Deps, id: string) {
+  const started = store.account(id);
+  if (!started) return;
   try {
-    const { plugin, profile } = account(id);
-    await deps.access.signIn(profile, await loginUrl(plugin));
+    await deps.access.signIn(started.profile, await loginUrl(started.plugin));
+    if (!stillOurs(started)) return; // deleted or replaced while the window was open
     store.updateAccount(id, { status: "idle" });
     await deps.sync.run(id);
   } catch (e) {
-    if (store.account(id)) store.updateAccount(id, { lastError: message(e) });
+    if (stillOurs(started)) store.updateAccount(id, { lastError: message(e) });
   }
 }
 
@@ -395,10 +397,11 @@ export function serve(deps: Deps, port = PORT) {
 
   /** Removes a tag from every post and forgets its style. */
   app.delete("/api/tags/:name", async (c) => {
-    const name = c.req.param("name");
-    const { [name]: _, ...styles } = store.setting<Record<string, TagStyle>>("tags", {});
-    store.setSetting("tags", styles);
-    for (const b of store.bookmarks({ tag: name })) await edit(deps, b.id, { removeTags: [name] });
+    const key = c.req.param("name").toLowerCase();
+    const styles = store.setting<Record<string, TagStyle>>("tags", {});
+    store.setSetting("tags", Object.fromEntries(Object.entries(styles).filter(([name]) => name.toLowerCase() !== key)));
+    for (const { name } of store.facets().tags.filter((t) => t.name.toLowerCase() === key))
+      for (const b of store.bookmarks({ tag: name })) await edit(deps, b.id, { removeTags: [name] });
     return c.json({});
   });
 

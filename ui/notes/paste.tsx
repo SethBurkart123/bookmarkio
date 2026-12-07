@@ -15,7 +15,7 @@ function Menu({ title, choices, checked, active, busy, pick, hover }: Props) {
   return (
     <div
       role="listbox"
-      className="w-56 rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg/5"
+      className="rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg/5"
       // Keep the caret in the editor while the menu is used with the mouse.
       onMouseDown={(e) => e.preventDefault()}
     >
@@ -53,7 +53,8 @@ function popup(
   active?.close();
   let props: Props = { ...menu, active: menu.checked ?? 0, hover: (i) => set({ active: i }) };
   const set = (next: Partial<Props>) => renderer.updateProps((props = { ...props, ...next }));
-  const renderer = new ReactRenderer(Menu, { editor, props, className: "fixed top-0 left-0 z-50" });
+  // Sized before React renders into it, so the first placement is already right.
+  const renderer = new ReactRenderer(Menu, { editor, props, className: "fixed top-0 left-0 z-50 w-56" });
   const el = renderer.element as HTMLElement;
   document.body.append(el);
   const stop = autoUpdate(anchor, el, () =>

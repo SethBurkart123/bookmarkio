@@ -104,20 +104,13 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
       icon={<PlatformIcon plugin={plugin} />}
       title={plugin.name}
       actions={
-        a.status === "needs_auth" ? (
-          <Button loading={waiting.includes(id)} onClick={() => api("POST /api/accounts/:id/signin", { id }).then(() => signIn(a))}>
-            <LogInIcon />
-            Sign in
-          </Button>
-        ) : (
-          a.status === "paused" && (
-            <>
-              <IconButton label="Resume" onClick={() => api("POST /api/accounts/:id/resume", { id })}>
-                <PlayIcon />
-              </IconButton>
-              <CopyButton text={() => fixPrompt(a)}>Copy fix prompt</CopyButton>
-            </>
-          )
+        a.status === "paused" && (
+          <>
+            <IconButton label="Resume" onClick={() => api("POST /api/accounts/:id/resume", { id })}>
+              <PlayIcon />
+            </IconButton>
+            <CopyButton text={() => fixPrompt(a)}>Copy fix prompt</CopyButton>
+          </>
         )
       }
     >
@@ -174,10 +167,17 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
                   <BookmarkIcon className="size-3.5" />
                   {x.count.toLocaleString()}
                 </span>
-                <Button variant="ghost" size="sm" className="text-muted-foreground tabular-nums" disabled={busy || !!status} onClick={() => api("POST /api/accounts/:id/sync", { id: x.id })}>
-                  {busy ? <Spinner /> : <RefreshCwIcon />}
-                  {x.lastSyncedAt ? ago(x.lastSyncedAt) : "Sync now"}
-                </Button>
+                {x.status === "needs_auth" ? (
+                  <Button variant="outline" size="sm" loading={waiting.includes(x.id)} onClick={() => api("POST /api/accounts/:id/signin", { id: x.id }).then(() => signIn(x))}>
+                    <LogInIcon />
+                    Sign in again
+                  </Button>
+                ) : (
+                  <Button variant="ghost" size="sm" className="text-muted-foreground tabular-nums" disabled={busy || !!status} onClick={() => api("POST /api/accounts/:id/sync", { id: x.id })}>
+                    {busy ? <Spinner /> : <RefreshCwIcon />}
+                    {x.lastSyncedAt ? ago(x.lastSyncedAt) : "Sync now"}
+                  </Button>
+                )}
                 {own.length > 1 && <Switch checked={x.enabled} aria-label={`Sync ${name}`} onCheckedChange={(enabled) => update(x.id, { enabled })} />}
                 {remove(x, name)}
               </div>
@@ -304,7 +304,7 @@ export function SignInMenu({ plugin, accounts, plugins, onPick, children }: { pl
 }
 
 const STATUS: Partial<Record<Account["status"], { icon: LucideIcon; label: string; color: string }>> = {
-  needs_auth: { icon: TriangleAlertIcon, label: "Signed out", color: "text-warning" },
+  needs_auth: { icon: TriangleAlertIcon, label: "Signed out — sign in again", color: "text-warning" },
   paused: { icon: CirclePauseIcon, label: "Paused", color: "text-destructive" },
 };
 

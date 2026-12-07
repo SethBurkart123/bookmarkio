@@ -214,6 +214,15 @@ test("PATCH addTags and removeTags change the stored tags, so a stale view keeps
   expect(await (await patch({ addTags: [" ui "], removeTags: ["old"] })).json()).toMatchObject({ tags: ["agent", "ui"] });
 });
 
+test("tags fold case: one spelling per edit, and DELETE removes any spelling", async () => {
+  store.saveBookmark(bookmark("fold", "srv", 1, "t"));
+  const patch = (body: unknown) => api("/api/bookmarks/fold:1", { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+  expect(await (await patch({ addTags: ["FoldProject", "foldproject"] })).json()).toMatchObject({ tags: ["FoldProject"] });
+  await patch({ addTags: ["FoldTravel"] });
+  expect((await api("/api/tags/foldtravel", { method: "DELETE" })).status).toBe(200);
+  expect(store.bookmark("fold:1")!.tags).toEqual(["FoldProject"]);
+});
+
 test("facets count collections and tags, with plugin names", async () => {
   store.saveBookmark(bookmark("fct", "ghost", 1, "no plugin file", ["Saved"], ["fct-tag"]));
   const facets: Facets = await (await api("/api/facets")).json();
