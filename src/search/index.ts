@@ -6,7 +6,8 @@ import { loadSearchPlugins, settingsOf } from "../plugins";
 import { emit, store } from "../store";
 import { createKeyword } from "./keyword";
 import { reranker } from "./rerank";
-import { createSemantic, SEMANTIC_BATCH } from "./semantic";
+import { createModels } from "./models";
+import { SEMANTIC_BATCH } from "./semantic";
 
 const BATCH = 64; // bookmarks per index call; an engine with a model splits it further by its own measure
 const RANK_K = 60;
@@ -46,7 +47,8 @@ export function validateSelection(change: SearchSelection, engines: { id: string
 /** library: every bookmark id, so an engine can drop its entries for bookmarks that are gone. */
 export function createSearchIndex(library?: string[]): SearchIndex {
   // Built in. Plugin files add theirs behind these, and the first with an id wins.
-  const builtInEngines: SearchEngine[] = [createKeyword(), createSemantic(library)];
+  const semantic = createModels(library, { reindex: () => void index.reindex("semantic"), report: (force) => report(force) });
+  const builtInEngines: SearchEngine[] = [createKeyword(), semantic.engine];
   const builtInRerankers: Reranker[] = [reranker];
 
   let engines = builtInEngines;
@@ -106,6 +108,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
       engines: [...on, ...engines.filter((e) => !on.includes(e))].map((e) => ({ ...describe(e), enabled: on.includes(e), weight: weightOf(weights, e.id), progress: progress(runners.get(e.id)), error: errors.get(e.id) })),
       rerankers: rerankers.map(describe),
       reranker: rerankers.find((r) => r.id === config().reranker)?.id,
+      semantic: semantic.state(),
     };
   }
 
@@ -144,7 +147,10 @@ export function createSearchIndex(library?: string[]): SearchIndex {
         r.eta = track(r.pace, r.total - r.backlog.size, r.total);
         report(!r.backlog.size); // at once when the library feed ended: done, cancelled, or its last bookmarks were removed
       }
-      if (!r.backlog.size) r.total = 0;
+      if (!r.backlog.size) {
+        if (r.total && engine === semantic.engine) semantic.settle();
+        r.total = 0;
+      }
     }
     r.running = undefined;
   }
@@ -236,6 +242,13 @@ export function createSearchIndex(library?: string[]): SearchIndex {
         start(engine, r);
       }
     },
+
+    useModel(id) {
+      if (!enabled().includes(semantic.engine)) throw new Error("Turn on Semantic first");
+      semantic.use(id);
+    },
+
+    removeModel: semantic.remove,
 
     cancel(id) {
       const r = runner(id);

@@ -3,4 +3,4 @@ import { join } from "node:path";
 import { env } from "@huggingface/transformers";
 
 // The app bundle is replaced on upgrade. All model workers share this persistent cache.
-env.cacheDir = join(homedir(), "Library/Caches/bookmarkest");
+env.cacheDir = process.env.BOOKMARKEST_CACHE ?? join(homedir(), "Library/Caches/bookmarkest");

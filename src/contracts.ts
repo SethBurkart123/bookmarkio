@@ -245,6 +245,17 @@ export interface SearchState {
   engines: (Configurable & { enabled: boolean; weight: number; progress?: { done: number; total: number; eta?: number }; error?: string })[];
   rerankers: Configurable[];
   reranker?: string; // the enabled one's id
+  semantic: SemanticState;
+}
+
+/**
+ * The Semantic engine's models: the added ones and the presets. bytes: its download and index on disk, once it has any.
+ * next: the model being added or switched to, with its download progress, then indexed as the engine's progress; error stops it.
+ * Search keeps using the active model until next has indexed every bookmark.
+ */
+export interface SemanticState {
+  models: { id: string; name: string; media: boolean; installed: boolean; active: boolean; bytes?: number }[];
+  next?: { id: string; download?: { loaded: number; total: number }; error?: string };
 }
 
 export class NeedsAuth extends Error {
@@ -333,6 +344,10 @@ export interface SearchIndex {
   reindex(engine?: string): Promise<void>;
   /** Stops the engine's background indexing and drops its backlog; what it has indexed stays searchable. */
   cancel(engine: string): void;
+  /** Adds a Hugging Face model to Semantic, or switches back to an added one, in the background; on a failed one, retries it. */
+  useModel(id: string): void;
+  /** Cancels the model being prepared, else deletes an added one's files. Throws for the active model. */
+  removeModel(id: string): void;
 }
 
 export interface Sync {
@@ -418,6 +433,9 @@ export interface Api {
   /** These two return at once; progress arrives as "search" events. */
   "POST /api/search/reindex": { in: { engine?: string } };
   "POST /api/search/cancel": { in: { engine: string } };
+  /** SearchIndex.useModel and removeModel: return at once, progress arrives as "search" events. */
+  "POST /api/search/models": { in: { id: string } };
+  "DELETE /api/search/models": { in: { id: string } };
   /** Multipart file, optionally filed under an account. Unassigned files go to Links / Imported. */
   "POST /api/import": { out: { added: number; existing: number } };
   "GET /api/accounts": { out: (Account & { count: number })[] };

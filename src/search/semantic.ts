@@ -3,22 +3,23 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Bookmark, Moment, SearchContext, SearchEngine, SearchHit } from "../contracts";
 import type { Request } from "./embed";
+import { DEFAULT_SPEC, type Spec } from "./embedding-model";
 import { bodyOf } from "./keyword";
 import { workerCall } from "./rpc";
 
 type Entry = { hash: string; offsets: (Moment | number | null)[]; vectors: Float32Array };
 export const SEMANTIC_BATCH = 32;
-const DIMS = 768;
 const WINDOW = 2;
-const HIT = 0.7;
+// The least cosine score of a match for other models. Low on purpose: too low only adds weak matches, too high finds none.
+const HIT = 0.25;
 const WINDOW_MARGIN = 0.06;
 
 type ScoredMoment = Moment & { score: number };
-function sections(videos: ScoredMoment[][]) {
+function sections(videos: ScoredMoment[][], hit: number) {
   const merged: ScoredMoment[] = [];
   for (const windows of videos) {
     const best = windows.reduce((max, w) => Math.max(max, w.score), -Infinity);
-    const cutoff = Math.max(HIT, best - WINDOW_MARGIN);
+    const cutoff = Math.max(hit, best - WINDOW_MARGIN);
     let last: ScoredMoment | undefined;
     for (const w of windows) {
       if (w.score < cutoff) continue;
@@ -43,22 +44,31 @@ async function videoDuration(file: string) {
   return await proc.exited === 0 && seconds > 0 ? seconds : Infinity;
 }
 
-export function createSemantic(library?: string[]): SearchEngine {
-  const worker = workerCall<Request, { vector: Float32Array; device?: string } | null>(new URL("./embed.ts", import.meta.url));
-  async function embed(request: Request, ctx: SearchContext) {
+/** Each model keeps its own index file; the first one's name predates the others. */
+export const fileOf = (dir: string, id: string) => join(dir, id === DEFAULT_SPEC.id ? "embeddinggemma-2.db" : `${id.replace("/", "--")}.db`);
+
+/** One model's index. library: every bookmark id, so entries of deleted bookmarks are dropped when it opens. */
+export function createSemantic(spec: Spec, library?: string[], onProgress?: (p: { loaded: number; total: number }) => void): SearchEngine & {
+  has(id: string): boolean;
+  probe(): Promise<void>;
+  close(): void;
+} {
+  const worker = workerCall<Request, { vector: Float32Array; device?: string } | null>(new URL("./embed.ts", import.meta.url), onProgress);
+  const gemma = spec.id.includes("embeddinggemma"); // trained with the prompts below
+  const hit = spec.media ? 0.7 : HIT; // EmbeddingGemma 2 scores far higher than the text models measured
+  async function embed(request: Omit<Request, "model">, ctx: SearchContext) {
     ctx.signal.throwIfAborted();
-    const result = await worker.call(request);
+    const result = await worker.call({ ...request, model: spec } as Request);
     if (result?.device) ctx.log(`using ${result.device}`);
     return result?.vector;
   }
   const entries = new Map<string, Entry>();
-  const fileOf = (dir: string) => join(dir, "embeddinggemma-2.db");
-  let db: Database;
+  let db: Database | undefined;
   function open(dir: string) {
     // shortcut: use a llama.cpp CPU release for Intel Macs when adding support there.
     if (process.platform === "darwin" && process.arch === "x64") throw new Error("Semantic is not supported on this platform (Intel Mac)");
     if (db) return;
-    const connection = new Database(fileOf(dir), { create: true });
+    const connection = new Database(fileOf(dir, spec.id), { create: true });
     try {
       connection.run("CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, hash TEXT, offsets TEXT, vectors BLOB)");
       if (library) connection.run("DELETE FROM docs WHERE id NOT IN (SELECT value FROM json_each(?))", [JSON.stringify(library)]);
@@ -75,17 +85,18 @@ export function createSemantic(library?: string[]): SearchEngine {
   async function indexBatch(bookmarks: Bookmark[], ctx: SearchContext) {
     const batch = bookmarks.flatMap(b => {
       const body = bodyOf(b);
-      const text = `title: ${b.title || "none"} | text: ${body}`;
-      const media = b.attachments.filter(a => a.path && a.type !== "other");
+      const text = gemma ? `title: ${b.title || "none"} | text: ${body}` : `${b.title ?? ""}\n${body}`.trim();
+      const media = spec.media ? b.attachments.filter(a => a.path && a.type !== "other") : [];
       const hash = Bun.hash(JSON.stringify([text, media.map(a => [a.type, a.path, a.bytes])])).toString(36);
       return entries.get(b.id)?.hash === hash ? [] : [{ b, text: b.title || body.trim() ? text : "", hash, media }];
     });
     const texts = batch.map(item => item.text).filter(Boolean);
     const rows = texts.length ? await embed({ texts }, ctx) : undefined;
+    const dims = rows ? rows.length / texts.length : 0;
     let row = 0;
     for (const { b, text, hash, media } of batch) {
-      const vectors = text ? [rows!.subarray(row, row + DIMS)] : [];
-      row += vectors.length * DIMS;
+      const vectors = text ? [rows!.subarray(row, row + dims)] : [];
+      row += vectors.length * dims;
       const offsets: (Moment | null)[] = vectors.map(() => null);
       for (const a of media) {
         const file = ctx.mediaFile(a);
@@ -104,9 +115,10 @@ export function createSemantic(library?: string[]): SearchEngine {
         }
       }
       ctx.signal.throwIfAborted();
-      const packed = new Float32Array(vectors.length * DIMS);
-      vectors.forEach((v, i) => packed.set(v, i * DIMS));
-      db.query("INSERT OR REPLACE INTO docs VALUES (?, ?, ?, ?)").run(b.id, hash, JSON.stringify(offsets), new Uint8Array(packed.buffer));
+      const width = vectors[0]?.length ?? 0;
+      const packed = new Float32Array(vectors.length * width);
+      vectors.forEach((v, i) => packed.set(v, i * width));
+      db!.query("INSERT OR REPLACE INTO docs VALUES (?, ?, ?, ?)").run(b.id, hash, JSON.stringify(offsets), new Uint8Array(packed.buffer));
       entries.set(b.id, { hash, offsets, vectors: packed });
     }
   }
@@ -114,6 +126,17 @@ export function createSemantic(library?: string[]): SearchEngine {
   return {
     id: "semantic",
     name: "Semantic",
+    has: (id: string) => entries.has(id),
+    /** Loads the model, downloading it first, and checks that it embeds text. */
+    async probe() {
+      const vector = (await worker.call({ model: spec, texts: ["probe"] }))?.vector;
+      if (!vector?.length || !vector.every(Number.isFinite)) throw new Error(`${spec.id} gives no usable embedding`);
+    },
+    close() {
+      worker.close();
+      db?.close();
+      db = undefined;
+    },
     async index(bookmarks, ctx) {
       const { signal } = ctx;
       open(ctx.dir);
@@ -128,24 +151,25 @@ export function createSemantic(library?: string[]): SearchEngine {
       }
     },
     async remove(ids, { dir }) {
-      if (!db && !existsSync(fileOf(dir))) return;
+      if (!db && !existsSync(fileOf(dir, spec.id))) return;
       open(dir);
       for (const id of ids) {
-        db.query("DELETE FROM docs WHERE id = ?").run(id);
+        db!.query("DELETE FROM docs WHERE id = ?").run(id);
         entries.delete(id);
       }
     },
     async query(text, limit, ctx) {
       open(ctx.dir);
       if (!text.trim() || !entries.size) return [];
-      const q = (await embed({ texts: [`task: search result | query: ${text.trim()}`] }, ctx))!;
+      const q = (await embed({ texts: [gemma ? `task: search result | query: ${text.trim()}` : text.trim()] }, ctx))!;
+      const dims = q.length;
       const hits: (SearchHit & { score: number })[] = [];
       for (const [id, { offsets, vectors }] of entries) {
         let best = -Infinity;
         const videos: ScoredMoment[][] = [];
         offsets.forEach((offset, part) => {
           let score = 0;
-          for (let i = 0; i < DIMS; i++) score += q[i]! * vectors[part * DIMS + i]!;
+          for (let i = 0; i < dims; i++) score += q[i]! * vectors[part * dims + i]!;
           best = Math.max(best, score);
           if (offset === null) return;
           // Older indexes stored just the start of each two-second window.
@@ -153,8 +177,8 @@ export function createSemantic(library?: string[]): SearchEngine {
           if (!window.start || !videos.length) videos.push([]);
           videos[videos.length - 1]!.push({ ...window, score });
         });
-        if (best >= HIT) {
-          const moments = sections(videos);
+        if (best >= hit) {
+          const moments = sections(videos, hit);
           hits.push({ id, score: best, moments: moments.length ? moments : undefined });
         }
       }

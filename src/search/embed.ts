@@ -1,15 +1,27 @@
 import "./cache";
-import { EmbeddingGemma2Processor, RawImage, RawVideo } from "@huggingface/transformers";
-import { createEmbedder, id } from "./embedding-model";
+import { AutoTokenizer, EmbeddingGemma2Processor, RawImage, RawVideo, type ProgressInfo } from "@huggingface/transformers";
+import { createEmbedder, type Spec } from "./embedding-model";
 
-export type Request = { texts: string[] } | { image: string } | { video: string; start: number; seconds: number };
+/** A worker serves one model; a text-only model answers image and video requests with null. */
+export type Request = { model: Spec } & ({ texts: string[] } | { image: string } | { video: string; start: number; seconds: number });
 
-async function load() {
-  const processor = await EmbeddingGemma2Processor.from_pretrained(id) as EmbeddingGemma2Processor;
+// Bytes of every file being downloaded, posted as { progress } beside the replies.
+const files = new Map<string, [loaded: number, total: number]>();
+function progress(p: ProgressInfo) {
+  if (p.status !== "progress") return;
+  files.set(p.file, [p.loaded, p.total]);
+  const sum = (i: 0 | 1) => files.values().reduce((n, f) => n + f[i], 0);
+  postMessage({ progress: { loaded: sum(0), total: sum(1) } });
+}
+
+async function load(spec: Spec) {
+  const options = { progress_callback: progress };
+  if (!spec.media) return { tokenizer: await AutoTokenizer.from_pretrained(spec.id, options), embed: createEmbedder(spec, progress) };
+  const processor = await EmbeddingGemma2Processor.from_pretrained(spec.id, options) as EmbeddingGemma2Processor;
   // The smallest supported vision budget keeps a background window short enough for interactive queries.
   Object.assign(processor.image_processor!, { max_soft_tokens: 70 });
   processor.video_processor.frame_processor.max_soft_tokens = 70;
-  return processor;
+  return { processor, tokenizer: processor.tokenizer!, embed: createEmbedder(spec, progress) };
 }
 let ready: ReturnType<typeof load> | undefined;
 
@@ -27,14 +39,14 @@ async function videoWindow(file: string, start: number, seconds: number) {
   return frames.length ? new RawVideo(frames, frames.length) : undefined;
 }
 
-const embed = createEmbedder();
 let chain = Promise.resolve();
 self.onmessage = ({ data }: MessageEvent<Request>) => {
   chain = chain.then(async () => {
     try {
-      const processor = await (ready ??= load().catch(e => { ready = undefined; throw e; }));
+      const { processor, tokenizer, embed } = await (ready ??= load(data.model).catch(e => { ready = undefined; throw e; }));
       let inputs;
-      if ("texts" in data) inputs = processor.tokenizer!(data.texts.map(t => t.replaceAll("<|", "< |")), { padding: true, truncation: true, max_length: 512 });
+      if ("texts" in data) inputs = tokenizer(data.texts.map(t => t.replaceAll("<|", "< |")), { padding: true, truncation: true, max_length: 512 });
+      else if (!processor) return void postMessage({ data: null });
       else if ("image" in data) {
         const image = await RawImage.read(data.image).catch(() => undefined);
         if (!image) return void postMessage({ data: null });

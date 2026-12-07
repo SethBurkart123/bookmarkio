@@ -1,8 +1,9 @@
 /**
  * A worker called like a function, for models: onnxruntime-node blocks the event loop under Bun.
  * The worker must answer every message, one at a time and in request order, with { data } or { error }.
+ * It may post { progress } in between (a model download), which goes to onProgress.
  */
-export function workerCall<In, Out>(url: URL): { call(message: In): Promise<Out>; close(): void } {
+export function workerCall<In, Out>(url: URL, onProgress?: (progress: any) => void): { call(message: In): Promise<Out>; close(): void } {
   let worker: Worker | undefined;
   const replies: PromiseWithResolvers<Out>[] = [];
   return {
@@ -10,6 +11,7 @@ export function workerCall<In, Out>(url: URL): { call(message: In): Promise<Out>
       if (!worker) {
         worker = new Worker(url, { ref: false });
         worker.onmessage = ({ data }) => {
+          if (data.progress) return onProgress?.(data.progress);
           const reply = replies.shift()!;
           data.error ? reply.reject(new Error(data.error)) : reply.resolve(data.data);
         };

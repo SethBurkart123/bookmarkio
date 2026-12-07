@@ -1,9 +1,11 @@
-import { CircleStopIcon, ImageIcon, ListOrderedIcon, RotateCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon, TextSearchIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { BoxIcon, CircleStopIcon, DownloadIcon, FilmIcon, ImageIcon, ListOrderedIcon, RotateCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon, TextSearchIcon, TriangleAlertIcon, TypeIcon, type LucideIcon } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { Api, SearchState } from "../src/contracts.ts";
-import { api } from "./api.ts";
-import { Fields, IconButton, Pane, Section, SettingRow, SwitchRow } from "./controls.tsx";
+import { api, bytes } from "./api.ts";
+import { Confirm, Fields, IconButton, Pane, Section, SettingRow, SwitchRow } from "./controls.tsx";
+import { Badge } from "@/components/fluid/badge";
 import { Button } from "@/components/fluid/button";
+import { Input } from "@/components/fluid/input";
 import { Switch } from "@/components/fluid/switch";
 import { Tooltip } from "@/components/fluid/tooltip";
 import { Alert, AlertTitle } from "@/components/ui/alert";
@@ -45,13 +47,124 @@ export function useSearch() {
   const toggle = (e: Engine) =>
     set(e.reranker ? { reranker: e.enabled ? null : e.id } : { engines: state!.engines.filter((x) => (x.id === e.id ? !e.enabled : x.enabled)).map((x) => x.id) });
   const weigh = (e: Engine, weight: number) => set({ weights: { [e.id]: weight } });
-  return { engines, toggle, weigh, reload };
+  return { engines, semantic: state?.semantic, toggle, weigh, reload };
 }
 
 /** What an engine's nav row shows after its name: that it is indexing, else that it failed. */
 export function engineCue(e: Engine) {
   if (e.progress) return <Spinner className="size-4 shrink-0 text-muted-foreground" />;
   if (e.enabled && e.error) return <TriangleAlertIcon role="img" aria-label="Needs attention" className="size-4 shrink-0 text-warning" />;
+}
+
+const Bar = ({ done, total }: { done: number; total: number }) => (
+  <span className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-muted">
+    <span className="block h-full rounded-full bg-brand/70" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+  </span>
+);
+
+const StopButton = ({ label, onClick }: { label: string; onClick(): void }) => (
+  <Tooltip content={label}>
+    <Button variant="ghost" size="icon-xs" className="shrink-0" aria-label={label} onClick={onClick}>
+      <CircleStopIcon className="size-4" />
+    </Button>
+  </Tooltip>
+);
+
+/** What a model embeds, as icons. */
+const Modalities = ({ media }: { media: boolean }) => (
+  <Tooltip content={media ? "Text, images and video" : "Text"}>
+    <span className="flex shrink-0 gap-1 text-muted-foreground *:size-3.5" aria-label={media ? "Text, images and video" : "Text"}>
+      <TypeIcon />
+      {media && <ImageIcon />}
+      {media && <FilmIcon />}
+    </span>
+  </Tooltip>
+);
+
+/**
+ * Semantic's models. Search keeps the active one until the next has downloaded and indexed every bookmark, then switches.
+ * An added one can be switched back to or removed; any other Hugging Face ONNX encoder can be added by its id.
+ */
+function Models({ engine: e, search }: { engine: Engine; search: Search }) {
+  const { models, next } = search.semantic!;
+  const [id, setId] = useState("");
+  const [failed, setFailed] = useState<string>();
+  const use = (id: string) => api("POST /api/search/models", { body: { id } }).then(search.reload);
+  const remove = (id: string) => api("DELETE /api/search/models", { body: { id } }).then(search.reload);
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    use(id.trim()).then(() => setId(""), (error: Error) => setFailed(error.message));
+  };
+  return (
+    <Section title="Models">
+      {models.map((m) => {
+        const preparing = next?.id === m.id;
+        const progress = preparing && (next.download ? { done: next.download.loaded, total: next.download.total } : e.progress);
+        return (
+          <div key={m.id}>
+            <SettingRow
+              icon={<BoxIcon />}
+              label={
+                <span className="flex items-center gap-2">
+                  <span className="truncate">{m.name}</span>
+                  <Modalities media={m.media} />
+                  {m.bytes !== undefined && <span className="text-muted-foreground tabular-nums">{bytes(m.bytes)}</span>}
+                </span>
+              }
+            >
+              {m.active ? (
+                <Badge variant="dot" color="accent">Active</Badge>
+              ) : preparing ? (
+                <span className="flex items-center gap-2 text-muted-foreground text-sm tabular-nums">
+                  {next.error ? (
+                    <IconButton label="Retry" size="icon-compact" onClick={() => use(m.id)}>
+                      <RotateCwIcon />
+                    </IconButton>
+                  ) : progress ? (
+                    <>
+                      <Bar {...progress} />
+                      {next.download ? `${bytes(progress.done)} of ${bytes(progress.total)}` : `${number.format(progress.done)} of ${number.format(progress.total)}`}
+                    </>
+                  ) : (
+                    <Spinner className="size-4" />
+                  )}
+                  <StopButton label="Cancel" onClick={() => remove(m.id)} />
+                </span>
+              ) : m.installed ? (
+                <>
+                  <Button variant="tertiary" size="compact" disabled={!!next} onClick={() => use(m.id)}>
+                    Use
+                  </Button>
+                  <Confirm label="Remove" question={`Remove ${m.name}?`} description={`Deletes its ${bytes(m.bytes ?? 0)} of model files and index.`} onConfirm={() => remove(m.id)} />
+                </>
+              ) : (
+                <Button variant="tertiary" size="compact" leadingIcon={DownloadIcon} disabled={!!next} onClick={() => use(m.id)}>
+                  Download
+                </Button>
+              )}
+            </SettingRow>
+            {preparing && next.error && <p className="px-4 pb-3 ps-11 text-destructive-foreground text-sm [overflow-wrap:anywhere]">{next.error}</p>}
+          </div>
+        );
+      })}
+      <form className="flex items-center gap-2 p-2" onSubmit={add}>
+        <Input
+          aria-label="Hugging Face model ID"
+          placeholder="Hugging Face model ID, like Xenova/bge-small-en-v1.5"
+          value={id}
+          onChange={(event) => {
+            setId(event.target.value);
+            setFailed(undefined);
+          }}
+          className="flex-1 border-0 bg-transparent shadow-none before:hidden dark:bg-transparent"
+        />
+        <Button type="submit" size="compact" disabled={!id.trim() || !!next}>
+          Download
+        </Button>
+      </form>
+      {failed && <p className="px-4 py-3 text-destructive-foreground text-sm [overflow-wrap:anywhere]">{failed}</p>}
+    </Section>
+  );
 }
 
 /** One engine: its index progress, its last error and the settings it declares. */
@@ -64,18 +177,12 @@ export function EnginePane({ engine: e, search }: { engine: Engine; search: Sear
       meta={
         e.progress && (
           <span className="flex items-center gap-2 text-muted-foreground text-sm tabular-nums">
-            <span className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-muted">
-              <span className="block h-full rounded-full bg-brand/70" style={{ width: `${(e.progress.done / e.progress.total) * 100}%` }} />
-            </span>
+            <Bar {...e.progress} />
             <span className="whitespace-nowrap">
               {number.format(e.progress.done)} of {number.format(e.progress.total)}
               {e.progress.eta !== undefined && ` (${duration(e.progress.eta)} left)`}
             </span>
-            <Tooltip content="Stop indexing">
-              <Button variant="ghost" size="icon-xs" className="shrink-0" aria-label="Stop indexing" onClick={() => api("POST /api/search/cancel", { body: { engine: e.id } }).then(search.reload)}>
-                <CircleStopIcon className="size-4" />
-              </Button>
-            </Tooltip>
+            <StopButton label="Stop indexing" onClick={() => api("POST /api/search/cancel", { body: { engine: e.id } }).then(search.reload)} />
           </span>
         )
       }
@@ -95,11 +202,12 @@ export function EnginePane({ engine: e, search }: { engine: Engine; search: Sear
           <AlertTitle className="[overflow-wrap:anywhere]">{e.error}</AlertTitle>
         </Alert>
       )}
+      {e.id === "semantic" && search.semantic && <Models engine={e} search={search} />}
       {e.settings?.length ? (
         <Section title="Settings">
           <Fields fields={e.settings} values={e.values} onChange={(body) => api("PUT /api/plugins/:id/settings", { id: e.id, body }).then(search.reload)} />
         </Section>
-      ) : (
+      ) : e.id !== "semantic" && (
         <Empty>
           <EmptyMedia variant="icon">
             <SlidersHorizontalIcon />

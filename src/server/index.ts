@@ -308,6 +308,25 @@ export function serve(deps: Deps, port = PORT) {
     return c.json({});
   });
 
+  app.post("/api/search/models", async (c) => {
+    const { id } = await body(c, z.object({ id: z.string() }));
+    try {
+      deps.index.useModel(id);
+    } catch (e) {
+      badRequest(e);
+    }
+    return c.json({});
+  });
+  app.delete("/api/search/models", async (c) => {
+    const { id } = await body(c, z.object({ id: z.string() }));
+    try {
+      deps.index.removeModel(id);
+    } catch (e) {
+      badRequest(e);
+    }
+    return c.json({});
+  });
+
   app.get("/api/sources", async (c) => c.json(await sources()));
   app.post("/api/sources", async (c) => c.json(await addSource((await body(c, Location)).location)));
   app.delete("/api/sources", async (c) => {

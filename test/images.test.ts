@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import type { Attachment, Bookmark, SearchContext } from "../src/contracts";
+import { DEFAULT_SPEC } from "../src/search/embedding-model";
 import { createSemantic } from "../src/search/semantic";
 
-const semantic = createSemantic();
+const semantic = createSemantic(DEFAULT_SPEC);
 
 const media = mkdtempSync(join(tmpdir(), "bookmarkest-images-"));
 const logged: string[] = [];
