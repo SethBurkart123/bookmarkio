@@ -208,7 +208,7 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
           />
           <kbd className="rounded border px-1.5 text-muted-foreground text-xs">T</kbd>
         </div>
-        {/* Both views share one grid cell, so the popover is as tall as the taller of the two whichever is showing. */}
+        {/* Both views share one grid cell: the popover fits the list, and grows down to fit the editor while it shows. */}
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
           <div className={cn("col-start-1 row-start-1 min-h-0", editing && "invisible")}>
             <ComboboxList>
