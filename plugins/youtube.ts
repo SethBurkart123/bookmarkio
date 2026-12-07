@@ -170,7 +170,7 @@ function video(row: Row, position: number): Item {
     durationText,
     viewCount: count ? Math.round(Number(count[1]) * (unit[count[2]!.toUpperCase()] ?? 1)) : /^no views$/i.test(views ?? "") ? 0 : undefined,
     viewCountText: views,
-    publishedText: label(v.publishedTimeText) ?? parts?.find(s => /\bago\b|^\d+(?:[smhdwy]|mo)$/.test(s)), // case-sensitive: "136M" is a view count,
+    publishedText: label(v.publishedTimeText) ?? parts?.find(s => /\bago\b|^\d+(?:[smhdwy]|mo)$/.test(s)), // case-sensitive: "136M" is a view count
     isShort: style === "SHORTS" || badge?.badgeStyle?.endsWith("_SHORTS") === true || Boolean(field(card?.rendererContext?.commandContext, "reelWatchEndpoint")) || Boolean(v.navigationEndpoint?.reelWatchEndpoint),
     isLive: style === "LIVE" || badge?.badgeStyle?.endsWith("_LIVE") === true || Boolean(v.badges?.some((b: Row) => b.metadataBadgeRenderer?.style === "BADGE_STYLE_TYPE_LIVE_NOW")),
     unavailable: v.isPlayable === false || /^\[(Private|Deleted) video\]$/i.test(title),
