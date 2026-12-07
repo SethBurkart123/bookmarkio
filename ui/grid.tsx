@@ -27,7 +27,7 @@ type Card = { src?: string; ratio: number; duration?: string; metrics?: string }
 const cards = new WeakMap<RenderedBookmark, Card>();
 /** What a tile takes from the plugin's own card, read once per post: plugins class their avatars and icons, so the first
  *  unclassed picture is the media (a video's poster too), a duration sits beside it, and `.metrics` is the counts line. */
-function card(b: RenderedBookmark) {
+export function card(b: RenderedBookmark) {
   let c = cards.get(b);
   if (c) return c;
   const doc = new DOMParser().parseFromString(b.html, "text/html");

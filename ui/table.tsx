@@ -3,7 +3,7 @@ import type { ColumnOrderState, ColumnSizingState, VisibilityState } from "@tans
 import type { RenderedBookmark } from "../src/contracts.ts";
 import type { TimelineProps } from "./feed.tsx";
 import { PlatformIcon } from "./filters.tsx";
-import { date } from "./grid.tsx";
+import { card, date } from "./grid.tsx";
 import { TagPill } from "./tags.tsx";
 import { typing } from "./keys.ts";
 import { DataTable, DataTableViewOptions, ROW_HEIGHT, useDataTable, type ColumnDef } from "@/components/fluid/data-table";
@@ -64,7 +64,15 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
         accessorFn: (b) => b.title ?? b.text.trimStart().split("\n")[0],
         enableHiding: false,
         meta: { className: "w-full" },
-        cell: ({ getValue }) => <span className="block truncate text-foreground">{getValue() as string}</span>,
+        cell: ({ row, getValue }) => {
+          const src = card(row.original).src;
+          return (
+            <span className="flex items-center gap-2.5">
+              {src && <img src={src} alt="" loading="lazy" decoding="async" className="h-5 w-8 shrink-0 rounded-sm bg-muted object-cover outline outline-border -outline-offset-1" />}
+              <span className="truncate text-foreground">{getValue() as string}</span>
+            </span>
+          );
+        },
       },
       { id: "author", header: "Author", accessorFn: (b) => b.author ?? "", size: 160, cell: ({ getValue }) => <span className="block truncate">{getValue() as string}</span> },
       {
