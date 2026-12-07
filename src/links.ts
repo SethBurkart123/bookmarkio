@@ -154,31 +154,36 @@ function added(item: Item, plugin: string, accountId: string, fetched: boolean):
   return b.collections.includes(ADDED) ? b : { ...b, collections: [...b.collections, ADDED] };
 }
 
-/** What a pasted link would be stored as; stores nothing. Throws a readable error; a local-network link is only an error for a preview, a save keeps it unread. */
-export async function resolveLink(href: string, access: Access, preview = false): Promise<Bookmark> {
+/**
+ * What a pasted link would be stored as, and every platform plugin that claims it; stores nothing. The chosen claimant
+ * (the first by default) reads it. Throws a readable error; a local-network link is only an error for a preview, a save keeps it unread.
+ */
+export async function resolveLink(href: string, access: Access, preview = false, choice?: string): Promise<{ bookmark: Bookmark; claims: Plugin[] }> {
   const url = httpUrl(href);
   if (!url) throw new Error(`Not an http(s) link: ${href}`);
   // web takes every link, so the others are asked first.
   const plugins = (await loadPlugins()).sort((a, b) => Number(a.id === "web") - Number(b.id === "web"));
 
   const bare: LinkMeta = { url: normalise(url), title: url.hostname, siteName: url.hostname };
-  for (const plugin of plugins) {
-    const account = store.accounts().find((a) => a.plugin === plugin.id && a.status !== "needs_auth");
-    if (!plugin.fetch || !account || !plugin.fromUrl?.(url, bare)) continue;
-    const item = await fetchPost(access, plugin, account, url).catch((e) => void console.warn(`${plugin.id} could not read ${url}: ${e}`));
-    if (item) return added(item, plugin.id, account.id, true);
+  const claims = plugins.filter((p) => p.id !== "web" && p.fromUrl?.(url, bare));
+  const chosen = choice === undefined ? claims[0] : claims.find((p) => p.id === choice);
+  if (choice !== undefined && !chosen) throw new Error(`${choice} does not take this link`);
+  const account = chosen && store.accounts().find((a) => a.plugin === chosen.id && a.status !== "needs_auth");
+  if (chosen?.fetch && account) {
+    const item = await fetchPost(access, chosen, account, url).catch((e) => void console.warn(`${chosen.id} could not read ${url}: ${e}`));
+    if (item) return { bookmark: added(item, chosen.id, account.id, true), claims };
   }
 
   const page = await readMeta(url).catch((e) => {
     if (preview || e.name !== "LocalNetwork") throw e;
     return bare;
   });
-  for (const plugin of plugins) {
+  for (const plugin of chosen ? [chosen, ...plugins] : plugins) {
     const item = plugin.fromUrl?.(url, page);
     if (!item) continue;
     // Under the plugin's account when there is one, so the link merges with its synced copy.
     const accountId = store.accounts().find((a) => a.plugin === plugin.id)?.id ?? plugin.id;
-    return added(item, plugin.id, accountId, false);
+    return { bookmark: added(item, plugin.id, accountId, false), claims };
   }
   throw new Error("No plugin takes links: plugins/web.ts is missing");
 }

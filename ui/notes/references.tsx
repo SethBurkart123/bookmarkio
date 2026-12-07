@@ -1,14 +1,15 @@
 import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/dom";
-import { Extension, Node, type Extensions, type Range, type Editor as Tiptap } from "@tiptap/core";
-import { NodeSelection, Plugin as ProseMirrorPlugin, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { Node, type Extensions, type Range, type Editor as Tiptap } from "@tiptap/core";
+import { NodeSelection } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { FileTextIcon } from "lucide-react";
 import { type FC, type MouseEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { RenderedBookmark } from "../../src/contracts.ts";
+import { mediaSrc, type RenderedBookmark } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { Skeleton } from "../components/ui/skeleton.tsx";
 import { Icon, type Plugin } from "../feed.tsx";
+import { cn } from "../lib/utils.ts";
 import { creatorItems, creatorMention } from "./creators.tsx";
 import { type MenuItem, menu } from "./menu.tsx";
 import { openPage, pageTitle, usePages } from "./pages.ts";
@@ -135,22 +136,45 @@ function Mention({ node }: ReactNodeViewProps) {
   );
 }
 
+/** The bookmark from its fields alone, so every plugin gets the same row: cover, icon, title, two lines of text, the link. */
+function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
+  const image = b.attachments.find((a) => a.type === "image");
+  const url = URL.parse(b.url);
+  return (
+    <div className="flex h-28">
+      {image && <img src={mediaSrc(image)} alt="" className="w-44 shrink-0 border-r object-cover" />}
+      <div className="flex min-w-0 flex-1 flex-col px-4 py-2.5">
+        <Icon plugin={plugin} className="size-4 shrink-0" />
+        <span className="mt-1 truncate font-medium text-sm">{oneLine(b.title) || oneLine(b.author) || oneLine(b.text).split(" ").slice(0, 8).join(" ")}</span>
+        <span className="line-clamp-2 text-[0.8125rem] text-muted-foreground leading-4.5">{oneLine(b.text)}</span>
+        <span className="mt-auto truncate text-muted-foreground/72 text-xs">{url ? host(b.url) + url.pathname : b.url}</span>
+      </div>
+    </div>
+  );
+}
+
 const INTERACTIVE = "a, button, details, video, audio, input, label";
 
 function Embed({ node }: ReactNodeViewProps) {
   const ref = useBookmark(node.attrs.id);
   const found = ref && ref !== "failed" ? ref : undefined;
+  const compact = node.attrs.view === "compact";
   return (
     <NodeViewWrapper
       data-ref
       data-drag-handle
       contentEditable={false}
-      className="my-2 cursor-pointer select-none rounded-xl border bg-card p-4 transition-colors hover:bg-accent/48 data-removed:cursor-default data-removed:px-4 data-removed:py-2.5 data-removed:hover:bg-card"
+      className={cn(
+        "my-2 cursor-pointer select-none rounded-xl border bg-card p-4 transition-colors hover:bg-accent/48 data-removed:cursor-default data-removed:px-4 data-removed:py-2.5 data-removed:hover:bg-card",
+        compact && found && "overflow-clip p-0",
+      )}
       data-removed={!found || undefined}
       onClick={(e: MouseEvent) => found && !(e.target as Element).closest(INTERACTIVE) && openPost(found.b.id)}
     >
       {ref === undefined ? (
-        <Skeleton className="h-16" />
+        <Skeleton className={compact ? "h-20" : "h-16"} />
+      ) : found && compact ? (
+        <Compact {...found} />
       ) : found ? (
         // Clamped like a timeline row, so a long post stays a card.
         <div data-view="card" className="plugin-body max-h-200 overflow-clip" dangerouslySetInnerHTML={{ __html: found.b.html }} />
@@ -186,7 +210,7 @@ function PageLink({ node }: ReactNodeViewProps) {
   );
 }
 
-const encode = (id: string) => id.replace(/[\s\]%]/g, encodeURIComponent);
+const encode = (id: string) => id.replace(/[\s\]%|]/g, encodeURIComponent);
 function decode(id: string) {
   try {
     return decodeURIComponent(id);
@@ -195,12 +219,12 @@ function decode(id: string) {
   }
 }
 
-/** A node written in markdown as `${syntax}<id>]]`; a block one only when it stands alone on its line. */
+/** A node written in markdown as `${syntax}<id>]]`, or `${syntax}<id>|compact]]` for a compact view; a block one only when it stands alone on its line. */
 function reference(name: string, syntax: string, block: boolean, view: FC<ReactNodeViewProps>, open: (id: string) => void) {
   const attr = `data-${name.toLowerCase()}`;
   const tag = block ? "div" : "span";
   const escaped = syntax.replace(/[![\]]/g, "\\$&");
-  const pattern = new RegExp(`^${escaped}([^\\]\\s]+)\\]\\]${block ? "[^\\S\\n]*(?:\\n+|$)" : ""}`);
+  const pattern = new RegExp(`^${escaped}([^\\]\\s|]+)(\\|compact)?\\]\\]${block ? "[^\\S\\n]*(?:\\n+|$)" : ""}`);
   const start = block ? new RegExp(`^${escaped}`, "m") : undefined;
   return Node.create({
     name,
@@ -226,11 +250,11 @@ function reference(name: string, syntax: string, block: boolean, view: FC<ReactN
       start: (src: string) => (start ? src.search(start) : src.indexOf(syntax)),
       tokenize: (src: string) => {
         const m = pattern.exec(src);
-        return m ? { type: name, raw: m[0], id: m[1] } : undefined;
+        return m ? { type: name, raw: m[0], id: m[1], view: m[2] && "compact" } : undefined;
       },
     },
-    parseMarkdown: (token) => ({ type: name, attrs: { id: decode(token.id) } }),
-    renderMarkdown: (node) => `${syntax}${encode(node.attrs?.id ?? "")}]]`,
+    parseMarkdown: (token) => ({ type: name, attrs: { id: decode(token.id), view: token.view } }),
+    renderMarkdown: (node) => `${syntax}${encode(node.attrs?.id ?? "")}${node.attrs?.view === "compact" ? "|compact" : ""}]]`,
   });
 }
 
@@ -282,52 +306,14 @@ const bookmarkMenu = menu({
   },
 });
 
-// A pasted link that is already saved becomes a reference once the lookup answers; the paste itself never waits.
-const savedLinkPaste = Extension.create({
-  name: "savedLinkPaste",
-  addProseMirrorPlugins() {
-    const editor = this.editor;
-    return [
-      new ProseMirrorPlugin({
-        props: {
-          handlePaste(view, event) {
-            const url = event.clipboardData?.getData("text/plain").trim() ?? "";
-            if (!/^https?:\/\/\S+$/.test(url)) return false;
-            // Where the pasted text starts, followed through every edit made while the lookup runs.
-            let from = view.state.selection.from;
-            const track = ({ transaction }: { transaction: Transaction }) => void (from = transaction.mapping.map(from, -1));
-            editor.on("transaction", track);
-            void api("GET /api/bookmarks", { query: { url, limit: 1 } })
-              .then(([b]) => {
-                const { doc, schema, selection, tr } = editor.state;
-                const to = from + url.length;
-                if (b?.url !== url || editor.isDestroyed || to > doc.content.size || doc.textBetween(from, to) !== url) return;
-                const $from = doc.resolve(from);
-                if ($from.parent.textContent !== url) tr.replaceWith(from, to, schema.nodes.bookmarkMention!.create({ id: b.id }));
-                else {
-                  // Alone on its line it becomes a card; a caret still on that line moves to a new one below, so typing on does not replace it.
-                  const card = schema.nodes.bookmarkEmbed!.create({ id: b.id });
-                  const here = selection.from >= $from.before() && selection.to <= $from.after();
-                  tr.replaceWith($from.before(), $from.after(), here ? [card, schema.nodes.paragraph!.create()] : card);
-                  if (here) tr.setSelection(TextSelection.create(tr.doc, $from.before() + card.nodeSize + 1));
-                }
-                editor.view.dispatch(tr);
-              })
-              .catch(() => {})
-              .finally(() => editor.off("transaction", track));
-            return false;
-          },
-        },
-      }),
-    ];
-  },
-});
-
 export const references: Extensions = [
   reference("bookmarkMention", "[[bookmark:", false, Mention, openPost),
-  reference("bookmarkEmbed", "![[bookmark:", true, Embed, openPost),
+  reference("bookmarkEmbed", "![[bookmark:", true, Embed, openPost).extend({
+    addAttributes() {
+      return { ...this.parent?.(), view: { default: "card", parseHTML: (el) => el.getAttribute("data-view") ?? "card", renderHTML: (a) => ({ "data-view": a.view }) } };
+    },
+  }),
   reference("pageLink", "[[page:", true, PageLink, openPage),
   creatorMention,
   bookmarkMenu,
-  savedLinkPaste,
 ];
