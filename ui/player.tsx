@@ -65,6 +65,16 @@ function Moments({ video, moments = [] }: { video: HTMLVideoElement; moments?: M
     if (moments.length && !video.currentTime) video.currentTime = moments[0]!.start;
   }, [video, moments]);
 
+  // Video.js counts a paused video at 0:00 as not started; index.css keeps a played one looking started.
+  useEffect(() => {
+    if (!container) return;
+    const mark = () => container.setAttribute("data-played", "");
+    if (video.played.length) mark();
+    video.addEventListener("play", mark, { once: true });
+    return () => video.removeEventListener("play", mark);
+  }, [video, container]);
+  useStoryboard(video, container);
+
   const ordered = moments.toSorted((a, b) => a.start - b.start);
   const jump = (step: 1 | -1) => {
     const t = video.currentTime;
@@ -85,4 +95,46 @@ function Moments({ video, moments = [] }: { video: HTMLVideoElement; moments?: M
     )),
     track,
   );
+}
+
+/** On the first hover of the timeline, a hidden copy of the video seeks every 2 s (100 frames at most) into one sprite, which the skin previews. */
+function useStoryboard(video: HTMLVideoElement, container: HTMLElement | null) {
+  const store = usePlayer();
+  useEffect(() => {
+    if (!container) return;
+    const copy = document.createElement("video");
+    const on = (type: string) => new Promise((done) => copy.addEventListener(type, done, { once: true }));
+    let sprite = "";
+    const build = async (e: PointerEvent) => {
+      if (!(e.target as Element).closest(".media-time-slider")) return;
+      container.removeEventListener("pointerover", build);
+      copy.muted = true;
+      copy.src = video.currentSrc;
+      await on("loadedmetadata");
+      const { duration, videoWidth, videoHeight } = copy;
+      const n = Math.min(100, Math.ceil(duration / 2));
+      const [w, h, step] = [160, Math.round((160 * videoHeight) / videoWidth), duration / n];
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [w * 10, h * Math.ceil(n / 10)];
+      const tile = (i: number) => [(i % 10) * w, Math.floor(i / 10) * h] as const;
+      for (let i = 0; i < n && copy.src; i++) {
+        copy.currentTime = i * step;
+        await on("seeked");
+        canvas.getContext("2d")!.drawImage(copy, ...tile(i), w, h);
+      }
+      // A cross-origin video taints the canvas, and toBlob throws: no preview then.
+      const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done)).catch(() => null);
+      if (!blob || !copy.src) return;
+      sprite = URL.createObjectURL(blob);
+      const cues = Array.from({ length: n }, (_, i) => ({ startTime: i * step, endTime: (i + 1) * step, text: `${sprite}#xywh=${tile(i)},${w},${h}` }));
+      store.addTextTrack({ kind: "metadata", label: "thumbnails", cues });
+    };
+    container.addEventListener("pointerover", build);
+    return () => {
+      container.removeEventListener("pointerover", build);
+      copy.removeAttribute("src"); // also stops a build underway
+      copy.load();
+      URL.revokeObjectURL(sprite);
+    };
+  }, [video, container]);
 }
