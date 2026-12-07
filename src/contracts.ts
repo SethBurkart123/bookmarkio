@@ -79,6 +79,7 @@ export type Handoff = { handoff: true; url: string; title?: string; folder?: str
 export type SyncItem = Item | Handoff;
 
 export interface Bookmark extends Item {
+  needsPageRead?: true; // filed by handoff before reading public page metadata
   id: string; // `${accountId}:${externalId}`
   accountId: string;
   plugin: string;

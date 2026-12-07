@@ -28,7 +28,7 @@ function httpUrl(href: string, base?: string): URL | undefined {
 }
 
 /** The start of the page's HTML (empty for an error status or non-HTML) and the URL it ended up at. */
-async function fetchPage(url: URL): Promise<{ source: string; finalUrl: string }> {
+async function fetchPage(url: URL, requireHtml: boolean): Promise<{ source: string; finalUrl: string }> {
   try {
     const res = await fetchPublic(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,*/*" }, signal: AbortSignal.timeout(10_000) });
     let source = "";
@@ -38,16 +38,19 @@ async function fetchPage(url: URL): Promise<{ source: string; finalUrl: string }
         source += decoder.decode(chunk, { stream: true });
         if (source.length > MAX_CHARS) break; // leaving the loop cancels the download
       }
-    } else await res.body?.cancel();
+    } else {
+      await res.body?.cancel();
+      if (requireHtml) throw new Error(`HTTP ${res.status}: no HTML`);
+    }
     return { source, finalUrl: res.url };
   } catch (e) {
     if (e instanceof Error && e.name === "LocalNetwork") throw e;
-    throw new Error(`Could not reach ${url.hostname}: ${e instanceof Error ? e.message : e}`);
+    throw new Error(`Could not reach ${url.hostname}: ${e instanceof Error ? e.message : e}`, { cause: e });
   }
 }
 
-async function readMeta(url: URL): Promise<LinkMeta> {
-  const { source, finalUrl } = await fetchPage(url);
+async function readMeta(url: URL, requireHtml = false): Promise<LinkMeta> {
+  const { source, finalUrl } = await fetchPage(url, requireHtml);
   const tags: Record<string, string> = {};
   const rels: Record<string, string> = {};
   let title = "";
@@ -132,6 +135,7 @@ export function merge(stored: Bookmark, item: Item): Bookmark {
     attachments: [...attachments, ...saved.values()],
     meta: item.meta ?? {},
     partial: item.partial,
+    needsPageRead: undefined,
   };
 }
 
@@ -165,16 +169,34 @@ function added(item: Item, plugin: string, accountId: string, fetched: boolean, 
 export const claimWait = { ms: 10_000 };
 
 /** The plugin's Item for the link; undefined when it passes, throws or gives no answer within claimWait, so one plugin never fails or hangs a save. */
-async function claim(plugin: Plugin, url: URL, page: LinkMeta): Promise<Item | undefined> {
+async function claim(plugin: Plugin, url: URL, page: LinkMeta, propagateErrors = false): Promise<Item | undefined> {
   let timer: Timer | undefined;
   const late = new Promise<never>((_, reject) => (timer = setTimeout(reject, claimWait.ms, new Error(`no answer in ${claimWait.ms} ms`))));
   try {
     return await Promise.race([plugin.fromUrl?.(url, page), late]);
   } catch (e) {
+    if (propagateErrors) throw e;
     console.warn(`${plugin.id} could not claim ${url}: ${e}`);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Ask the owning plugin again, with the public page this handoff skipped. */
+export async function readHandoff(b: Bookmark, plugin: Plugin): Promise<Item | undefined> {
+  const url = new URL(b.url);
+  const page = await readMeta(url, true);
+  const item = await claim(plugin, url, page, true);
+  if (!item) return;
+  const attachments = item.attachments ?? [];
+  return {
+    ...item,
+    title: item.title || page.title,
+    text: item.text || page.description || "",
+    attachments: page.image && !attachments.some(a => a.type === "image")
+      ? [...attachments, { type: "image", url: page.image }] : attachments,
+    meta: { siteName: page.siteName, favicon: page.favicon, ...item.meta },
+  };
 }
 
 // Signed-in reads of pasted links for two minutes, by plugin and link, so the save after a preview does not load the page again.
@@ -251,9 +273,12 @@ export async function fileHandoff(item: Handoff, account: Pick<Account, "id" | "
   const { bookmark } = await resolveLink(item.url, undefined, false, undefined, true, { item, plugins });
   if (account.uid && !stillOurs(account)) throw new Error("account deleted");
   const stored = store.claimed(bookmark.plugin, bookmark.externalId);
-  const b = stored ?? bookmark;
   const filing = { account: account.id, plugin: account.plugin, collection, folder: item.folder ?? [] };
-  if (stored) store.fileBookmark(stored, filing);
-  else store.saveBookmark(b, filing);
-  return { bookmark: b, fresh: !stored };
+  if (stored) {
+    store.fileBookmark(stored, filing);
+    return { bookmark: stored, fresh: false };
+  }
+  bookmark.needsPageRead = true;
+  store.saveBookmark(bookmark, filing);
+  return { bookmark, fresh: true };
 }

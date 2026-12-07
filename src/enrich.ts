@@ -1,58 +1,95 @@
 import type { SearchIndex } from "./contracts";
+import { merge, readHandoff } from "./links";
 import { loadPlugins } from "./plugins";
 import { store, subscribe } from "./store";
 
-const PAUSE_MS = 2_000; // between public reads, so a backfill of thousands stays under the platform's rate limit
-const LIMITED_MS = 15 * 60_000; // after the platform answers 429
+const PAUSE_MS = 2_000;
+const LIMITED_MS = 15 * 60_000;
 
-const todo = new Set<string>();
-const first: string[] = []; // opened by the user: read before the backlog
-let queue: ((id: string) => void) | undefined; // set by startEnrich
+let prioritize: ((id: string) => void) | undefined;
 
-/** Reads this post next, ahead of the backlog, so an opened post gains its description and transcript soon. */
 export function enrichFirst(id: string) {
-  if (!queue) return;
-  first.push(id);
-  queue(id);
+  prioritize?.(id);
 }
 
-/** Runs each plugin's enrich (see Plugin.enrich) one post at a time: every stored post now, then each one as it is saved. */
+/** One public read at a time. Each cooling host releases its waiting posts together. */
 export function startEnrich(index: SearchIndex, pauseMs = PAUSE_MS) {
+  const todo = new Set<string>();
+  let first: string | undefined;
+  const waiting = new Map<string, Set<string>>();
   let running: Promise<void> | undefined;
+
+  function add(id: string) {
+    todo.add(id);
+    running ??= drain();
+  }
 
   async function drain() {
     try {
-      const plugins = new Map((await loadPlugins()).flatMap((p) => (p.enrich ? [[p.id, p] as const] : [])));
-      for (let id; (id = first.shift() ?? todo.values().next().value); ) {
-        if (!todo.delete(id)) continue; // already read since it was asked for first
+      const plugins = new Map((await loadPlugins()).map(p => [p.id, p]));
+      while (todo.size) {
+        const id = first && todo.has(first) ? first : todo.values().next().value!;
+        todo.delete(id);
         const b = store.bookmark(id);
         const plugin = b && plugins.get(b.plugin);
-        if (!plugin) continue;
+        if (!b || !plugin || !(b.needsPageRead || plugin.enrich)) continue;
+        const host = URL.parse(b.url)?.hostname ?? b.plugin;
+        const pending = waiting.get(host);
+        if (pending) {
+          pending.add(id);
+          continue;
+        }
+
+        if (id === first) first = undefined;
+        let delay = pauseMs;
+        const retry = new Set<string>();
         try {
-          const patch = await plugin.enrich!(b);
-          if (!patch) continue; // nothing was read, so no pause
-          const now = store.bookmark(id); // re-read: tagged or deleted meanwhile
-          if (now) {
-            const next = { ...now, ...patch, meta: { ...now.meta, ...patch.meta } };
+          if (b.needsPageRead) {
+            const item = await readHandoff(b, plugin);
+            const now = store.bookmark(id);
+            if (!now?.needsPageRead) continue;
+            const next = item ? merge(now, { ...item, partial: now.partial }) : { ...now, needsPageRead: undefined };
             store.saveBookmark(next);
             await index.upsert(next);
+          } else {
+            const patch = await plugin.enrich!(b);
+            if (!patch) continue;
+            const now = store.bookmark(id);
+            if (now) {
+              const next = { ...now, ...patch, meta: { ...now.meta, ...patch.meta } };
+              store.saveBookmark(next);
+              await index.upsert(next);
+            }
           }
         } catch (e) {
-          console.warn(`enrich ${id}: ${e instanceof Error ? e.message : e}`);
-          if (/\b429\b/.test(String(e))) await Bun.sleep(LIMITED_MS);
+          console.warn(`enrich ${id}: ${e}`);
+          const cause = (e instanceof Error ? e.cause ?? e : e) as NodeJS.ErrnoException | undefined;
+          if (/\b429\b/.test(String(e)) || ["ENETDOWN", "ENETUNREACH", "EHOSTUNREACH", "EAI_AGAIN", "NetworkUnreachable"].includes(cause?.code ?? "")) {
+            delay = LIMITED_MS;
+            if (b.needsPageRead) retry.add(id);
+          } else if (b.needsPageRead) {
+            const now = store.bookmark(id);
+            if (now?.needsPageRead) store.saveBookmark({ ...now, needsPageRead: undefined });
+          }
         }
-        await Bun.sleep(pauseMs);
+        waiting.set(host, retry);
+        setTimeout(() => {
+          waiting.delete(host);
+          for (const id of retry) add(id);
+        }, delay).unref();
       }
     } finally {
       running = undefined;
     }
   }
 
-  const add = (id: string) => {
-    todo.add(id);
-    running ??= drain();
-  };
-  queue = add;
-  subscribe((e) => e.type === "bookmark" && add(e.id));
-  for (const b of store.bookmarks()) add(b.id);
+  prioritize = id => { first = id; add(id); };
+  const legacy = !store.setting("handoffReadsMarked", false);
+  for (const b of store.bookmarks()) {
+    if (legacy && !b.collections.length && store.memberships(b.id).some(m => m.plugin !== b.plugin || m.collection === "Imported"))
+      store.saveBookmark({ ...b, needsPageRead: true });
+    add(b.id);
+  }
+  if (legacy) store.setSetting("handoffReadsMarked", true);
+  subscribe(e => e.type === "bookmark" && add(e.id));
 }
