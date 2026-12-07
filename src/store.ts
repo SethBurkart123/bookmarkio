@@ -216,7 +216,7 @@ export const store = {
       if (filing) fileUnder(b.id, filing);
       if (before ? JSON.stringify(before.collections) !== JSON.stringify(b.collections) : !filing) {
         db.query("DELETE FROM memberships WHERE bookmark = ? AND account = ? AND folder = ''").run(b.id, b.accountId);
-        for (const collection of b.collections.length ? b.collections : [""])
+        for (const collection of b.collections?.length ? b.collections : [""])
           fileUnder(b.id, { account: b.accountId, plugin: b.plugin, collection });
       }
     })();
