@@ -1,4 +1,4 @@
-import { ImageIcon, ListOrderedIcon, RotateCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon, TextSearchIcon, TriangleAlertIcon, XIcon, type LucideIcon } from "lucide-react";
+import { CircleStopIcon, ImageIcon, ListOrderedIcon, RotateCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon, TextSearchIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Api, SearchState } from "../src/contracts.ts";
 import { api } from "./api.ts";
@@ -70,7 +70,7 @@ export function EnginePane({ engine: e, search }: { engine: Engine; search: Sear
       actions={
         e.progress ? (
           <IconButton label="Stop indexing" onClick={() => api("POST /api/search/cancel", { body: { engine: e.id } }).then(search.reload)}>
-            <XIcon />
+            <CircleStopIcon />
           </IconButton>
         ) : (
           e.enabled &&
