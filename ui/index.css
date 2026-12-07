@@ -155,8 +155,8 @@
 .base-ui-disable-scrollbar { scrollbar-width: none; }
 .base-ui-disable-scrollbar::-webkit-scrollbar { display: none; }
 
-/* The Add dialog owns one centred box. Its link bar sits on the box's bottom edge, so Save never moves;
-   a preview grows upward inside the box and scrolls once it would pass the top. */
+/* The Add dialog's link bar sits 16px above the window's bottom edge, so Save never moves;
+   a preview grows upward to the box's height and scrolls beyond it. */
 [data-slot="dialog-viewport"]:has(> [data-add]) { --add-box: min(70dvh, 36rem); }
 @media (min-width: 40rem) {
   [data-slot="dialog-viewport"]:has(> [data-add]) { grid-template-rows: 1fr auto; padding-bottom: 1rem; }
