@@ -29,6 +29,8 @@ const buttonVariants = cva(
     "disabled:not-aria-busy:opacity-64 disabled:pointer-events-none",
     // bookmarkest: coss skin — focus ring, quieter svg
     "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background [&_svg:not([class*='opacity-'])]:opacity-80",
+    // bookmarkest: coss type and icons — medium label, 16px icons a little into the padding
+    "font-medium text-base sm:text-sm [&_svg]:-mx-0.5 [&_svg:not([class*='size-'])]:size-4",
   ],
   {
     variants: {
@@ -43,25 +45,14 @@ const buttonVariants = cva(
         // red-700 label (light) or a red-400 label (dark).
         destructive: "text-white",
       },
-      // The two-step size ladder shared by every control — see /docs/sizes.
-      // default = 36px control height, compact = 28px for dense surfaces.
+      // bookmarkest: coss sizes — default is coss's default (32px on desktop), compact is coss's sm (28px).
       size: {
-        default: "h-9 px-4 text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] gap-1.5",
-        compact: "h-7 px-3 text-[length:var(--fs-body-compact,12px)] leading-[var(--lh-body-compact,18px)] gap-1",
-        icon: "h-9 w-9 p-0 [&_svg]:h-4 [&_svg]:w-4",
-        "icon-compact": "h-7 w-7 p-0 [&_svg]:h-3.5 [&_svg]:w-3.5",
+        default: "h-9 px-3 gap-2 sm:h-8",
+        compact: "h-8 px-2.5 gap-1.5 sm:h-7",
+        icon: "size-9 sm:size-8",
+        "icon-compact": "size-8 sm:size-7",
       },
-      iconLeft: { true: "" },
-      iconRight: { true: "" },
     },
-    // An icon sits 4px closer to its edge than text does: 12px default and
-    // 8px compact, against the 16px / 12px base padding.
-    compoundVariants: [
-      { size: "compact", iconLeft: true, className: "pl-2" },
-      { size: "default", iconLeft: true, className: "pl-3" },
-      { size: "compact", iconRight: true, className: "pr-2" },
-      { size: "default", iconRight: true, className: "pr-3" },
-    ],
     defaultVariants: {
       variant: "primary",
       size: "default",
@@ -212,9 +203,6 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         ? "compact"
         : "default";
     const isIconOnly = resolvedSize === "icon" || resolvedSize === "icon-compact";
-    const isCompact =
-      resolvedSize === "compact" || resolvedSize === "icon-compact";
-    const iconSize = isCompact ? 14 : 16;
     const hasShortcut = !isIconOnly && shortcut != null && shortcut.length > 0;
     // bookmarkest: coss skin — a quiet key hint; ms-auto sends it to the end of a stretched button.
     // Hidden from assistive tech: the shortcut reaches it as aria-keyshortcuts.
@@ -252,11 +240,11 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
             <>
               <span className="flex items-center justify-center gap-[inherit] opacity-0">
                 {LeadingIcon && !isIconOnly && (
-                  <LeadingIcon size={iconSize} strokeWidth={2} />
+                  <LeadingIcon strokeWidth={2} />
                 )}
                 {label}
                 {TrailingIcon && !isIconOnly && (
-                  <TrailingIcon size={iconSize} strokeWidth={2} />
+                  <TrailingIcon strokeWidth={2} />
                 )}
                 {shortcutCaps}
               </span>
@@ -269,7 +257,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
                     1.5px too long. rotate(-90) puts the dots back at 3 and
                     9 o'clock. The 0.01 dash (not 0) keeps Safari drawing
                     the round caps as dots. */}
-                <svg width={iconSize} height={iconSize} viewBox="0 0 16 16" fill="none">
+                <svg viewBox="0 0 16 16" fill="none">
                   <g className="origin-center [transform-box:fill-box] animate-[spinner-turn_1s_cubic-bezier(0.65,0,0.35,1)_infinite] motion-reduce:[animation-duration:2s]">
                     <circle
                       cx="8"
@@ -294,7 +282,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
             <>
               {LeadingIcon && (
                 <LeadingIcon
-                  size={iconSize}
+                 
                   strokeWidth={1.5}
                   className="transition-[stroke-width] duration-80 group-hover:stroke-[2]"
                 />
@@ -306,7 +294,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
               <span className="[text-box:trim-both_cap_alphabetic]">{label}</span>
               {TrailingIcon && (
                 <TrailingIcon
-                  size={iconSize}
+                 
                   strokeWidth={1.5}
                   className="transition-[stroke-width] duration-80 group-hover:stroke-[2]"
                 />
@@ -319,13 +307,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     );
 
     const rootClassName = cn(
-      buttonVariants({
-        variant,
-        size: resolvedSize,
-        iconLeft: !isIconOnly && !!LeadingIcon,
-        // Key caps at the end take a trailing icon's tighter padding.
-        iconRight: !isIconOnly && (!!TrailingIcon || hasShortcut),
-      }),
+      buttonVariants({ variant, size: resolvedSize }),
       shape.button,
       className
     );
