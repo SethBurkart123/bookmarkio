@@ -82,6 +82,10 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         <DialogTitle className="flex h-10 items-center px-2 font-semibold text-base">Settings</DialogTitle>
         <TabsPrimitive.List activateOnFocus className="grid grid-cols-1 gap-5">
           <div className="grid grid-cols-1 gap-0.5">
+            <Heading>App</Heading>
+            {row("storage", <HardDriveIcon />, "Storage")}
+          </div>
+          <div className="grid grid-cols-1 gap-0.5">
             <Heading>Search</Heading>
             {row("search", <SearchIcon />, "Search")}
             {engines.map((e) => row(`search:${e.id}`, <EngineIcon engine={e} />, e.name, engineCue(e), !e.enabled, { label: `Use ${e.name}`, on: e.enabled, onToggle: () => search.toggle(e) }))}
@@ -96,10 +100,6 @@ function Panes({ accounts, plugins, apply, section }: Props) {
               return row(p.id, <PlatformIcon plugin={p} />, p.name, cue(own, waiting), own.length > 0 && !on, own.length > 0 ? toggle : undefined);
             })}
             {row("add", <PlusIcon />, "Add platform")}
-          </div>
-          <div className="grid grid-cols-1 gap-0.5">
-            <Heading>App</Heading>
-            {row("storage", <HardDriveIcon />, "Storage")}
           </div>
         </TabsPrimitive.List>
       </nav>
