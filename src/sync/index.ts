@@ -78,7 +78,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
           const id = `${accountId}:${item.externalId}`;
           const stored = store.bookmark(id);
           if (stored?.collections.includes(feed.name)) {
-            if (++known < KNOWN_IN_A_ROW) return false;
+            if (feed.unordered || ++known < KNOWN_IN_A_ROW) return false;
             log(`${feed.name}: stopped after ${KNOWN_IN_A_ROW} known in a row`);
             return true;
           }

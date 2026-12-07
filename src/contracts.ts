@@ -66,6 +66,7 @@ export interface Bookmark extends Item {
 export interface Feed {
   id: string;
   name: string; // shown in the sidebar and stored on bookmarks
+  unordered?: boolean; // not newest-saved-first, so every run walks the whole list
 }
 
 export interface SyncContext {
