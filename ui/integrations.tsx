@@ -25,7 +25,7 @@ import {
 import { cloneElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { accountName, COMPLETE_PER_RUN, type Account, type Api, type AppEvent, type MediaPolicy, type SettingField, type Settings } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
-import { Confirm, Fields, IconButton, MediaControls, Pane, Section, SettingRow, SwitchRow } from "./controls.tsx";
+import { Confirm, Fields, IconButton, MediaControls, Pane, Section, SettingRow, SwapIcon, SwitchRow } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/fluid/button";
@@ -383,7 +383,8 @@ export function CopyButton({ text, children, ...props }: { text(): string; child
       setTimeout(() => setCopied(false), 1500);
     });
   return (
-    <Button {...props} leadingIcon={copied ? CheckIcon : CopyIcon} onClick={copy}>
+    <Button {...props} onClick={copy}>
+      <SwapIcon from={CopyIcon} to={CheckIcon} copied={copied} />
       {copied ? "Copied" : children}
     </Button>
   );

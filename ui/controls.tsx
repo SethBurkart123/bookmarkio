@@ -1,4 +1,6 @@
+import type { LucideIcon } from "lucide-react";
 import { Trash2Icon } from "lucide-react";
+import { motion } from "motion/react";
 import { useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import type { MediaPolicy, SettingField, Settings } from "../src/contracts.ts";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/fluid/select";
@@ -18,7 +20,28 @@ import { NumberField, NumberFieldGroup, NumberFieldInput } from "@/components/ui
 import { ScrollArea } from "@/components/fluid/scroll-area";
 import { Switch } from "@/components/fluid/switch";
 import { Tooltip } from "@/components/fluid/tooltip";
+import { spring } from "@/lib/springs";
 import { cn } from "@/lib/utils";
+
+const SHOWN = { opacity: 1, scale: 1, filter: "blur(0px)" };
+const HIDDEN = { opacity: 0, scale: 0.6, filter: "blur(4px)" };
+const enter = { type: "tween", duration: spring.fast.duration, ease: "easeOut" } as const;
+const leave = { type: "tween", ...spring.fast.exit, ease: "easeIn" } as const;
+
+/** Two glyphs crossfading in one cell, so the slot never resizes; a screen reader hears "Copied". */
+export function SwapIcon({ from: From, to: To, copied }: { from: LucideIcon; to: LucideIcon; copied: boolean }) {
+  return (
+    <span className="grid" aria-live="polite">
+      <motion.span className="col-start-1 row-start-1 flex" initial={false} animate={copied ? HIDDEN : SHOWN} transition={copied ? leave : enter}>
+        <From />
+      </motion.span>
+      <motion.span className="col-start-1 row-start-1 flex" initial={false} animate={copied ? SHOWN : HIDDEN} transition={copied ? enter : leave}>
+        <To />
+      </motion.span>
+      <span className="sr-only">{copied && "Copied"}</span>
+    </span>
+  );
+}
 
 /** A settings pane: a header (icon tile, title, an optional line under it, actions) that stays put over the scrolling content. */
 export function Pane({ icon, title, meta, actions, children }: { icon: ReactNode; title: string; meta?: ReactNode; actions?: ReactNode; children: ReactNode }) {

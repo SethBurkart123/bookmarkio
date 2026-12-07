@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, Moment, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import type { Plugin, Reach } from "./feed.tsx";
+import { SwapIcon } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { Backlinks } from "./notes/backlinks.tsx";
 import { Note } from "./notes/note.tsx";
@@ -163,8 +164,8 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
             <IconButton label="Open original" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
               <ArrowUpRightIcon />
             </IconButton>
-            <IconButton label={copied ? "Copied" : "Copy link"} onClick={copy}>
-              {copied ? <CheckIcon /> : <LinkIcon />}
+            <IconButton label="Copy link" onClick={copy}>
+              <SwapIcon from={LinkIcon} to={CheckIcon} copied={copied} />
             </IconButton>
           </TooltipGroup>
         </span>
