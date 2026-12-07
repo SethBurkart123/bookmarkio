@@ -1,5 +1,6 @@
-import type { SearchIndex } from "./contracts";
+import type { Access, SearchIndex } from "./contracts";
 import { merge, readHandoff } from "./links";
+import { capturePreview } from "./media/preview";
 import { loadPlugins } from "./plugins";
 import { store, subscribe } from "./store";
 
@@ -13,7 +14,7 @@ export function enrichFirst(id: string) {
 }
 
 /** One public read at a time. Each cooling host releases its waiting posts together. */
-export function startEnrich(index: SearchIndex, pauseMs = PAUSE_MS) {
+export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_MS) {
   const todo = new Set<string>();
   let first: string | undefined;
   const waiting = new Map<string, Set<string>>();
@@ -52,7 +53,7 @@ export function startEnrich(index: SearchIndex, pauseMs = PAUSE_MS) {
             store.saveBookmark(next);
             await index.upsert(next);
           } else {
-            const patch = await plugin.enrich!(b);
+            const patch = await plugin.enrich!(b, () => capturePreview(access, b));
             if (!patch) continue;
             const now = store.bookmark(id);
             if (now) {
@@ -85,11 +86,14 @@ export function startEnrich(index: SearchIndex, pauseMs = PAUSE_MS) {
 
   prioritize = id => { first = id; add(id); };
   const legacy = !store.setting("handoffReadsMarked", false);
+  const backfill = !store.setting("webPreviewsMarked", false);
   for (const b of store.bookmarks()) {
-    if (legacy && !b.collections.length && store.memberships(b.id).some(m => m.plugin !== b.plugin || m.collection === "Imported"))
+    const needsPreview = backfill && b.plugin === "web" && !b.attachments.some(a => a.type === "image");
+    if (needsPreview || legacy && !b.collections.length && store.memberships(b.id).some(m => m.plugin !== b.plugin || m.collection === "Imported"))
       store.saveBookmark({ ...b, needsPageRead: true });
     add(b.id);
   }
+  if (backfill) store.setSetting("webPreviewsMarked", true);
   if (legacy) store.setSetting("handoffReadsMarked", true);
   subscribe(e => e.type === "bookmark" && add(e.id));
 }

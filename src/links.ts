@@ -85,6 +85,7 @@ async function readMeta(url: URL, requireHtml = false): Promise<LinkMeta> {
   const host = new URL(finalUrl).hostname.replace(/^www\./, "");
   const published = Date.parse(first("article:published_time", "datepublished", "date") ?? "");
   return {
+    hasHtml: !!source,
     url: normalise(link(rels.canonical) ?? link(first("og:url")) ?? new URL(finalUrl)),
     title: first("og:title", "twitter:title") ?? (decode(title).trim() || host),
     siteName: first("og:site_name", "application-name") ?? host,

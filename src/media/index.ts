@@ -23,7 +23,7 @@ async function limited<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function accountDir(accountId: string): string {
+export function accountDir(accountId: string): string {
   if (!accountId || accountId === "." || accountId === ".." || /[/\\]/.test(accountId)) throw new Error(`Bad account id: ${accountId}`);
   return join(paths.media, accountId);
 }
@@ -186,7 +186,7 @@ export function createMedia(): Media {
         if (dir !== FILES) await rm(accountDir(dir), { recursive: true, force: true });
       for (const b of store.bookmarks(accountId === undefined ? {} : { ownerId: accountId })) {
         if (b.accountId === FILES || !b.attachments.some((a) => a.path)) continue;
-        b.attachments = b.attachments.map(({ path, bytes, ...a }) => a);
+        b.attachments = b.attachments.filter(a => a.url !== `/media/${a.path}`).map(({ path, bytes, ...a }) => a);
         store.saveBookmark(b);
       }
     },

@@ -13,7 +13,7 @@ const index = createSearchIndex(store.bookmarks().map((b) => b.id));
 const media = createMedia();
 const sync = createSync({ access, media, index });
 void index.reindex(); // every engine skips what it has, so only a new, swapped or cancelled index is built
-startEnrich(index);
+startEnrich(index, access);
 sync.start();
 const server = serve({ access, media, index, sync });
 console.log(`bookmarkest listening on ${server.url}`);

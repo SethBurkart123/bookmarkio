@@ -10,7 +10,7 @@ for (const [net, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], 
   local.addSubnet(net, bits, "ipv4");
 for (const [net, bits] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]] as const) local.addSubnet(net, bits, "ipv6");
 
-async function check(url: URL) {
+export async function checkPublic(url: URL) {
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error(`Not an http(s) link: ${url.href}`);
   if (outbound.allowPrivate) return;
   for (const { address, family } of await lookup(url.hostname.replace(/^\[|\]$/g, ""), { all: true }))
@@ -24,7 +24,7 @@ async function check(url: URL) {
 export async function fetchPublic(href: string | URL, init: RequestInit = {}): Promise<Response> {
   let url = new URL(href);
   for (let hop = 0; hop <= 5; hop++) {
-    await check(url);
+    await checkPublic(url);
     const res = await fetch(url, { ...init, redirect: "manual" });
     const location = res.headers.get("location");
     if (res.status < 300 || res.status > 399 || !location) return res;

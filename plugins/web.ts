@@ -2,7 +2,7 @@ import { html, mediaSrc, type Plugin } from "../src/contracts";
 
 import { importFile } from "./shared/bookmark-file";
 
-export type Meta = { siteName: string; favicon?: string };
+export type Meta = { siteName: string; favicon?: string; screenshotPending?: boolean };
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
@@ -19,8 +19,11 @@ export default {
     author: page.author,
     createdAt: page.publishedAt,
     attachments: page.image ? [{ type: "image", url: page.image }] : [],
-    meta: { siteName: page.siteName, favicon: page.favicon } satisfies Meta,
+    meta: { siteName: page.siteName, favicon: page.favicon, screenshotPending: page.hasHtml && !page.image ? true : undefined } satisfies Meta,
   }),
+  async enrich(b, screenshot) {
+    if (b.meta.screenshotPending && !b.attachments.some(a => a.type === "image")) return screenshot();
+  },
   css: `
 .web-site { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .web-site > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

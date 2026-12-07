@@ -1,0 +1,46 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Access, Bookmark, Item } from "../contracts";
+import { checkPublic } from "../outbound";
+import { store } from "../store";
+import { accountDir } from "./index";
+
+export async function capturePreview(access: Access, b: Bookmark): Promise<Partial<Item> | undefined> {
+  const deadline = Date.now() + 8000;
+  const remaining = () => Math.max(1, deadline - Date.now());
+  const meta = { screenshotPending: undefined };
+  try {
+    await checkPublic(new URL(b.url));
+    const jpeg = await access.withPage(undefined, async page => {
+      const context = page.context();
+      await context.routeWebSocket("**/*", socket => socket.close());
+      // Check every resource; browser-followed redirects can bypass Playwright routing.
+      await context.route("**/*", async route => {
+        try {
+          if (route.request().method() !== "GET") return await route.abort();
+          await checkPublic(new URL(route.request().url()));
+          const response = await route.fetch({ maxRedirects: 0, timeout: remaining() });
+          if (response.status() >= 300 && response.status() < 400) return await route.abort();
+          await route.fulfill({ response });
+        } catch {
+          await route.abort().catch(() => {});
+        }
+      });
+      const response = await page.goto(b.url, { timeout: remaining() });
+      if (!response?.ok() || !response.headers()["content-type"]?.includes("html")) throw new Error("no HTML");
+      await page.waitForTimeout(Math.min(300, remaining()));
+      return page.screenshot({ type: "jpeg", quality: 78, timeout: remaining() });
+    }, { separateTab: true });
+    const now = store.bookmark(b.id);
+    if (!now || now.savedAt !== b.savedAt || now.url !== b.url || now.attachments.some(a => a.type === "image")) return;
+    const dir = accountDir(now.accountId);
+    const name = `${crypto.randomUUID()}.jpg`;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, name), jpeg);
+    const path = `${now.accountId}/${name}`;
+    return { attachments: [...now.attachments, { type: "image", url: `/media/${path}`, path, bytes: jpeg.length }], meta };
+  } catch (e) {
+    console.warn(`preview ${b.id}: ${e}`);
+    return { meta };
+  }
+}

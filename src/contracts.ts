@@ -109,6 +109,7 @@ export interface SyncContext {
 
 /** What a link's page says about itself (Open Graph, Twitter card and standard tags). URLs are absolute. */
 export interface LinkMeta {
+  hasHtml?: boolean; // a successful HTML read; handoffs can claim a URL before fetching it
   url: string; // canonical, without fragment or tracking parameters
   title: string; // the page's, else its hostname
   siteName: string; // else the hostname
@@ -158,7 +159,7 @@ export interface Plugin {
    * background, one post at a time: for every post at start and for each one as it is saved. undefined: nothing to add, and
    * nothing was read. A throw is retried at the next start; one naming HTTP 429 pauses the reads for a while.
    */
-  enrich?(bookmark: Bookmark): Promise<Partial<Item> | undefined>;
+  enrich?(bookmark: Bookmark, screenshot: () => Promise<Partial<Item> | undefined>): Promise<Partial<Item> | undefined>;
   /** What fetch adds to a partial post, as 2–5 short noun phrases; without it Account.full has nothing to do. */
   full?: string[];
   /**
@@ -295,8 +296,8 @@ export interface Capture {
 export interface Access {
   /** Opens a visible browser on the profile; resolves when the user closes it. */
   signIn(profile: string, url: string): Promise<void>;
-  /** Runs fn headlessly. A separate tab can join an active headless session on the same profile. */
-  withPage<T>(profile: string, fn: (page: BrowserPage) => Promise<T>, opts?: { separateTab?: boolean }): Promise<T>;
+  /** Runs fn headlessly. An undefined profile opens a disposable signed-out browser. A separate tab can join an active headless session on the same profile. */
+  withPage<T>(profile: string | undefined, fn: (page: BrowserPage) => Promise<T>, opts?: { separateTab?: boolean }): Promise<T>;
   capture(profile: string, url: string, opts?: { waitMs?: number; scrolls?: number }): Promise<Capture>;
   /** Deletes the profile with its identity and captures. */
   deleteProfile(profile: string): Promise<void>;

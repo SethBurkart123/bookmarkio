@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { join } from "node:path";
 import web from "../plugins/web";
-import { fileHandoff } from "../src/links";
+import { fileHandoff, readHandoff, merge } from "../src/links";
 import { HOME, paths } from "../src/paths";
 import { store } from "../src/store";
 
@@ -33,7 +33,7 @@ test("handoff reads merge public previews and retire dead links without losing b
       import { startEnrich } from "./src/enrich";
       import { store } from "./src/store";
       outbound.allowPrivate = true;
-      startEnrich({ upsert: async () => {} }, 0);
+      startEnrich({ upsert: async () => {} }, {}, 0);
       const ids = process.argv.slice(1);
       while (ids.some(id => store.bookmark(id)?.needsPageRead)) await Bun.sleep(5);
     `, live.id, dead.id], { env: { ...process.env, BOOKMARKEST_HOME: HOME }, timeout: 3000 });
@@ -46,6 +46,25 @@ test("handoff reads merge public previews and retire dead links without losing b
     expect(store.memberships(live.id)).toEqual([{ account: "brave", plugin: "brave", collection: "Bookmarks", folder: ["Work"] }]);
     expect(store.bookmark(dead.id)?.title).toBe("Browser title");
     expect(hits.sort()).toEqual(["/article", "/gone"]);
+  } finally {
+    site.stop(true);
+  }
+});
+
+test("web requests a screenshot only when the page supplies no preview image", async () => {
+  const site = Bun.serve({ port: 0, fetch(req) {
+    const tags: Record<string, string> = { "/og": '<meta property="og:image" content="/preview.jpg">', "/twitter": '<meta name="twitter:image" content="/preview.jpg">' };
+    return new Response(tags[new URL(req.url).pathname] ?? "<title>Plain page</title>", { headers: { "content-type": "text/html" } });
+  } });
+  try {
+    for (const path of ["og", "twitter", "plain"]) {
+      const url = new URL(path, site.url).href;
+      const { bookmark } = await fileHandoff({ handoff: true, url }, { id: "browser", plugin: "browser" }, "Imported", [web]);
+      const read = await readHandoff(bookmark, web);
+      const capture = mock(async () => undefined);
+      await web.enrich(merge(bookmark, read!), capture);
+      expect(capture).toHaveBeenCalledTimes(path === "plain" ? 1 : 0);
+    }
   } finally {
     site.stop(true);
   }

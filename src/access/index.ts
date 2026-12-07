@@ -1,7 +1,7 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Camoufox, launchOptions } from "camoufox-js";
-import type { BrowserContext, Page } from "playwright-core";
+import type { Browser, BrowserContext, Page } from "playwright-core";
 import type { Access, CapturedResponse } from "../contracts.ts";
 import { paths } from "../paths.ts";
 
@@ -50,7 +50,7 @@ async function open(profile: string, headless: boolean) {
   return Camoufox({ headless, user_data_dir, os: HOST_OS, ...(await identity(profile)), i_know_what_im_doing: true });
 }
 
-const browsers = new Set<Promise<BrowserContext>>();
+const browsers = new Set<Promise<Browser | BrowserContext>>();
 const active = new Map<string, { context: Promise<BrowserContext>; tabs: Set<Promise<unknown>> }>();
 
 /** Holds the profile until its owner and any tabs sharing the browser are done. */
@@ -75,7 +75,18 @@ function session<T>(profile: string, headless: boolean, fn: (context: BrowserCon
 const firstPage = async (context: BrowserContext) => context.pages()[0] ?? (await context.newPage());
 
 export function createAccess(): Access {
-  const withPage: Access["withPage"] = (profile, fn, { separateTab } = {}) => {
+  const withPage: Access["withPage"] = async (profile, fn, { separateTab } = {}) => {
+    if (profile === undefined) {
+      const browser = Camoufox({ headless: true, block_webrtc: true, timeout: 8000 });
+      browsers.add(browser);
+      try {
+        const page = await (await browser).newPage({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+        return await fn(page);
+      } finally {
+        browsers.delete(browser);
+        await browser.then(b => b.close()).catch(() => {});
+      }
+    }
     const running = separateTab && active.get(profile);
     if (!running) return session(profile, true, async (context) => fn(await firstPage(context)));
     const run = running.context.then(async (context) => {
