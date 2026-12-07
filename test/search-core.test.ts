@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { addSource, install, removeSource, uninstall } from "../src/sources";
 import type { AppEvent, Bookmark, SearchContext, SettingField, Settings } from "../src/contracts";
 import { loadPlugin, loadPlugins, pluginFile, saveSettings, settingsOf } from "../src/plugins";
-import { createSearchIndex } from "../src/search";
+import { createSearchIndex, track } from "../src/search";
 import { store, subscribe } from "../src/store";
 
 const FIELDS: SettingField[] = [
@@ -210,4 +210,13 @@ test("the catalogue's fuzzy plugin installs from Git and finds a typo without re
     removeSource(url);
     rmSync(repo, { recursive: true });
   }
+});
+
+test("track gives seconds left at the last 30s of pace, once there are 5s of it", () => {
+  const pace: [number, number][] = [];
+  expect(track(pace, 0, 100, 0)).toBeUndefined();
+  expect(track(pace, 10, 100, 4_000)).toBeUndefined(); // under 5s
+  expect(track(pace, 20, 100, 10_000)).toBe(40); // 2/s, 80 left
+  track(pace, 30, 100, 20_000);
+  expect(track(pace, 80, 100, 40_000)).toBe(10); // the first sample left the window; 70 done since the 4s one, in 36s, 20 left
 });

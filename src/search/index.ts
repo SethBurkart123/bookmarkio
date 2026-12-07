@@ -15,7 +15,15 @@ const PROGRESS_MS = 1_000;
 type Config = { engines: string[]; weights?: Record<string, number>; reranker?: string };
 type Job = { bookmark: Bookmark; done: PromiseWithResolvers<void> };
 /** One engine's indexing: single upserts first, the library feed behind them. total: the backlog's size when it was fed. */
-type Runner = { urgent: Map<string, Job>; backlog: Map<string, Bookmark>; total: number; abort: AbortController; running?: Promise<void> };
+type Runner = { urgent: Map<string, Job>; backlog: Map<string, Bookmark>; total: number; abort: AbortController; running?: Promise<void>; pace: [time: number, done: number][]; eta?: number };
+
+/** Notes `done` in the run's samples, keeps the last 30s of them, and returns the seconds left at that pace; none until they span 5s. */
+export function track(pace: Runner["pace"], done: number, total: number, now = Date.now()) {
+  pace.push([now, done]);
+  while (pace.length > 1 && pace[1]![0] < now - 30_000) pace.shift();
+  const [t0, d0] = pace[0]!;
+  if (now - t0 >= 5_000 && done > d0) return Math.round(((total - done) * (now - t0)) / 1000 / (done - d0));
+}
 
 function validMoment(m: Moment) {
   return m && Number.isFinite(m.start) && m.start >= 0 && Number.isFinite(m.end) && m.end > m.start;
@@ -62,7 +70,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
   const runners = new Map<string, Runner>();
   function runner(id: string): Runner {
     let r = runners.get(id);
-    if (!r) runners.set(id, (r = { urgent: new Map(), backlog: new Map(), total: 0, abort: new AbortController() }));
+    if (!r) runners.set(id, (r = { urgent: new Map(), backlog: new Map(), total: 0, abort: new AbortController(), pace: [] }));
     return r;
   }
 
@@ -93,7 +101,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
   function snapshot(): SearchState {
     const on = enabled();
     const weights = config().weights;
-    const progress = (r?: Runner) => (r?.backlog.size ? { done: r.total - r.backlog.size, total: r.total } : undefined);
+    const progress = (r?: Runner) => (r?.backlog.size ? { done: r.total - r.backlog.size, total: r.total, eta: r.eta } : undefined);
     return {
       engines: [...on, ...engines.filter((e) => !on.includes(e))].map((e) => ({ ...describe(e), enabled: on.includes(e), weight: weightOf(weights, e.id), progress: progress(runners.get(e.id)), error: errors.get(e.id) })),
       rerankers: rerankers.map(describe),
@@ -132,7 +140,10 @@ export function createSearchIndex(library?: string[]): SearchIndex {
       // Only the copy that was fed leaves the backlog: a reindex meanwhile put a fresh one in, which stays.
       for (const b of batch) if (r.backlog.get(b.id) === b) r.backlog.delete(b.id);
       await new Promise<void>((resolve) => setImmediate(resolve)); // lets requests in between batches
-      if (r.total) report(!r.backlog.size); // at once when the library feed ended: done, cancelled, or its last bookmarks were removed
+      if (r.total) {
+        r.eta = track(r.pace, r.total - r.backlog.size, r.total);
+        report(!r.backlog.size); // at once when the library feed ended: done, cancelled, or its last bookmarks were removed
+      }
       if (!r.backlog.size) r.total = 0;
     }
     r.running = undefined;
@@ -221,6 +232,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
         const r = runner(engine.id);
         for (const b of bookmarks) if (!r.urgent.has(b.id)) r.backlog.set(b.id, b);
         r.total = r.backlog.size;
+        r.eta = track((r.pace = []), 0, r.total);
         start(engine, r);
       }
     },

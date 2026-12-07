@@ -1,5 +1,5 @@
 import { CircleStopIcon, ImageIcon, ListOrderedIcon, RotateCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon, TextSearchIcon, TriangleAlertIcon, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Api, SearchState } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Fields, IconButton, Pane, Section, SettingRow, SwitchRow } from "./controls.tsx";
@@ -24,18 +24,6 @@ export const EngineIcon = ({ engine }: { engine: { id: string; reranker?: true }
 const number = new Intl.NumberFormat();
 /** Two units: "12s", "2m 10s", "1h 05m". */
 const duration = (s: number) => (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`);
-
-/** Seconds left at the pace of the last 30s of progress events; none until there are 5s of them. */
-function useSecondsLeft(p?: { done: number; total: number }) {
-  const samples = useRef<[time: number, done: number][]>([]);
-  const s = samples.current;
-  if (!p || p.done < (s.at(-1)?.[1] ?? 0)) s.length = 0; // finished, or a rebuild started over
-  if (p && s.at(-1)?.[1] !== p.done) s.push([Date.now(), p.done]);
-  while (s.length > 1 && s[1]![0] < Date.now() - 30_000) s.shift();
-  const [t0, d0] = s[0] ?? [0, 0];
-  const [t1, d1] = s.at(-1) ?? [0, 0];
-  if (p && t1 - t0 >= 5_000) return Math.round(((p.total - p.done) * (t1 - t0)) / 1000 / (d1 - d0));
-}
 
 /** The search engines and re-rankers as one list, kept live by the server's events; window focus reloads it, as it does the platforms. */
 export function useSearch() {
@@ -69,7 +57,6 @@ export function engineCue(e: Engine) {
 /** One engine: its index progress, its last error and the settings it declares. */
 export function EnginePane({ engine: e, search }: { engine: Engine; search: Search }) {
   const failed = e.enabled && !e.progress && e.error;
-  const left = useSecondsLeft(e.progress);
   return (
     <Pane
       icon={<EngineIcon engine={e} />}
@@ -82,7 +69,7 @@ export function EnginePane({ engine: e, search }: { engine: Engine; search: Sear
             </span>
             <span className="whitespace-nowrap">
               {number.format(e.progress.done)} of {number.format(e.progress.total)}
-              {left !== undefined && ` (${duration(left)} left)`}
+              {e.progress.eta !== undefined && ` (${duration(e.progress.eta)} left)`}
             </span>
             <Tooltip content="Stop indexing">
               <Button variant="ghost" size="icon-xs" className="shrink-0" aria-label="Stop indexing" onClick={() => api("POST /api/search/cancel", { body: { engine: e.id } }).then(search.reload)}>

@@ -241,8 +241,8 @@ type Configurable = { id: string; name: string; settings?: SettingField[]; value
 export type SearchSelection = { engines?: string[]; weights?: Record<string, number>; reranker?: string | null };
 
 export interface SearchState {
-  /** Every engine: the enabled ones first, in the order they are asked. progress: only while its index is being built. error: its last failure, cleared by its next success. */
-  engines: (Configurable & { enabled: boolean; weight: number; progress?: { done: number; total: number }; error?: string })[];
+  /** Every engine: the enabled ones first, in the order they are asked. progress: only while its index is being built; eta: seconds left at the last 30s of pace, once there is 5s of it. error: its last failure, cleared by its next success. */
+  engines: (Configurable & { enabled: boolean; weight: number; progress?: { done: number; total: number; eta?: number }; error?: string })[];
   rerankers: Configurable[];
   reranker?: string; // the enabled one's id
 }
