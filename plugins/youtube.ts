@@ -171,6 +171,18 @@ function largest(images?: Row[]): string | undefined {
   return images?.reduce<Row | undefined>((best, img) => !best || img.width > best.width ? img : best, undefined)?.url;
 }
 
+const relativeAge = /^(?:(?:Streamed|Premiered) )?(\d+)\s*([smhdwy]|mo|seconds?|minutes?|hours?|days?|weeks?|months?|years?)(?: ago)?$/;
+const secondsPerUnit: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400, w: 604800, mo: 2592000, y: 31536000 };
+
+export function youtubeCreatedAt(publishedText: unknown, savedAt: string): string | undefined {
+  const match = typeof publishedText === "string" && relativeAge.exec(publishedText.trim());
+  if (!match) return;
+  const unit = match[2]!;
+  const seconds = secondsPerUnit[unit.startsWith("mo") ? "mo" : unit[0]!]!;
+  const date = new Date(Date.parse(savedAt) - Number(match[1]) * seconds * 1000);
+  if (Number.isFinite(date.getTime())) return date.toISOString();
+}
+
 function video(row: Row, position: number, liked: boolean): Item {
   const card = row.lockupViewModel;
   const v = row.playlistVideoRenderer ?? {};
@@ -206,7 +218,7 @@ function video(row: Row, position: number, liked: boolean): Item {
     durationText,
     viewCount: count ? Math.round(Number(count[1]) * (unit[count[2]!.toUpperCase()] ?? 1)) : /^no views$/i.test(views ?? "") ? 0 : undefined,
     viewCountText: views,
-    publishedText: label(v.publishedTimeText) ?? parts?.find(s => /\bago\b|^\d+(?:[smhdwy]|mo)$/.test(s)), // case-sensitive: "136M" is a view count
+    publishedText: [label(v.publishedTimeText), ...parts].find(s => s && relativeAge.test(s.trim())),
     isShort: style === "SHORTS" || badge?.badgeStyle?.endsWith("_SHORTS") === true || Boolean(field(card?.rendererContext?.commandContext, "reelWatchEndpoint")) || Boolean(v.navigationEndpoint?.reelWatchEndpoint),
     isLive: style === "LIVE" || badge?.badgeStyle?.endsWith("_LIVE") === true || Boolean(v.badges?.some((b: Row) => b.metadataBadgeRenderer?.style === "BADGE_STYLE_TYPE_LIVE_NOW")),
     unavailable: v.isPlayable === false || /^\[(Private|Deleted) video\]$/i.test(title),
@@ -218,6 +230,7 @@ function video(row: Row, position: number, liked: boolean): Item {
   const thumbnailUrl = image && /^https:\/\/i\.ytimg\.com\/vi(?:_webp)?\//.test(image) ? image.split("?")[0] : image;
   return { externalId: id, url: origin + "/watch?v=" + encodeURIComponent(id),
     title, author: byline?.text ?? author?.content ?? (bylineParts.map(p => p.text?.content).filter(Boolean).join(", ") || undefined), text: label(v.descriptionSnippet) ?? "",
+    createdAt: youtubeCreatedAt(meta.publishedText, new Date().toISOString()),
     attachments: thumbnailUrl ? [{ type: "image", url: thumbnailUrl }] : [], meta,
     // Playlist rows carry no description or exact publish date; fetch has nothing to read for an unplayable one.
     partial: meta.unavailable ? undefined : true };
