@@ -66,6 +66,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector("[role=dialog], [role=alertdialog]")) return; // the field sits behind an open dialog's backdrop
       const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !typing(e);
       if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (plain && e.key === "/")) input.current?.select();
       else if (plain && e.key === "a") onAdd();
