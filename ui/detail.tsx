@@ -1,11 +1,12 @@
 import { ArrowUpRightIcon, CheckIcon, LinkIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
+import type { Bookmark, Facets, Moment, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import type { Plugin, Reach } from "./feed.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { Backlinks } from "./notes/backlinks.tsx";
 import { Note } from "./notes/note.tsx";
+import { Players } from "./player.tsx";
 import { PILL, TagPicker } from "./tags.tsx";
 import { Button } from "@/components/fluid/button";
 import { Tooltip } from "@/components/fluid/tooltip";
@@ -23,18 +24,21 @@ type Props = {
   reach?: Reach;
   /** The post's latest save from elsewhere (its row's tag picker), shown here too. */
   edit?: Bookmark;
+  /** The sections of its video that matched the search it was opened from. */
+  moments?: Moment[];
   onReached(): void;
   onClose(): void;
   onSaved(b: Bookmark): void;
 };
 
 /** The opened post, with the owner's tags and note. The previous post stays until the next one arrives. */
-export function Detail({ id, refresh, tags, platform, reach, edit, onReached, onClose, onSaved }: Props) {
+export function Detail({ id, refresh, tags, platform, reach, edit, moments, onReached, onClose, onSaved }: Props) {
   const [b, setB] = useState<RenderedBookmark | null>(); // null: removed
   const [copied, setCopied] = useState(false);
   const [reloading, setReloading] = useState<string>(); // the id being reloaded, so switching posts doesn't spin the next one
   const [failed, setFailed] = useState<string>(); // the id whose load failed; the previous post stays meanwhile
   const [attempt, setAttempt] = useState(0);
+  const [body, setBody] = useState<HTMLDivElement | null>(null);
   const shown = b?.id === id;
   const showing = useRef<string | undefined>(id); // the post on screen, cleared when the pane closes
   showing.current = id;
@@ -165,7 +169,8 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
       </Bar>
       <div className="@container">
         <div className="mx-auto grid max-w-240 gap-8 p-6 @4xl:grid-cols-[minmax(0,1fr)_15rem] @4xl:gap-12 @4xl:p-8">
-          <div data-view="detail" data-id={b.id} className="plugin-body min-w-0" onClick={act} dangerouslySetInnerHTML={{ __html: b.html }} />
+          <div ref={setBody} data-view="detail" data-id={b.id} className="plugin-body min-w-0" onClick={act} dangerouslySetInnerHTML={{ __html: b.html }} />
+          <Players body={body} moments={moments} />
           {/* The owner's own layer: a properties column beside the post when there is room, under it when not. */}
           <div key={b.id} className="grid content-start gap-6 border-t pt-6 @4xl:border-t-0 @4xl:pt-1">
             <Group label="Tags">
