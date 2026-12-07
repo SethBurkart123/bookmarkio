@@ -116,7 +116,7 @@ function unwrap(result?: Raw): Raw | undefined {
 }
 
 const byline = (a: Author) => `${a.name} (@${a.handle})`;
-const attributed = (p: Post) => `\n\n${byline(p.author)}: ${p.text}`;
+const attributed = (p: Post) => `\n\n${byline(p.author)}: ${unescape(p.text)}`;
 const authorId = (t: Raw) => t.legacy.user_id_str ?? t.core?.user_results?.result?.rest_id;
 const selfReply = (t: Raw) => !!t.legacy.in_reply_to_user_id_str && t.legacy.in_reply_to_user_id_str === authorId(t);
 
@@ -138,7 +138,7 @@ function item(wrapper: Raw | undefined, log: (message: string) => void, source: 
   const inThread = !!tweet.legacy.self_thread?.id_str || selfReply(tweet);
   const meta: Meta = { ...body, inThread: inThread || undefined, repostedBy: repost ? author(wrapper) : undefined };
   const saved: Item = { externalId: id, url, createdAt, author: byline(body.author), attachments, meta,
-    text: body.text + (body.quoted ? attributed(body.quoted) : "") };
+    text: unescape(body.text) + (body.quoted ? attributed(body.quoted) : "") };
   if (source === "sync") {
     const truncated = (tweet.legacy.truncated || tweet.note_tweet) && !tweet.note_tweet?.note_tweet_results?.result?.text;
     if (inThread || tweet.legacy.in_reply_to_status_id_str || body.replyingTo || truncated) saved.partial = true;
@@ -158,20 +158,31 @@ function checkLogin(page: Page) {
 }
 
 async function openDetail(page: Page, url: string, id: string) {
-  const [response] = await Promise.all([
-    page.waitForResponse(r => {
-      const api = new URL(r.url());
-      return api.origin === "https://x.com" && api.pathname.endsWith("/TweetDetail")
-        && JSON.parse(api.searchParams.get("variables") ?? "{}").focalTweetId === id;
-    }),
-    page.goto(url, { waitUntil: "domcontentloaded" }),
-  ]).catch(async () => {
-    checkLogin(page);
-    if (await page.getByTestId("loginButton").isVisible()) throw new NeedsAuth("X requires sign-in");
-    throw new Error("X expected a TweetDetail response for the requested post, received none");
-  });
-  if (await page.getByTestId("loginButton").isVisible()) throw new NeedsAuth("X requires sign-in");
-  return response;
+  const operations = new Set<string>();
+  const seen = () => "GraphQL operations seen: " + ([...operations].join(", ") || "none");
+  async function checkSession() {
+    if (/^\/(i\/flow\/login|login|account\/access)(\/|$)/.test(new URL(page.url()).pathname)
+      || await page.locator('script[src*="/entry-client-logged-out-"]').count()
+      || await page.getByTestId("loginButton").isVisible())
+      throw new NeedsAuth("X requires sign-in. " + seen());
+  }
+  try {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => {
+        const api = new URL(r.url());
+        const operation = api.pathname.match(/\/graphql\/[^/]+\/(\w+)$/)?.[1];
+        if (operation) operations.add(operation);
+        return api.origin === "https://x.com" && operation === "TweetDetail"
+          && JSON.parse(api.searchParams.get("variables") ?? "{}").focalTweetId === id;
+      }),
+      page.goto(url, { waitUntil: "domcontentloaded" }).then(checkSession),
+    ]);
+    return response;
+  } catch (error) {
+    if (error instanceof NeedsAuth) throw error;
+    await checkSession();
+    throw new Error("X expected TweetDetail for the requested post. " + seen());
+  }
 }
 
 // Only timeline items are replies. Nested tweet results also include quotes and reposts.
