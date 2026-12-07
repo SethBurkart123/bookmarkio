@@ -6,7 +6,7 @@ import { loadSearchPlugins, settingsOf } from "../plugins";
 import { emit, store } from "../store";
 import { createKeyword } from "./keyword";
 import { reranker } from "./rerank";
-import { createSemantic } from "./semantic";
+import { createSemantic, SEMANTIC_BATCH } from "./semantic";
 
 const BATCH = 64; // bookmarks per index call; an engine with a model splits it further by its own measure
 const RANK_K = 60;
@@ -107,10 +107,15 @@ export function createSearchIndex(library?: string[]): SearchIndex {
   const removed = new Set<string>();
   async function run(engine: SearchEngine, r: Runner) {
     while (r.urgent.size || r.backlog.size) {
-      const size = engine.id === "semantic" ? 1 : BATCH; // a saved video can span many inference windows
+      const size = engine.id === "semantic" ? SEMANTIC_BATCH : BATCH;
       const jobs = [...r.urgent.values().take(size)];
+      const batch = jobs.length ? jobs.map(job => job.bookmark) : [...r.backlog.values().take(size)];
+      if (engine.id === "semantic") {
+        const media = batch.findIndex(b => b.attachments.some(a => a.path && a.type !== "other"));
+        if (media >= 0) batch.length = Math.max(1, media); // give a saved video its own deadline
+        jobs.splice(batch.length);
+      }
       for (const job of jobs) r.urgent.delete(job.bookmark.id);
-      const batch = jobs.length ? jobs.map((job) => job.bookmark) : [...r.backlog.values().take(size)];
       await attempt(engine, async ctx => {
         try {
           await engine.index(batch, ctx);
@@ -118,7 +123,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
           const stale = batch.filter(b => removed.has(b.id)).map(b => b.id);
           if (stale.length) await attempt(engine, clean => engine.remove(stale, clean));
         }
-      }, engine.id === "semantic" ? r.abort.signal : AbortSignal.any([r.abort.signal, AbortSignal.timeout(60_000)]));
+      }, AbortSignal.any([r.abort.signal, AbortSignal.timeout(60_000)]));
       for (const job of jobs) job.done.resolve();
       // Only the copy that was fed leaves the backlog: a reindex meanwhile put a fresh one in, which stays.
       for (const b of batch) if (r.backlog.get(b.id) === b) r.backlog.delete(b.id);

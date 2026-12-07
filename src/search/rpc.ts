@@ -24,7 +24,10 @@ export function workerCall<In, Out>(url: URL): { call(message: In): Promise<Out>
       return reply.promise;
     },
     close() {
-      worker?.terminate();
+      if (worker) {
+        worker.onmessage = worker.onerror = null;
+        worker.terminate();
+      }
       worker = undefined;
       replies.splice(0).forEach((r) => r.reject(new Error("worker closed")));
     },

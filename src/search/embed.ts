@@ -1,18 +1,15 @@
 import "./cache";
-import { AutoConfig, AutoModel, EmbeddingGemma2Processor, RawImage, RawVideo } from "@huggingface/transformers";
+import { EmbeddingGemma2Processor, RawImage, RawVideo } from "@huggingface/transformers";
+import { createEmbedder, id } from "./embedding-model";
 
-const id = "onnx-community/embeddinggemma-2-ONNX";
-export type Request = { text: string } | { image: string } | { video: string; at: number; seconds: number };
+export type Request = { texts: string[] } | { image: string } | { video: string; at: number; seconds: number };
 
 async function load() {
-  const config = await AutoConfig.from_pretrained(id);
-  Object.assign(config, { audio_config: null });
-  const model = await AutoModel.from_pretrained(id, { config, device: "cpu", dtype: "q4", session_options: { intraOpNumThreads: 2 } });
   const processor = await EmbeddingGemma2Processor.from_pretrained(id) as EmbeddingGemma2Processor;
   // The smallest supported vision budget keeps a background window short enough for interactive queries.
   Object.assign(processor.image_processor!, { max_soft_tokens: 70 });
   processor.video_processor.frame_processor.max_soft_tokens = 70;
-  return { model, processor };
+  return processor;
 }
 let ready: ReturnType<typeof load> | undefined;
 
@@ -30,13 +27,14 @@ async function videoWindow(file: string, at: number, seconds: number) {
   return frames.length ? new RawVideo(frames, frames.length) : undefined;
 }
 
+const embed = createEmbedder();
 let chain = Promise.resolve();
 self.onmessage = ({ data }: MessageEvent<Request>) => {
   chain = chain.then(async () => {
     try {
-      const { model, processor } = await (ready ??= load().catch(e => { ready = undefined; throw e; }));
+      const processor = await (ready ??= load().catch(e => { ready = undefined; throw e; }));
       let inputs;
-      if ("text" in data) inputs = processor.tokenizer!(data.text.replaceAll("<|", "< |"), { truncation: true, max_length: 512 });
+      if ("texts" in data) inputs = processor.tokenizer!(data.texts.map(t => t.replaceAll("<|", "< |")), { padding: true, truncation: true, max_length: 512 });
       else if ("image" in data) {
         const image = await RawImage.read(data.image).catch(() => undefined);
         if (!image) return void postMessage({ data: null });
@@ -46,7 +44,7 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
         if (!video) return void postMessage({ data: null });
         inputs = await processor(null, undefined, undefined, video);
       }
-      postMessage({ data: (await model(inputs)).sentence_embedding.data });
+      postMessage({ data: await embed(inputs) });
     } catch (e) {
       postMessage({ error: String(e) });
     }

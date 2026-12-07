@@ -40,7 +40,7 @@ test("finds a bookmark by what its saved image shows", async () => {
   const startImages = performance.now();
   await semantic.index(library, ctx);
   console.log(`warm image index: ${((performance.now() - startImages) / 3).toFixed(0)} ms/image`);
-  expect(logged).toEqual(["skipped unreadable image of images:blue"]);
+  expect(logged).toEqual([expect.stringMatching(/^using (webgpu|cpu)$/), "skipped unreadable image of images:blue"]);
 
   const ids = async (query: string) => (await semantic.query(query, 10, ctx)).map((hit) => hit.id);
   expect((await ids("a red square"))[0]).toBe("images:red");
@@ -51,7 +51,7 @@ test("finds a bookmark by what its saved image shows", async () => {
   const start = performance.now();
   await semantic.index(library, ctx);
   expect(performance.now() - start).toBeLessThan(20);
-  expect(logged).toHaveLength(1);
+  expect(logged).toHaveLength(2);
 
   await semantic.remove(["images:red"], ctx);
   expect(await ids("a red square")).not.toContain("images:red");
