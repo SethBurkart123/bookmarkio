@@ -39,7 +39,9 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   // Accounts whose plugin file is gone still get a row, so they can be removed.
   const byId = new Map(plugins.map((p) => [p.id, p]));
   for (const a of accounts) if (!byId.has(a.plugin)) byId.set(a.plugin, { id: a.plugin, name: a.plugin });
-  const list = [...byId.values()];
+  // Platforms with an account first, then A to Z.
+  const has = (p: { id: string }) => accounts.some((a) => a.plugin === p.id);
+  const list = [...byId.values()].sort((a, b) => Number(has(b)) - Number(has(a)) || a.name.localeCompare(b.name));
 
   const [tab, setTab] = useState(section ?? list[0]?.id ?? "storage");
   const [opened, setOpened] = useState(!!section); // on a narrow window: the pane, else the list
