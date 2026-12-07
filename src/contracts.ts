@@ -148,17 +148,19 @@ export interface Plugin {
  * One field of a plugin's settings page. No plugin ships UI: the app renders the list and stores the values per plugin id.
  * reindex: changing it invalidates a search engine's index (its model), so the app rebuilds that index in the background.
  */
-export type SettingField = { key: string; label: string; reindex?: true } & (
-  | { type: "switch"; default: boolean }
-  | { type: "select"; default: string; options: { value: string; label: string }[] }
-  | { type: "number"; default: number; min?: number; max?: number }
-  | { type: "text"; default: string }
-);
+export type SettingField = {
+  key: string;
+  label: string;
+  reindex?: true;
+  type: "select";
+  default: string;
+  options: { value: string; label: string }[];
+};
 
 /** A plugin's current values by field key, defaults filled in. */
 export type Settings = Record<string, boolean | number | string>;
 
-export type Scored = { id: string; score: number };
+export type SearchHit = { id: string };
 
 export interface SearchContext {
   dir: string; // <HOME>/search/<id>/, created: the plugin's own, for whatever index or cache it keeps
@@ -181,12 +183,12 @@ export interface SearchEngine {
   /**
    * Adds or replaces these bookmarks. Must be idempotent and cheap for an unchanged bookmark: the app feeds the whole
    * library again on every start, when the engine is switched on and when a `reindex` setting changes, so the index is
-   * its own record of what is done. A throw is logged and the batch is fed again on the next pass.
+   * its own record of what is done. A throw is logged and processing continues with the next batch.
    */
   index(bookmarks: Bookmark[], ctx: SearchContext): Promise<void>;
   remove(ids: string[], ctx: SearchContext): Promise<void>;
   /** At most limit matches, best first. May answer from a partly built index. */
-  query(text: string, limit: number, ctx: SearchContext): Promise<Scored[]>;
+  query(text: string, limit: number, ctx: SearchContext): Promise<SearchHit[]>;
 }
 
 /** Reorders the best matches of a query, exported from a plugin file as `export const reranker`. One at most is enabled. */
@@ -194,8 +196,8 @@ export interface Reranker {
   id: string;
   name: string;
   settings?: SettingField[];
-  /** A score for every candidate, best first. */
-  rerank(query: string, candidates: Bookmark[], ctx: SearchContext): Promise<Scored[]>;
+  /** Candidate ids, best first. */
+  rerank(query: string, candidates: Bookmark[], ctx: SearchContext): Promise<SearchHit[]>;
 }
 
 type Configurable = { id: string; name: string; settings?: SettingField[]; values: Settings };

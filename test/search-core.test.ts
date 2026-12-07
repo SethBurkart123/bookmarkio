@@ -7,10 +7,7 @@ import { createSearchIndex } from "../src/search";
 import { store, subscribe } from "../src/store";
 
 const FIELDS: SettingField[] = [
-  { key: "depth", label: "Depth", type: "number", default: 3, min: 1, max: 9 },
   { key: "mode", label: "Mode", type: "select", default: "fast", options: [{ value: "fast", label: "Fast" }, { value: "deep", label: "Deep" }] },
-  { key: "on", label: "On", type: "switch", default: true },
-  { key: "prefix", label: "Prefix", type: "text", default: "" },
 ];
 
 // What each engine answers, and every batch it was fed with the context it came in.
@@ -36,7 +33,7 @@ const engine = (id: string) => `export const engine = { id: "${id}", name: "${id
 const files = [pluginFile("core-a"), pluginFile("core-b")];
 await Bun.write(files[0]!, engine("core-a"));
 await Bun.write(files[1]!, `${engine("core-b")}
-export const reranker = { id: "core-reverse", name: "Reverse", rerank: async (query, candidates) => candidates.map((b, i) => ({ id: b.id, score: i })).reverse() };`);
+export const reranker = { id: "core-reverse", name: "Reverse", rerank: async (query, candidates) => [{id:"core:alien"}, ...candidates.map(b => ({id:b.id})).reverse()] };`);
 
 const bookmark = (externalId: string, n = 0): Bookmark => ({
   id: `core:${externalId}`, accountId: "core", plugin: "test", externalId, url: `https://example.com/${externalId}`, text: externalId,
@@ -64,7 +61,7 @@ afterAll(() => {
 test("a plugin file with only an engine loads as one, is no platform, and is off until enabled", async () => {
   const state = await index.state();
   expect(state.engines[0]).toMatchObject({ id: "text", name: "Text", enabled: true });
-  expect(state.engines.find((e) => e.id === "core-a")).toEqual({ id: "core-a", name: "core-a", settings: FIELDS, values: { depth: 3, mode: "fast", on: true, prefix: "" }, enabled: false });
+  expect(state.engines.find((e) => e.id === "core-a")).toEqual({ id: "core-a", name: "core-a", settings: FIELDS, values: { mode: "fast" }, enabled: false });
   expect(state.rerankers).toContainEqual({ id: "core-reverse", name: "Reverse", values: {} });
   expect(state.reranker).toBeUndefined();
   await expect(loadPlugin("core-a")).rejects.toThrow("no platform");
@@ -102,7 +99,7 @@ test("several engines fuse by reciprocal rank; one that throws is left out, logg
 
 test("one enabled engine's order is returned untouched", async () => {
   await index.set({ engines: ["core-a"] });
-  answers["core-a"] = ["z", "x", "y"];
+  answers["core-a"] = ["z", "x", "x", "y"];
   expect(await index.search("q")).toEqual(ids("z", "x", "y"));
 });
 
@@ -131,7 +128,7 @@ test("enabling an engine feeds it the library behind single upserts; cancel stop
   expect(state.engines.find((e) => e.id === "core-a")!.progress).toEqual({ done: 0, total });
   await until(() => batches.length === 1);
   expect(batches[0]!.ids).toHaveLength(64);
-  expect(batches[0]!.ctx.settings).toEqual({ depth: 3, mode: "fast", on: true, prefix: "" });
+  expect(batches[0]!.ctx.settings).toEqual({ mode: "fast" });
   expect(batches[0]!.ctx.dir.endsWith("/search/core-a") && existsSync(batches[0]!.ctx.dir)).toBe(true);
 
   // A single upsert of a bookmark deep in the backlog is the next batch.
@@ -146,8 +143,8 @@ test("enabling an engine feeds it the library behind single upserts; cancel stop
   index.cancel("core-a");
   expect(batches[1]!.ctx.signal.aborted).toBe(true);
   gate = undefined;
+  await upserted; // cancellation releases the runner even while the engine ignores its signal
   second.resolve();
-  await upserted;
   await until(async () => !(await engineState("core-a")).progress);
   expect(batches).toHaveLength(2);
 
@@ -162,10 +159,10 @@ test("enabling an engine feeds it the library behind single upserts; cancel stop
 
 test("settings: defaults until saved, and a save is checked against the declaration", () => {
   const thing = { id: "core-settings", settings: FIELDS };
-  expect(settingsOf(thing)).toEqual({ depth: 3, mode: "fast", on: true, prefix: "" });
-  expect(saveSettings(thing, { depth: 5, mode: "deep" })).toEqual({ depth: 5, mode: "deep", on: true, prefix: "" });
-  expect(saveSettings(thing, { on: false })).toEqual({ depth: 5, mode: "deep", on: false, prefix: "" });
-  const bad: Settings[] = [{ nope: 1 }, { depth: "5" }, { depth: 10 }, { depth: 0 }, { mode: "slow" }, { on: "yes" }, { prefix: 1 }];
+  expect(settingsOf(thing)).toEqual({ mode: "fast" });
+  expect(saveSettings(thing, { mode: "deep" })).toEqual({ mode: "deep" });
+  const bad: Settings[] = [{ nope: 1 }, { mode: "slow" }, { mode: 1 }];
   for (const values of bad) expect(() => saveSettings(thing, values)).toThrow();
-  expect(settingsOf(thing)).toEqual({ depth: 5, mode: "deep", on: false, prefix: "" });
+  expect(settingsOf(thing)).toEqual({ mode: "deep" });
+  expect(settingsOf({ ...thing, settings: [{ ...FIELDS[0]!, options: [{ value: "fast", label: "Fast" }] }] })).toEqual({ mode: "fast" });
 });

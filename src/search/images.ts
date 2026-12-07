@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import type { Bookmark, Scored, SearchContext, SearchEngine } from "../contracts";
+import type { Bookmark, SearchHit, SearchContext, SearchEngine } from "../contracts";
 import type { ImageRequest } from "./images-worker";
 import { workerCall } from "./rpc";
 
@@ -83,7 +83,7 @@ function open(id: string, dir: string) {
       }
     },
 
-    async query(text: string, limit: number): Promise<Scored[]> {
+    async query(text: string, limit: number): Promise<SearchHit[]> {
       if (!text.trim()) return [];
       const [q] = await worker.call({ model: id, family: model.family, texts: [text.trim()] });
       const best = new Map<string, number>(); // a bookmark is as good as its best image
@@ -99,7 +99,7 @@ function open(id: string, dir: string) {
         }
       }
       const least = Math.max(model.floor, count < LARGE_LIBRARY ? 0 : sum / count + model.lift);
-      const scored: Scored[] = [];
+      const scored: { id: string; score: number }[] = [];
       for (const [id, score] of best) if (score >= least) scored.push({ id, score });
       return scored.sort((a, b) => b.score - a.score).slice(0, limit);
     },

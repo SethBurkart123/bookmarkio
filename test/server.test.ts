@@ -16,7 +16,7 @@ await Bun.write(join(paths.plugins, "srv.ts"), plugin("srv", "return html`<p cla
 await Bun.write(join(paths.plugins, "srvbad.ts"), plugin("srvbad", 'throw new Error("boom");'));
 const fields = [
   { key: "model", label: "Model", type: "select", default: "small", options: [{ value: "small", label: "Small" }, { value: "large", label: "Large" }], reindex: true },
-  { key: "boost", label: "Boost", type: "switch", default: true },
+  { key: "boost", label: "Boost", type: "select", default: "on", options: [{ value: "on", label: "On" }, { value: "off", label: "Off" }] },
 ];
 await Bun.write(join(paths.plugins, "srvset.ts"), `export default { id: "srvset", name: "Set", settings: ${JSON.stringify(fields)}, render: () => "" };`);
 const engineFile = join(paths.plugins, "srveng.ts");
@@ -84,21 +84,21 @@ test("plugins list their login URL and whether they read single posts", async ()
 });
 
 test("plugin settings: the declaration with its values; saved by key, checked against the declaration; an engine's reindex field rebuilds its index", async () => {
-  expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srvset", name: "Set", canFetch: false, settings: fields, values: { model: "small", boost: true } });
+  expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srvset", name: "Set", canFetch: false, settings: fields, values: { model: "small", boost: "on" } });
   const save = async (id: string, values: unknown) => {
     const res = await put(`/api/plugins/${id}/settings`, values);
     return res.ok ? res.json() : res.status;
   };
-  expect(await save("srvset", { boost: false })).toEqual({ model: "small", boost: false });
+  expect(await save("srvset", { boost: "off" })).toEqual({ model: "small", boost: "off" });
   for (const bad of [{ model: "huge" }, { boost: "yes" }, { nope: 1 }]) expect(await save("srvset", bad)).toBe(400);
   for (const id of ["srv", "nope"]) expect(await save(id, {})).toBe(404); // srv declares none
 
   const reindex = spyOn(index, "reindex").mockResolvedValue();
-  expect(await save("srvset", { model: "large" })).toEqual({ model: "large", boost: false }); // a platform has no index
-  expect(await save("srveng", { boost: false })).toEqual({ model: "small", boost: false });
+  expect(await save("srvset", { model: "large" })).toEqual({ model: "large", boost: "off" }); // a platform has no index
+  expect(await save("srveng", { boost: "off" })).toEqual({ model: "small", boost: "off" });
   expect(reindex).not.toHaveBeenCalled();
-  expect(await save("srveng", { model: "large" })).toEqual({ model: "large", boost: false });
-  expect(await save("srveng", { model: "large" })).toEqual({ model: "large", boost: false }); // unchanged
+  expect(await save("srveng", { model: "large" })).toEqual({ model: "large", boost: "off" });
+  expect(await save("srveng", { model: "large" })).toEqual({ model: "large", boost: "off" }); // unchanged
   expect(reindex.mock.calls).toEqual([["srveng"]]);
   reindex.mockRestore();
 });
@@ -333,7 +333,7 @@ test("MCP tools over HTTP", async () => {
 
   expect(text(await client.callTool({ name: "list_search_engines", arguments: {} })).engines[0]).toMatchObject({ id: "text", enabled: true });
   const set = (args: Record<string, unknown>) => client.callTool({ name: "set_search", arguments: args });
-  expect(text(await set({ engines: ["text"], settings: { id: "srveng", values: { boost: true } } })).engines).toMatchObject([{ id: "text", enabled: true }, { id: "srveng", enabled: false, values: { boost: true } }]);
+  expect(text(await set({ engines: ["text"], settings: { id: "srveng", values: { boost: "on" } } })).engines).toMatchObject([{ id: "text", enabled: true }, { id: "srveng", enabled: false, values: { boost: "on" } }]);
   expect((await set({ engines: ["nope"] })).isError).toBe(true);
 
   store.saveBookmark(bookmark("mcp", "mcp", 1, "x".repeat(500), [], ["kept"]));

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { activeFiles, loadPlugin, pluginFile } from "../plugins";
 import { install, sources } from "../sources";
 import { tools } from "../pages";
+import { validateSelection } from "../search";
 import { store } from "../store";
 import { add, connect, edit, refreshBookmark, resume, saveSettingsOf, SettingValues, type Deps } from "./index";
 
@@ -283,7 +284,11 @@ function server(deps: Deps) {
       inputSchema: { engines: z.array(z.string()).optional(), reranker: z.string().nullable().optional(), settings: z.object({ id: z.string(), values: SettingValues }).optional() },
     },
     async ({ settings, ...change }) => {
-      if (settings) await saveSettingsOf(deps, settings.id, settings.values);
+      if (settings) {
+        const { engines, rerankers } = await deps.index.state();
+        validateSelection(change, engines, rerankers);
+        await saveSettingsOf(deps, settings.id, settings.values);
+      }
       return json(await deps.index.set(change));
     },
   );

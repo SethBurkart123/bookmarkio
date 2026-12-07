@@ -1,15 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { Bookmark, SearchContext } from "../src/contracts";
 import { createText } from "../src/search/text";
 
-// A model of its own in a folder of its own, so nothing here touches the search.db other tests share.
-const dir = mkdtempSync(join(tmpdir(), "bookmarkest-text-"));
-const file = join(dir, "Xenova_all-MiniLM-L6-v2.db");
-const ctx: SearchContext = { dir, settings: { model: "Xenova/all-MiniLM-L6-v2" }, log() {}, signal: new AbortController().signal, mediaFile: () => undefined };
+import { paths } from "../src/paths";
+
+const file = paths.searchDb;
+const ctx: SearchContext = { dir: paths.search, settings: {}, log() {}, signal: new AbortController().signal, mediaFile: () => undefined };
 
 const bookmark = (externalId: string, text: string): Bookmark => ({
   id: `text:${externalId}`, accountId: "text", plugin: "test", externalId, url: `https://example.com/${externalId}`, text,
@@ -29,7 +26,7 @@ function fakeWorker(reply: (texts: string[]) => object) {
 }
 
 test("a document write that failed is done by the retry", async () => {
-  fakeWorker((texts) => ({ data: new Float32Array(texts.length * 384) }));
+  fakeWorker((texts) => ({ data: new Float32Array(texts.length * 768) }));
   const engine = createText();
   await engine.index([bookmark("first", "numbat")], ctx); // opens the index, so its table exists
   const pangolin = bookmark("locked", "pangolin");
