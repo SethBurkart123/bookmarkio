@@ -147,7 +147,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
         ))}
         <span className="ms-auto flex gap-1">
           {retry}
-          {site.canFetch && (
+          {site.canFetch && b.partial && (
             <IconButton label={site.full ? `Load full post: ${site.full.join(", ")}` : "Load full post"} disabled={reloading === b.id}
               onClick={() => reload().catch((e: Error) => void (showing.current === b.id && toastManager.add({ type: "error", title: e.message })))}
             >
