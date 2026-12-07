@@ -34,6 +34,7 @@ import { useRef, useState, type CSSProperties, type ReactElement, type ReactNode
 import { TAG_COLORS, type Api, type Facets, type TagStyle } from "../src/contracts.ts";
 import { Button } from "@/components/fluid/button";
 import { Combobox, ComboboxList, ComboboxPopup } from "@/components/ui/combobox";
+import { KeyCap } from "@/lib/key-cap";
 import { cn } from "@/lib/utils";
 
 export type Tag = Facets["tags"][number];
@@ -206,7 +207,7 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
               e.preventDefault();
             }}
           />
-          <kbd className="rounded border px-1.5 text-muted-foreground text-xs">T</kbd>
+          <KeyCap>T</KeyCap>
         </div>
         {/* Both views share one grid cell: the popover fits the list, and grows down to fit the editor while it shows. */}
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">

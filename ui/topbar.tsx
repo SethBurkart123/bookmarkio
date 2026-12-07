@@ -23,6 +23,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { SidebarTrigger, useSidebar } from "@/components/fluid/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipGroup } from "@/components/fluid/tooltip";
+import { KeyCap } from "@/lib/key-cap";
 import { cn } from "@/lib/utils";
 
 export type View = "feed" | "table" | "grid";
@@ -159,7 +160,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
         run: () => openPage(p.id),
       }));
   const commands: Entry[] = [
-    { key: "add", icon: <PlusIcon />, label: "Add a link", end: <Kbd>A</Kbd>, run: onAdd },
+    { key: "add", icon: <PlusIcon />, label: "Add a link", end: <KeyCap>A</KeyCap>, run: onAdd },
     { key: "settings", icon: <SettingsIcon />, label: "Settings", run: onSettings },
     ...(ready.length ? [{ key: "sync", icon: <RefreshCwIcon />, label: "Sync all", run: () => ready.forEach((a) => api("POST /api/accounts/:id/sync", { id: a.id })) }] : []),
   ].filter((c) => match(c.label));
@@ -240,7 +241,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
             {results?.query ? (
               results.loading ? <Spinner className="size-4 text-muted-foreground" /> : count(results.count)
             ) : (
-              <Kbd className="group-focus-within/field:hidden">/</Kbd>
+              <KeyCap className="group-focus-within/field:hidden">/</KeyCap>
             )}
           </label>
           <AutocompletePopup anchor={box} sideOffset={6} className="w-(--anchor-width) rounded-xl *:min-w-0">
@@ -301,8 +302,4 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
       </div>
     </header>
   );
-}
-
-function Kbd({ className, children }: { className?: string; children: ReactNode }) {
-  return <kbd className={cn("grid h-5 min-w-5 place-items-center rounded border px-1 font-sans text-muted-foreground text-xs", className)}>{children}</kbd>;
 }
