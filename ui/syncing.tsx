@@ -16,8 +16,8 @@ export function Syncing({ accounts = [], plugins, onOpen }: { accounts?: Account
   const syncing = accounts.filter((a) => a.status === "syncing");
   if (!syncing.length) return null;
   return (
-    // Full-bleed hairline; past three rows it scrolls so the lists above keep their room.
-    <SidebarMenu className="-mx-2 w-auto max-h-[6.5rem] gap-0 overflow-y-auto border-t px-2 pt-2">
+    // Full-bleed hairline; past three rows it scrolls, with half a row peeking, so the lists above keep their room.
+    <SidebarMenu className="-mx-2 w-auto max-h-[7.5rem] gap-0 overflow-y-auto border-t px-2 pt-2">
       {syncing.map((a) => (
         <Row key={a.id} account={a} plugin={plugins.find((p) => p.id === a.plugin) ?? { id: a.plugin, name: a.plugin, canFetch: false }} onOpen={onOpen} />
       ))}
@@ -29,7 +29,7 @@ export function Syncing({ accounts = [], plugins, onOpen }: { accounts?: Account
 function Row({ account: a, plugin, onOpen }: { account: Account; plugin: Plugin; onOpen(plugin: string): void }) {
   const [stopping, setStopping] = useState(false);
   const { feed, fresh, full } = a.progress ?? {};
-  const [what, count] = full ? ["Full posts", `${number.format(full.done)} of ${number.format(full.done + full.left)}`] : [feed, fresh === undefined ? "" : number.format(fresh)];
+  const [what, count] = full ? ["Full posts", `${number.format(full.done)} of ${number.format(full.done + full.left)}`] : [feed ?? plugin.name, fresh === undefined ? "" : number.format(fresh)];
   const stop = () => {
     setStopping(true);
     api("POST /api/accounts/:id/cancel", { id: a.id }).catch((e) => {
@@ -42,9 +42,10 @@ function Row({ account: a, plugin, onOpen }: { account: Account; plugin: Plugin;
   return (
     <SidebarMenuItem className={stopping ? "opacity-64" : undefined}>
       <SidebarMenuButton className={cn(ROW, "group-has-data-[sidebar=menu-action]/menu-item:pe-2")} onClick={() => onOpen(a.plugin)}>
+        {/* The favicon names the platform, leaving the width to what it is reading. */}
         <PlatformIcon plugin={plugin} className="animate-pulse" />
-        <span className="min-w-0 truncate">{plugin.name}</span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">{what}</span>
+        <span className="sr-only">{plugin.name}</span>
+        <span className="min-w-0 flex-1 truncate">{what}</span>
         <span className={cn("text-muted-foreground text-xs tabular-nums", stopping ? "invisible" : reveal)}>{count}</span>
       </SidebarMenuButton>
       <Tooltip>
