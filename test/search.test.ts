@@ -33,6 +33,7 @@ const docs = [
   bookmark("principles", "Build from first principles: question every requirement, delete parts, then design the simplest thing."),
   bookmark("interfaces", "Good interfaces: consistent spacing, strong contrast and a clear visual hierarchy."),
   bookmark("easy", "Easy runs build the aerobic base, so keep most of your weekly mileage slow."),
+  bookmark("segment", "A neural network that cuts out every object in a photograph, pixel by pixel."),
 ];
 
 const index = createSearchIndex();
@@ -67,6 +68,10 @@ test("only relevant bookmarks come back, and none for a made-up query", async ()
   expect(results).toContain("search:carbonara");
   expect(results).not.toContain("search:tax");
   expect(await index.search("qzxv plorth")).toEqual([]);
+});
+
+test("in a small library, a query sharing no word with a post still finds it", async () => {
+  expect((await index.search("AI image segmentation"))[0]).toBe("search:segment");
 });
 
 test("an exact handle ranks its bookmark first", async () => {

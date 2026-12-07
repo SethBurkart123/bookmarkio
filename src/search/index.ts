@@ -7,9 +7,11 @@ const DIMS = 768;
 const BATCH_CHARS = 2048;
 const MAX_CHARS = 2048; // the worker truncates to 512 tokens
 // Floors on similarity minus the query's mean similarity over the library, calibrated on the owner's library:
-// made-up words reach 0.27, so a query sharing no word with the library needs a clearer semantic match.
+// among thousands of posts made-up words reach 0.27 by chance, so a query sharing no word with a large library
+// needs a clearer semantic match. A small library has few chances and too few words to judge a query by.
 const FLOOR = 0.18;
 const FLOOR_UNKNOWN_WORDS = 0.3;
+const LARGE_LIBRARY = 100; // below this, at most 5% of made-up queries clear FLOOR
 const PHRASE_BONUS = 0.1; // the query's words in order: an entity or a remembered phrase
 
 type Entry = { hash: string; vec?: Float32Array; embedded?: Promise<void> };
@@ -143,7 +145,7 @@ export function createSearchIndex(): SearchIndex {
       }
       // Centering on the mean makes one floor mean the same for every query.
       const mean = sims.size ? sum / sims.size : 0;
-      const floor = known ? FLOOR : FLOOR_UNKNOWN_WORDS;
+      const floor = known || sims.size < LARGE_LIBRARY ? FLOOR : FLOOR_UNKNOWN_WORDS;
       const scored: { id: string; score: number }[] = [];
       for (const id of entries.keys()) {
         const s = sims.has(id) ? sims.get(id)! - mean : 0; // not embedded yet: found by its words alone
