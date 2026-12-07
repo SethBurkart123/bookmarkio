@@ -31,7 +31,6 @@ export default {
 .plugin-body[data-view="detail"] .web-title { display: block; font-size: 18px; font-weight: 600; }
 .web-facts { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .web-detail > a { display: block; }
-.web-url { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 `,
   render(b, view) {
     const m = b.meta as Meta;
@@ -50,7 +49,6 @@ export default {
       ${title}
       ${(b.author || published) && html`<p class="meta web-facts">${b.author && html`<span>${b.author}</span>`}${published && html`<span>${published}</span>`}</p>`}
       ${description}
-      <a class="web-url" href="${b.url}">${b.url}</a>
     </article>`;
   },
 } satisfies Plugin;
