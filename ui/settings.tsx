@@ -1,10 +1,10 @@
-import { ChevronLeftIcon, HardDriveIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { ChevronLeftIcon, HardDriveIcon, PlusIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { PlatformIcon } from "./filters.tsx";
 import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
-import { Search } from "./search.tsx";
+import { EngineIcon, EnginePane, engineCue, useSearch } from "./search.tsx";
 import { AddPlatform } from "./store.tsx";
 import { Storage } from "./storage.tsx";
 import { Button } from "@/components/fluid/button";
@@ -50,23 +50,30 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   useEffect(() => setWaiting((ids) => ids.filter((id) => accounts.some((a) => a.id === id && a.status === "needs_auth"))), [accounts]);
 
   const update: Update = (id, body) => api("PATCH /api/accounts/:id", { id, body }).then((account) => apply({ type: "account", account }));
+  const search = useSearch();
+  // Enabled engines first, then A to Z, as platforms.
+  const engines = search.engines.toSorted((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
   const signIn = (account: Account) => {
     setWaiting((ids) => [...ids, account.id]);
     apply({ type: "account", account });
   };
 
-  const row = (value: string, icon: ReactNode, label: string, after?: ReactNode, dim?: boolean) => (
-    <TabsPrimitive.Tab
-      value={value}
-      onClick={() => setOpened(true)}
-      className="flex h-8 w-full max-sm:h-10 items-center gap-2.5 rounded-lg px-2 font-medium text-[13px] text-muted-foreground outline-none transition-colors duration-80 hover:bg-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-(--focus-ring) data-active:bg-active data-active:text-foreground [&_svg]:size-4"
-    >
-      <span className={cn("contents", dim && "*:opacity-48")}>
-        {icon}
-        <span className="truncate">{label}</span>
-      </span>
-      {after}
-    </TabsPrimitive.Tab>
+  // after: a cue left of the switch, which only toggleable rows have.
+  const row = (value: string, icon: ReactNode, label: string, after?: ReactNode, dim?: boolean, toggle?: { label: string; on: boolean; onToggle(): void }) => (
+    <div key={value} className="relative">
+      <TabsPrimitive.Tab
+        value={value}
+        onClick={() => setOpened(true)}
+        className="flex h-8 w-full max-sm:h-10 items-center gap-2.5 rounded-lg px-2 font-medium text-[13px] text-muted-foreground outline-none transition-colors duration-80 hover:bg-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-(--focus-ring) data-active:bg-active data-active:text-foreground [&_svg]:size-4"
+      >
+        <span className={cn("contents", dim && "*:opacity-48")}>
+          {icon}
+          <span className="truncate">{label}</span>
+        </span>
+        {after && <span className="ms-auto me-10 flex">{after}</span>}
+      </TabsPrimitive.Tab>
+      {toggle && <Switch className="absolute end-2 top-1/2 -translate-y-1/2 p-0 [&>span:last-child]:sr-only" size="compact" checked={toggle.on} label={toggle.label} onToggle={toggle.onToggle} />}
+    </div>
   );
 
   return (
@@ -75,30 +82,22 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         <DialogTitle className="flex h-10 items-center px-2 font-semibold text-base">Settings</DialogTitle>
         <TabsPrimitive.List activateOnFocus className="grid grid-cols-1 gap-5">
           <div className="grid grid-cols-1 gap-0.5">
+            <Heading>Search</Heading>
+            {engines.map((e) => row(`search:${e.id}`, <EngineIcon engine={e} />, e.name, engineCue(e), !e.enabled, { label: `Use ${e.name}`, on: e.enabled, onToggle: () => search.toggle(e) }))}
+            {row("add-search", <PlusIcon />, "Add search plugin")}
+          </div>
+          <div className="grid grid-cols-1 gap-0.5">
             <Heading>Platforms</Heading>
             {list.map((p) => {
               const own = accounts.filter((a) => a.plugin === p.id);
               const on = own.some((a) => a.enabled);
-              return (
-                <div key={p.id} className="relative">
-                  {row(p.id, <PlatformIcon plugin={p} />, p.name, <span className="ms-auto me-10 flex">{cue(own, waiting)}</span>, own.length > 0 && !on)}
-                  {own.length > 0 && (
-                    <Switch
-                      className="absolute end-2 top-1/2 -translate-y-1/2 p-0 [&>span:last-child]:sr-only"
-                      size="compact"
-                      checked={on}
-                      label={`Sync ${p.name}`}
-                      onToggle={() => own.forEach((a) => a.enabled === on && update(a.id, { enabled: !on }))}
-                    />
-                  )}
-                </div>
-              );
+              const toggle = { label: `Sync ${p.name}`, on, onToggle: () => own.forEach((a) => a.enabled === on && update(a.id, { enabled: !on })) };
+              return row(p.id, <PlatformIcon plugin={p} />, p.name, cue(own, waiting), own.length > 0 && !on, own.length > 0 ? toggle : undefined);
             })}
             {row("add", <PlusIcon />, "Add platform")}
           </div>
           <div className="grid grid-cols-1 gap-0.5">
             <Heading>App</Heading>
-            {row("search", <SearchIcon />, "Search")}
             {row("storage", <HardDriveIcon />, "Storage")}
           </div>
         </TabsPrimitive.List>
@@ -116,8 +115,13 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         <TabsPanel value="add" className={PANEL}>
           <AddPlatform plugins={list} accounts={accounts} open={setTab} signIn={signIn} />
         </TabsPanel>
-        <TabsPanel value="search" className={PANEL}>
-          <Search />
+        {engines.map((e) => (
+          <TabsPanel key={e.id} value={`search:${e.id}`} className={PANEL}>
+            <EnginePane engine={e} search={search} />
+          </TabsPanel>
+        ))}
+        <TabsPanel value="add-search" className={PANEL}>
+          <AddPlatform search plugins={engines} accounts={accounts} open={(id) => setTab(`search:${id}`)} signIn={signIn} />
         </TabsPanel>
         <TabsPanel value="storage" className={PANEL}>
           <Storage accounts={accounts} plugins={plugins} />

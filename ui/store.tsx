@@ -11,11 +11,12 @@ import { Card } from "@/components/fluid/card";
 import { Input } from "@/components/fluid/input";
 import { cn } from "@/lib/utils";
 
-type Props = { plugins: Plugin[]; accounts: Account[]; open(id: string): void; signIn(a: Account): void };
+/** search: offers the search plugins instead, and no agent prompt. plugins: what already loads of that kind. */
+type Props = { search?: boolean; plugins: Plugin[]; accounts: Account[]; open(id: string): void; signIn(a: Account): void };
 type Entry = Source["plugins"][number] & { source: Source };
 
 /** Add platform: every platform the sources offer, then the sources, then a prompt for an agent to build one. */
-export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
+export function AddPlatform({ search, plugins, accounts, open, signIn }: Props) {
   const [sources, setSources] = useState<Source[]>([]);
   const [busy, setBusy] = useState<string>(); // what is loading: "add", "refresh" or a platform id
   const [failed, setFailed] = useState<{ key: string; message: string }>(); // the last thing that failed, keyed like busy
@@ -53,7 +54,7 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
   for (const source of sources)
     for (const p of source.plugins)
       if (p.state !== "shadowed" && !(p.state === "available" && entries.has(p.id))) entries.set(p.id, { ...entries.get(p.id), ...p, source });
-  const all = [...entries.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const all = [...entries.values()].filter((p) => (p.kind === "search") === !!search).sort((a, b) => a.name.localeCompare(b.name));
   const shown = all.filter((p) => `${p.name} ${p.description ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()));
   const manySources = new Set(all.map((p) => p.source)).size > 1;
 
@@ -82,12 +83,12 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
   };
 
   return (
-    <Pane icon={<PlusIcon />} title="Add platform">
+    <Pane icon={<PlusIcon />} title={search ? "Add search plugin" : "Add platform"}>
       <div className="grid gap-2">
         {all.length > 8 && (
           <div className="relative">
             <SearchIcon className="pointer-events-none absolute start-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input type="search" aria-label="Filter platforms" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} className="ps-9" />
+            <Input type="search" aria-label="Filter" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} className="ps-9" />
           </div>
         )}
         <Card className="min-h-0 divide-y overflow-hidden rounded-xl border pb-0">
@@ -121,7 +122,7 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
               </div>
             );
           })}
-          {query && !shown.length && <p className="px-4 py-3.5 text-muted-foreground text-sm">No platform matches</p>}
+          {query && !shown.length && <p className="px-4 py-3.5 text-muted-foreground text-sm">No match</p>}
           {!query && !all.some((p) => p.state === "available" || p.state === "update") && (
             <div className="flex min-h-12 items-center justify-between gap-3 py-2 ps-4 pe-3 text-muted-foreground text-sm">
               Nothing else to install yet
@@ -192,22 +193,24 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
         </ConfirmPopup>
       </AlertDialog>
 
-      <Section title="Build one with your agent">
-        <div className="flex items-center gap-2 p-2 ps-4">
-          <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />
-          <Input
-            aria-label="Site"
-            placeholder="youtube.com"
-            value={site}
-            onChange={(e) => setSite(e.target.value)}
-            className="flex-1 border-0 bg-transparent shadow-none before:hidden dark:bg-transparent"
-          />
-          <CopyButton variant="tertiary" size="compact" disabled={!site.trim()} text={() => platformPrompt(site.trim())}>
-            Copy prompt
-          </CopyButton>
-        </div>
-        <pre className="whitespace-pre-wrap bg-muted/40 p-4 font-mono text-muted-foreground text-xs leading-5 [overflow-wrap:anywhere]">{platformPrompt(site.trim() || "…")}</pre>
-      </Section>
+      {!search && (
+        <Section title="Build one with your agent">
+          <div className="flex items-center gap-2 p-2 ps-4">
+            <GlobeIcon className="size-4 shrink-0 text-muted-foreground" />
+            <Input
+              aria-label="Site"
+              placeholder="youtube.com"
+              value={site}
+              onChange={(e) => setSite(e.target.value)}
+              className="flex-1 border-0 bg-transparent shadow-none before:hidden dark:bg-transparent"
+            />
+            <CopyButton variant="tertiary" size="compact" disabled={!site.trim()} text={() => platformPrompt(site.trim())}>
+              Copy prompt
+            </CopyButton>
+          </div>
+          <pre className="whitespace-pre-wrap bg-muted/40 p-4 font-mono text-muted-foreground text-xs leading-5 [overflow-wrap:anywhere]">{platformPrompt(site.trim() || "…")}</pre>
+        </Section>
+      )}
     </Pane>
   );
 }

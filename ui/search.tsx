@@ -1,110 +1,106 @@
-import { RotateCwIcon, SearchIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ImageIcon, ListOrderedIcon, RotateCwIcon, SearchIcon, SparklesIcon, TextSearchIcon, TriangleAlertIcon, XIcon, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { SearchState } from "../src/contracts.ts";
+import type { Api, SearchState } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Fields, IconButton, Pane, Section, SettingRow } from "./controls.tsx";
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/fluid/select";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/fluid/switch";
-import { Tooltip } from "@/components/fluid/tooltip";
-import { cn } from "@/lib/utils";
+import { Alert, AlertTitle } from "@/components/ui/alert";
+import { NumberField, NumberFieldGroup, NumberFieldInput } from "@/components/ui/number-field";
+import { Spinner } from "@/components/ui/spinner";
+
+/** An engine or a re-ranker; at most one re-ranker is on. */
+export type Engine = SearchState["engines"][number] & { reranker?: true };
+type Search = ReturnType<typeof useSearch>;
+
+const ICONS: Record<string, LucideIcon> = { keyword: TextSearchIcon, text: TextSearchIcon, semantic: SparklesIcon, images: ImageIcon };
+export const EngineIcon = ({ engine }: { engine: Engine }) => {
+  const Icon = ICONS[engine.id] ?? (engine.reranker ? ListOrderedIcon : SearchIcon);
+  return <Icon />;
+};
 
 const number = new Intl.NumberFormat();
 
-/** Which engines answer a search, the re-ranker, and the settings each of them declares. */
-export function Search() {
+/** The search engines and re-rankers as one list, kept live by the server's events; window focus reloads it, as it does the platforms. */
+export function useSearch() {
   const [state, setState] = useState<SearchState>();
-  const load = () => api("GET /api/search").then(setState);
+  const reload = () => api("GET /api/search").then(setState);
   useEffect(() => {
-    load();
+    reload();
     const onState = (e: Event) => setState((e as CustomEvent<SearchState>).detail);
     addEventListener("bookmarkest:engines", onState);
-    return () => removeEventListener("bookmarkest:engines", onState);
+    addEventListener("focus", reload);
+    return () => {
+      removeEventListener("bookmarkest:engines", onState);
+      removeEventListener("focus", reload);
+    };
   }, []);
 
-  const set = (body: { engines?: string[]; reranker?: string | null }) => api("PUT /api/search", { body }).then(setState);
-  const reranker = state?.rerankers.find((r) => r.id === state.reranker);
-  const enabled = [...(state?.engines.filter((e) => e.enabled) ?? []), ...(reranker ? [reranker] : [])];
+  const engines: Engine[] = state ? [...state.engines, ...state.rerankers.map((r) => ({ ...r, weight: 1, enabled: r.id === state.reranker, reranker: true as const }))] : [];
+  const set = (body: Api["PUT /api/search"]["in"]) => api("PUT /api/search", { body }).then(setState);
+  const toggle = (e: Engine) =>
+    set(e.reranker ? { reranker: e.enabled ? null : e.id } : { engines: state!.engines.filter((x) => (x.id === e.id ? !e.enabled : x.enabled)).map((x) => x.id) });
+  const weigh = (e: Engine, weight: number) => set({ weights: { [e.id]: weight } });
+  return { engines, toggle, weigh, reload };
+}
 
+/** What an engine's nav row shows after its name: that it is indexing, else that it failed, else a weight other than 1. */
+export function engineCue(e: Engine) {
+  if (e.progress) return <Spinner className="size-4 shrink-0 text-muted-foreground" />;
+  if (e.enabled && e.error) return <TriangleAlertIcon role="img" aria-label="Needs attention" className="size-4 shrink-0 text-warning" />;
+  if (e.weight !== 1) return <span className="text-muted-foreground text-xs tabular-nums" aria-label={`Weight ${e.weight}`}>×{number.format(e.weight)}</span>;
+}
+
+/** One engine: its index progress, its last error, its weight and the settings it declares. */
+export function EnginePane({ engine: e, search }: { engine: Engine; search: Search }) {
+  const failed = e.enabled && !e.progress && e.error;
   return (
-    <Pane icon={<SearchIcon />} title="Search">
-      <Section title="Engines">
-        {state ? (
-          state.engines.map((e) => (
-            <SettingRow
-              key={e.id}
-              label={
-                <span className="flex items-center gap-2">
-                  <span className={cn("truncate font-medium", !e.enabled && "text-muted-foreground")}>{e.name}</span>
-                  {e.enabled && !e.progress && e.error && (
-                    <Tooltip content={e.error}>
-                      <span className="flex shrink-0">
-                        <TriangleAlertIcon role="img" aria-label="Failed" className="size-4 text-warning" />
-                      </span>
-                    </Tooltip>
-                  )}
-                </span>
-              }
-            >
-              {e.progress ? (
-                <>
-                  <span className="text-muted-foreground text-sm tabular-nums">
-                    {number.format(e.progress.done)} of {number.format(e.progress.total)}
-                  </span>
-                  <span className="h-1.5 w-24 overflow-hidden rounded-full bg-muted max-sm:hidden">
-                    <span className="block h-full rounded-full bg-brand/70" style={{ width: `${(e.progress.done / e.progress.total) * 100}%` }} />
-                  </span>
-                  <IconButton label="Stop indexing" size="icon-sm" onClick={() => api("POST /api/search/cancel", { body: { engine: e.id } }).then(load)}>
-                    <XIcon />
-                  </IconButton>
-                </>
-              ) : (
-                e.enabled && (
-                  <IconButton label="Rebuild index" size="icon-sm" onClick={() => api("POST /api/search/reindex", { body: { engine: e.id } }).then(load)}>
-                    <RotateCwIcon />
-                  </IconButton>
-                )
-              )}
-              <Switch
-                className="p-0 [&>span:last-child]:sr-only"
-                checked={e.enabled}
-                label={e.name}
-                onToggle={() => set({ engines: state.engines.filter((x) => (x.id === e.id ? !e.enabled : x.enabled)).map((x) => x.id) })}
-              />
-            </SettingRow>
-          ))
+    <Pane
+      icon={<EngineIcon engine={e} />}
+      title={e.name}
+      meta={
+        e.progress && (
+          <span className="flex items-center gap-2 text-muted-foreground text-sm tabular-nums">
+            <span className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
+              <span className="block h-full rounded-full bg-brand/70" style={{ width: `${(e.progress.done / e.progress.total) * 100}%` }} />
+            </span>
+            {number.format(e.progress.done)} of {number.format(e.progress.total)}
+          </span>
+        )
+      }
+      actions={
+        e.progress ? (
+          <IconButton label="Stop indexing" onClick={() => api("POST /api/search/cancel", { body: { engine: e.id } }).then(search.reload)}>
+            <XIcon />
+          </IconButton>
         ) : (
-          <Skeleton className="h-12 rounded-2xl" />
-        )}
-      </Section>
-
-      {!!state?.rerankers.length && (
-        <Section title="Re-ranker">
-          <SettingRow as="label" label="Reorder top results with">
-            <Select size="compact" value={state.reranker ?? ""} onValueChange={(id) => set({ reranker: id || null })}>
-              <SelectTrigger aria-label="Re-ranker" placeholder="None" />
-              <SelectContent>
-                <SelectItem value="" index={0}>
-                  None
-                </SelectItem>
-                {state.rerankers.map((r, i) => (
-                  <SelectItem key={r.id} value={r.id} index={i + 1}>
-                    {r.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </SettingRow>
-        </Section>
+          e.enabled &&
+          !e.reranker && (
+            <IconButton label="Rebuild index" onClick={() => api("POST /api/search/reindex", { body: { engine: e.id } }).then(search.reload)}>
+              <RotateCwIcon />
+            </IconButton>
+          )
+        )
+      }
+    >
+      {failed && (
+        <Alert variant="warning">
+          <TriangleAlertIcon />
+          <AlertTitle className="[overflow-wrap:anywhere]">{e.error}</AlertTitle>
+        </Alert>
       )}
-
-      {enabled.map(
-        (p) =>
-          !!p.settings?.length && (
-            <Section key={p.id} title={p.name}>
-              <Fields fields={p.settings} values={p.values} onChange={(body) => api("PUT /api/plugins/:id/settings", { id: p.id, body }).then(load)} />
-            </Section>
-          ),
+      {(!e.reranker || !!e.settings?.length) && (
+        <Section title="Settings">
+          {!e.reranker && (
+            <SettingRow as="label" label="Weight">
+              {/* Keyed by the saved weight, so a save elsewhere shows here. */}
+              <NumberField key={e.weight} className="w-auto" size="sm" min={0} max={10} step={0.5} defaultValue={e.weight} onValueCommitted={(w) => w != null && w !== e.weight && search.weigh(e, w)}>
+                <NumberFieldGroup className="w-16">
+                  <NumberFieldInput className="text-end tabular-nums" onKeyDown={(k) => k.key === "Enter" && k.currentTarget.blur()} />
+                </NumberFieldGroup>
+              </NumberField>
+            </SettingRow>
+          )}
+          {!!e.settings?.length && <Fields fields={e.settings} values={e.values} onChange={(body) => api("PUT /api/plugins/:id/settings", { id: e.id, body }).then(search.reload)} />}
+        </Section>
       )}
     </Pane>
   );
