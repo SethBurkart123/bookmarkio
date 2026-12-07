@@ -129,6 +129,7 @@ function heading(b: Bookmark, m: Meta, view: View) {
 export default {
   id: "hackernews",
   name: "Hacker News",
+  site: "https://news.ycombinator.com",
   async fromUrl(url, page) {
     const id = url.hostname === "news.ycombinator.com" && url.pathname === "/item" ? url.searchParams.get("id") : null;
     if (!id || !/^\d+$/.test(id)) return;

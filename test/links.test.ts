@@ -28,15 +28,19 @@ await Bun.write(
   `import { html } from "${contracts}";
 export default { id: "post", name: "Post",
   fromUrl: (url, page) => url.pathname.startsWith("/post/") ? { externalId: url.pathname.slice(6), url: url.href, title: page.title, text: "public" } : undefined,
-  fetch: async (ctx, url) => ctx.page.read(url.pathname.slice(6)),
+  fetch: async (ctx, url, opts) => ctx.page.read(url.pathname.slice(6), opts),
   render: (b) => html\`<p class="post">\${b.text}</p>\` };`,
 );
-// Two platform plugins that both claim /clip links.
+// Two platform plugins that both claim /clip links, counting how often they are asked.
+const claimCalls: Record<string, number> = ((globalThis as any).claimCalls = {});
 for (const id of ["clip", "reel"])
   await Bun.write(
     join(paths.plugins, `${id}.ts`),
     `export default { id: "${id}", name: "${id}", loginUrl: "https://${id}.test/login",
-  fromUrl: (url) => url.pathname === "/clip" ? { externalId: "c", url: url.href, text: "" } : undefined, render: () => "" };`,
+  fromUrl(url) {
+    globalThis.claimCalls["${id}"] = (globalThis.claimCalls["${id}"] ?? 0) + 1;
+    return url.pathname === "/clip" ? { externalId: "c", url: url.href, text: "" } : undefined;
+  }, render: () => "" };`,
   );
 // Plugins that answer /async from an API, and throw on or never answer /hang.
 await Bun.write(
@@ -89,11 +93,11 @@ const site = Bun.serve({
 
 // The stub page of the post plugin: read(id) answers from posts, or throws what is there.
 const posts: Record<string, Item | Error | undefined> = {};
-const read = async (id: string) => {
+const read = mock(async (id: string, _opts?: { replies?: boolean }) => {
   const answer = posts[id];
   if (answer instanceof Error) throw answer;
   return answer;
-};
+});
 const withPage = mock(async (_profile: string, fn: (page: unknown) => Promise<unknown>) => fn({ read }));
 const access = { signIn: mock(async () => {}), withPage, capture: mock(), deleteProfile: mock(async () => {}) } as unknown as Access;
 const media = createMedia();
@@ -178,6 +182,9 @@ test("a link several plugins claim goes to the first unless the caller picks ano
   expect((await json(await post("/api/bookmarks/preview", { url: at("/clip"), plugin: claims[1] }))).body.plugin).toBe(claims[1]);
   expect((await json(await post("/api/bookmarks", { url: at("/clip"), plugin: claims[1] }))).body).toMatchObject({ id: `${claims[1]}:c`, plugin: claims[1] });
   expect(await json(await post("/api/bookmarks", { url: at("/clip"), plugin: "tube" }))).toEqual({ status: 400, body: { error: "tube does not take this link" } });
+  for (const id in claimCalls) delete claimCalls[id];
+  await post("/api/bookmarks", { url: at("/clip") });
+  expect(claimCalls).toEqual({ clip: 1, reel: 1 }); // one claim per plugin per link
   expect((await json(await post("/api/bookmarks/preview", { url: at("/watch?v=xyz") }))).body.claims).toBeUndefined();
 });
 
@@ -255,7 +262,7 @@ const synced = (n: string, extra: Partial<Bookmark> = {}): Bookmark => ({
   id: `post-acc:${n}`, accountId: "post-acc", plugin: "post", externalId: n, url: at(`/post/${n}`), text: "old", savedAt: "2026-01-01T00:00:00.000Z",
   attachments: [], meta: {}, collections: ["Likes"], tags: ["keep"], ...extra,
 });
-const refresh = (id: string) => post(`/api/bookmarks/${encodeURIComponent(id)}/refresh`, {});
+const refresh = (id: string, body: unknown = {}) => post(`/api/bookmarks/${encodeURIComponent(id)}/refresh`, body);
 
 test("a pasted link a plugin can fetch is read through its account, never from the public page, and merges with the synced copy", async () => {
   postAccount();
@@ -268,10 +275,29 @@ test("a pasted link a plugin can fetch is read through its account, never from t
   expect(preview).toMatchObject({ id: "post-acc:2", accountId: "post-acc", plugin: "post", text: "a fresh post", collections: ["Added"], html: '<p class="post">a fresh post</p>' });
   expect(store.has("post-acc:2")).toBe(false);
 
+  await post("/api/bookmarks/preview", { url: at("/post/1") });
+  const reads = withPage.mock.calls.length;
   const { body } = await json(await post("/api/bookmarks", { url: at("/post/1"), tags: ["new"] }));
   expect(body).toMatchObject({ id: "post-acc:1", text: "the whole thread", meta: { thread: ["second"] }, collections: ["Likes", "Added"], tags: ["keep", "new"], savedAt: "2026-01-01T00:00:00.000Z" });
   expect(withPage).toHaveBeenLastCalledWith("pp", expect.any(Function));
+  expect(withPage.mock.calls.length).toBe(reads); // the save took the preview's read
   expect(requested.filter((p) => p.startsWith("/post/"))).toEqual([]);
+}, 60_000);
+
+test("a quick preview and a save without a full preview never wait on the signed-in read; the save completes in the background", async () => {
+  postAccount();
+  posts["5"] = { externalId: "5", url: at("/post/5"), text: "read in full" };
+  const reads = withPage.mock.calls.length;
+  expect((await json(await post("/api/bookmarks/preview", { url: at("/post/5"), quick: true }))).body).toMatchObject({ id: "post-acc:5", text: "public" });
+  expect(withPage.mock.calls.length).toBe(reads);
+
+  // The signed-in read is held until the save has answered, so a save that waited on it would never return.
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  withPage.mockImplementationOnce(async (_profile, fn) => (await held, fn({ read })));
+  expect((await json(await post("/api/bookmarks", { url: at("/post/5") }))).body).toMatchObject({ id: "post-acc:5", text: "public" });
+  release();
+  for (let i = 0; i < 200 && store.bookmark("post-acc:5")?.text !== "read in full"; i++) await Bun.sleep(10);
+  expect(store.bookmark("post-acc:5")).toMatchObject({ text: "read in full", collections: ["Added"] });
 }, 60_000);
 
 test("without a usable account a pasted link falls back to the public page, still under its plugin", async () => {
@@ -292,8 +318,10 @@ test("refresh merges the fresh read, clears partial, and keeps tags, note, colle
   posts["4"] = { externalId: "4", url: at("/post/4"), title: "Thread", text: "zebra walrus thread", attachments: [{ type: "image", url: at("/img.png") }], savedAt: "2030-01-01T00:00:00.000Z" };
   const events: AppEvent[] = [];
   const unsubscribe = subscribe((e) => events.push(e));
-  const { status, body } = await json(await refresh("post-acc:4"));
+  const { status, body } = await json(await refresh("post-acc:4", { replies: true }));
   unsubscribe();
+  expect(read).toHaveBeenLastCalledWith("4", { replies: true });
+  expect((await refresh("post-acc:4", { replies: "yes" })).status).toBe(400);
 
   expect(status).toBe(200);
   expect(body).toMatchObject({ id: "post-acc:4", title: "Thread", text: "zebra walrus thread", note: "mine", tags: ["keep"], collections: ["Likes"], savedAt: "2026-01-01T00:00:00.000Z", attachments: [image] });
@@ -340,7 +368,7 @@ test("refresh refuses a plugin without fetch (400), a signed-out account (409) a
 
   postAccount();
   posts["5"] = undefined;
-  expect(await json(await refresh("post-acc:5"))).toEqual({ status: 404, body: { error: "The post is no longer available" } });
+  expect(await json(await refresh("post-acc:5"))).toEqual({ status: 404, body: { error: "This post is no longer available" } });
   expect(store.bookmark("post-acc:5")).toEqual(synced("5"));
 });
 
@@ -351,7 +379,8 @@ test("MCP refresh_bookmark", async () => {
   const client = new Client({ name: "test", version: "1" });
   await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
   const call = async (args: Record<string, unknown>) => client.callTool({ name: "refresh_bookmark", arguments: args }) as Promise<any>;
-  expect(JSON.parse((await call({ id: "post-acc:6" })).content[0].text)).toMatchObject({ id: "post-acc:6", text: "read by an agent", collections: ["Likes"] });
+  expect(JSON.parse((await call({ id: "post-acc:6", replies: true })).content[0].text)).toMatchObject({ id: "post-acc:6", text: "read by an agent", collections: ["Likes"] });
+  expect(read).toHaveBeenLastCalledWith("6", { replies: true });
   expect((await call({ id: `web:${at("/article")}` })).isError).toBe(true);
   await client.close();
 }, 60_000);

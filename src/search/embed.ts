@@ -1,7 +1,11 @@
 // Runs EmbeddingGemma off the main thread: onnxruntime-node blocks the event loop under Bun.
-import { AutoModel, AutoTokenizer } from "@huggingface/transformers";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { AutoModel, AutoTokenizer, env } from "@huggingface/transformers";
 
 declare const self: Worker;
+// The default cache is inside the package, which the app bundle replaces on every install.
+env.cacheDir = join(homedir(), "Library/Caches/bookmarkest");
 const id = "onnx-community/embeddinggemma-300m-ONNX";
 const ready = Promise.all([AutoTokenizer.from_pretrained(id), AutoModel.from_pretrained(id, { dtype: "q8" })]);
 

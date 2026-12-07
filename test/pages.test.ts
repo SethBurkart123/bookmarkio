@@ -119,7 +119,14 @@ test("folders hold children and no document, move like pages, match q by title, 
   clear();
 });
 
-test("excerpt is the start of the plain text", async () => {
+test("excerpt is the plain text as the editor shows it: inline references by name, block ones dropped", async () => {
+  const bookmark = (id: string, text: string, title?: string): Bookmark => ({
+    id, accountId: "exc", plugin: "exc", externalId: id, url: "https://x/", text, title, savedAt: "2026-01-01T00:00:00Z", attachments: [], meta: {}, collections: [], tags: [],
+  });
+  store.saveBookmark(bookmark("exc:1 a", "", "Saved post"));
+  store.saveBookmark(bookmark("exc:2", "first words of a long post text here and more beyond eight"));
+  const target = await create({ title: "Plans" });
+  const untitled = await create({});
   const excerpt = async (markdown: string) => {
     const { id } = await create({ markdown });
     return pages.list().find((p) => p.id === id)!.excerpt;
@@ -127,10 +134,17 @@ test("excerpt is the start of the plain text", async () => {
   expect(await excerpt("# Title\n\n- **bold** and _em_ in snake_case\n> quote with [a link](https://x) and ![img](https://y)")).toBe(
     "Title bold and em in snake_case quote with a link and",
   );
-  expect(await excerpt("see [[page:abc]] and\n![[bookmark:x:1|compact]]\n```ts\nconst a = 1;\n```\n- [ ] todo")).toBe("see and const a = 1; todo");
-  const long = await excerpt(`${"word ".repeat(60)}`);
-  expect(long).toEndWith("word…");
-  expect(long.length).toBeLessThanOrEqual(201);
+  const refs = [
+    `Cancellation gets its own page: [[page:${target.id}]]. See [[bookmark:exc:1%20a]], [[bookmark:exc:2]] and [[creator:x:Ada%20L]].`,
+    `[[page:${target.id}]]`,
+    "![[bookmark:exc:1%20a|compact]]",
+    `Gone: [[page:nope]] and [[bookmark:none]]. Blank: [[page:${untitled.id}]]`,
+  ];
+  expect(await excerpt(refs.join("\n"))).toBe(
+    "Cancellation gets its own page: Plans. See Saved post, first words of a long post text here and Ada L. Gone: and. Blank: Untitled",
+  );
+  expect(await excerpt("```ts\nconst a = 1;\n```\n- [ ] todo")).toBe("const a = 1; todo");
+  expect(await excerpt("word ".repeat(60))).toBe("word ".repeat(40).trim());
   clear();
 });
 

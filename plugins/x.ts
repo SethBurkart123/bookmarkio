@@ -404,6 +404,14 @@ const metrics = (p: Post, collections: string[]) => html`<footer class="metrics"
   return n != null && html`<span class="${collections.includes(label) && `x-on x-${key}`}" title="${full.format(n)} ${label}">${icon(key, label)}<b>${n ? compact.format(n) : ""}</b></span>`;
 })}</footer>`;
 
+/** A button the app runs (Plugin.render's data-action): re-reads the post, with replies for "replies". */
+const action = (name: "refresh" | "replies", glyph: keyof typeof ICONS, label: string) =>
+  html`<div class="x-action"><button type="button" data-action="${name}">${icon(glyph)}${label}</button></div>`;
+
+/** Someone else's reply under the opened post, compact as in a thread; nested is its one answer, indented. */
+const reply = (r: Post, b: Bookmark, nested = false) =>
+  html`<article class="x-reply ${nested && "x-nested"}">${header(r, "card", false)}<div class="x-body">${content(r, b, "card")}${metrics(r, [])}</div></article>`;
+
 export default {
   id: "x",
   name: "X",
@@ -643,6 +651,18 @@ export default {
 .x-parent::before, .x-thread > li:not(:last-child)::before { content: ""; position: absolute; left: 19px; width: 2px; border-radius: 1px; background: color-mix(in srgb, var(--muted-foreground) 35%, transparent); }
 .x-parent::before { top: 44px; bottom: 4px; }
 .x-thread > li:not(:last-child)::before { top: 0; bottom: -12px; } /* stops 4 px short: each part's start shows */
+/* Replies under the opened post: each in the thread's compact layout, its one answer indented and joined by an elbow. */
+.plugin-body .x-replies { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
+.x-replies > h3 { display: flex; align-items: baseline; gap: 6px; font-size: 15px; }
+.plugin-body .x-replies > ol { margin-top: 16px; padding: 0; list-style: none; }
+.x-replies li + li { margin-top: 20px; }
+.x-reply { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; }
+.x-reply:has(+ .x-nested) { padding-bottom: 12px; }
+.x-reply:has(+ .x-nested)::before, .x-nested::before { content: ""; position: absolute; border: 0 solid color-mix(in srgb, var(--muted-foreground) 35%, transparent); }
+.x-reply:has(+ .x-nested)::before { left: 17px; top: 40px; bottom: 0; border-left-width: 2px; }
+.x-nested { margin-left: 48px; }
+.x-nested::before { left: -31px; top: 0; width: 29px; height: 19px; border-left-width: 2px; border-bottom-width: 2px; border-bottom-left-radius: 12px; }
+.plugin-body .x-reply .metrics b { color: inherit; font-weight: 400; }
 .plugin-body .quote { overflow: hidden; }
 .plugin-body .quote .x-head { display: flex; align-items: center; gap: 6px; }
 .plugin-body .quote .avatar { width: 20px; height: 20px; }
@@ -673,8 +693,11 @@ export default {
     const thread = detail && m.thread?.length ? [...m.thread.slice(0, at), p, ...m.thread.slice(at)] : undefined;
     const parents = detail ? (m.parents ?? []).filter((q) => !m.thread?.some((t) => t.id === q.id)) : [];
     const replyTo = !parents.length && m.replyingTo !== m.author.handle && m.replyingTo;
-    const own = html`${detail && p.createdAt && html`<time class="meta" datetime="${p.createdAt}">${moment.format(new Date(p.createdAt))}</time>`}${metrics(p, b.collections)}`;
+    const own = html`${detail && !thread && m.inThread && action("refresh", "thread", "Show thread")}
+      ${detail && p.createdAt && html`<time class="meta" datetime="${p.createdAt}">${moment.format(new Date(p.createdAt))}</time>`}${metrics(p, b.collections)}
+      ${detail && !m.replies && m.counts.replies !== 0 && action("replies", "replies", "Show replies")}`;
     return html`${parents.map((q) => html`<article class="x-parent">${header(q, "card", false)}<div class="x-body">${content(q, b, view)}</div></article>`)}
+    ${detail && replyTo && action("refresh", "reply", "Show conversation")}
     <article class="x-post">
       ${m.repostedBy && html`<p class="x-context">${icon("reposts")}<span>${m.repostedBy.name} reposted</span></p>`}
       ${replyTo && html`<p class="x-context">${icon("reply")}<span>Replying to <a href="https://x.com/${replyTo}">@${replyTo}</a></span></p>`}
@@ -682,6 +705,10 @@ export default {
       ${thread
         ? html`<ol class="x-thread">${thread.map((t) => html`<li>${content(t, b, view)}${t === p && own}</li>`)}</ol>`
         : html`<div class="x-body">${content(p, b, view)}${own}</div>`}
-    </article>`;
+    </article>
+    ${detail && m.replies?.length && html`<section class="x-replies">
+      <h3>Replies<span class="meta">${compact.format(m.counts.replies ?? m.replies.length)}</span></h3>
+      <ol>${m.replies.map((r) => html`<li>${reply(r, b)}${r.replies?.slice(0, 1).map((n) => reply(n, b, true))}</li>`)}</ol>
+    </section>`}`;
   },
 } satisfies Plugin;

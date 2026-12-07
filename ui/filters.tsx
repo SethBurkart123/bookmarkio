@@ -62,7 +62,7 @@ export function combine(filters: Single[]): Filter {
 }
 /** children: a section shown between All posts and the platforms (the Notes tree). */
 type FiltersProps = { facets: Facets; filter: Single; onFilter(filter: Single): void; accounts?: Account[]; plugins?: Plugin[]; children?: ReactNode };
-type Plugin = { id: string; name: string; loginUrl?: string };
+type Plugin = { id: string; name: string; loginUrl?: string; site?: string };
 
 /** A platform's collections, minus a lone one holding every post of the platform: it would only repeat the platform. */
 export const collectionIcon = (name: string) => COLLECTION_ICONS[name.toLowerCase()] ?? ListIcon;
@@ -215,16 +215,23 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
   );
 }
 
-/** The favicon of the site the plugin signs in to, with its initial behind it for when that fails to load; a globe for the plain web. */
-export function PlatformIcon({ plugin, className }: { plugin: Plugin; className?: string }) {
-  if (!plugin.loginUrl) return <GlobeIcon className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
+/** The platform's favicon, from its login page or else its home page; undefined for the plain web. */
+export function faviconOf(plugin: Plugin) {
+  const page = plugin.loginUrl ?? plugin.site;
+  if (!page) return;
   // A login page on another host (YouTube's is accounts.google.com) names the site it returns to in a query value.
-  const url = new URL(plugin.loginUrl);
-  const site = new URL([...url.searchParams.values()].find((v) => /^https?:\/\//.test(v)) ?? url).origin;
+  const url = new URL(page);
+  return `${new URL([...url.searchParams.values()].find((v) => /^https?:\/\//.test(v)) ?? url).origin}/favicon.ico`;
+}
+
+/** The platform's favicon with its initial behind it for when that fails to load; a globe for the plain web. */
+export function PlatformIcon({ plugin, className }: { plugin: Plugin; className?: string }) {
+  const favicon = faviconOf(plugin);
+  if (!favicon) return <GlobeIcon className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
   return (
     <span aria-hidden className={cn("relative grid size-4 shrink-0 place-items-center rounded-sm bg-muted font-medium text-[10px] text-muted-foreground uppercase", className)}>
       {plugin.name[0]}
-      <img src={`${site}/favicon.ico`} alt="" className="absolute inset-0 size-full rounded-sm" onError={(e) => e.currentTarget.remove()} />
+      <img src={favicon} alt="" className="absolute inset-0 size-full rounded-sm" onError={(e) => e.currentTarget.remove()} />
     </span>
   );
 }

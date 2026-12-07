@@ -1,11 +1,11 @@
 import { Extension, type JSONContent } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
-import { Slice } from "@tiptap/pm/model";
+import { type Node, Slice } from "@tiptap/pm/model";
 
 /** Pasted and dropped HTML loses what the CSP would refuse (and what could run) before ProseMirror reads it. */
 export function cleanHTML(html: string) {
-  // Chromium reports CSP even while parsing an inert document, so styles are renamed out of the way first; the walk below is the real filter.
-  const quiet = html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/(<[^>]*\s)style\s*=/gi, "$1data-style=");
+  // Chromium reports CSP even while parsing an inert document, so styles and handlers are renamed out of the way first; the walk below is the real filter.
+  const quiet = html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<[^>]+>/g, (tag) => tag.replace(/\s(?:on\w+|style)\s*=/gi, " data-style="));
   const { body } = new DOMParser().parseFromString(quiet, "text/html");
   for (const el of body.querySelectorAll("script, style, iframe, object, embed, link, meta")) el.remove();
   for (const el of body.querySelectorAll("*"))
@@ -42,7 +42,10 @@ export const pasteMarkdown = Extension.create({
               if (!text || literal || view.state.selection.$from.parent.type.spec.code || (html && !isWrapper(html))) return false;
               const doc = editor.markdown!.parse(text);
               if (isProse(doc)) return false;
-              const slice = Slice.maxOpen(editor.schema.nodeFromJSON(doc).content);
+              const { content } = editor.schema.nodeFromJSON(doc);
+              // An edge paragraph joins the line the caret is on; any other block splits it.
+              const open = (edge: Node | null) => (edge?.type.name === "paragraph" ? 1 : 0);
+              const slice = new Slice(content, open(content.firstChild), open(content.lastChild));
               view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"));
               event.preventDefault();
               return true;

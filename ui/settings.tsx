@@ -2,7 +2,8 @@ import { ChevronLeftIcon, HardDriveIcon, PlusIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
-import { cue, Platform, SiteIcon, type Plugin, type Update } from "./integrations.tsx";
+import { PlatformIcon } from "./filters.tsx";
+import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
 import { AddPlatform } from "./store.tsx";
 import { Storage } from "./storage.tsx";
 import { Button } from "@/components/fluid/button";
@@ -38,7 +39,9 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   // Accounts whose plugin file is gone still get a row, so they can be removed.
   const byId = new Map(plugins.map((p) => [p.id, p]));
   for (const a of accounts) if (!byId.has(a.plugin)) byId.set(a.plugin, { id: a.plugin, name: a.plugin });
-  const list = [...byId.values()];
+  // Platforms with an account first, then A to Z.
+  const has = (p: { id: string }) => accounts.some((a) => a.plugin === p.id);
+  const list = [...byId.values()].sort((a, b) => Number(has(b)) - Number(has(a)) || a.name.localeCompare(b.name));
 
   const [tab, setTab] = useState(section ?? list[0]?.id ?? "storage");
   const [opened, setOpened] = useState(!!section); // on a narrow window: the pane, else the list
@@ -69,15 +72,15 @@ function Panes({ accounts, plugins, apply, section }: Props) {
     <Tabs value={tab} onValueChange={setTab} orientation="vertical" className="min-h-0 flex-1 gap-0">
       <nav className={cn("flex w-60 shrink-0 flex-col gap-5 overflow-y-auto border-e bg-sidebar p-3 max-sm:w-full max-sm:border-0 sm:pt-6", opened && "max-sm:hidden")}>
         <DialogTitle className="flex h-10 items-center px-2 font-semibold text-base">Settings</DialogTitle>
-        <TabsPrimitive.List activateOnFocus className="grid gap-5">
-          <div className="grid gap-0.5">
+        <TabsPrimitive.List activateOnFocus className="grid grid-cols-1 gap-5">
+          <div className="grid grid-cols-1 gap-0.5">
             <Heading>Platforms</Heading>
             {list.map((p) => {
               const own = accounts.filter((a) => a.plugin === p.id);
               const on = own.some((a) => a.enabled);
               return (
                 <div key={p.id} className="relative">
-                  {row(p.id, <SiteIcon plugin={p} />, p.name, <span className="ms-auto me-10 flex">{cue(own, waiting)}</span>, own.length > 0 && !on)}
+                  {row(p.id, <PlatformIcon plugin={p} />, p.name, <span className="ms-auto me-10 flex">{cue(own, waiting)}</span>, own.length > 0 && !on)}
                   {own.length > 0 && (
                     <Switch
                       className="absolute end-2 top-1/2 -translate-y-1/2 p-0 [&>span:last-child]:sr-only"
@@ -92,7 +95,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
             })}
             {row("add", <PlusIcon />, "Add platform")}
           </div>
-          <div className="grid gap-0.5">
+          <div className="grid grid-cols-1 gap-0.5">
             <Heading>App</Heading>
             {row("storage", <HardDriveIcon />, "Storage")}
           </div>
@@ -105,7 +108,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         </Button>
         {list.map((p) => (
           <TabsPanel key={p.id} value={p.id} className={PANEL}>
-            <Platform plugin={p} accounts={accounts.filter((a) => a.plugin === p.id)} waiting={waiting} update={update} signIn={signIn} apply={apply} />
+            <Platform plugin={p} accounts={accounts.filter((a) => a.plugin === p.id)} all={accounts} plugins={list} waiting={waiting} update={update} signIn={signIn} apply={apply} />
           </TabsPanel>
         ))}
         <TabsPanel value="add" className={PANEL}>

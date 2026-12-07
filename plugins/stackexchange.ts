@@ -125,6 +125,7 @@ const answerView = (a: Post, view: "card" | "detail") => html`<section class="se
 export default {
   id: "stackexchange",
   name: "Stack Overflow",
+  site: "https://stackoverflow.com",
   async fromUrl(url, page) {
     const l = link(url);
     if (!l) return;
@@ -184,7 +185,7 @@ export default {
     if (focal && view === "card")
       return html`<article class="se-post">${head(focal, m.site)}<p class="se-context">${icon("reply")}<span dir="auto">${q.title}</span></p>${body(focal, view)}${votes(focal)}</article>`;
     if (focal)
-      return html`<article class="se-post"><div class="quote se-question">${head(q, m.site)}${title}${tags(q.tags)}${body(q, view)}</div>${answerView(focal, view)}</article>`;
+      return html`<article class="se-post"><div class="quote se-question">${head(q, m.site)}${title}${tags(q.tags)}${body(q, "card")}</div>${answerView(focal, view)}</article>`;
     return html`<article class="se-post">
       ${head(q, m.site)}${title}${body(q, view)}${tags(q.tags)}
       <footer class="metrics">${count("score", q.score, "votes")}${count(q.accepted ? "accepted" : "answers", q.answers, "answers", q.accepted)}${count("views", q.views, "views")}</footer>

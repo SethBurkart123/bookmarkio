@@ -107,13 +107,16 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
       };
       await pull(account, log, found, (feed) => {
         // Read per feed, so switching one off mid-run applies to the feeds not started yet.
-        const { feedsOff, feedsDone } = ours();
+        const { feedsOff, feedsDone = [] } = ours();
         report({ feed: feed.name, fresh });
         if (feedsOff?.includes(feed.id)) {
           log(`feed ${feed.name}: off, skipped`);
           return;
         }
         log(`feed ${feed.name}`);
+        // Unmarked until this walk ends: an interrupted run's saved items must not stop the next run before older unsaved ones.
+        const wasDone = feedsDone.includes(feed.id);
+        if (wasDone) update({ feedsDone: feedsDone.filter((id) => id !== feed.id) });
         let known = 0;
         return (item) => {
           // Deleting an account in a shared profile does not wait for its run, so the run stops itself.
@@ -122,7 +125,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
           const id = `${accountId}:${item.externalId}`;
           const stored = store.bookmark(id);
           if (stored?.collections.includes(feed.name)) {
-            if (feed.unordered || !feedsDone?.includes(feed.id) || ++known < KNOWN_IN_A_ROW) return false;
+            if (feed.unordered || !wasDone || ++known < KNOWN_IN_A_ROW) return false;
             log(`${feed.name}: stopped after ${KNOWN_IN_A_ROW} known in a row`);
             return true;
           }

@@ -57,7 +57,7 @@ function runs(content: string): Run[] {
   if (typeof out[0] === "string") out[0] = out[0].trimStart();
   const end = out.length - 1;
   if (typeof out[end] === "string") out[end] = out[end].trimEnd();
-  return out.map((r) => (typeof r === "string" ? r.replace(/\n{3,}/g, "\n\n") : r)).filter((r) => r !== "");
+  return out.map((r) => (typeof r === "string" ? r.replace(/\s*\n\s*\n\s*/g, "\n\n") : r)).filter((r) => r !== "");
 }
 const plain = (rs: Run[]) => rs.map((r) => (typeof r === "string" ? r : r.text)).join("");
 
@@ -145,6 +145,7 @@ function content(p: Post, b: Bookmark, view: View) {
 export default {
   id: "mastodon",
   name: "Mastodon",
+  site: "https://joinmastodon.org",
   // Any host may run Mastodon: the path shape is the claim, and the instance's public API confirms it or the link passes to Links.
   async fromUrl(url) {
     const id = url.pathname.match(STATUS)?.[1];

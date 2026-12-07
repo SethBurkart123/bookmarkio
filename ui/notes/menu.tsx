@@ -36,6 +36,8 @@ function Menu({ items: next, loading, command, empty, ref }: Props) {
 
   useImperativeHandle(ref, () => ({
     onKeyDown(event) {
+      // The plugin closes the menu on Escape; a sheet around the editor listens on document and must not close too.
+      if (event.key === "Escape") event.stopPropagation();
       if (!items.length) return false;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const step = event.key === "ArrowDown" ? 1 : -1;

@@ -3,18 +3,21 @@ import { Node, type Extensions, type Range, type Editor as Tiptap } from "@tipta
 import { NodeSelection } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { BookmarkXIcon } from "lucide-react";
-import { type FC, type MouseEvent, useEffect, useRef, useState } from "react";
+import { type FC, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mediaSrc, type RenderedBookmark } from "../../src/contracts.ts";
 import { hideBroken } from "../add.tsx";
 import { ago, api } from "../api.ts";
 import { Skeleton } from "../components/ui/skeleton.tsx";
-import { Icon, type Plugin } from "../feed.tsx";
+import type { Plugin } from "../feed.tsx";
+import { PlatformIcon } from "../filters.tsx";
 import { cn } from "../lib/utils.ts";
 import { PageIcon } from "./backlinks.tsx";
 import { creatorItems, creatorMention } from "./creators.tsx";
+import { insertRef } from "./display.tsx";
 import { type MenuItem, menu } from "./menu.tsx";
 import { openPage, pageTitle, usePages } from "./pages.ts";
+import { switchDisplay } from "./paste.tsx";
 
 // One fetch per bookmark however many references a page has. Only answers are kept: a failure is retried on the next mount.
 const bookmarks = new Map<string, Promise<RenderedBookmark | null | "failed">>();
@@ -78,11 +81,14 @@ function HoverCard({ anchor, html, hover, close, open }: CardProps) {
   const card = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = card.current!;
+    // A mention that wraps anchors on its first line.
+    const line = { getBoundingClientRect: () => anchor.getClientRects()[0] ?? anchor.getBoundingClientRect(), contextElement: anchor };
     const place = () =>
-      void computePosition(anchor, el, { strategy: "fixed", placement: "bottom-start", middleware: [flip(), shift({ padding: 8 })] }).then(({ x, y }) =>
-        Object.assign(el.style, { left: `${x}px`, top: `${y}px` }),
+      void computePosition(line, el, { strategy: "fixed", placement: "bottom-start", middleware: [flip(), shift({ padding: 8 })] }).then(({ x, y }) =>
+        // At least as wide as that line, so the pointer can leave it anywhere along its edge straight into the card.
+        Object.assign(el.style, { left: `${x}px`, top: `${y}px`, minWidth: `${line.getBoundingClientRect().width}px` }),
       );
-    const stop = autoUpdate(anchor, el, place);
+    const stop = autoUpdate(line, el, place);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") e.stopPropagation(); // this Escape is the card's: the editor keeps its caret and the pane stays
       close();
@@ -110,10 +116,30 @@ function HoverCard({ anchor, html, hover, close, open }: CardProps) {
   );
 }
 
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+/** Icon, muted author, underlined title, capped to stay short in a sentence; the icon keeps the word after it on its line. */
+function MentionLabel({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
+  const author = clip(oneLine(b.author), 20);
+  const title = clip(postLabel(b), 60);
+  const word = author ? "" : (title.split(" ")[0] ?? "");
+  const underline = "font-medium underline decoration-border underline-offset-4";
+  return (
+    <>
+      <span className="whitespace-nowrap">
+        <PlatformIcon plugin={plugin} className="mr-1.5 inline-grid size-[1.1em] rounded-[3px] align-[-0.15em]" />
+        {author ? <span className="text-muted-foreground">{author}</span> : <span className={underline}>{word}</span>}
+      </span>
+      {author && " "}
+      <span className={underline}>{title.slice(word.length)}</span>
+    </>
+  );
+}
+
 function Mention({ node }: ReactNodeViewProps) {
   const ref = useBookmark(node.attrs.id);
   const found = ref && ref !== "failed" ? ref : undefined;
-  const chip = useRef<HTMLButtonElement>(null);
+  const chip = useRef<HTMLSpanElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [card, setCard] = useState(false);
   // Opens after a short rest; closes after a beat, so the pointer can cross to the card.
@@ -126,12 +152,13 @@ function Mention({ node }: ReactNodeViewProps) {
     setCard(false);
   };
   return (
-    <NodeViewWrapper as="span" data-ref className="inline-flex max-w-full align-baseline">
-      <button
+    <NodeViewWrapper as="span" data-ref>
+      {/* A span, not a button: a button never wraps, and the mention should flow across lines like the sentence around it. */}
+      <span
         ref={chip}
-        type="button"
+        role="button"
         tabIndex={-1}
-        className="inline-flex min-w-0 cursor-pointer items-baseline gap-1.5 rounded-sm px-0.5 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none data-removed:cursor-default data-removed:text-muted-foreground data-removed:hover:bg-transparent"
+        className="cursor-pointer rounded-sm px-0.5 transition-colors box-decoration-clone hover:bg-accent focus-visible:bg-accent focus-visible:outline-none data-removed:cursor-default data-removed:text-muted-foreground data-removed:hover:bg-transparent"
         data-removed={!found || undefined}
         onClick={() => found && openPost(found.b.id)}
         onPointerEnter={(e) => e.buttons === 0 && hover(true)} // not while a selection is being dragged
@@ -140,19 +167,15 @@ function Mention({ node }: ReactNodeViewProps) {
         onBlur={hide}
       >
         {ref === undefined ? (
-          <Skeleton className="h-3 w-24 self-center" />
+          <Skeleton className="inline-block h-3 w-24" />
         ) : found ? (
-          <>
-            <Icon plugin={found.plugin} className="size-[1.1em] self-center rounded-[3px]" />
-            {found.b.author && <span className="max-w-[24ch] shrink-0 truncate text-muted-foreground">{oneLine(found.b.author)}</span>}
-            <span className="max-w-[48ch] truncate font-medium underline decoration-border underline-offset-4">{postLabel(found.b)}</span>
-          </>
+          <MentionLabel {...found} />
         ) : ref ? (
           "Bookmark"
         ) : (
           "Removed bookmark"
         )}
-      </button>
+      </span>
       {card && found && chip.current && (
         <HoverCard anchor={chip.current} html={found.b.html} hover={hover} close={hide} open={() => openPost(found.b.id)} />
       )}
@@ -163,7 +186,7 @@ function Mention({ node }: ReactNodeViewProps) {
 const ROW = "flex h-[5.625rem] items-center gap-4";
 const THUMB = "h-full w-40 shrink-0 rounded-lg bg-muted object-cover outline outline-border -outline-offset-1";
 
-/** The bookmark from its generic fields alone, so every plugin gets the same row: thumbnail, title, author, then where and when. */
+/** Every plugin gets the same row from its generic fields: thumbnail, title, author, then its own counts line (else the host) and when. */
 function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
   const media = b.attachments.find((a) => a.type !== "other");
   // A dead thumbnail leaves the row without one rather than showing a broken image.
@@ -171,6 +194,8 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
   const src = media && mediaSrc(media);
   const thumb = src !== dead && src;
   const date = b.createdAt ?? b.savedAt;
+  // The plugin's own counts line from its card, as the grid's tiles read it (shortcut: copied from grid.tsx card(), fold into one export).
+  const metrics = useMemo(() => [...new DOMParser().parseFromString(b.html, "text/html").querySelectorAll(".metrics")].at(-1)?.outerHTML, [b.html]);
   return (
     <div className={ROW}>
       {thumb &&
@@ -182,14 +207,22 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="line-clamp-2 font-medium leading-5">{postLabel(b)}</span>
         {b.author && <span className="truncate text-muted-foreground text-sm">{oneLine(b.author)}</span>}
-        <span className="flex items-center gap-3 text-muted-foreground text-xs">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <Icon plugin={plugin} className="size-3.5" />
+        <span className="flex h-5 items-center gap-1.5 text-muted-foreground text-xs">
+          <PlatformIcon plugin={plugin} className="size-3.5" />
+          {metrics ? (
+            <span
+              className="plugin-body min-w-0 overflow-hidden [&_.metrics]:flex-nowrap! [&_.metrics]:text-xs! [&_.metrics]:leading-5!"
+              dangerouslySetInnerHTML={{ __html: metrics }}
+            />
+          ) : (
             <span className="truncate">{host(b.url)}</span>
-          </span>
-          <time dateTime={date} className="shrink-0">
-            {ago(date)}
-          </time>
+          )}
+          {/* A counts line that carries its own date keeps it in its place. */}
+          {!metrics?.includes("<time") && (
+            <time dateTime={date} className="ms-2.5 shrink-0">
+              {ago(date)}
+            </time>
+          )}
         </span>
       </div>
     </div>
@@ -363,21 +396,12 @@ function reference(name: string, syntax: string, block: boolean, view: FC<ReactN
   });
 }
 
-type Ref = { type: "bookmarkMention" | "bookmarkEmbed"; attrs: { id: string } };
+// The "@" that pickBookmark typed: a pick made from it is shown in its display, one from an "@" the user typed as a mention (0).
+let typed: { editor: Tiptap; pos: number; display: number } | undefined;
 
-/** A card replaces its paragraph when that is empty, else goes in after it; the caret moves to a new line below it, so typing on does not replace it. */
-function insertCard(editor: Tiptap, at: number, card: Ref) {
-  const $at = editor.state.doc.resolve(at);
-  const target = $at.parent.content.size ? $at.after() : { from: $at.before(), to: $at.after() };
-  editor.chain().focus().insertContentAt(target, [card, { type: "paragraph" }]).run();
-}
-
-// The "@" that pickBookmark typed: a pick made from it goes in as a card.
-let cardAt: { editor: Tiptap; pos: number } | undefined;
-
-/** Replaces range with the "@" search; the bookmark picked there goes in as a card. */
-export function pickBookmark(editor: Tiptap, range: Range) {
-  cardAt = { editor, pos: range.from };
+/** Replaces range with the "@" search; the bookmark picked there is shown in display, an index of DISPLAYS. */
+export function pickBookmark(editor: Tiptap, range: Range, display: number) {
+  typed = { editor, pos: range.from, display };
   editor.chain().focus().insertContentAt(range, "@").run();
 }
 
@@ -404,9 +428,10 @@ const bookmarkMenu = menu({
   char: "@",
   placeholder: "Search bookmarks",
   empty: "No bookmarks found",
-  onExit: () => void (cardAt = undefined),
+  onExit: () => void (typed = undefined),
   async items(query) {
-    const [rows, list, creators] = await Promise.all([
+    const [pageRows, rows, list, creators] = await Promise.all([
+      pageItems(query),
       api("GET /api/bookmarks", { query: { q: query, limit: 8 } }),
       loadPlugins(),
       creatorItems(query).catch(() => []),
@@ -415,17 +440,14 @@ const bookmarkMenu = menu({
       key: b.id,
       group: "Bookmarks",
       label: postLabel(b).slice(0, 120),
-      icon: <Icon plugin={list.find((p) => p.id === b.plugin) ?? GLOBE} />,
+      icon: <PlatformIcon plugin={list.find((p) => p.id === b.plugin) ?? GLOBE} />,
       detail: oneLine(b.author) || host(b.url),
       run(editor, range) {
-        const card = cardAt?.editor === editor && cardAt.pos === range.from;
-        cardAt = undefined;
-        if (!card) return void editor.chain().focus().insertContentAt(range, [{ type: "bookmarkMention", attrs: { id: b.id } }, { type: "text", text: " " }]).run();
-        editor.commands.deleteRange(range);
-        insertCard(editor, range.from, { type: "bookmarkEmbed", attrs: { id: b.id } });
+        insertRef(editor, range, b.id, typed?.editor === editor && typed.pos === range.from ? typed.display : 0);
+        typed = undefined;
       },
     }));
-    return [...(await pageItems(query)), ...bookmarkRows, ...creators];
+    return [...pageRows, ...bookmarkRows, ...creators];
   },
 });
 
@@ -440,4 +462,5 @@ export const references: Extensions = [
   reference("pageMention", "[[page:", false, PageMention, openPage),
   creatorMention,
   bookmarkMenu,
+  switchDisplay,
 ];

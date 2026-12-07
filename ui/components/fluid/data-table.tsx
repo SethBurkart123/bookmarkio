@@ -3559,7 +3559,7 @@ interface ResizeHandleProps {
   onStep: (delta: number, handle: HTMLElement) => void;
 }
 
-/** An 8px grab strip over the header's right edge, its full height, showing a 1px rule on
+/** An 8px grab strip inside the header's right edge, its full height, showing a 1px rule on
  *  hover, focus and drag. A separator, so keyboard users can size it too. */
 function ResizeHandle({ label, width, resizing, onStart, onReset, onStep }: ResizeHandleProps) {
   return (
@@ -3586,18 +3586,14 @@ function ResizeHandle({ label, width, resizing, onStart, onReset, onStep }: Resi
         e.stopPropagation();
         onStep(e.key === "ArrowLeft" ? -RESIZE_STEP : RESIZE_STEP, e.currentTarget);
       }}
-      // Centered on the column's right edge, 4px to each side. The last
-      // column's stays inside it, its line at the very edge: hanging 4px
-      // past the table, it gave a table that fits its box 4px of sideways
-      // scroll.
-      className="group/resize absolute inset-y-0 -right-1 z-20 w-2 cursor-col-resize touch-none select-none outline-none in-[th:last-child]:right-0"
+      // Inside its own column, its line on the column's last pixel: hanging
+      // into the next column, that column's header covered half of it and a
+      // grab there dragged the next column instead.
+      className="group/resize absolute inset-y-0 right-0 z-20 w-2 cursor-col-resize touch-none select-none outline-none"
     >
       <span
         className={cn(
-          // On a whole pixel, the last one of the column it sizes: centered
-          // with a half-pixel shift, it was smeared across two.
-          "absolute inset-y-0 left-[3px] w-px transition-colors duration-80",
-          "in-[th:last-child]:left-auto in-[th:last-child]:right-0",
+          "absolute inset-y-0 right-0 w-px transition-colors duration-80",
           "bg-transparent group-hover/resize:bg-[var(--fluid-accent,#6B97FF)] group-focus-visible/resize:bg-[var(--focus-ring,#6B97FF)] group-data-resizing/resize:bg-[var(--fluid-accent,#6B97FF)]"
         )}
       />

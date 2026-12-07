@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const HOME = process.env.BOOKMARKEST_HOME ?? join(homedir(), ".bookmarkest");
+export const HOME = process.env.BOOKMARKEST_HOME ?? join(homedir(), "Library/Application Support/bookmarkest");
 export const PORT = Number(process.env.BOOKMARKEST_PORT ?? 4747);
 
 export const paths = {

@@ -4,6 +4,8 @@ import { fetchPublic } from "../src/outbound";
 type Kind = "track" | "album" | "playlist" | "episode" | "show" | "artist";
 export type Meta = { kind: Kind; artist?: string; album?: string; year?: string; owner?: string; count?: string; show?: string; listeners?: string; description?: string };
 
+type OEmbed = { title?: string; thumbnail_url?: string };
+
 const PATH = /^\/(?:intl-[\w-]+\/)?(track|album|playlist|episode|show|artist)\/([A-Za-z0-9]+)/;
 const get = (url: string, method = "GET") => fetchPublic(url, { method, headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8_000) });
 
@@ -22,6 +24,9 @@ function facts(kind: Kind, d = ""): Omit<Meta, "kind"> {
     case "show": return { description: d || undefined };
   }
 }
+
+const ENTITIES: Record<string, string> = { amp: "&", quot: '"', "#x27": "'", "#39": "'", lt: "<", gt: ">" };
+const described = (page: string) => page.match(/<meta property="og:description" content="([^"]*)"/)?.[1]?.replace(/&(amp|quot|#x27|#39|lt|gt);/g, (_, e: string) => ENTITIES[e]!);
 
 const line = (m: Meta) =>
   ({ track: [m.artist, m.album], album: [m.artist, m.year], playlist: [m.owner, m.count], episode: [m.show], show: [], artist: [m.listeners && `${m.listeners} monthly listeners`] })[m.kind].filter(Boolean);
@@ -43,21 +48,26 @@ const icon = (name: Kind | "open", label?: string) =>
 export default {
   id: "spotify",
   name: "Spotify",
+  site: "https://open.spotify.com",
   async fromUrl(url, page) {
     const short = url.hostname === "spotify.link";
     if (!short && !(url.hostname === "open.spotify.com" && PATH.test(url.pathname))) return;
     const target = short ? await get(url.href, "HEAD").then((r) => new URL(r.url), () => undefined) : url;
     const [, kind, id] = (target?.hostname === "open.spotify.com" && target.pathname.match(PATH)) || [];
-    const href = id ? `https://open.spotify.com/${kind}/${id}` : page.url;
-    const o: { title?: string; thumbnail_url?: string } = id ? await get(`https://open.spotify.com/oembed?url=${encodeURIComponent(href)}`).then((r) => (r.ok ? r.json() : {}), () => ({})) : {};
-    const k = (kind ?? "track") as Kind;
-    const meta: Meta = { kind: k, ...facts(k, page.description) };
+    if (!id) return; // a short link that did not resolve stays a plain link
+    const href = `https://open.spotify.com/${kind}/${id}`;
+    // The page serves og:description only to non-browser agents, so it is read here rather than taken from `page`.
+    const [o, description = page.description] = await Promise.all([
+      get(`https://open.spotify.com/oembed?url=${encodeURIComponent(href)}`).then((r) => r.json() as Promise<OEmbed>).catch(() => ({}) as OEmbed),
+      get(href).then((r) => r.text()).then(described, () => undefined),
+    ]);
+    const meta: Meta = { kind: kind as Kind, ...facts(kind as Kind, description) };
     const cover = o.thumbnail_url ?? page.image;
     return {
-      externalId: id ? `${kind}:${id}` : page.url,
+      externalId: `${kind}:${id}`,
       url: href,
       title: o.title ?? page.title,
-      text: page.description ?? "",
+      text: description ?? "",
       author: meta.artist ?? meta.owner ?? meta.show,
       createdAt: page.publishedAt,
       attachments: cover ? [{ type: "image", url: cover }] : [],
@@ -78,8 +88,9 @@ export default {
 .plugin-body[data-view="detail"] .spotify-title { font-size: 18px; font-weight: 600; }
 .plugin-body[data-view="detail"] .spotify-title > span { white-space: normal; }
 .spotify-title > .icon { color: var(--muted-foreground); }
-.spotify-line { display: flex; gap: 0 12px; min-width: 0; }
-.spotify-line > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.spotify-line { display: flex; flex-wrap: wrap; gap: 0 12px; min-width: 0; }
+.plugin-body[data-view="card"] .spotify-line { flex-wrap: nowrap; }
+.plugin-body[data-view="card"] .spotify-line > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .plugin-body .spotify-open { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
 .plugin-body[data-view="detail"] .spotify-body > * + * { margin-top: 8px; }
 `,

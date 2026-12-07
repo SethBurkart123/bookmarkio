@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { accountName } from "../contracts";
 import { install, sources } from "../sources";
 import { tools } from "../pages";
 import { store } from "../store";
-import { add, connect, edit, refreshBookmark, resume, type Deps } from "./index";
+import { add, addFile, connect, edit, refreshBookmark, resume, type Deps } from "./index";
 
 const CONTRACTS = join(import.meta.dir, "../contracts.ts");
 
@@ -48,7 +48,7 @@ B. Add a new platform
 Tagging: list_bookmarks with untagged: true (page with offset) -> tag_bookmarks in bulk, reusing the user's existing tags.
 
 Notes: pages are the user's own notes, nested to any depth; each document is markdown. References: [[bookmark:<id>]] mentions
-a bookmark inline, ![[bookmark:<id>]] on its own line embeds it as a card, [[page:<id>]] on its own line links a page.
+a bookmark inline, ![[bookmark:<id>]] on its own line embeds it as a card, [[page:<id>]] mentions a page inline, or alone on its line shows it as a row.
 Ids come from list_bookmarks and list_pages.`;
 
 export const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
@@ -127,6 +127,15 @@ function server(deps: Deps) {
       inputSchema: { url: z.string(), plugin: z.string().optional(), tags: z.array(z.string()).optional(), note: z.string().optional() },
     },
     async (input) => json(await add(deps, input)),
+  );
+
+  mcp.registerTool(
+    "add_file",
+    {
+      description: "Save a file as a bookmark (a PDF, an image, any file), read from this path on the machine the bookmarkest server runs on, not the caller's. The same bytes return the stored bookmark. Returns the bookmark.",
+      inputSchema: { path: z.string() },
+    },
+    async ({ path }) => json(await addFile(deps, Bun.file(path), basename(path))),
   );
 
   mcp.registerTool(

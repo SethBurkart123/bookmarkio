@@ -1,10 +1,11 @@
-import Electrobun, { BrowserWindow, Utils } from "electrobun/main";
+import Electrobun, { ApplicationMenu, BrowserWindow, Screen, Utils } from "electrobun/main";
+import { dlopen } from "bun:ffi";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { HOME, PORT } from "../../src/paths";
-
-declare const REPO_ROOT: string; // electrobun.config.ts define
+import { setupWindow } from "./appkit";
 
 const origin = `http://127.0.0.1:${PORT}`;
 const log = join(HOME, "server.log");
@@ -17,12 +18,16 @@ async function healthy() {
   }
 }
 
-async function startServer() {
-  // shortcut: dev-mode shell that runs the server from this repo checkout; a distributable app would need to bundle its own server.
+// The app carries its own copy of the server (electrobun.config.ts copy) and runs it on its own Bun, from that folder so its bunfig.toml applies.
+function startServer() {
   mkdirSync(HOME, { recursive: true });
   const out = openSync(log, "a");
-  // detached + unref so the server keeps syncing and serving MCP after the window closes
-  spawn("bun", [join(REPO_ROOT, "src/main.ts")], { cwd: REPO_ROOT, detached: true, stdio: ["ignore", out, out] }).unref();
+  // An app opened from Finder gets launchd's bare PATH, without where yt-dlp and Homebrew tools live.
+  const PATH = [process.env.PATH, join(homedir(), ".local/bin"), "/opt/homebrew/bin"].join(":");
+  return spawn(process.execPath, ["src/main.ts"], { cwd: join(import.meta.dir, "../server"), env: { ...process.env, PATH }, stdio: ["ignore", out, out] });
+}
+
+async function started() {
   for (const end = Date.now() + 30_000; Date.now() < end; await Bun.sleep(250)) {
     if (await healthy()) return true;
   }
@@ -34,7 +39,60 @@ function failurePage() {
   return `<meta name="color-scheme" content="light dark"><h3>The bookmarkest server did not start on ${origin}</h3><p>${log}</p><pre>${Bun.escapeHTML(tail)}</pre>`;
 }
 
-const page = (await healthy()) || (await startServer()) ? { url: `${origin}/` } : { html: failurePage() };
+// A server already on the port (say, one run from the repo) is used as is; the app stops only the one it started.
+const server = (await healthy()) ? undefined : startServer();
+const page = !server || (await started()) ? { url: `${origin}/` } : { html: failurePage() };
+
+// The page stays sandboxed (no RPC into Bun), so a drag region can only post a message; Bun moves the window.
+const dragRegions = `
+addEventListener("mousedown", (e) => {
+  if (e.button || !e.target.closest("[data-drag-region]") || e.target.closest("button, a, input, textarea, select, label, [role=button]")) return;
+  __electrobunSendToHost(e.detail === 2 ? "zoom" : "drag");
+});
+addEventListener("mouseup", () => __electrobunSendToHost("stop"));
+// The page leaves room for the traffic lights; <html> does not exist yet when this runs.
+addEventListener("DOMContentLoaded", () => (document.documentElement.dataset.desktop = ""));`;
+
+function openWindow() {
+  const { workArea } = Screen.getPrimaryDisplay();
+  const window = new BrowserWindow({
+    title: "bookmarkest",
+    frame: { width: Math.min(1440, workArea.width), height: Math.min(900, workArea.height) },
+    titleBarStyle: "hiddenInset",
+    sandbox: true,
+    preload: dragRegions,
+    ...page,
+  });
+  setupWindow(window.ptr!, "bookmarkest", 900, 600);
+  return window;
+}
+
+let win = openWindow();
+// Closing the window leaves the app and its server running (exitOnLastWindowClosed: false); the Dock icon brings it back.
+Electrobun.events.on("reopen", () => {
+  if (!BrowserWindow.getById(win.id)) win = openWindow();
+});
+
+// Quitting waits for the server to close its browsers and exit.
+Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
+  if (!server || server.exitCode !== null || server.signalCode !== null) return;
+  e.response = { allow: false };
+  server.once("exit", () => Utils.quit());
+  server.kill();
+});
+
+// The same native calls Electrobun's own (unsandboxed-only) drag-region preload makes.
+const { symbols: native } = dlopen(join(dirname(process.execPath), "libNativeWrapper.dylib"), {
+  startWindowMove: { args: ["ptr"], returns: "void" },
+  stopWindowMove: { args: [], returns: "void" },
+});
+
+Electrobun.events.on("host-message", (e: { data: { detail: unknown } }) => {
+  const message = e.data.detail;
+  if (message === "drag") native.startWindowMove(win.ptr);
+  if (message === "stop") native.stopWindowMove();
+  if (message === "zoom") win.isMaximized() ? win.unmaximize() : win.maximize();
+});
 
 Electrobun.events.on("new-window-open", (e: { data: { detail: string | { url: string } } }) => {
   const { detail } = e.data;
@@ -42,4 +100,12 @@ Electrobun.events.on("new-window-open", (e: { data: { detail: string | { url: st
   if (/^https?:\/\//.test(url)) Utils.openExternal(url);
 });
 
-new BrowserWindow({ title: "bookmarkest", frame: { width: 1280, height: 860 }, sandbox: true, ...page });
+ApplicationMenu.setApplicationMenu([
+  { submenu: [{ role: "about" }, { type: "divider" }, { role: "hide" }, { role: "hideOthers" }, { role: "showAll" }, { type: "divider" }, { role: "quit" }] },
+  { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "divider" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "pasteAndMatchStyle" }, { role: "selectAll" }] },
+  { label: "View", submenu: [{ label: "Reload", action: "reload", accelerator: "r" }, { role: "toggleFullScreen" }] },
+  { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "divider" }, { role: "close" }] },
+]);
+ApplicationMenu.on("application-menu-clicked", (e) => {
+  if ((e as { data: { action: string } }).data.action === "reload") win.webview.executeJavascript("location.reload()");
+});

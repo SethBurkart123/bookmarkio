@@ -1,6 +1,6 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DialogBackdrop, DialogPortal, DialogViewport } from "@/components/ui/dialog";
 import { api } from "./api";
@@ -15,16 +15,26 @@ function viewable(img: HTMLImageElement) {
 }
 
 /** Saves an unsaved video ([data-play] in an opened post) and plays it in its place; a failure is shown on the poster. */
-async function play(poster: HTMLElement, id: string) {
+async function play(poster: HTMLElement, body: HTMLElement) {
   if (poster.ariaBusy) return;
   poster.ariaBusy = "true";
   delete poster.dataset.error;
   try {
-    const a = await api("POST /api/bookmarks/:id/media", { id, body: { index: Number(poster.dataset.play) } });
+    const a = await api("POST /api/bookmarks/:id/media", { id: body.dataset.id!, body: { index: Number(poster.dataset.play) } });
     const img = poster.querySelector("img");
     const video = Object.assign(document.createElement("video"), { src: `/media/${a.path}`, poster: img?.src ?? "", controls: true, autoplay: true });
     if (img) [video.width, video.height] = [img.width, img.height];
     poster.replaceWith(video);
+    // Saving re-renders the post with the plugin's own <video> of that file: playback carries over to it.
+    const carry = new MutationObserver(() => {
+      const next = body.querySelector<HTMLVideoElement>(`video[src="${video.getAttribute("src")}"]`);
+      if (!next || next === video) return;
+      carry.disconnect();
+      next.currentTime = video.currentTime;
+      if (!video.paused) void next.play();
+    });
+    carry.observe(body, { childList: true });
+    setTimeout(() => carry.disconnect(), 10_000);
   } catch (e) {
     poster.dataset.error = (e as Error).message;
   } finally {
@@ -34,7 +44,8 @@ async function play(poster: HTMLElement, id: string) {
 
 /** Post media for every plugin, from one delegated click handler: pictures open scaled up here, unsaved videos load and play on demand. */
 export function MediaViewer() {
-  const [shown, setShown] = useState<{ srcs: string[]; at: number; back: HTMLElement | null }>();
+  const [shown, setShown] = useState<{ srcs: string[]; at: number }>();
+  const back = useRef<HTMLElement>(null); // the picture's link, focused again on close
 
   useEffect(() => {
     const click = (e: MouseEvent) => {
@@ -47,12 +58,13 @@ export function MediaViewer() {
         if (!poster.dataset.play || !body.dataset.id) return; // a poster linking elsewhere, or a preview with nothing stored yet
         e.preventDefault();
         e.stopPropagation();
-        void play(poster, body.dataset.id);
+        void play(poster, body);
       } else if (img && viewable(img)) {
         e.preventDefault();
         e.stopPropagation(); // capture phase: the timeline row never sees it, so it does not open the post
         const imgs = [...body.querySelectorAll("img")].filter(viewable);
-        setShown({ srcs: imgs.map((i) => i.currentSrc || i.src), at: imgs.indexOf(img), back: img.closest("a") ?? img.closest("[tabindex]") });
+        back.current = img.closest("a") ?? img.closest("[tabindex]");
+        setShown({ srcs: imgs.map((i) => i.currentSrc || i.src), at: imgs.indexOf(img) });
       }
     };
     document.addEventListener("click", click, true);
@@ -71,7 +83,7 @@ export function MediaViewer() {
         <DialogViewport className="grid-rows-1 place-items-center">
           <DialogPrimitive.Popup
             aria-label="Image"
-            finalFocus={() => shown?.back ?? true}
+            finalFocus={back}
             className="outline-none"
             onKeyDown={(e) => many && (e.key === "ArrowLeft" ? go(-1) : e.key === "ArrowRight" && go(1))}
           >

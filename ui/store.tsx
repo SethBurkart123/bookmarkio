@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Account, Source } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Confirm, ConfirmPopup, IconButton, Pane, Section } from "./controls.tsx";
-import { CopyButton, SiteIcon, type Plugin } from "./integrations.tsx";
+import { PlatformIcon } from "./filters.tsx";
+import { CopyButton, SignInMenu, type Plugin } from "./integrations.tsx";
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/fluid/button";
 import { Card } from "@/components/fluid/card";
@@ -41,8 +42,8 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
     run("add", api("POST /api/sources", { body: { location } }).then(() => setLocation("")).then(reload));
   };
   const install = (p: Entry) => run(p.id, api("POST /api/plugins/install", { body: { location: p.source.location, id: p.id } }).then(reload).then(() => open(p.id)));
-  const connect = (id: string) =>
-    run(id, api("POST /api/accounts", { body: { plugin: id } }).then((a) => {
+  const connect = (id: string, profile?: string) =>
+    run(id, api("POST /api/accounts", { body: { plugin: id, profile } }).then((a) => {
       signIn(a);
       open(id);
     }));
@@ -65,9 +66,11 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
       );
     if (loaded?.loginUrl && !accounts.some((a) => a.plugin === p.id))
       return (
-        <Button variant="tertiary" size="compact" leadingIcon={LogInIcon} loading={busy === p.id} onClick={() => connect(p.id)}>
-          Connect
-        </Button>
+        <SignInMenu plugin={p.id} accounts={accounts} plugins={plugins} onPick={(profile) => connect(p.id, profile)}>
+          <Button variant="tertiary" size="compact" leadingIcon={LogInIcon} loading={busy === p.id}>
+            Connect
+          </Button>
+        </SignInMenu>
       );
     if (loaded)
       return (
@@ -94,7 +97,7 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
               <div key={p.id} className="relative flex min-h-14 items-center gap-3 px-4 py-2.5 has-[[data-row]:hover]:bg-hover">
                 <span className="grid size-8 shrink-0 place-items-center rounded-lg border bg-background">
                   {/* Not the catalogue's site icon: fetching it would tell that site who is browsing the catalogue. */}
-                  <SiteIcon plugin={loaded ?? p} />
+                  <PlatformIcon plugin={loaded ?? { ...p, site: undefined }} />
                 </span>
                 <div className="grid w-0 flex-1">
                   <div className="flex min-w-0 items-baseline gap-2">

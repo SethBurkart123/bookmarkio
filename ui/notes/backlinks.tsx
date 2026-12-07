@@ -19,7 +19,7 @@ export function Backlinks({ id, of = "bookmark" }: { id: string; of?: "bookmark"
 
   useEffect(() => {
     let current = true;
-    api("GET /api/pages", { query: of === "page" ? { page: id } : { bookmark: id } }).then((found) => current && setPages(found.filter((p) => p.id !== id)));
+    api("GET /api/pages", { query: of === "page" ? { page: id } : { bookmark: id } }).then((found) => current && setPages(found.filter((p) => p.id !== id)), () => {}); // a fetch cut off by leaving the page is not an error
     return () => void (current = false);
   }, [id, all]);
 

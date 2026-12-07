@@ -1,7 +1,8 @@
 import type { ChainedCommands } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
-import { Bookmark, Code, FileText, Heading1, Heading2, Heading3, List, ListOrdered, ListTodo, Minus, Quote, Type } from "lucide-react";
+import { Code, FileText, Heading1, Heading2, Heading3, List, ListOrdered, ListTodo, Minus, Quote, Type } from "lucide-react";
 import { api } from "../api.ts";
+import { DISPLAYS } from "./display.tsx";
 import { type MenuItem, menu } from "./menu.tsx";
 import { openPage } from "./pages.ts";
 import { pickBookmark } from "./references.tsx";
@@ -41,10 +42,11 @@ const BLOCKS = [
   block("Code block", <Code />, "```", ["code", "pre", "snippet"], (c) => c.setCodeBlock()),
 ];
 
-const BOOKMARK = {
-  aliases: ["link", "post", "embed", "card"],
-  item: { key: "bookmark", group: SUGGESTED, label: "Bookmark", icon: <Bookmark />, run: pickBookmark } satisfies MenuItem,
-};
+/** One row per display: each opens the "@" search, and the bookmark picked there is shown in that display. */
+const BOOKMARKS = DISPLAYS.map(({ label, icon: Icon }, i) => ({
+  aliases: ["bookmark", "link", "post", ...(i ? ["embed", "card"] : [])],
+  item: { key: `bookmark ${label}`, group: "Bookmark", label, icon: <Icon />, run: (editor, range) => pickBookmark(editor, range, i) } satisfies MenuItem,
+}));
 
 const page = (parentId: string, pageId: () => string | undefined) => ({
   aliases: ["subpage", "new page", "doc"],
@@ -75,7 +77,7 @@ export const slash = (pageId: () => string | undefined) =>
     items: (query) => {
       const id = pageId();
       const q = query.toLowerCase();
-      return [BOOKMARK, ...(id ? [page(id, pageId)] : []), ...BLOCKS]
+      return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), ...BLOCKS]
         .filter(({ item, aliases }) => [item.label, ...aliases].some((s) => s.toLowerCase().includes(q)))
         .map(({ item }) => item);
     },
