@@ -86,11 +86,8 @@ export function Add({ open, onOpenChange }: Props) {
     };
   }, [onOpenChange]);
 
-  const typed = useRef(0);
+  const pasted = useRef(false); // a paste jumps by more than a keystroke and is not worth waiting for; typing waits until it pauses
   useEffect(() => {
-    // A paste jumps by more than a keystroke and is not worth waiting for; typing waits until it pauses.
-    const pasted = Math.abs((url?.length ?? 0) - typed.current) > 1;
-    typed.current = url?.length ?? 0;
     if (!url) return;
     let live = true; // only the newest link's answers are shown
     // The public page answers in about a second; the signed-in read replaces it if it lands within 20 s, and fails silently.
@@ -109,7 +106,7 @@ export function Add({ open, onOpenChange }: Props) {
         },
         () => {},
       );
-    }, pasted ? 0 : 400);
+    }, pasted.current ? 0 : 400);
     return () => {
       clearTimeout(timer);
       live = false;
@@ -164,7 +161,10 @@ export function Add({ open, onOpenChange }: Props) {
           <input
             autoFocus
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              pasted.current = Math.abs(e.target.value.length - text.length) > 1;
+              setText(e.target.value);
+            }}
             onKeyDown={(e) => e.key === "Enter" && void save()}
             placeholder="Paste a link to add"
             aria-label="Link"
