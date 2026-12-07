@@ -45,12 +45,14 @@ const buttonVariants = cva(
         // red-700 label (light) or a red-400 label (dark).
         destructive: "text-white",
       },
-      // bookmarkest: coss sizes — default is coss's default (32px on desktop), compact is coss's sm (28px).
+      // bookmarkest: coss sizes — default is coss's default (32px on desktop), compact is coss's sm (28px), xs is xs (24px).
       size: {
         default: "h-9 px-3 gap-2 sm:h-8",
         compact: "h-8 px-2.5 gap-1.5 sm:h-7",
         icon: "size-9 sm:size-8",
         "icon-compact": "size-8 sm:size-7",
+        xs: "h-7 gap-1 px-2 text-sm sm:h-6 sm:text-xs sm:[&_svg:not([class*='size-'])]:size-3.5",
+        "icon-xs": "size-7 sm:size-6 sm:[&_svg:not([class*='size-'])]:size-3.5",
       },
     },
     defaultVariants: {
@@ -60,7 +62,7 @@ const buttonVariants = cva(
   }
 );
 
-type ButtonSizeCanonical = "default" | "compact" | "icon" | "icon-compact";
+type ButtonSizeCanonical = "default" | "compact" | "icon" | "icon-compact" | "xs" | "icon-xs";
 
 /** Public size values: the canonical two-size scale plus the pre-sizes-system
  *  aliases, kept so existing call sites keep compiling. Aliases resolve onto
@@ -202,7 +204,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       : contextSize === "compact"
         ? "compact"
         : "default";
-    const isIconOnly = resolvedSize === "icon" || resolvedSize === "icon-compact";
+    const isIconOnly = resolvedSize.startsWith("icon");
     const hasShortcut = !isIconOnly && shortcut != null && shortcut.length > 0;
     // bookmarkest: coss skin — a quiet key hint; ms-auto sends it to the end of a stretched button.
     // Hidden from assistive tech: the shortcut reaches it as aria-keyshortcuts.

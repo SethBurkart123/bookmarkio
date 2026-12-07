@@ -294,7 +294,7 @@ export function NotesTree({ selected }: { selected?: string }) {
         </button>
         <DropdownMenu>
           <DropdownTrigger
-            render={<Button variant="ghost" size="icon-compact" className="ms-auto me-1 text-muted-foreground hover:text-foreground" aria-label="New" title="New" />}
+            render={<Button variant="ghost" size="icon-xs" className="ms-auto me-1 text-muted-foreground hover:text-foreground" aria-label="New" title="New" />}
           >
             <PlusIcon />
           </DropdownTrigger>

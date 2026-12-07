@@ -181,11 +181,11 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
         render={
           trigger ??
           (value.length ? (
-            <Button variant="ghost" size="icon-compact" className="rounded-full" aria-label="Add tag">
+            <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Add tag">
               <PlusIcon />
             </Button>
           ) : (
-            <Button variant="ghost" size="compact" leadingIcon={PlusIcon} className="-ms-2 rounded-full">
+            <Button variant="ghost" size="xs" leadingIcon={PlusIcon} className="-ms-2 rounded-full">
               Add tag
             </Button>
           ))
@@ -310,7 +310,7 @@ function Editor({ name, style, posts, onStyle, onDelete, onBack }: EditorProps) 
       }}
     >
       <div className="flex items-center gap-2">
-        <Button variant="ghost" size="icon-compact" className="rounded-full" aria-label="Back to tags" onClick={onBack}>
+        <Button variant="ghost" size="icon-xs" className="rounded-full" aria-label="Back to tags" onClick={onBack}>
           <ChevronLeftIcon />
         </Button>
         <TagPill name={name} style={style} />
@@ -331,7 +331,7 @@ function Editor({ name, style, posts, onStyle, onDelete, onBack }: EditorProps) 
       </div>
       {posts !== undefined && (
         // On posts, the first press asks again by saying what it will do.
-        <Button variant="ghost" size="compact" className="self-start text-muted-foreground hover:text-destructive-foreground" onClick={() => (posts && !sure ? setSure(true) : onDelete())}>
+        <Button variant="ghost" size="xs" className="self-start text-muted-foreground hover:text-destructive-foreground" onClick={() => (posts && !sure ? setSure(true) : onDelete())}>
           {sure ? `Remove from ${posts} ${posts === 1 ? "post" : "posts"}` : "Delete tag"}
         </Button>
       )}

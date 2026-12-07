@@ -403,7 +403,7 @@ function Timeline({ t, edits, selected, marks, column, platform, onSelect, onCli
       <div className={cn("min-h-full", column)}>
         {t.fresh.length > 0 && !atTop && (
           <div className="sticky top-3 z-10 flex h-0 justify-center">
-            <Button size="compact" variant="secondary" leadingIcon={ArrowUpIcon} className="rounded-full bg-popover tabular-nums shadow-md" onClick={() => (scroller.current!.scrollTop = 0)}>
+            <Button size="xs" variant="tertiary" leadingIcon={ArrowUpIcon} className="rounded-full bg-popover tabular-nums shadow-md" onClick={() => (scroller.current!.scrollTop = 0)}>
               {t.gap ? `${PAGE}+` : t.fresh.length} new
             </Button>
           </div>
