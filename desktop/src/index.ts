@@ -2,6 +2,7 @@ import Electrobun, { ApplicationMenu, BrowserWindow, Screen, Utils } from "elect
 import { dlopen } from "bun:ffi";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { HOME, PORT } from "../../src/paths";
 import { setupWindow } from "./appkit";
@@ -21,7 +22,9 @@ async function healthy() {
 function startServer() {
   mkdirSync(HOME, { recursive: true });
   const out = openSync(log, "a");
-  return spawn(process.execPath, ["src/main.ts"], { cwd: join(import.meta.dir, "../server"), stdio: ["ignore", out, out] });
+  // An app opened from Finder gets launchd's bare PATH, without where yt-dlp and Homebrew tools live.
+  const PATH = [process.env.PATH, join(homedir(), ".local/bin"), "/opt/homebrew/bin"].join(":");
+  return spawn(process.execPath, ["src/main.ts"], { cwd: join(import.meta.dir, "../server"), env: { ...process.env, PATH }, stdio: ["ignore", out, out] });
 }
 
 async function started() {
