@@ -31,6 +31,13 @@ export default { id: "post", name: "Post",
   fetch: async (ctx, url) => ctx.page.read(url.pathname.slice(6)),
   render: (b) => html\`<p class="post">\${b.text}</p>\` };`,
 );
+// Two platform plugins that both claim /clip links.
+for (const id of ["clip", "reel"])
+  await Bun.write(
+    join(paths.plugins, `${id}.ts`),
+    `export default { id: "${id}", name: "${id}", loginUrl: "https://${id}.test/login",
+  fromUrl: (url) => url.pathname === "/clip" ? { externalId: "c", url: url.href, text: "" } : undefined, render: () => "" };`,
+  );
 
 const PNG = new Uint8Array(100).fill(7);
 const MB = 1024 * 1024;
@@ -154,6 +161,17 @@ test("a plugin that owns the link takes it, under its account, merging with the 
   expect((await json(await post("/api/bookmarks/preview", { url: at("/watch?v=xyz") }))).body).toMatchObject({ id: "tube-acc:xyz", title: "Tube video", html: '<p class="tube">Tube video</p>' });
   store.deleteAccount("tube-acc");
 }, 60_000);
+
+test("a link several plugins claim goes to the first unless the caller picks another claimant", async () => {
+  const { body } = await json(await post("/api/bookmarks/preview", { url: at("/clip") }));
+  const claims = body.claims.map((c: { id: string }) => c.id);
+  expect(claims.toSorted()).toEqual(["clip", "reel"]);
+  expect(body.plugin).toBe(claims[0]);
+  expect((await json(await post("/api/bookmarks/preview", { url: at("/clip"), plugin: claims[1] }))).body.plugin).toBe(claims[1]);
+  expect((await json(await post("/api/bookmarks", { url: at("/clip"), plugin: claims[1] }))).body).toMatchObject({ id: `${claims[1]}:c`, plugin: claims[1] });
+  expect(await json(await post("/api/bookmarks", { url: at("/clip"), plugin: "tube" }))).toEqual({ status: 400, body: { error: "tube does not take this link" } });
+  expect((await json(await post("/api/bookmarks/preview", { url: at("/watch?v=xyz") }))).body.claims).toBeUndefined();
+});
 
 test("bad and unreachable links are 400s with a reason", async () => {
   for (const url of ["ftp://example.com/x", "not a link", "javascript:alert(1)"])
@@ -320,3 +338,12 @@ test("MCP refresh_bookmark", async () => {
   expect((await call({ id: `web:${at("/article")}` })).isError).toBe(true);
   await client.close();
 }, 60_000);
+
+test("the companion extension saves into collections beside Added; another extension's origin is refused", async () => {
+  const save = (origin: string) => fetch(server.url + "/api/bookmarks", { method: "POST", body: JSON.stringify({ url: at("/bare"), collections: ["Reading"] }), headers: { "Content-Type": "application/json", Origin: origin } });
+  expect((await save("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")).status).toBe(403);
+  expect((await json(await save("chrome-extension://dihoimbggeggklbfncdidllenhhdlkhj"))).body.collections).toEqual([ADDED, "Reading"]);
+  const elsewhere = (path: string) => fetch(server.url + path, { headers: { Origin: "chrome-extension://dihoimbggeggklbfncdidllenhhdlkhj" } });
+  expect((await elsewhere("/mcp")).status).toBe(403);
+  expect((await elsewhere("/api/accounts")).status).toBe(403);
+});

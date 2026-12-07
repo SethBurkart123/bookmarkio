@@ -147,7 +147,7 @@ const Tile = memo(function Tile({ b, position, selected, marks, platform, onClic
       className="flex min-w-0 cursor-pointer flex-col gap-2 rounded-xl p-2 outline-none hover:bg-sidebar-accent/50 aria-current:bg-sidebar-accent focus-visible:not-aria-current:ring-2 focus-visible:not-aria-current:ring-ring"
       onClick={(e) => (e.target as Element).closest("button") || onClick(b.id)}
     >
-      {src && <img src={src} alt="" loading="lazy" decoding="async" className="aspect-video w-full shrink-0 rounded-lg bg-muted object-cover" />}
+      {src && <img src={src} alt="" loading="lazy" decoding="async" className="aspect-video w-full shrink-0 rounded-lg bg-muted object-cover outline outline-border -outline-offset-1" />}
       <div className="flex min-h-0 flex-1 flex-col gap-1">
         <div className="flex h-5 shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
           {platform && <Icon plugin={platform} className="size-3.5" />}

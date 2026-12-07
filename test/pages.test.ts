@@ -86,10 +86,12 @@ test("q finds title matches first, then text; bookmark finds pages that referenc
   await create({ title: "Ideas", markdown: "about reading and [[bookmark:a%20b:2]] inline, not plain bookmark:x:1]]" });
   await create({ title: "Reading list", markdown: "see ![[bookmark:x:1]]" });
   await create({ title: "Other", markdown: "[[bookmark:x:10]]" });
+  await create({ title: "Compact", markdown: "![[bookmark:y:1|compact]]" });
   expect(await titles("?q=READING")).toEqual(["Reading list", "Ideas"]);
   expect(await titles("?q=zzz")).toEqual([]);
   expect(await titles("?bookmark=x:1")).toEqual(["Reading list"]);
   expect(await titles(`?bookmark=${encodeURIComponent("a b:2")}`)).toEqual(["Ideas"]);
+  expect(await titles("?bookmark=y:1")).toEqual(["Compact"]);
   clear();
 });
 

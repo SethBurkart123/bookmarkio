@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+/* Tokens copied from ui/index.css, so the popup reads as a piece of the app. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-destructive-foreground: var(--destructive-foreground);
+}
+
+:root {
+  --accent: --alpha(var(--color-black) / 4%);
+  --background: var(--color-white);
+  --border: --alpha(var(--color-black) / 8%);
+  --foreground: var(--color-neutral-800);
+  --input: --alpha(var(--color-black) / 10%);
+  --muted-foreground: color-mix(in srgb, var(--color-neutral-500) 90%, var(--color-black));
+  --primary: var(--color-neutral-800);
+  --primary-foreground: var(--color-neutral-50);
+  --ring: var(--color-blue-600);
+  --success: var(--color-emerald-500);
+  --destructive-foreground: var(--color-red-700);
+  --tag-red: var(--color-red-500);
+  --tag-orange: var(--color-orange-500);
+  --tag-yellow: var(--color-amber-400);
+  --tag-green: var(--color-green-500);
+  --tag-teal: var(--color-teal-500);
+  --tag-blue: var(--color-blue-500);
+  --tag-purple: var(--color-violet-500);
+  --tag-pink: var(--color-pink-500);
+  --tag-gray: var(--color-neutral-400);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent: --alpha(var(--color-white) / 4%);
+    --background: color-mix(in srgb, var(--color-neutral-950) 95%, var(--color-white));
+    --border: --alpha(var(--color-white) / 8%);
+    --foreground: var(--color-neutral-100);
+    --input: --alpha(var(--color-white) / 8%);
+    --primary: var(--color-neutral-100);
+    --primary-foreground: var(--color-neutral-800);
+    --muted-foreground: var(--color-neutral-400);
+    --success: var(--color-emerald-500);
+    --destructive-foreground: var(--color-red-400);
+  }
+}
+
+body {
+  @apply w-[360px] bg-background font-sans text-[13px] text-foreground antialiased;
+}
+
+/* the datalist arrow: suggestions show on typing */
+input::-webkit-calendar-picker-indicator {
+  display: none !important;
+}

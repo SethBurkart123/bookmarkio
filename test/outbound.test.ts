@@ -31,7 +31,7 @@ for (const local of ["http://127.0.0.1:4747/api/health", "http://169.254.169.254
     target = local;
     fetched.length = 0;
     await expect(resolveLink(PUBLIC, {} as Access, true)).rejects.toThrow("That address is on your local network");
-    expect((await resolveLink(PUBLIC, {} as Access)).url).toBe(PUBLIC);
+    expect((await resolveLink(PUBLIC, {} as Access)).bookmark.url).toBe(PUBLIC);
 
     const b: Bookmark = { id: "ssrf:1", accountId: "ssrf", plugin: "test", externalId: "1", url: PUBLIC, text: "", savedAt: "2026-01-01T00:00:00Z", attachments: [{ type: "image", url: `${PUBLIC}a.png` }], meta: {}, collections: [], tags: [] };
     store.saveBookmark(b);

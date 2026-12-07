@@ -16,7 +16,7 @@ const all = () => db.query<Doc, []>("SELECT doc FROM pages").all().map((r): Page
 const summary = ({ markdown, ...p }: Page): PageSummary => p;
 const invalid = (message: string) => new HTTPException(400, { message });
 /** How a bookmark id is written inside a reference, `[[bookmark:<id>]]`. */
-const encode = (id: string) => id.replace(/[\s\]%]/g, encodeURIComponent);
+const encode = (id: string) => id.replace(/[\s\]%|]/g, encodeURIComponent);
 
 /** The pages under parentId (all of them when undefined), parents before children, siblings by position then createdAt. */
 function under(pages: Page[], parentId?: string): Page[] {
@@ -46,8 +46,9 @@ export const pages = {
   list(q: { q?: string; bookmark?: string } = {}): PageSummary[] {
     let found = under(all());
     if (q.bookmark) {
-      const ref = `[[bookmark:${encode(q.bookmark)}]]`; // the card form, ![[…]], contains it too
-      found = found.filter((p) => p.markdown.includes(ref));
+      // The card forms, ![[…]] and ![[…|compact]], contain one of these too.
+      const ref = `[[bookmark:${encode(q.bookmark)}`;
+      found = found.filter((p) => p.markdown.includes(`${ref}]]`) || p.markdown.includes(`${ref}|`));
     }
     if (q.q) {
       const needle = q.q.toLowerCase();
@@ -117,7 +118,7 @@ export function routes(app: Hono) {
 }
 
 const SYNTAX =
-  "Documents are markdown. Reference a bookmark inline with [[bookmark:<id>]], embed it as a card with ![[bookmark:<id>]] on its own line, link a page with [[page:<id>]] on its own line, mention a creator inline with [[creator:<plugin>:<author>]] (the plugin and author of a bookmark); in an id or author, whitespace, ] and % are percent-encoded. Ids come from list_bookmarks and list_pages.";
+  "Documents are markdown. Reference a bookmark inline with [[bookmark:<id>]], embed it as a card with ![[bookmark:<id>]] (or a compact one with ![[bookmark:<id>|compact]]) on its own line, link a page with [[page:<id>]] on its own line, mention a creator inline with [[creator:<plugin>:<author>]] (the plugin and author of a bookmark); in an id or author, whitespace, ], | and % are percent-encoded. Ids come from list_bookmarks and list_pages.";
 
 export function tools(mcp: McpServer) {
   mcp.registerTool(

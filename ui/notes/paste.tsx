@@ -79,15 +79,19 @@ function open(editor: Tiptap, url: string, start: number) {
 
   async function pick(i: number) {
     const node = CHOICES[i]!.node;
-    if (props.busy !== undefined) return;
     if (!node) return close();
+    if (props.busy !== undefined) return;
     set({ busy: i });
-    let id: string | undefined;
-    try {
-      id = (await lookup.catch(() => undefined)) ?? (await api("POST /api/bookmarks", { body: { url } })).id;
-    } finally {
-      close();
-    }
+    const id = await lookup
+      .catch(() => undefined)
+      .then((found) => found ?? api("POST /api/bookmarks", { body: { url } }).then((b) => b.id))
+      .catch((e: unknown) => {
+        close();
+        throw e;
+      });
+    // Dismissed while it saved: the link stays a link.
+    if (active !== handle) return;
+    close();
     const { doc, schema, tr } = editor.state;
     if (editor.isDestroyed || to > doc.content.size || doc.textBetween(from, to) !== url) return;
     const ref = schema.nodes[node.type]!.create({ id, view: node.view });
@@ -106,8 +110,10 @@ function open(editor: Tiptap, url: string, start: number) {
   const handle = {
     close,
     key(event: KeyboardEvent) {
-      if (props.busy !== undefined) return true;
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") set({ active: (props.active + (event.key === "ArrowDown" ? 1 : 3)) % CHOICES.length });
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        set({ active: (props.active + step + CHOICES.length) % CHOICES.length });
+      }
       else if (event.key === "Enter") void pick(props.active);
       else {
         close();
@@ -150,7 +156,6 @@ export const pasteAs = Extension.create({
           },
           handleKeyDown: (_view, event) => active?.key(event) ?? false,
         },
-        view: () => ({ destroy: () => active?.close() }),
       }),
     ];
   },

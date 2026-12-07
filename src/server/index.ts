@@ -98,13 +98,14 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; add
 }
 
 /** A pasted link's bookmark; a bad or unreachable link is the caller's error. */
-const link = (deps: Deps, url: string, preview = false) => resolveLink(url, deps.access, preview).catch((e) => {
+const link = (deps: Deps, url: string, preview = false, plugin?: string) => resolveLink(url, deps.access, preview, plugin).catch((e) => {
   throw new HTTPException(400, { message: message(e) });
 });
 
 /** Saves a pasted link (REST and MCP) like a synced item; an already saved link gains the tags (and note) and the Added collection. */
-export async function add(deps: Deps, input: { url: string; tags?: string[]; note?: string }) {
-  const b = await link(deps, input.url);
+export async function add(deps: Deps, input: { url: string; plugin?: string; tags?: string[]; note?: string; collections?: string[] }) {
+  const { bookmark: b } = await link(deps, input.url, false, input.plugin);
+  b.collections = [...new Set([...b.collections, ...(input.collections ?? [])])];
   store.saveBookmark(b);
   void deps.media.save(b);
   return edit(deps, b.id, { addTags: input.tags, note: input.note });
@@ -166,12 +167,16 @@ async function render(bookmarks: Bookmark[], view: "card" | "detail") {
 export function serve(deps: Deps, port = PORT) {
   const app = new Hono();
 
+  // The companion extension (extension/), its id pinned by the manifest key; any other extension's origin stays out.
+  const EXTENSION = "chrome-extension://dihoimbggeggklbfncdidllenhhdlkhj";
   // write_plugin over MCP is code execution, so only same-machine, same-origin callers get in (blocks DNS rebinding and cross-site requests).
   app.use(async (c, next) => {
     const host = c.req.header("host");
     const origin = c.req.header("origin");
     if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) return c.json({ error: "Forbidden host" }, 403);
-    if (origin !== undefined && origin !== `http://${host}`) return c.json({ error: "Forbidden origin" }, 403);
+    // The extension saves and tags bookmarks; it never needs MCP, plugins or accounts.
+    const extension = origin === EXTENSION && /^\/api\/(bookmarks|facets)(\/|$)/.test(c.req.path);
+    if (origin !== undefined && origin !== `http://${host}` && !extension) return c.json({ error: "Forbidden origin" }, 403);
     await next();
   });
 
@@ -296,14 +301,16 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.post("/api/bookmarks/preview", async (c) => {
-    const { url } = await body(c, z.object({ url: z.string() }));
-    return c.json((await render([await link(deps, url, true)], "detail"))[0]);
+    const { url, plugin } = await body(c, z.object({ url: z.string(), plugin: z.string().optional() }));
+    const { bookmark, claims } = await link(deps, url, true, plugin);
+    const [rendered] = await render([bookmark], "detail");
+    return c.json(claims.length > 1 ? { ...rendered, claims: claims.map(({ id, name, loginUrl }) => ({ id, name, loginUrl })) } : rendered);
   });
 
   app.post("/api/bookmarks/:id/refresh", async (c) => c.json(await refreshBookmark(deps, c.req.param("id"))));
 
   app.post("/api/bookmarks", async (c) => {
-    return c.json(await add(deps, await body(c, z.object({ url: z.string(), tags: z.array(z.string()).optional(), note: z.string().optional() }))));
+    return c.json(await add(deps, await body(c, z.object({ url: z.string(), plugin: z.string().optional(), tags: z.array(z.string()).optional(), note: z.string().optional(), collections: z.array(z.string()).optional() }))));
   });
 
   app.get("/api/facets", async (c) => {

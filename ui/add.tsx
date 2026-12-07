@@ -1,15 +1,22 @@
 import { useEffect, useState } from "react";
 import type { RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
+import { PlatformIcon } from "./filters.tsx";
 import { Button } from "@/components/fluid/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/fluid/dialog";
 import { ScrollArea } from "@/components/fluid/scroll-area";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/fluid/select";
+import type { IconComponent } from "@/lib/icon-context";
 import { Skeleton } from "@/components/ui/skeleton";
 
 type Props = { open: boolean; onOpenChange(open: boolean): void };
-type Preview = { url: string; post?: RenderedBookmark; error?: string };
+type Preview = { url: string; post?: RenderedBookmark & { claims?: Claim[] }; error?: string };
+type Claim = { id: string; name: string; loginUrl?: string };
 
 const link = (text: string) => (/^https?:\/\/\S+$/.test(text) ? text : undefined);
+// Made once per plugin, so the select's icon is not remounted on every render.
+const icons: Record<string, IconComponent> = {};
+const iconOf = (p: Claim) => (icons[p.id] ??= ({ className }) => <PlatformIcon plugin={p} className={className} />);
 const VIDEO = /^https?:\/\/([^/]+\.)?(youtube\.com|youtu\.be|vimeo\.com|tiktok\.com)\//;
 // The server words what it refuses ("That address is on your local network"); a failed fetch is only a code.
 const plain = (e: Error) =>
@@ -22,19 +29,23 @@ export function Add({ open, onOpenChange }: Props) {
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<Preview>();
   const [saving, setSaving] = useState(false);
+  const [choice, setChoice] = useState<{ url: string; plugin: string }>(); // the claimant picked for this link
   const url = link(text.trim());
+  const plugin = choice?.url === url ? choice?.plugin : undefined;
   const post = preview?.url === url ? preview?.post : undefined;
   const error = preview?.url === url ? preview?.error : undefined;
+  const claims = post?.claims;
+  const picked = claims?.find((c) => c.id === plugin) ?? claims?.[0];
 
   useEffect(() => {
     if (!url) return;
     let live = true; // only the newest link's answer is shown
-    api("POST /api/bookmarks/preview", { body: { url } }).then(
+    api("POST /api/bookmarks/preview", { body: { url, plugin } }).then(
       (post) => live && setPreview({ url, post }),
       (e: Error) => live && setPreview({ url, error: plain(e) }),
     );
     return () => void (live = false);
-  }, [url]);
+  }, [url, plugin]);
 
   const close = (next: boolean) => {
     if (next) return onOpenChange(true);
@@ -46,7 +57,7 @@ export function Add({ open, onOpenChange }: Props) {
     if (!url || saving) return; // the preview is only a look; saving reads the link itself
     setSaving(true);
     try {
-      const saved = await api("POST /api/bookmarks", { body: { url } });
+      const saved = await api("POST /api/bookmarks", { body: { url, plugin } });
       close(false);
       dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: saved.id }));
     } catch (e) {
@@ -92,6 +103,18 @@ export function Add({ open, onOpenChange }: Props) {
             aria-label="Link"
             className="h-9 min-w-0 flex-1 bg-transparent font-medium text-base outline-none placeholder:text-muted-foreground/72"
           />
+          {url && claims && picked && (
+            <Select size="compact" value={picked.id} onValueChange={(id) => setChoice({ url, plugin: id })}>
+              <SelectTrigger variant="borderless" aria-label="Save with" icon={iconOf(picked)} className="w-auto min-w-0" />
+              <SelectContent>
+                {claims.map((c, i) => (
+                  <SelectItem key={c.id} value={c.id} index={i} icon={iconOf(c)}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Button disabled={!url} loading={saving} shortcut="↵" onClick={() => void save()}>
             Save
           </Button>

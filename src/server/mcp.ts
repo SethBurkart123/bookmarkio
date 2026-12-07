@@ -122,8 +122,8 @@ function server(deps: Deps) {
     "add_bookmark",
     {
       description:
-        "Save a link (http/https) as a bookmark: its page is fetched for title, description and preview image. A link already saved comes back with the tags added (and the note replaced, if given). Returns the bookmark.",
-      inputSchema: { url: z.string(), tags: z.array(z.string()).optional(), note: z.string().optional() },
+        "Save a link (http/https) as a bookmark: its page is fetched for title, description and preview image. A link already saved comes back with the tags added (and the note replaced, if given). plugin picks which of the plugins that claim the link reads it (the first by default). Returns the bookmark.",
+      inputSchema: { url: z.string(), plugin: z.string().optional(), tags: z.array(z.string()).optional(), note: z.string().optional() },
     },
     async (input) => json(await add(deps, input)),
   );
