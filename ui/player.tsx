@@ -14,8 +14,15 @@ export function Players({ body, moments, transcript }: { body: HTMLElement | nul
   const [videos, setVideos] = useState<{ video: HTMLVideoElement; host: HTMLElement; id: number }[]>([]);
   useEffect(() => {
     if (!body) return;
+    let adopted: typeof videos = [];
     const adopt = () => {
+      const kept = adopted.filter((v) => body.contains(v.host));
       const found = [...body.querySelectorAll<HTMLVideoElement>("video[controls]")].map((video) => {
+        const existing = adopted.find((v) => !v.host.isConnected && v.video.src === video.src);
+        if (existing) {
+          video.replaceWith(existing.host);
+          return existing;
+        }
         video.controls = false; // also marks it adopted
         const host = document.createElement("div");
         host.style.display = "contents";
@@ -23,10 +30,10 @@ export function Players({ body, moments, transcript }: { body: HTMLElement | nul
         host.append(video); // back in the same task, so a playing video doesn't pause
         return { video, host, id: ids++ };
       });
-      setVideos((prev) => {
-        const kept = prev.filter((v) => v.host.isConnected);
-        return found.length || kept.length < prev.length ? [...kept, ...found] : prev;
-      });
+      if (found.length || kept.length !== adopted.length) {
+        adopted = [...kept, ...found];
+        setVideos(adopted);
+      }
     };
     adopt();
     const watch = new MutationObserver(adopt);
