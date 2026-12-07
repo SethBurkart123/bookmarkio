@@ -28,8 +28,17 @@ export function Syncing({ accounts = [], plugins, onOpen }: { accounts?: Account
 // Unmounts once the account stops syncing, which also clears `stopping`.
 function Row({ account: a, plugin, onOpen }: { account: Account; plugin: Plugin; onOpen(plugin: string): void }) {
   const [stopping, setStopping] = useState(false);
-  const { feed, fresh, full } = a.progress ?? {};
-  const [what, count] = full ? ["Full posts", `${number.format(full.done)} of ${number.format(full.done + full.left)}`] : [feed ?? accountName(a, plugin.name), fresh === undefined ? "" : number.format(fresh)];
+  const { feed, seen, fresh = 0, full } = a.progress ?? {};
+  const what = full ? "Full posts" : (feed ?? accountName(a, plugin.name));
+  // The items checked count up even when none are new; the new ones stand out beside them.
+  const count = full
+    ? `${number.format(full.done)} of ${number.format(full.done + full.left)}`
+    : seen !== undefined && (
+        <>
+          {fresh > 0 && <span className="text-foreground">+{number.format(fresh)}</span>}
+          {number.format(seen)}
+        </>
+      );
   const stop = () => {
     setStopping(true);
     api("POST /api/accounts/:id/cancel", { id: a.id }).catch((e) => {
@@ -46,7 +55,7 @@ function Row({ account: a, plugin, onOpen }: { account: Account; plugin: Plugin;
         <PlatformIcon plugin={plugin} className="animate-pulse" />
         <span className="sr-only">{accountName(a, plugin.name)}</span>
         <span className="min-w-0 flex-1 truncate">{what}</span>
-        <span className={cn("text-muted-foreground text-xs tabular-nums", stopping ? "invisible" : reveal)}>{count}</span>
+        <span className={cn("flex gap-1.5 text-muted-foreground text-xs tabular-nums", stopping ? "invisible" : reveal)}>{count}</span>
       </SidebarMenuButton>
       <Tooltip content="Stop sync">
         <SidebarMenuAction

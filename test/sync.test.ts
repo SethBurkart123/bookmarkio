@@ -458,7 +458,7 @@ test("progress rides on account events about once a second and is gone after the
   }
   // Other updates in between carry the last progress along until the run clears it.
   const changes = seen.filter((p, i) => p && JSON.stringify(p) !== JSON.stringify(seen[i - 1]));
-  expect(changes).toEqual([{ feed: "Saved", fresh: 0 }, { feed: "Saved", fresh: 10 }]);
+  expect(changes).toEqual([{ feed: "Saved", seen: 0, fresh: 0 }, { feed: "Saved", seen: 11, fresh: 10 }]);
   expect(seen.at(-1)).toBeUndefined();
   expect(store.account("prog")?.progress).toBeUndefined();
 });

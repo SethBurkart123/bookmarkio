@@ -108,7 +108,8 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
       await pull(account, log, found, (feed) => {
         // Read per feed, so switching one off mid-run applies to the feeds not started yet.
         const { feedsOff, feedsDone = [] } = ours();
-        report({ feed: feed.name, fresh });
+        let seen = 0;
+        report({ feed: feed.name, seen, fresh });
         if (feedsOff?.includes(feed.id)) {
           log(`feed ${feed.name}: off, skipped`);
           return;
@@ -121,7 +122,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
         return (item) => {
           // Deleting an account in a shared profile does not wait for its run, so the run stops itself.
           ours();
-          report({ feed: feed.name, fresh });
+          report({ feed: feed.name, seen: ++seen, fresh });
           const id = `${accountId}:${item.externalId}`;
           const stored = store.bookmark(id);
           if (stored?.collections.includes(feed.name)) {

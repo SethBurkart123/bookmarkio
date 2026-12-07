@@ -33,8 +33,8 @@ export interface Account {
   uid?: string; // set at creation, so a run can tell its account from a new one given the same id
   /** On: after each sync the runner completes its partial bookmarks through the plugin's fetch, a few per run. */
   full?: boolean;
-  /** Only while syncing, about once a second: the feed being walked, new items so far, and the completion pass once it runs. */
-  progress?: { feed?: string; fresh: number; full?: { done: number; left: number } };
+  /** Only while syncing, about once a second: the feed being walked, items checked in it, new items so far, and the completion pass once it runs. */
+  progress?: { feed?: string; seen?: number; fresh: number; full?: { done: number; left: number } };
   identity?: Identity; // who the profile is signed in as, from the plugin's whoami at the last sync
   label?: string; // the user's own name for it
 }
