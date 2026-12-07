@@ -80,7 +80,7 @@ function App() {
           <button onClick={() => setError(undefined)}>Dismiss</button>
         </p>
       )}
-      <main>
+      <main className={view === "Feed" ? "wide" : undefined}>
         {view === "Feed" && accounts && <Feed plugins={plugins} accounts={accounts} refresh={bookmarksChanged} onConnect={() => setView("Accounts")} />}
         {view === "Accounts" && accounts && <Accounts accounts={accounts} plugins={plugins} apply={apply} />}
         {view === "Storage" && <Storage />}
