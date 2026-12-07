@@ -59,6 +59,7 @@ export function Add({ open, onOpenChange }: Props) {
   const [progress, setProgress] = useState<number>();
   const [failed, setFailed] = useState<string>();
   const picker = useRef<HTMLInputElement>(null);
+  const session = useRef(0); // counts closings, so a save that lands after one leaves the next opening alone
   const thumbs = useMemo(() => files.map((f) => (f.type.startsWith("image/") ? URL.createObjectURL(f) : undefined)), [files]);
   useEffect(() => () => thumbs.forEach((t) => t && URL.revokeObjectURL(t)), [thumbs]);
   const take = (more: File[]) => {
@@ -109,6 +110,9 @@ export function Add({ open, onOpenChange }: Props) {
   const close = (next: boolean) => {
     if (next) return onOpenChange(true);
     onOpenChange(false);
+    session.current++;
+    setSaving(false);
+    setProgress(undefined);
     setText("");
     setPreview(undefined);
     setFiles([]);
@@ -117,16 +121,17 @@ export function Add({ open, onOpenChange }: Props) {
   const save = async () => {
     if (saving || !(url || files.length)) return; // the preview is only a look; saving reads the link itself
     setSaving(true);
+    const at = session.current;
     try {
-      const saved = files.length ? (await upload(files, setProgress))[0]! : await api("POST /api/bookmarks", { body: { url: url!, plugin } });
-      close(false);
+      const saved = files.length ? (await upload(files, (done) => at === session.current && setProgress(done)))[0]! : await api("POST /api/bookmarks", { body: { url: url!, plugin } });
+      if (at === session.current) close(false);
       dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: saved.id }));
     } catch (e) {
-      if (files.length) setFailed((e as Error).message);
-      else setPreview({ url: url!, error: plain(e as Error) });
-    } finally {
+      if (at !== session.current) return;
       setSaving(false);
       setProgress(undefined);
+      if (files.length) setFailed((e as Error).message);
+      else setPreview({ url: url!, error: plain(e as Error) });
     }
   };
 
