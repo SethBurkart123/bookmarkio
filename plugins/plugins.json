@@ -40,5 +40,19 @@
   { "id": "xkcd", "name": "xkcd", "description": "Comics with their alt text and transcript" },
   { "id": "flickr", "name": "Flickr", "description": "Photos from Flickr links with their licence" },
   { "id": "web", "name": "Links", "description": "Any page you add by its link" },
-  { "id": "files", "name": "Files", "description": "PDFs, images and any file you add" }
+  { "id": "files", "name": "Files", "description": "PDFs, images and any file you add" },
+  { "id": "chrome", "name": "Google Chrome", "site": "https://www.google.com/chrome/", "description": "Bookmarks and reading list from Chrome" },
+  { "id": "chromium", "name": "Chromium", "site": "https://www.chromium.org/", "description": "Bookmarks and reading list from Chromium" },
+  { "id": "brave", "name": "Brave", "site": "https://brave.com/", "description": "Bookmarks from Brave" },
+  { "id": "edge", "name": "Microsoft Edge", "site": "https://www.microsoft.com/edge", "description": "Favorites from Edge" },
+  { "id": "arc", "name": "Arc", "site": "https://arc.net/", "description": "Bookmarks from Arc" },
+  { "id": "opera", "name": "Opera", "site": "https://www.opera.com/", "description": "Bookmarks from Opera" },
+  { "id": "vivaldi", "name": "Vivaldi", "site": "https://vivaldi.com/", "description": "Bookmarks from Vivaldi" },
+  { "id": "thorium", "name": "Thorium", "site": "https://thorium.rocks/", "description": "Bookmarks from Thorium" },
+  { "id": "dia", "name": "Dia", "site": "https://www.diabrowser.com/", "description": "Bookmarks from Dia" },
+  { "id": "safari", "name": "Safari", "site": "https://www.apple.com/safari/", "description": "Bookmarks and reading list from Safari" },
+  { "id": "firefox", "name": "Firefox", "site": "https://www.mozilla.org/firefox/", "description": "Bookmarks from Firefox" },
+  { "id": "zen", "name": "Zen", "site": "https://zen-browser.app/", "description": "Bookmarks from Zen" },
+  { "id": "librewolf", "name": "LibreWolf", "site": "https://librewolf.net/", "description": "Bookmarks from LibreWolf" },
+  { "id": "waterfox", "name": "Waterfox", "site": "https://www.waterfox.net/", "description": "Bookmarks from Waterfox" }
 ]

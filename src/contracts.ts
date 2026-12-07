@@ -72,6 +72,10 @@ export interface Item {
   partial?: true;
 }
 
+/** Yield a URL for the claiming plugin to index under the yielding account and feed. */
+export type Handoff = { handoff: true; url: string; title?: string; folder?: string[] };
+export type SyncItem = Item | Handoff;
+
 export interface Bookmark extends Item {
   id: string; // `${accountId}:${externalId}`
   accountId: string;
@@ -128,7 +132,9 @@ export interface Plugin {
    * Yield one feed's items newest-saved first. Throw NeedsAuth when logged out; any other error counts as breakage.
    * The runner stops pulling a feed after 20 items in a row it already has from that feed, so a first sync may scroll to the end.
    */
-  sync?(ctx: SyncContext, feed: Feed): AsyncIterable<Item>;
+  sync?(ctx: SyncContext, feed: Feed): AsyncIterable<SyncItem>;
+  importFile?(name: string, file: File): AsyncIterable<Handoff>;
+  available?(): boolean; // local data is present
   /** Who the page is signed in as. Called before feeds on each sync (which also follows each sign-in); a throw keeps the last answer. */
   whoami?(ctx: SyncContext): Promise<Identity | undefined>;
   /**
@@ -327,7 +333,7 @@ export interface Sync {
   /** Stops the account's run at the next item or post, keeping what it stored; a queued run is dropped. Not a failure. */
   cancel(accountId: string): void;
   /** Dry run with the plugin freshly loaded from disk: nothing is stored. */
-  test(accountId: string, limit?: number): Promise<{ feeds: { feed: Feed; items: Item[] }[]; log: string[]; error?: string }>;
+  test(accountId: string, limit?: number): Promise<{ feeds: { feed: Feed; items: SyncItem[] }[]; log: string[]; error?: string }>;
   /** Log lines of the account's last run. */
   log(accountId: string): string[];
 }
@@ -342,7 +348,7 @@ export type AppEvent =
   | { type: "page"; page: PageSummary } // created or changed (title, icon, document, parent, position)
   | { type: "page.deleted"; ids: string[] }; // the page and every page under it
 
-export type RenderedBookmark = Bookmark & { html: string };
+export type RenderedBookmark = Bookmark & { html: string; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
 export type BookmarkSort = "posted" | "saved" | "title" | "author";
 
 /** A note page. Pages nest to any depth through parentId. */
@@ -393,7 +399,7 @@ export interface Source {
 export interface Api {
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
-  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };
+  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canSync?: boolean; canImport?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };
   /** Any plugin with a settings declaration: a platform, a search engine or a reranker. Keys left out stay; 400 for an unknown key, a wrong type or a value outside a select's options. Out: every value. */
   "PUT /api/plugins/:id/settings": { in: Settings; out: Settings };
   "GET /api/search": { out: SearchState };
@@ -402,6 +408,8 @@ export interface Api {
   /** These two return at once; progress arrives as "search" events. */
   "POST /api/search/reindex": { in: { engine?: string } };
   "POST /api/search/cancel": { in: { engine: string } };
+  /** Multipart file, optionally filed under an account. Unassigned files go to Links / Imported. */
+  "POST /api/import": { out: { added: number; existing: number } };
   "GET /api/accounts": { out: (Account & { count: number })[] };
   /** Creates the account and opens its sign-in window. */
   /** profile: an existing account's, to reuse its sign-in; without it a new sign-in. */

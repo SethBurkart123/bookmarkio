@@ -29,6 +29,24 @@ db.run(`CREATE TABLE IF NOT EXISTS bookmarks (
   id TEXT PRIMARY KEY, account_id TEXT NOT NULL, plugin TEXT NOT NULL, saved_at TEXT NOT NULL, doc TEXT NOT NULL)`);
 db.run("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 
+// A bookmark can be filed by several accounts. The empty collection preserves unfiled legacy rows.
+db.transaction(() => {
+  if (db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memberships'").get()) return;
+  db.run(`CREATE TABLE memberships (bookmark TEXT NOT NULL REFERENCES bookmarks(id) ON DELETE CASCADE,
+    account TEXT NOT NULL, plugin TEXT NOT NULL, collection TEXT NOT NULL, folder TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY(bookmark, account, collection, folder))`);
+  db.run(`INSERT OR IGNORE INTO memberships(bookmark, account, plugin, collection)
+    SELECT b.id, b.account_id, b.plugin, coalesce(c.value, '') FROM bookmarks b LEFT JOIN json_each(b.doc, '$.collections') c`);
+  db.run("CREATE INDEX memberships_by_source ON memberships(plugin, collection, bookmark)");
+  db.run("CREATE INDEX memberships_by_account ON memberships(account, bookmark)");
+}).immediate();
+db.run("PRAGMA foreign_keys = ON");
+db.run("CREATE INDEX IF NOT EXISTS bookmarks_external ON bookmarks(plugin, json_extract(doc, '$.externalId'))");
+
+type Filing = { account: string; plugin: string; collection: string; folder?: string[] };
+const fileUnder = (id: string, f: Filing) => db.query("INSERT OR IGNORE INTO memberships VALUES (?, ?, ?, ?, ?)")
+  .run(id, f.account, f.plugin, f.collection, f.folder ? JSON.stringify(f.folder) : "");
+
 type Doc = { doc: string };
 type Count = { name: string; count: number };
 
@@ -41,10 +59,12 @@ const toAccount = (r: Doc): Account => {
 const toBookmark = (r: Doc): Bookmark => ({ collections: [], tags: [], ...JSON.parse(r.doc) });
 const hasValue = (field: string) => `EXISTS (SELECT 1 FROM json_each(b.doc, '$.${field}') WHERE value = ?)`;
 /** Takes a JSON array of [plugin, collection or null] pairs. */
-const inScope = `EXISTS (SELECT 1 FROM json_each(?) s WHERE b.plugin = json_extract(s.value, '$[0]')
-  AND (json_extract(s.value, '$[1]') IS NULL OR EXISTS (SELECT 1 FROM json_each(b.doc, '$.collections') c WHERE c.value = json_extract(s.value, '$[1]'))))`;
+const inScope = `EXISTS (SELECT 1 FROM memberships m, json_each(?) s
+  WHERE m.bookmark = b.id AND m.plugin = json_extract(s.value, '$[0]')
+  AND (json_extract(s.value, '$[1]') IS NULL OR m.collection = json_extract(s.value, '$[1]')))`;
 
 type BookmarkQuery = {
+  ownerId?: string; // the content owner, for media and signed-in reads
   accountId?: string; plugin?: string; collection?: string; tag?: string | string[]; url?: string; author?: string; ids?: string[]; sort?: BookmarkSort; dir?: "asc" | "desc"; partial?: boolean;
   /** "<plugin>" or "<plugin>/<collection>": a bookmark in any of them. */
   scope?: string[];
@@ -65,18 +85,17 @@ function filter(q: BookmarkQuery) {
   const where: string[] = [];
   const params: SQLQueryBindings[] = [];
   if (q.ids) params.push(JSON.stringify(q.ids));
-  if (q.accountId) {
+  if (q.ownerId) {
     where.push("b.account_id = ?");
-    params.push(q.accountId);
+    params.push(q.ownerId);
   }
-  if (q.plugin) {
-    where.push("b.plugin = ?");
-    params.push(q.plugin);
+  const membership = ["m.bookmark = b.id"];
+  for (const [field, value] of [["account", q.accountId], ["plugin", q.plugin], ["collection", q.collection]] as const) {
+    if (!value) continue;
+    membership.push(`m.${field} = ?`);
+    params.push(value);
   }
-  if (q.collection) {
-    where.push(hasValue("collections"));
-    params.push(q.collection);
-  }
+  if (membership.length > 1) where.push(`EXISTS (SELECT 1 FROM memberships m WHERE ${membership.join(" AND ")})`);
   if (q.scope?.length) {
     where.push(inScope);
     const pairs = q.scope.map((s) => {
@@ -110,7 +129,7 @@ export const store = {
   /** Every account with how many bookmarks it has saved. */
   listAccounts(): (Account & { count: number })[] {
     return db
-      .query<Doc & { count: number }, []>("SELECT a.doc, count(b.id) AS count FROM accounts a LEFT JOIN bookmarks b ON b.account_id = a.id GROUP BY a.id ORDER BY a.id")
+      .query<Doc & { count: number }, []>("SELECT a.doc, count(DISTINCT m.bookmark) AS count FROM accounts a LEFT JOIN memberships m ON m.account = a.id GROUP BY a.id ORDER BY a.id")
       .all()
       .map((r) => ({ ...toAccount(r), count: r.count }));
   },
@@ -134,12 +153,22 @@ export const store = {
     return next;
   },
 
-  deleteAccount(id: string): void {
-    db.transaction(() => {
-      db.query("DELETE FROM bookmarks WHERE account_id = ?").run(id);
+  deleteAccount(id: string): Bookmark[] {
+    const removed = db.transaction(() => {
+      const affected = store.bookmarks({ accountId: id });
+      db.query("DELETE FROM memberships WHERE account = ?").run(id);
+      const removed: Bookmark[] = [];
+      for (const b of affected) {
+        if (db.query("DELETE FROM bookmarks WHERE id = ? AND NOT EXISTS (SELECT 1 FROM memberships WHERE bookmark = ?)").run(b.id, b.id).changes)
+          removed.push(b);
+        else if (b.accountId === id)
+          db.query("UPDATE bookmarks SET doc = json_set(doc, '$.collections', json('[]')) WHERE id = ?").run(b.id);
+      }
       db.query("DELETE FROM accounts WHERE id = ?").run(id);
+      return removed;
     })();
     emit({ type: "account.deleted", id });
+    return removed;
   },
 
   has(bookmarkId: string): boolean {
@@ -151,9 +180,33 @@ export const store = {
     return row ? toBookmark(row) : undefined;
   },
 
-  saveBookmark(b: Bookmark): void {
-    db.query("INSERT OR REPLACE INTO bookmarks (id, account_id, plugin, saved_at, doc) VALUES (?, ?, ?, ?, ?)")
-      .run(b.id, b.accountId, b.plugin, b.savedAt, JSON.stringify(b));
+  claimed(plugin: string, externalId: string): Bookmark | undefined {
+    const row = db.query<Doc, [string, string]>("SELECT doc FROM bookmarks WHERE plugin = ? AND json_extract(doc, '$.externalId') = ? ORDER BY id LIMIT 1").get(plugin, externalId);
+    return row ? toBookmark(row) : undefined;
+  },
+
+  memberships(id: string) {
+    return db.query<{ account: string; plugin: string; collection: string; folder: string }, [string]>(
+      "SELECT account, plugin, collection, folder FROM memberships WHERE bookmark = ? ORDER BY account, collection, folder"
+    ).all(id).map(m => ({ ...m, folder: m.folder ? JSON.parse(m.folder) as string[] : [] }));
+  },
+
+  fileBookmark(b: Bookmark, filing: Filing): void {
+    if (fileUnder(b.id, filing).changes) emit({ type: "bookmark", id: b.id, accountId: filing.account });
+  },
+
+  saveBookmark(b: Bookmark, filing?: Filing): void {
+    db.transaction(() => {
+      const before = store.bookmark(b.id);
+      db.query(`INSERT INTO bookmarks (id, account_id, plugin, saved_at, doc) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET doc = excluded.doc, saved_at = excluded.saved_at`)
+        .run(b.id, b.accountId, b.plugin, b.savedAt, JSON.stringify(b));
+      if (filing) fileUnder(b.id, filing);
+      if (before ? JSON.stringify(before.collections) !== JSON.stringify(b.collections) : !filing) {
+        db.query("DELETE FROM memberships WHERE bookmark = ? AND account = ? AND folder = ''").run(b.id, b.accountId);
+        for (const collection of b.collections.length ? b.collections : [""])
+          fileUnder(b.id, { account: b.accountId, plugin: b.plugin, collection });
+      }
+    })();
     emit({ type: "bookmark", id: b.id, accountId: b.accountId });
   },
 
@@ -183,11 +236,11 @@ export const store = {
   /** Counts for the sidebar. Plugin names are filled in by the server. */
   facets(): { plugins: { id: string; count: number; collections: Count[] }[]; tags: Count[] } {
     const collections = db
-      .query<Count & { plugin: string }, []>(`SELECT b.plugin, c.value AS name, count(DISTINCT b.id) AS count
-        FROM bookmarks b, json_each(b.doc, '$.collections') c GROUP BY b.plugin, c.value ORDER BY count DESC, name`)
+      .query<Count & { plugin: string }, []>(`SELECT plugin, collection AS name, count(DISTINCT bookmark) AS count
+        FROM memberships WHERE collection <> '' GROUP BY plugin, collection ORDER BY count DESC, name`)
       .all();
     const plugins = db
-      .query<{ id: string; count: number }, []>("SELECT plugin AS id, count(*) AS count FROM bookmarks GROUP BY plugin ORDER BY plugin")
+      .query<{ id: string; count: number }, []>("SELECT plugin AS id, count(DISTINCT bookmark) AS count FROM memberships GROUP BY plugin ORDER BY plugin")
       .all()
       .map((p) => ({ ...p, collections: collections.filter((c) => c.plugin === p.id).map(({ name, count }) => ({ name, count })) }));
     const tags = db

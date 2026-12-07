@@ -1,6 +1,6 @@
-import { COMPLETE_PER_RUN, type Access, type Account, type Bookmark, type Feed, type Identity, type Item, type Media, type SearchIndex, type Sync } from "../contracts";
-import { reload } from "../links";
-import { loadPlugin, settingsOf } from "../plugins";
+import { COMPLETE_PER_RUN, type Access, type Account, type Bookmark, type Feed, type Identity, type SyncItem, type SyncContext, type Media, type SearchIndex, type Sync } from "../contracts";
+import { fileHandoff, merge, reload } from "../links";
+import { loadPlugin, loadPlugins, settingsOf } from "../plugins";
 import { store } from "../store";
 
 const KNOWN_IN_A_ROW = 20;
@@ -58,25 +58,27 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     account: Account,
     log: (m: string) => void,
     found: (patch: { feeds?: Feed[]; identity?: Identity }) => void,
-    startFeed: (feed: Feed) => ((item: Item) => boolean) | undefined,
+    startFeed: (feed: Feed, claimsLinks: boolean) => ((item: SyncItem) => boolean | Promise<boolean>) | undefined,
     walked?: (feed: Feed) => void,
   ) {
     const plugin = await loadPlugin(account.plugin);
     if (!plugin.feeds || !plugin.sync) throw new Error(`${plugin.name} has nothing to sync`);
-    await deps.access.withPage(account.profile, async (page) => {
-      const ctx = { page, account, log, settings: settingsOf(plugin) };
+    const walk = async (ctx: SyncContext) => {
       // Stored before feeds, so a sign-in shows who it is after one page load, even if the sync then fails.
       const identity = await plugin.whoami?.(ctx).catch(() => undefined);
       if (identity) found({ identity });
       const feeds = await plugin.feeds!(ctx);
       found({ feeds });
       for (const feed of feeds) {
-        const onItem = startFeed(feed);
+        const onItem = startFeed(feed, !!plugin.fromUrl);
         if (!onItem) continue;
-        for await (const item of plugin.sync!(ctx, feed)) if (onItem(item)) break;
+        for await (const item of plugin.sync!(ctx, feed)) if (await onItem(item)) break;
         walked?.(feed);
       }
-    });
+    };
+    const ctx = { account, log, settings: settingsOf(plugin) };
+    if (!plugin.loginUrl) await walk({ ...ctx, get page(): SyncContext["page"] { throw new Error("Local sync has no signed-in page"); } });
+    else await deps.access.withPage(account.profile, page => walk({ ...ctx, page }));
   }
 
   async function syncNow(accountId: string) {
@@ -105,7 +107,8 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
         const done = ours().feedsDone ?? [];
         if (!done.includes(feed.id)) update({ feedsDone: [...done, feed.id] });
       };
-      await pull(account, log, found, (feed) => {
+      let claimants: ReturnType<typeof loadPlugins> | undefined;
+      await pull(account, log, found, (feed, claimsLinks) => {
         // Read per feed, so switching one off mid-run applies to the feeds not started yet.
         const { feedsOff, feedsDone = [] } = ours();
         let seen = 0;
@@ -119,13 +122,19 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
         const wasDone = feedsDone.includes(feed.id);
         if (wasDone) update({ feedsDone: feedsDone.filter((id) => id !== feed.id) });
         let known = 0;
-        return (item) => {
+        return async (item) => {
           // Deleting an account in a shared profile does not wait for its run, so the run stops itself.
           ours();
           report({ feed: feed.name, seen: ++seen, fresh });
+          if ("handoff" in item) {
+            const { fresh: added, bookmark } = await fileHandoff(item, account, feed.name, await (claimants ??= loadPlugins()));
+            if (added) { fresh++; index(bookmark.id, log); }
+            return false;
+          }
           const id = `${accountId}:${item.externalId}`;
-          const stored = store.bookmark(id);
-          if (stored?.collections.includes(feed.name)) {
+          const stored = store.bookmark(id) ?? (claimsLinks ? store.claimed(account.plugin, item.externalId) : undefined);
+          const filing = { account: accountId, plugin: account.plugin, collection: feed.name };
+          if (stored && store.count({ ids: [stored.id], accountId, collection: feed.name })) {
             if (feed.unordered || !wasDone || ++known < KNOWN_IN_A_ROW) return false;
             log(`${feed.name}: stopped after ${KNOWN_IN_A_ROW} known in a row`);
             return true;
@@ -133,7 +142,10 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
           known = 0;
           // Already saved from another feed: only its collections grow, so notes, tags and saved media stay.
           if (stored) {
-            store.saveBookmark({ ...stored, collections: [...stored.collections, feed.name] });
+            const b = stored.collections.length ? stored : merge(stored, item);
+            if (stored.accountId === accountId) b.collections = [...new Set([...b.collections, feed.name])];
+            store.saveBookmark(b, filing);
+            index(b.id, log);
             return false;
           }
           const bookmark: Bookmark = {
@@ -183,10 +195,10 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     if (!plugin || !plugin.fetch) return;
     const log = (m: string) => void logs.get(accountId)?.push(m);
     const report = reporter(accountId);
-    const total = store.count({ accountId, partial: true });
+    const total = store.count({ ownerId: accountId, partial: true });
     let done = 0;
     let failed = 0;
-    for (const [i, b] of store.bookmarks({ accountId, partial: true, limit: COMPLETE_PER_RUN }).entries()) {
+    for (const [i, b] of store.bookmarks({ ownerId: accountId, partial: true, limit: COMPLETE_PER_RUN }).entries()) {
       if (i) await Bun.sleep(deps.pauseMs ?? COMPLETE_PAUSE_MS);
       const now = store.account(accountId);
       if (!now || now.uid !== account.uid || !now.full) break; // deleted or switched off
@@ -204,7 +216,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
         if ((e instanceof Error && e.name === "NeedsAuth") || ++failed === FAILURES_BEFORE_PAUSE) break; // fetchPost marked needs_auth
       }
     }
-    log(`${done} completed, ${store.count({ accountId, partial: true })} left`);
+    log(`${done} completed, ${store.count({ ownerId: accountId, partial: true })} left`);
   }
 
   function run(accountId: string): Promise<void> {
@@ -258,14 +270,14 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     },
 
     async test(accountId, limit = 5) {
-      const feeds: { feed: Feed; items: Item[] }[] = [];
+      const feeds: { feed: Feed; items: SyncItem[] }[] = [];
       const lines: string[] = [];
       try {
         const account = store.account(accountId);
         if (!account) throw new Error(`Unknown account: ${accountId}`);
         // Ignores feedsOff: a repair needs to see every feed.
         await pull(account, (m) => void lines.push(m), () => {}, (feed) => {
-          const items: Item[] = [];
+          const items: SyncItem[] = [];
           feeds.push({ feed, items });
           return (item) => items.push(item) >= limit;
         });

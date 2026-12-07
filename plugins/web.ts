@@ -1,5 +1,7 @@
 import { html, mediaSrc, type Plugin } from "../src/contracts";
 
+import { importFile } from "./shared/bookmark-file";
+
 export type Meta = { siteName: string; favicon?: string };
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -7,6 +9,7 @@ const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 /** Any pasted link, as its page's own preview: site, title, description and image. Nothing to sign in to or sync. */
 export default {
   id: "web",
+  importFile,
   name: "Links",
   fromUrl: (_url, page) => ({
     externalId: page.url,

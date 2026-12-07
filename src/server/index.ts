@@ -5,8 +5,8 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
 import { DEFAULT_MEDIA_POLICY, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
-import { ADDED, reload, resolveLink, stillOurs } from "../links";
-import { FILES, keepUpload } from "../media";
+import { ADDED, fileHandoff, reload, resolveLink, stillOurs } from "../links";
+import { FILES, keepUpload, removeOrphanMedia } from "../media";
 import { PORT, paths } from "../paths";
 import { loadPlugin, loadPlugins, saveSettings, settingsOf } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
@@ -188,9 +188,16 @@ export async function saveSettingsOf(deps: Deps, id: string, values: Settings) {
  * With profile, the account joins that existing sign-in (one Google login covers YouTube and the rest); without, it gets a new one.
  */
 export async function connect(deps: Deps, plugin: string, profile?: string) {
-  await loginUrl(plugin).catch((e) => {
-    throw new HTTPException(400, { message: `Cannot connect ${plugin}: ${message(e)}` });
-  });
+  const platform = await loadPlugin(plugin).catch(badRequest);
+  if (!platform.loginUrl) {
+    if (!platform.sync || platform.available?.() === false) throw new HTTPException(400, { message: `No local data available for ${plugin}` });
+    const existing = store.account(plugin);
+    if (existing) return existing;
+    const account: Account = { id: plugin, plugin, profile: plugin, uid: crypto.randomUUID(), enabled: true, status: "idle" };
+    store.saveAccount(account);
+    void deps.sync.run(plugin);
+    return account;
+  }
   let id = plugin;
   for (let n = 2; store.account(id); n++) id = `${plugin}-${n}`;
   const used = store.accounts();
@@ -223,7 +230,7 @@ async function render(bookmarks: Bookmark[], view: "card" | "detail") {
     } catch {
       body = String(html`${b.title && html`<h3>${b.title}</h3>`}<p>${b.text}</p>`);
     }
-    return { ...b, html: body };
+    return { ...b, html: body, memberships: view === "detail" ? store.memberships(b.id) : undefined };
   });
 }
 
@@ -275,7 +282,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/plugins", async (c) =>
-    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, settings: p.settings, values: p.settings && settingsOf(p) }))),
+    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canSync: !!p.sync, canImport: !!p.importFile, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) }))),
   );
   app.put("/api/plugins/:id/settings", async (c) => c.json(await saveSettingsOf(deps, c.req.param("id"), await body(c, SettingValues))));
 
@@ -312,6 +319,22 @@ export function serve(deps: Deps, port = PORT) {
 
   app.get("/api/accounts", (c) => c.json(store.listAccounts()));
 
+  app.post("/api/import", async (c) => {
+    const form = await c.req.parseBody();
+    const source = typeof form.account === "string" ? account(form.account) : { id: "web", plugin: "web" };
+    const plugin = await loadPlugin(source.plugin);
+    if (!plugin.importFile || !(form.file instanceof File)) throw new HTTPException(400, { message: "Expected a supported bookmarks file" });
+    if (form.file.size > 50 * 1024 * 1024) throw new HTTPException(413, { message: "File exceeds 50 MB" });
+    const plugins = await loadPlugins();
+    let added = 0, existing = 0;
+    for await (const item of plugin.importFile(form.file.name, form.file)) {
+      const result = await fileHandoff(item, source, "Imported", plugins);
+      if (result.fresh) { added++; await deps.index.upsert(result.bookmark); }
+      else existing++;
+    }
+    return c.json({ added, existing });
+  });
+
   app.post("/api/accounts", async (c) => {
     const { plugin, profile } = await body(c, z.object({ plugin: z.string(), profile: z.string().optional() }));
     return c.json(await connect(deps, plugin, profile));
@@ -332,12 +355,11 @@ export function serve(deps: Deps, port = PORT) {
 
   app.delete("/api/accounts/:id", async (c) => {
     const { id, profile } = account(c.req.param("id"));
-    const bookmarks = store.bookmarks({ accountId: id });
-    store.deleteAccount(id); // a running sync of this account stops at its next item
+    const bookmarks = store.deleteAccount(id); // a running sync of this account stops at its next item
     await Promise.all(bookmarks.map((b) => deps.index.remove(b.id)));
     // The profile goes with its last account; until then it holds the other accounts' sessions.
     if (!store.accounts().some((a) => a.profile === profile)) await deps.access.deleteProfile(profile);
-    await deps.media.delete(id);
+    await removeOrphanMedia(id, bookmarks);
     return c.json({});
   });
 

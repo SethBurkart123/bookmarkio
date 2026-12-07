@@ -110,6 +110,24 @@ export async function keepUpload(file: Blob, name: string): Promise<{ sha: strin
   return { sha, path };
 }
 
+/** A retained post may still use its original account directory, even after that account is removed. */
+export async function removeOrphanMedia(account: string, removed: Bookmark[]) {
+  const retained = new Set(store.bookmarks().flatMap(b => b.attachments.map(a => a.path)));
+  for (const owner of new Set([account, ...removed.map(b => b.accountId)])) {
+    if (owner === FILES) continue;
+    const dir = accountDir(owner);
+    if (![...retained].some(path => path?.startsWith(owner + "/")) && !store.account(owner)) {
+      await rm(dir, { recursive: true, force: true });
+    } else {
+      for (const b of removed) for (const a of b.attachments)
+        if (a.path?.startsWith(owner + "/") && !retained.has(a.path)) {
+          const name = a.path.slice(owner.length + 1);
+          if (name && name !== "." && name !== ".." && !/[/\\]/.test(name)) await rm(join(dir, name), { force: true });
+        }
+    }
+  }
+}
+
 const policyOf = (b: Bookmark) => store.account(b.accountId)?.media ?? store.setting("media", DEFAULT_MEDIA_POLICY);
 
 export function createMedia(): Media {
@@ -165,7 +183,7 @@ export function createMedia(): Media {
       await mkdir(paths.media, { recursive: true });
       for (const dir of accountId === undefined ? await readdir(paths.media) : [accountId])
         if (dir !== FILES) await rm(accountDir(dir), { recursive: true, force: true });
-      for (const b of store.bookmarks(accountId === undefined ? {} : { accountId })) {
+      for (const b of store.bookmarks(accountId === undefined ? {} : { ownerId: accountId })) {
         if (b.accountId === FILES || !b.attachments.some((a) => a.path)) continue;
         b.attachments = b.attachments.map(({ path, bytes, ...a }) => a);
         store.saveBookmark(b);

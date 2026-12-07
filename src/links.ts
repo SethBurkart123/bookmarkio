@@ -1,4 +1,4 @@
-import type { Access, Account, Attachment, Bookmark, Item, LinkMeta, Media, Plugin, SearchIndex, SyncContext } from "./contracts";
+import type { Access, Account, Attachment, Bookmark, Handoff, Item, LinkMeta, Media, Plugin, SearchIndex, SyncContext } from "./contracts";
 import { fetchPublic } from "./outbound";
 import { loadPlugins, settingsOf } from "./plugins";
 import { store } from "./store";
@@ -98,7 +98,7 @@ async function readMeta(url: URL): Promise<LinkMeta> {
 export const ADDED = "Added";
 
 /** The stored account if it is still this one: ids are reused after a delete, so signed-in work rechecks before it writes. */
-export function stillOurs(account: Account) {
+export function stillOurs(account: Pick<Account, "id" | "uid">) {
   const now = store.account(account.id);
   return now?.uid === account.uid ? now : undefined;
 }
@@ -153,13 +153,13 @@ export async function reload(deps: { access: Access; media: Media; index: Search
 }
 
 /** The item as a bookmark in ADDED: the stored one if it is saved already, with the item's content if it was fetched. */
-function added(item: Item, plugin: string, accountId: string, fetched: boolean): Bookmark {
+function added(item: Item, plugin: string, accountId: string, fetched: boolean, handoff = false): Bookmark {
   const id = `${accountId}:${item.externalId}`;
-  const stored = store.bookmark(id);
+  const stored = store.bookmark(id) ?? store.claimed(plugin, item.externalId);
   const b = stored
     ? fetched ? merge(stored, item) : stored
     : { ...item, id, accountId, plugin, savedAt: new Date().toISOString(), attachments: item.attachments ?? [], meta: item.meta ?? {}, collections: [], tags: [] };
-  return b.collections.includes(ADDED) ? b : { ...b, collections: [...b.collections, ADDED] };
+  return handoff || b.collections.includes(ADDED) ? b : { ...b, collections: [...b.collections, ADDED] };
 }
 
 /** Tests shorten this; the app never does. */
@@ -186,13 +186,13 @@ const reads = new Map<string, Item>();
  * (the first by default) reads it. Throws a readable error; a local-network link is only an error for a preview, a save keeps it unread.
  * quick skips the signed-in read (using a recent one if there is one); unread then says that read is still to be done.
  */
-export async function resolveLink(href: string, access: Access, preview = false, choice?: string, quick = false): Promise<{ bookmark: Bookmark; claims: Plugin[]; unread?: boolean }> {
+export async function resolveLink(href: string, access: Access | undefined, preview = false, choice?: string, quick = false, bulk?: { item: Handoff; plugins: Plugin[] }): Promise<{ bookmark: Bookmark; claims: Plugin[]; unread?: boolean }> {
   const url = httpUrl(href);
   if (!url) throw new Error(`Not an http(s) link: ${href}`);
   // web takes every link, so the others are asked first.
-  const plugins = (await loadPlugins()).sort((a, b) => Number(a.id === "web") - Number(b.id === "web"));
+  const plugins = (bulk?.plugins ?? await loadPlugins()).sort((a, b) => Number(a.id === "web") - Number(b.id === "web"));
 
-  const bare: LinkMeta = { url: normalise(url), title: url.hostname, siteName: url.hostname };
+  const bare: LinkMeta = { url: normalise(url), title: bulk?.item.title || url.hostname, siteName: url.hostname };
   const readPage = () =>
     readMeta(url).catch((e) => {
       if (preview || e.name !== "LocalNetwork") throw e;
@@ -201,14 +201,14 @@ export async function resolveLink(href: string, access: Access, preview = false,
   const reader = (p: Plugin) => (p.fetch ? store.accounts().find((a) => a.plugin === p.id && a.status !== "needs_auth") : undefined);
   const key = (p: Plugin) => `${p.id} ${url.href}`;
   // Each plugin is asked once (a claim may call its public API): with the page's metadata, unless a signed-in read may make the page unneeded.
-  const pageFirst = !plugins.some((p) => reader(p) && (!quick || reads.has(key(p))));
-  const first = pageFirst ? await readPage() : bare;
+  const pageFirst = !!bulk || !plugins.some((p) => reader(p) && (!quick || reads.has(key(p))));
+  const first = pageFirst && !bulk ? await readPage() : bare;
   const claimed = await Promise.all(plugins.map((p) => (p.id === "web" ? undefined : claim(p, url, first))));
   const claims = plugins.filter((_, i) => claimed[i]);
   const chosen = choice === undefined ? claims[0] : claims.find((p) => p.id === choice);
   if (choice !== undefined && !chosen) throw new Error(`${choice} does not take this link`);
-  const account = chosen && reader(chosen);
-  if (chosen && account) {
+  const account = !bulk && chosen && reader(chosen);
+  if (chosen && account && access) {
     let item = reads.get(key(chosen));
     if (!item && !quick) {
       item = await fetchPost(access, chosen, account, url).catch((e) => void console.warn(`${chosen.id} could not read ${url}: ${e}`));
@@ -227,7 +227,8 @@ export async function resolveLink(href: string, access: Access, preview = false,
     if (!item) continue;
     // Under the plugin's account when there is one, so the link merges with its synced copy.
     const accountId = store.accounts().find((a) => a.plugin === plugin.id)?.id ?? plugin.id;
-    return { bookmark: added(item, plugin.id, accountId, false), claims, unread: quick && !!account };
+    const saved = bulk && plugin.fetch ? { ...item, partial: true as const } : item;
+    return { bookmark: added(saved, plugin.id, accountId, false, !!bulk), claims, unread: quick && !!account };
   }
   throw new Error("No plugin takes links: plugins/web.ts is missing");
 }
@@ -244,4 +245,16 @@ export function moveLinks() {
     store.saveBookmark({ ...b, collections: [...new Set(b.collections.map((c) => (c === "Links" ? ADDED : c)))] });
   }
   store.setSetting("linksMoved", true);
+}
+
+/** File a claim without fetching the page or opening a signed-in session. */
+export async function fileHandoff(item: Handoff, account: Pick<Account, "id" | "plugin" | "uid">, collection: string, plugins: Plugin[]) {
+  const { bookmark } = await resolveLink(item.url, undefined, false, undefined, true, { item, plugins });
+  if (account.uid && !stillOurs(account)) throw new Error("account deleted");
+  const stored = store.claimed(bookmark.plugin, bookmark.externalId);
+  const b = stored ?? bookmark;
+  const filing = { account: account.id, plugin: account.plugin, collection, folder: item.folder ?? [] };
+  if (stored) store.fileBookmark(stored, filing);
+  else store.saveBookmark(b, filing);
+  return { bookmark: b, fresh: !stored };
 }

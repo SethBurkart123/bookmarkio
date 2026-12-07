@@ -270,7 +270,7 @@ test("test() is a dry run per feed on the plugin file as it is now", async () =>
          async *sync(ctx, feed) { ctx.log("${version} " + feed.id); for (let i = 0; i < 10; i++) yield { externalId: "${version}-" + feed.id + i, url: "u", text: "t" }; } };`,
     );
   account("dry", { plugin: "sync-dry" });
-  const externalIdsPerFeed = (r: Awaited<ReturnType<typeof sync.test>>) => r.feeds.map((f) => [f.feed.name, f.items.map((i) => i.externalId)]);
+  const externalIdsPerFeed = (r: Awaited<ReturnType<typeof sync.test>>) => r.feeds.map((f) => [f.feed.name, f.items.map((i) => "handoff" in i ? i.url : i.externalId)]);
 
   await write("v1");
   const first = await sync.test("dry", 3);
