@@ -121,7 +121,7 @@ export function Confirm({ label, question, description, onConfirm }: { label: st
         </AlertDialogHeader>
         <AlertDialogFooter variant="bare" className="mt-6 flex-row justify-end p-0">
           <AlertDialogClose render={<Button variant="ghost" disabled={busy} />}>Cancel</AlertDialogClose>
-          <Button variant="secondary" className="text-destructive-foreground" loading={busy} onClick={confirm}>
+          <Button variant="destructive" loading={busy} onClick={confirm}>
             {label}
           </Button>
         </AlertDialogFooter>
