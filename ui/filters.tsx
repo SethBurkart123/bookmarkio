@@ -22,22 +22,19 @@ import {
   SidebarGroup,
   SidebarGroupLabel,
   SidebarMenu,
-  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
   useSidebar,
-} from "@/components/ui/sidebar";
+} from "@/components/fluid/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 const CLOSED = "bookmarkest.closed-platforms"; // also holds TAGS when the tag list is folded
 const TAGS = "#tags";
 const number = new Intl.NumberFormat();
-/** Every sidebar row: medium weight, hover a half-strength tint so it never looks like the selected fill. */
-export const ROW = "font-medium hover:bg-sidebar-accent/50 data-[active=true]:text-foreground";
 // The platforms' own collection names; anything else is a list.
 const COLLECTION_ICONS: Record<string, LucideIcon> = {
   bookmarks: BookmarkIcon,
@@ -90,8 +87,7 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
       <SidebarGroup>
         <SidebarMenu className="gap-0">
           <SidebarMenuItem>
-            <SidebarMenuButton className={ROW} isActive={at({})} aria-pressed={at({})} onClick={() => pick({})}>
-              <LayersIcon className="text-muted-foreground" />
+            <SidebarMenuButton icon={LayersIcon} isActive={at({})} aria-pressed={at({})} onClick={() => pick({})}>
               <Choice name="All posts" count={total} />
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -111,27 +107,27 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
             return (
               <SidebarMenuItem key={p.id}>
                 <SidebarMenuButton
-                  className={cn(ROW, "group/row group-has-data-[sidebar=menu-action]/menu-item:pe-2")}
                   isActive={pressed}
                   aria-pressed={pressed}
                   onClick={() => pick({ plugin: p.id })}
                 >
                   {/* With collections, the chevron takes the icon's place while the row is hovered. */}
-                  <span className={cn("grid size-4 shrink-0 place-items-center", folds && "group-hover/row:invisible pointer-coarse:invisible")}>{icon}</span>
+                  <span className={cn("grid size-4 shrink-0 place-items-center", folds && "group-has-[>button:hover]/menu-item:invisible pointer-coarse:invisible")}>{icon}</span>
                   <Choice name={p.name} count={p.count} />
                 </SidebarMenuButton>
                 {folds && (
-                  <SidebarMenuAction
-                    className="right-auto left-1.5 opacity-0 hover:opacity-100 focus-visible:opacity-100 peer-hover/menu-button:opacity-100 pointer-coarse:opacity-100"
+                  <button
+                    type="button"
+                    className="absolute top-1 left-1 z-10 grid size-6 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 peer-hover/menu-button:opacity-100 pointer-coarse:opacity-100"
                     aria-label={p.name}
                     aria-expanded={open}
                     onClick={() => toggle(p.id)}
                   >
-                    <ChevronRightIcon className={cn(open && "rotate-90")} />
-                  </SidebarMenuAction>
+                    <ChevronRightIcon className={cn("size-4 transition-transform", open && "rotate-90")} />
+                  </button>
                 )}
-                {open && (
-                  <SidebarMenuSub className="me-0 gap-0 pe-0">
+                {folds && (
+                  <SidebarMenuSub open={open} className="gap-0">
                     {collections.map((c) => {
                       const pressed = at({ plugin: p.id, collection: c.name });
                       const Icon = collectionIcon(c.name);
@@ -139,12 +135,12 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
                         <SidebarMenuSubItem key={c.name}>
                           <SidebarMenuSubButton
                             render={<button type="button" />}
-                            className={cn(ROW, "w-full text-start font-medium sm:h-8 [&>svg]:text-muted-foreground")}
+                            className="h-8"
+                            icon={Icon}
                             isActive={pressed}
                             aria-pressed={pressed}
                             onClick={() => pick({ plugin: p.id, collection: c.name })}
                           >
-                            <Icon />
                             <Choice name={c.name} count={c.count} />
                           </SidebarMenuSubButton>
                         </SidebarMenuSubItem>
@@ -158,21 +154,14 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
         </SidebarMenu>
       </SidebarGroup>
       {tags.length > 0 && (
-        <SidebarGroup>
-          <SidebarGroupLabel
-            render={<button type="button" aria-expanded={tagsOpen} onClick={() => toggle(TAGS)} />}
-            className="w-fit gap-1 text-muted-foreground hover:text-foreground"
-          >
-            Tags
-            <ChevronDownIcon className={cn("size-3", !tagsOpen && "-rotate-90")} />
-          </SidebarGroupLabel>
-          {tagsOpen && <SidebarMenu className="gap-0">
+        <SidebarGroup collapsible open={tagsOpen} onOpenChange={() => toggle(TAGS)}>
+          <SidebarGroupLabel>Tags</SidebarGroupLabel>
+          <SidebarMenu className="gap-0">
             {tags
               .filter((t, i) => allTags || i < 8 || t.name === tag)
               .map((t) => (
                 <SidebarMenuItem key={t.name}>
                   <SidebarMenuButton
-                    className={ROW}
                     isActive={at({ tag: t.name })}
                     aria-pressed={at({ tag: t.name })}
                     onClick={() => pick({ tag: t.name })}
@@ -186,13 +175,12 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
               ))}
             {tags.length > 8 && (
               <SidebarMenuItem>
-                <SidebarMenuButton className={cn(ROW, "text-muted-foreground")} onClick={() => setAllTags(!allTags)}>
-                  {allTags ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                <SidebarMenuButton icon={allTags ? ChevronUpIcon : ChevronDownIcon} onClick={() => setAllTags(!allTags)}>
                   {allTags ? "Show fewer" : `Show all ${number.format(tags.length)}`}
                 </SidebarMenuButton>
               </SidebarMenuItem>
             )}
-          </SidebarMenu>}
+          </SidebarMenu>
         </SidebarGroup>
       )}
     </>

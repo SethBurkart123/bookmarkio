@@ -16,9 +16,9 @@ import {
   AutocompletePrimitive,
 } from "@/components/ui/autocomplete";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
-import { SidebarTrigger } from "@/components/ui/sidebar";
+import { SidebarTrigger } from "@/components/fluid/sidebar";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "@/lib/utils";
 
 export type View = "feed" | "table";
@@ -175,7 +175,7 @@ export function TopBar({ facets, accounts, plugins, filter, onFilter, onAdd, onS
   return (
     <header data-drag-region className="grid shrink-0 grid-cols-[1fr_minmax(0,32rem)_1fr] items-start gap-x-3 border-b px-3 py-2">
       <div className="flex h-8 items-center">
-        <SidebarTrigger className="min-[800px]:invisible" />
+        <SidebarTrigger size="icon-compact" />
       </div>
       <div className="min-w-0">
         <Autocomplete
@@ -207,7 +207,7 @@ export function TopBar({ facets, accounts, plugins, filter, onFilter, onAdd, onS
               <Kbd className="group-focus-within/field:hidden">/</Kbd>
             )}
           </label>
-          <AutocompletePopup anchor={field} sideOffset={6} className="w-(--anchor-width) rounded-xl *:min-w-0">
+          <AutocompletePopup anchor={field} sideOffset={6} className="w-(--anchor-width) rounded-xl border-0 bg-surface-3 shadow-surface-3 before:hidden *:min-w-0">
             <AutocompleteList>
               {(group: Group) => (
                 <AutocompleteGroup key={group.value} items={group.items}>
@@ -217,7 +217,7 @@ export function TopBar({ facets, accounts, plugins, filter, onFilter, onAdd, onS
                       <AutocompleteItem
                         key={e.key}
                         value={e}
-                        className="gap-2.5 rounded-md px-2 sm:min-h-8 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
+                        className="gap-2.5 rounded-lg px-2 data-highlighted:bg-hover sm:min-h-8 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
                         onClick={() => choose(e, group.value)}
                       >
                         {e.icon}
@@ -250,15 +250,10 @@ export function TopBar({ facets, accounts, plugins, filter, onFilter, onAdd, onS
       </div>
       <SegmentedControl size="sm" className="justify-self-end" role="group" aria-label="View">
         {VIEWS.map(({ value, label, Icon }) => (
-          <Tooltip key={value}>
-            <TooltipTrigger
-              render={
-                <SegmentedControlItem aria-label={label} aria-pressed={view === value} data-pressed={view === value ? "" : undefined} onClick={() => onView(value)} />
-              }
-            >
+          <Tooltip key={value} content={label} side="bottom">
+            <SegmentedControlItem aria-label={label} aria-pressed={view === value} data-pressed={view === value ? "" : undefined} onClick={() => onView(value)}>
               <Icon />
-            </TooltipTrigger>
-            <TooltipPopup side="bottom">{label}</TooltipPopup>
+            </SegmentedControlItem>
           </Tooltip>
         ))}
       </SegmentedControl>

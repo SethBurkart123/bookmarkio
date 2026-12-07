@@ -1,15 +1,15 @@
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { PlusIcon, SettingsIcon, TriangleAlertIcon, WifiOffIcon } from "lucide-react";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Account, Api, AppEvent, Facets } from "../src/contracts.ts";
 import { Add } from "./add.tsx";
 import { api } from "./api.ts";
 import { Feed, type Filter } from "./feed.tsx";
-import { Filters, ROW } from "./filters.tsx";
+import { Filters } from "./filters.tsx";
 import { Settings } from "./settings.tsx";
 import { TopBar, type View } from "./topbar.tsx";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/fluid/button";
 import {
   Sidebar,
   SidebarContent,
@@ -21,8 +21,9 @@ import {
   SidebarMenuItem,
   SidebarProvider,
   useSidebar,
-} from "@/components/ui/sidebar";
+} from "@/components/fluid/sidebar";
 import { ToastProvider, toastManager } from "@/components/ui/toast";
+import { FluidProvider } from "@/lib/fluid-provider";
 
 const VIEW = "bookmarkest.view";
 
@@ -125,10 +126,8 @@ function App() {
       <Sidebar variant="inset">
         {/* In the desktop window the strip above the button is the title bar: it drags and clears the traffic lights. */}
         <SidebarHeader data-drag-region className="in-data-desktop:pt-10">
-          <Button className="w-full justify-start" onClick={() => setAdding(true)}>
-            <PlusIcon />
+          <Button className="w-full" leadingIcon={PlusIcon} shortcut="C" onClick={() => setAdding(true)}>
             Add link
-            <kbd className="ms-auto font-sans text-xs opacity-64">C</kbd>
           </Button>
         </SidebarHeader>
         <SidebarContent>{facets && <Filters facets={facets} accounts={accounts} plugins={plugins} filter={filter} onFilter={setFilter} />}</SidebarContent>
@@ -141,17 +140,16 @@ function App() {
               </SidebarMenuItem>
             )}
             <SidebarMenuItem>
-              <SidebarMenuButton className={ROW} onClick={() => openSettings(stuck?.plugin)}>
-                <SettingsIcon className="text-muted-foreground" />
+              <SidebarMenuButton icon={SettingsIcon} onClick={() => openSettings(stuck?.plugin)}>
                 Settings
-                {stuck && <TriangleAlertIcon className="ms-auto text-warning-foreground" aria-label="Needs attention" role="img" />}
+                {stuck && <TriangleAlertIcon className="ms-auto size-4 text-warning-foreground" aria-label="Needs attention" role="img" />}
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
       {/* The content is one inset panel on the darker window, like a sheet of paper on a desk. */}
-      <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-[calc(100svh-1rem)] md:border">
+      <SidebarInset className="h-svh overflow-hidden md:h-[calc(100svh-1rem)] md:border">
         <TopBar
           facets={facets}
           accounts={accounts ?? []}
@@ -176,10 +174,12 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   // Base UI would inject a <style> tag, which the CSP blocks; index.css ships that rule instead.
   <CSPProvider disableStyleElements>
-    <ToastProvider>
-      <SidebarProvider style={{ "--sidebar-width": "15rem" } as CSSProperties}>
-        <App />
-      </SidebarProvider>
-    </ToastProvider>
+    <FluidProvider>
+      <ToastProvider>
+        <SidebarProvider width="15rem">
+          <App />
+        </SidebarProvider>
+      </ToastProvider>
+    </FluidProvider>
   </CSPProvider>,
 );
