@@ -3,10 +3,8 @@
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
-import { XIcon } from "lucide-react";
 import type React from "react";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
 export const Sheet: typeof SheetPrimitive.Root = SheetPrimitive.Root;
@@ -70,17 +68,13 @@ export function SheetViewport({
 export function SheetPopup({
   className,
   children,
-  showCloseButton = true,
   side = "right",
   variant = "default",
-  closeProps,
   portalProps,
   ...props
 }: SheetPrimitive.Popup.Props & {
-  showCloseButton?: boolean;
   side?: "right" | "left" | "top" | "bottom";
   variant?: "default" | "inset";
-  closeProps?: SheetPrimitive.Close.Props;
   portalProps?: SheetPrimitive.Portal.Props;
 }): React.ReactElement {
   return (
@@ -106,16 +100,6 @@ export function SheetPopup({
           {...props}
         >
           {children}
-          {showCloseButton && (
-            <SheetPrimitive.Close
-              aria-label="Close"
-              className="absolute end-2 top-2"
-              render={<Button size="icon" variant="ghost" />}
-              {...closeProps}
-            >
-              <XIcon />
-            </SheetPrimitive.Close>
-          )}
         </SheetPrimitive.Popup>
       </SheetViewport>
     </SheetPortal>

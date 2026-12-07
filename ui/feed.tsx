@@ -218,7 +218,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
             row(selected)?.focus();
           }}
         >
-          <SheetPopup showCloseButton={false} className="max-w-140 max-md:w-full max-md:max-w-none">
+          <SheetPopup className="max-w-140 max-md:w-full max-md:max-w-none">
             <SheetTitle className="sr-only">Post</SheetTitle>
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-popover">{detail}</div>
           </SheetPopup>

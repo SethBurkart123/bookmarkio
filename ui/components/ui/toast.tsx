@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import type React from "react";
 import { cn } from "@/lib/utils";
-import { buttonVariants } from "@/components/ui/button";
 
 const TOAST_ICONS = {
   error: CircleAlertIcon,
@@ -152,14 +151,6 @@ function Toasts({
                     />
                   </div>
                 </div>
-                {toast.actionProps && (
-                  <Toast.Action
-                    className={buttonVariants({ size: "xs" })}
-                    data-slot="toast-action"
-                  >
-                    {toast.actionProps.children}
-                  </Toast.Action>
-                )}
               </Toast.Content>
             </Toast.Root>
           );
@@ -240,14 +231,6 @@ function AnchoredToasts({
                         />
                       </div>
                     </div>
-                    {toast.actionProps && (
-                      <Toast.Action
-                        className={buttonVariants({ size: "xs" })}
-                        data-slot="toast-action"
-                      >
-                        {toast.actionProps.children}
-                      </Toast.Action>
-                    )}
                   </Toast.Content>
                 )}
               </Toast.Root>
