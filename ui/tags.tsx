@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { TAG_COLORS, type Api, type Facets, type TagStyle } from "../src/contracts.ts";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/fluid/button";
 import { Combobox, ComboboxList, ComboboxPopup } from "@/components/ui/combobox";
 import { cn } from "@/lib/utils";
 
@@ -185,8 +185,7 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
               <PlusIcon />
             </Button>
           ) : (
-            <Button variant="ghost" size="xs" className="-ms-2 rounded-full text-muted-foreground">
-              <PlusIcon />
+            <Button variant="ghost" size="xs" leadingIcon={PlusIcon} className="-ms-2 rounded-full text-muted-foreground">
               Add tag
             </Button>
           ))

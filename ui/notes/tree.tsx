@@ -17,28 +17,19 @@ import {
 import { type DragEvent, useEffect, useState } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
-import { ROW } from "../filters.tsx";
+import { ConfirmPopup } from "../controls.tsx";
 import { createPage, openPage, pageTitle, usePages } from "./pages.ts";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+import { AlertDialog } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/fluid/button";
 import { DropdownContent, DropdownEmpty, DropdownMenu, DropdownSearch, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
-import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
+import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuAction, SidebarMenuActions, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/fluid/sidebar";
 import { cn } from "@/lib/utils";
 
 const OPEN = "bookmarkest.open-pages"; // also holds NOTES when the whole section is folded
 const NOTES = "#notes";
 const INDENT = 24; // px per level, the step of a platform's collections, up to MAX_DEPTH levels so deep rows keep room for their title
 const MAX_DEPTH = 5;
-const ACTION = "opacity-0 group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100 pointer-coarse:opacity-100 text-muted-foreground hover:text-foreground";
 /** A drop target, drawn like the insertion line so it never reads as the selection. */
 const DROP_INTO = "ring-2 ring-inset ring-primary";
 
@@ -216,7 +207,7 @@ export function NotesTree({ selected }: { selected?: string }) {
           </div>
         ) : (
           <SidebarMenuButton
-            className={cn(ROW, "group/row pe-2! group-hover/menu-item:pe-14! group-has-data-popup-open/menu-item:pe-14!", here === "inside" && DROP_INTO, dragging === p.id && "opacity-50")}
+            className={cn("group/row", here === "inside" && DROP_INTO, dragging === p.id && "opacity-50")}
             isActive={p.id === selected}
             aria-current={p.id === selected ? "page" : undefined}
             aria-expanded={kids ? open : undefined}
@@ -241,7 +232,7 @@ export function NotesTree({ selected }: { selected?: string }) {
         )}
         {kids && renaming !== p.id && (
           <SidebarMenuAction
-            className="right-auto opacity-0 hover:opacity-100 focus-visible:opacity-100 peer-hover/menu-button:opacity-100 pointer-coarse:opacity-100"
+            className="right-auto top-1 opacity-0 hover:opacity-100 focus-visible:opacity-100 peer-hover/menu-button:opacity-100 pointer-coarse:opacity-100"
             style={{ left: 6 + inset }}
             tabIndex={-1}
             aria-hidden
@@ -250,26 +241,28 @@ export function NotesTree({ selected }: { selected?: string }) {
             <ChevronRightIcon className={cn(open && "rotate-90")} />
           </SidebarMenuAction>
         )}
-        <DropdownMenu>
-          <SidebarMenuAction render={<DropdownTrigger />} className={cn(ACTION, "right-7")} aria-label={`More for ${pageTitle(p)}`} title="More">
-            <EllipsisIcon />
+        <SidebarMenuActions showOnHover>
+          <DropdownMenu>
+            <SidebarMenuAction render={<DropdownTrigger />} aria-label={`More for ${pageTitle(p)}`} title="More">
+              <EllipsisIcon />
+            </SidebarMenuAction>
+            <DropdownContent align="start" className="w-52">
+              <MenuItem index={0} icon={FilePlusIcon} label="New page inside" onSelect={() => add(p.id)} />
+              {p.kind && <MenuItem index={1} icon={FolderPlusIcon} label="New folder inside" onSelect={() => add(p.id, "folder")} />}
+              {p.kind && <MenuItem index={2} icon={PencilIcon} label="Rename" onSelect={() => setRenaming(p.id)} />}
+              <DropdownSub>
+                <DropdownSubTrigger index={p.kind ? 3 : 1} icon={FolderInputIcon} label="Move to…" />
+                <DropdownSubContent className="w-60">
+                  <MoveTo page={p} tree={tree} onMove={(parentId) => move(p.id, parentId)} />
+                </DropdownSubContent>
+              </DropdownSub>
+              <MenuItem index={p.kind ? 4 : 2} icon={Trash2Icon} label="Delete" destructive onSelect={() => setDeleting(p)} />
+            </DropdownContent>
+          </DropdownMenu>
+          <SidebarMenuAction aria-label={`New page in ${pageTitle(p)}`} title="New page inside" onClick={() => add(p.id)}>
+            <PlusIcon />
           </SidebarMenuAction>
-          <DropdownContent align="start" className="w-52">
-            <MenuItem index={0} icon={FilePlusIcon} label="New page inside" onSelect={() => add(p.id)} />
-            {p.kind && <MenuItem index={1} icon={FolderPlusIcon} label="New folder inside" onSelect={() => add(p.id, "folder")} />}
-            {p.kind && <MenuItem index={2} icon={PencilIcon} label="Rename" onSelect={() => setRenaming(p.id)} />}
-            <DropdownSub>
-              <DropdownSubTrigger index={p.kind ? 3 : 1} icon={FolderInputIcon} label="Move to…" />
-              <DropdownSubContent className="w-60">
-                <MoveTo page={p} tree={tree} onMove={(parentId) => move(p.id, parentId)} />
-              </DropdownSubContent>
-            </DropdownSub>
-            <MenuItem index={p.kind ? 4 : 2} icon={Trash2Icon} label="Delete" destructive onSelect={() => setDeleting(p)} />
-          </DropdownContent>
-        </DropdownMenu>
-        <SidebarMenuAction className={ACTION} aria-label={`New page in ${pageTitle(p)}`} title="New page inside" onClick={() => add(p.id)}>
-          <PlusIcon />
-        </SidebarMenuAction>
+        </SidebarMenuActions>
       </SidebarMenuItem>
     );
   });
@@ -314,7 +307,7 @@ export function NotesTree({ selected }: { selected?: string }) {
       {sectionOpen && (
         <SidebarMenu className="gap-0">
           <SidebarMenuItem>
-            <SidebarMenuButton className={ROW} isActive={selected === "graph"} aria-current={selected === "graph" ? "page" : undefined} onClick={() => go("graph")}>
+            <SidebarMenuButton isActive={selected === "graph"} aria-current={selected === "graph" ? "page" : undefined} onClick={() => go("graph")}>
               <WaypointsIcon className="text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate">Graph</span>
             </SidebarMenuButton>
@@ -323,18 +316,14 @@ export function NotesTree({ selected }: { selected?: string }) {
         </SidebarMenu>
       )}
       <AlertDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(undefined)}>
-        <AlertDialogPopup>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete “{deleting && pageTitle(deleting)}”?</AlertDialogTitle>
-            {n > 0 && !deleting?.kind && <AlertDialogDescription>{n === 1 ? "Its sub-page goes with it." : `Its ${n} sub-pages go with it.`}</AlertDialogDescription>}
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
-            <Button variant="destructive" onClick={() => (remove(deleting!), setDeleting(undefined))}>
-              {!deleting?.kind ? "Delete page" : n ? `Delete folder and ${n === 1 ? "1 item" : `${n} items`}` : "Delete folder"}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
+        <ConfirmPopup
+          question={`Delete “${deleting ? pageTitle(deleting) : ""}”?`}
+          description={n > 0 && !deleting?.kind ? (n === 1 ? "Its sub-page goes with it." : `Its ${n} sub-pages go with it.`) : undefined}
+        >
+          <Button variant="destructive" onClick={() => (remove(deleting!), setDeleting(undefined))}>
+            {!deleting?.kind ? "Delete page" : n ? `Delete folder and ${n === 1 ? "1 item" : `${n} items`}` : "Delete folder"}
+          </Button>
+        </ConfirmPopup>
       </AlertDialog>
     </SidebarGroup>
   );

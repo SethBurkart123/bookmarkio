@@ -20,9 +20,9 @@ import {
   AutocompletePrimitive,
 } from "@/components/ui/autocomplete";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
-import { SidebarTrigger } from "@/components/ui/sidebar";
+import { SidebarTrigger, useSidebar } from "@/components/fluid/sidebar";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "@/lib/utils";
 
 export type View = "feed" | "table" | "grid";
@@ -59,6 +59,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
   const [results, setResults] = useState<Results>();
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null); // the field and the picked filters under it; the list opens below both
+  const { isMobile } = useSidebar();
   const highlighted = useRef<Entry>(undefined);
   const from = useRef<{ sent?: Single[]; base: Single[] }>({ base: [] }); // the selection as the sidebar or a feed tag left it; the search adds to it
   const query = text.trim();
@@ -209,7 +210,8 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
   return (
     <header data-drag-region className="grid shrink-0 grid-cols-[1fr_minmax(0,32rem)_1fr] items-start gap-x-3 border-b px-3 py-2">
       <div className="flex h-8 items-center">
-        <SidebarTrigger className="min-[800px]:invisible" />
+        {/* The sidebar is always there on desktop; only a narrow window folds it into a sheet. */}
+        {isMobile && <SidebarTrigger size="icon-compact" />}
       </div>
       <div ref={box} className="min-w-0">
         <Autocomplete
@@ -287,15 +289,10 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
         {view === "grid" && <TileSize />}
         <SegmentedControl size="sm" role="group" aria-label="View">
           {VIEWS.map(({ value, label, Icon }) => (
-            <Tooltip key={value}>
-              <TooltipTrigger
-                render={
-                  <SegmentedControlItem aria-label={label} aria-pressed={view === value} data-pressed={view === value ? "" : undefined} onClick={() => onView(value)} />
-                }
-              >
+            <Tooltip key={value} content={label} side="bottom">
+              <SegmentedControlItem aria-label={label} aria-pressed={view === value} data-pressed={view === value ? "" : undefined} onClick={() => onView(value)}>
                 <Icon />
-              </TooltipTrigger>
-              <TooltipPopup side="bottom">{label}</TooltipPopup>
+              </SegmentedControlItem>
             </Tooltip>
           ))}
         </SegmentedControl>

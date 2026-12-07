@@ -11,6 +11,7 @@ import { StarterKit } from "@tiptap/starter-kit";
 import { Bold, Code, Italic, Link, Strikethrough } from "lucide-react";
 import { Marked, type marked } from "marked";
 import { useLayoutEffect, useRef, useState } from "react";
+import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "../lib/utils.ts";
 import { cleanHTML, pasteMarkdown } from "./clipboard.ts";
 import { references } from "./references.tsx";
@@ -184,30 +185,33 @@ function Toolbar({ editor }: { editor: Tiptap }) {
       {href === undefined ? (
         <>
           {MARKS.map(([mark, label, icon], i) => (
+            <Tooltip key={mark} content={label}>
+              <button
+                type="button"
+                aria-label={label}
+                aria-pressed={active[i]}
+                data-active={active[i] || undefined}
+                className={BUTTON}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor.chain().focus().toggleMark(mark).run()}
+              >
+                {icon}
+              </button>
+            </Tooltip>
+          ))}
+          <Tooltip content="Link">
             <button
-              key={mark}
               type="button"
-              aria-label={label}
-              aria-pressed={active[i]}
-              data-active={active[i] || undefined}
+              aria-label="Link"
+              aria-pressed={active[MARKS.length]}
+              data-active={active[MARKS.length] || undefined}
               className={BUTTON}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => editor.chain().focus().toggleMark(mark).run()}
+              onClick={() => setHref(editor.getAttributes("link").href ?? "")}
             >
-              {icon}
+              <Link />
             </button>
-          ))}
-          <button
-            type="button"
-            aria-label="Link"
-            aria-pressed={active[MARKS.length]}
-            data-active={active[MARKS.length] || undefined}
-            className={BUTTON}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setHref(editor.getAttributes("link").href ?? "")}
-          >
-            <Link />
-          </button>
+          </Tooltip>
         </>
       ) : (
         <input

@@ -7,9 +7,9 @@ import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
 import { Search } from "./search.tsx";
 import { AddPlatform } from "./store.tsx";
 import { Storage } from "./storage.tsx";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogPopup, DialogTitle } from "@/components/ui/dialog";
-import { Switch } from "@/components/ui/switch";
+import { Button } from "@/components/fluid/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/fluid/dialog";
+import { Switch } from "@/components/fluid/switch";
 import { Tabs, TabsPanel, TabsPrimitive } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
@@ -28,9 +28,9 @@ addEventListener("keydown", note, true);
 export function Settings({ open, onOpenChange, ...props }: Props & { open: boolean; onOpenChange(open: boolean): void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="row-start-1 row-end-4 h-[min(640px,calc(100dvh-2rem))] max-w-220 self-center overflow-hidden max-sm:h-[calc(100dvh-3rem)]" finalFocus={() => opener?.isConnected ? opener : true} closeProps={{ className: "absolute end-3 top-3 rounded-full before:rounded-full sm:end-5 sm:top-7" }}>
+      <DialogContent size="xl" className="flex h-[min(640px,calc(100dvh-2rem))] overflow-hidden p-0 max-sm:h-[calc(100dvh-3rem)]" finalFocus={() => (opener?.isConnected ? opener : true)} closeClassName="end-5 top-7 rounded-full">
         <Panes {...props} />
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }
@@ -59,7 +59,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
     <TabsPrimitive.Tab
       value={value}
       onClick={() => setOpened(true)}
-      className="flex h-8 w-full max-sm:h-10 items-center gap-2.5 rounded-lg px-2 font-medium text-muted-foreground text-sm outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-active:bg-accent data-active:text-foreground [&_svg]:size-4"
+      className="flex h-8 w-full max-sm:h-10 items-center gap-2.5 rounded-lg px-2 font-medium text-[13px] text-muted-foreground outline-none transition-colors duration-80 hover:bg-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-(--focus-ring) data-active:bg-active data-active:text-foreground [&_svg]:size-4"
     >
       <span className={cn("contents", dim && "*:opacity-48")}>
         {icon}
@@ -84,11 +84,11 @@ function Panes({ accounts, plugins, apply, section }: Props) {
                   {row(p.id, <PlatformIcon plugin={p} />, p.name, <span className="ms-auto me-10 flex">{cue(own, waiting)}</span>, own.length > 0 && !on)}
                   {own.length > 0 && (
                     <Switch
-                      className="absolute end-2 top-1/2 -translate-y-1/2"
+                      className="absolute end-2 top-1/2 -translate-y-1/2 p-0 [&>span:last-child]:sr-only"
+                      size="compact"
                       checked={on}
-                      tabIndex={0} // inside the tab list Base UI leaves it out of the Tab order
-                      aria-label={`Sync ${p.name}`}
-                      onCheckedChange={(enabled) => own.forEach((a) => a.enabled !== enabled && update(a.id, { enabled }))}
+                      label={`Sync ${p.name}`}
+                      onToggle={() => own.forEach((a) => a.enabled === on && update(a.id, { enabled: !on }))}
                     />
                   )}
                 </div>
@@ -105,8 +105,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
       </nav>
 
       <div className={cn("flex min-w-0 flex-1 flex-col", !opened && "max-sm:hidden")}>
-        <Button variant="ghost" size="sm" className="ms-3 mt-3 sm:hidden" onClick={() => setOpened(false)}>
-          <ChevronLeftIcon />
+        <Button variant="ghost" size="compact" className="ms-3 mt-3 self-start sm:hidden" leadingIcon={ChevronLeftIcon} onClick={() => setOpened(false)}>
           Settings
         </Button>
         {list.map((p) => (

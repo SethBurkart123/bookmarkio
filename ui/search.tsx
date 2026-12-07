@@ -5,8 +5,8 @@ import { api } from "./api.ts";
 import { Fields, IconButton, Pane, Section, SettingRow } from "./controls.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/fluid/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
+import { Switch } from "@/components/fluid/switch";
+import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "@/lib/utils";
 
 const number = new Intl.NumberFormat();
@@ -37,11 +37,10 @@ export function Search() {
                 <span className="flex items-center gap-2">
                   <span className={cn("truncate font-medium", !e.enabled && "text-muted-foreground")}>{e.name}</span>
                   {e.enabled && !e.progress && e.error && (
-                    <Tooltip>
-                      <TooltipTrigger render={<span className="flex shrink-0" />}>
+                    <Tooltip content={e.error}>
+                      <span className="flex shrink-0">
                         <TriangleAlertIcon role="img" aria-label="Failed" className="size-4 text-warning" />
-                      </TooltipTrigger>
-                      <TooltipPopup>{e.error}</TooltipPopup>
+                      </span>
                     </Tooltip>
                   )}
                 </span>
@@ -55,21 +54,22 @@ export function Search() {
                   <span className="h-1.5 w-24 overflow-hidden rounded-full bg-muted max-sm:hidden">
                     <span className="block h-full rounded-full bg-brand/70" style={{ width: `${(e.progress.done / e.progress.total) * 100}%` }} />
                   </span>
-                  <IconButton label="Stop indexing" variant="ghost" size="icon-sm" className="text-muted-foreground" onClick={() => api("POST /api/search/cancel", { body: { engine: e.id } }).then(load)}>
+                  <IconButton label="Stop indexing" size="icon-sm" onClick={() => api("POST /api/search/cancel", { body: { engine: e.id } }).then(load)}>
                     <XIcon />
                   </IconButton>
                 </>
               ) : (
                 e.enabled && (
-                  <IconButton label="Rebuild index" variant="ghost" size="icon-sm" className="text-muted-foreground" onClick={() => api("POST /api/search/reindex", { body: { engine: e.id } }).then(load)}>
+                  <IconButton label="Rebuild index" size="icon-sm" onClick={() => api("POST /api/search/reindex", { body: { engine: e.id } }).then(load)}>
                     <RotateCwIcon />
                   </IconButton>
                 )
               )}
               <Switch
+                className="p-0 [&>span:last-child]:sr-only"
                 checked={e.enabled}
-                aria-label={e.name}
-                onCheckedChange={(on) => set({ engines: state.engines.filter((x) => (x.id === e.id ? on : x.enabled)).map((x) => x.id) })}
+                label={e.name}
+                onToggle={() => set({ engines: state.engines.filter((x) => (x.id === e.id ? !e.enabled : x.enabled)).map((x) => x.id) })}
               />
             </SettingRow>
           ))

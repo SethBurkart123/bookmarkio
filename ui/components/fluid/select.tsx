@@ -28,10 +28,10 @@ import {
 } from "@/hooks/use-fluid-hover";
 import { useShape, usePopupShape } from "@/lib/shape-context";
 import { SizeProvider, useSize, typeClass, type SizeVariant } from "@/lib/size-context";
-import { Elevated } from "@/lib/elevated";
 import {
   PopupShield,
   popupMotionClass,
+  popupSurfaceClass,
   popupScrollAreaClass,
   popupViewportClass,
   isDisabledRow,
@@ -488,11 +488,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
             <SelectContentContext.Provider value={contentCtx}>
               <SelectPrimitive.Popup
                 render={
-                  <Elevated
-                    offset={2}
-                    shadowLevel={3}
-                    ref={ref}
-                  />
+                  <div ref={ref} />
                 }
                 // Capture phase: the primitive moves focus during its own keydown
                 // handling, so the nav flag must be set before then.
@@ -531,6 +527,8 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
                   // min-w tracks the trigger via the Positioner's --anchor-width
                   // var, matching the pre-migration minWidth: triggerRect.width.
                   `flex flex-col min-w-[var(--anchor-width)] max-h-[min(300px,var(--available-height))] overflow-hidden ${shape.container} select-none outline-none`,
+                  // bookmarkest: coss skin — coss popup surface instead of Fluid's Elevated surface ladder
+                  popupSurfaceClass,
                   className
                 )}
               >
@@ -581,7 +579,8 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
                 <FluidHoverHighlight
                   hover={hover}
                   hidden={!open}
-                  className={shape.bg}
+                  // bookmarkest: coss skin — coss row highlight colour
+                  className={`${shape.bg} bg-accent`}
                 />
 
                 {/* Focus ring */}

@@ -2,11 +2,11 @@ import { HardDriveIcon, PowerIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { accountName, type Account, type Api, type MediaPolicy } from "../src/contracts.ts";
 import { api, bytes } from "./api.ts";
-import { Confirm, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
+import { Confirm, ConfirmPopup, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import type { Plugin } from "./integrations.tsx";
-import { AlertDialog, AlertDialogClose, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+import { AlertDialog, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/fluid/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
 const KEPT = "Posts stay in your library and show their media from the original site.";
@@ -57,21 +57,12 @@ export function Storage({ accounts, plugins }: { accounts: Account[]; plugins: P
       )}
 
       <AlertDialog>
-        <AlertDialogTrigger render={<Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground" />}>
-          <PowerIcon />
-          Stop server
-        </AlertDialogTrigger>
-        <AlertDialogPopup className="sm:row-start-1 sm:row-end-4 sm:self-center">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Stop the server?</AlertDialogTitle>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
-            <Button variant="destructive" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
-              Stop server
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
+        <AlertDialogTrigger render={<Button variant="ghost" size="compact" className="justify-self-start text-muted-foreground" leadingIcon={PowerIcon} />}>Stop server</AlertDialogTrigger>
+        <ConfirmPopup question="Stop the server?">
+          <Button variant="destructive" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
+            Stop server
+          </Button>
+        </ConfirmPopup>
       </AlertDialog>
     </Pane>
   );

@@ -27,7 +27,8 @@ import { useShape } from "@/lib/shape-context";
 // ---------------------------------------------------------------------------
 
 interface SwitchProps extends HTMLAttributes<HTMLDivElement> {
-  label: string;
+  // bookmarkest: a row label may carry chips under its text.
+  label: React.ReactNode;
   checked: boolean;
   /** Called by a click, the keyboard, or a drag released past the
    *  midpoint. Update `checked` here. */
@@ -293,22 +294,14 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
             "transition-colors duration-80",
             // Only on :focus-visible, so a click leaves no ring. The 2px
             // offset is filled with the background to part it from the track.
-            "focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)] focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            // bookmarkest: coss skin — focus ring
+            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
           )}
           style={{
             width: m.trackWidth,
             height: m.trackHeight,
-            // On: the accent (--fluid-accent, #6B97FF without the token),
-            // mixing in 8% black on hover. Off: --accent, mixing in 10% of the
-            // overlay color on hover (darker in light mode, lighter in dark),
-            // crossfaded by transition-colors over 80ms.
-            backgroundColor: checked
-              ? hovered
-                ? "color-mix(in oklab, var(--fluid-accent, #6B97FF), black 8%)"
-                : "var(--fluid-accent, #6B97FF)"
-              : hovered
-                ? "color-mix(in oklab, var(--accent), rgb(var(--overlay)) 10%)"
-                : "var(--accent)",
+            // bookmarkest: coss skin — brand track on, input track off
+            backgroundColor: checked ? "var(--brand)" : "var(--input)",
           }}
           // The primitive toggles through onCheckedChange; stopping the click
           // here keeps the row's onClick from toggling a second time.
@@ -335,7 +328,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
                   {...rest}
                   // Pinned to the top-left and placed only by the x and y transforms;
                   // width and height carry the hover and press shapes.
-                  className={cn("absolute top-0 left-0 block bg-white shadow-sm", sharp ? "rounded-none" : "rounded-full")}
+                  className={cn("absolute top-0 left-0 block bg-background shadow-sm/5", sharp ? "rounded-none" : "rounded-full")}
                   initial={false}
                   style={{
                     ...(baseStyle as React.CSSProperties | undefined),

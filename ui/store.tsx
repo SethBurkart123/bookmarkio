@@ -2,13 +2,13 @@ import { CheckIcon, DownloadIcon, FileCodeIcon, FolderIcon, GitBranchIcon, Globe
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Account, Source } from "../src/contracts.ts";
 import { api } from "./api.ts";
-import { Confirm, IconButton, Pane, Section } from "./controls.tsx";
+import { Confirm, ConfirmPopup, IconButton, Pane, Section } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { CopyButton, SignInMenu, type Plugin } from "./integrations.tsx";
-import { AlertDialog, AlertDialogClose, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { AlertDialog } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/fluid/button";
+import { Card } from "@/components/fluid/card";
+import { Input } from "@/components/fluid/input";
 import { cn } from "@/lib/utils";
 
 type Props = { plugins: Plugin[]; accounts: Account[]; open(id: string): void; signIn(a: Account): void };
@@ -60,16 +60,14 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
   const action = (p: Entry, loaded?: Plugin) => {
     if (p.state === "available" || p.state === "update")
       return (
-        <Button variant="outline" size="sm" loading={busy === p.id} onClick={() => install(p)}>
-          {p.state === "update" ? <RefreshCwIcon /> : <DownloadIcon />}
+        <Button variant="tertiary" size="compact" leadingIcon={p.state === "update" ? RefreshCwIcon : DownloadIcon} loading={busy === p.id} onClick={() => install(p)}>
           {p.state === "update" ? "Update" : "Install"}
         </Button>
       );
     if (loaded?.loginUrl && !accounts.some((a) => a.plugin === p.id))
       return (
         <SignInMenu plugin={p.id} accounts={accounts} plugins={plugins} onPick={(profile) => connect(p.id, profile)}>
-          <Button variant="outline" size="sm" loading={busy === p.id}>
-            <LogInIcon />
+          <Button variant="tertiary" size="compact" leadingIcon={LogInIcon} loading={busy === p.id}>
             Connect
           </Button>
         </SignInMenu>
@@ -89,14 +87,14 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
         {all.length > 8 && (
           <div className="relative">
             <SearchIcon className="pointer-events-none absolute start-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input type="search" aria-label="Filter platforms" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} className="*:ps-9" />
+            <Input type="search" aria-label="Filter platforms" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} className="ps-9" />
           </div>
         )}
-        <Card className="divide-y">
+        <Card className="min-h-0 divide-y overflow-hidden rounded-xl border pb-0">
           {shown.map((p) => {
             const loaded = plugins.find((x) => x.id === p.id);
             return (
-              <div key={p.id} className="relative flex min-h-14 items-center gap-3 px-4 py-2.5 has-[[data-row]:hover]:bg-accent/50">
+              <div key={p.id} className="relative flex min-h-14 items-center gap-3 px-4 py-2.5 has-[[data-row]:hover]:bg-hover">
                 <span className="grid size-8 shrink-0 place-items-center rounded-lg border bg-background">
                   {/* Not the catalogue's site icon: fetching it would tell that site who is browsing the catalogue. */}
                   <PlatformIcon plugin={loaded ?? { ...p, site: undefined }} />
@@ -127,8 +125,7 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
           {!query && !all.some((p) => p.state === "available" || p.state === "update") && (
             <div className="flex min-h-12 items-center justify-between gap-3 py-2 ps-4 pe-3 text-muted-foreground text-sm">
               Nothing else to install yet
-              <Button variant="ghost" size="sm" onClick={() => sourceField.current?.focus()}>
-                <PlusIcon />
+              <Button variant="ghost" size="compact" leadingIcon={PlusIcon} onClick={() => sourceField.current?.focus()}>
                 Add a source
               </Button>
             </div>
@@ -182,7 +179,7 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
             }}
             className="flex-1 border-0 bg-transparent shadow-none before:hidden dark:bg-transparent"
           />
-          <Button type="submit" size="sm" disabled={!location.trim()} loading={busy === "add"}>
+          <Button type="submit" size="compact" disabled={!location.trim()} loading={busy === "add"}>
             Add
           </Button>
         </form>
@@ -190,16 +187,9 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
       </Section>
 
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogPopup className="sm:row-start-1 sm:row-end-4 sm:self-center">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Add this source?</AlertDialogTitle>
-            <AlertDialogDescription>Its plugins can read the accounts you sign in to. Only add sources you trust.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
-            <Button onClick={add}>Add</Button>
-          </AlertDialogFooter>
-        </AlertDialogPopup>
+        <ConfirmPopup question="Add this source?" description="Its plugins can read the accounts you sign in to. Only add sources you trust.">
+          <Button onClick={add}>Add</Button>
+        </ConfirmPopup>
       </AlertDialog>
 
       <Section title="Build one with your agent">
@@ -212,7 +202,7 @@ export function AddPlatform({ plugins, accounts, open, signIn }: Props) {
             onChange={(e) => setSite(e.target.value)}
             className="flex-1 border-0 bg-transparent shadow-none before:hidden dark:bg-transparent"
           />
-          <CopyButton variant="outline" size="sm" disabled={!site.trim()} text={() => platformPrompt(site.trim())}>
+          <CopyButton variant="tertiary" size="compact" disabled={!site.trim()} text={() => platformPrompt(site.trim())}>
             Copy prompt
           </CopyButton>
         </div>

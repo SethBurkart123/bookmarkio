@@ -22,10 +22,8 @@ import { cn } from "@/lib/utils";
 import { useIcons } from "@/lib/icon-context";
 import { spring, exitFallbackMs } from "@/lib/springs";
 import { omit } from "@/lib/omit";
-import { useShape } from "@/lib/shape-context";
 import { useSize, useSizeVariant, typeClass } from "@/lib/size-context";
 import { SurfaceProvider, useSurface } from "@/lib/surface-context";
-import { surfaceClasses } from "@/lib/surface-classes";
 import { Button } from "@/components/fluid/button";
 
 const DIALOG_OFFSET = 4;
@@ -180,13 +178,16 @@ interface DialogContentProps extends HTMLAttributes<HTMLDivElement> {
    *  panel whose height follows its content (a command menu) keeps its top
    *  edge still. @default "center" */
   position?: "center" | "top";
+  /** Where focus goes when the dialog closes (Base UI's `finalFocus`). */
+  finalFocus?: DialogPrimitive.Popup.Props["finalFocus"];
+  /** Classes for the close button, e.g. to line it up with a header. */
+  closeClassName?: string;
 }
 
 const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
-  ({ className, children, size = "sm", container, showCloseButton = true, position = "center", ...props }, ref) => {
+  ({ className, children, size = "sm", container, showCloseButton = true, position = "center", finalFocus, closeClassName, ...props }, ref) => {
     const icons = useIcons();
     const XIcon = icons.x;
-    const shape = useShape();
     const substrate = useSurface();
     const dialogLevel = Math.min(substrate + DIALOG_OFFSET, 8);
     // The size ladder narrows the dialog one notch in compact regions —
@@ -232,7 +233,8 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
                 {...rest}
                 className={cn(
                   container ? "absolute" : "fixed",
-                  "inset-0 z-[var(--z-overlay,40)] bg-black/40 dark:bg-black/80"
+                  // bookmarkest: coss skin — coss's dim and blur, the same in both schemes
+                  "inset-0 z-[var(--z-overlay,40)] bg-black/32 backdrop-blur-sm"
                 )}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: exiting ? 0 : 1 }}
@@ -243,6 +245,7 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
         />
         <DialogPrimitive.Popup
           ref={ref}
+          finalFocus={finalFocus}
           render={(popupProps, state) => {
             const exiting = state.transitionStatus === "ending";
             const { style: baseStyle, ...baseProps } =
@@ -273,25 +276,26 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
                 className={cn(
                   container ? "absolute" : "fixed",
                   "left-1/2 z-[var(--z-modal,50)] w-[calc(100%-2rem)]",
-                  position === "top" ? "top-[12dvh]" : "top-1/2",
-                  surfaceClasses(dialogLevel),
+                  // The centring offset lives in CSS `translate`, so the recede `scale` shrinks the panel about its own centre.
+                  "-translate-x-1/2",
+                  position === "top" ? "top-[12dvh]" : "top-1/2 -translate-y-1/2",
+                  // bookmarkest: coss skin — border, popover fill, shadow and the inner edge highlight
+                  "rounded-2xl border bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
                   "p-6 focus:outline-none",
                   size === "sm" && (compact ? "max-w-[360px]" : "max-w-[400px]"),
                   size === "lg" && (compact ? "max-w-[480px]" : "max-w-[540px]"),
                   size === "xl" && (compact ? "max-w-[800px]" : "max-w-[880px]"),
-                  shape.container,
+                  "brightness-[calc(1-0.25*var(--nested-dialogs,0))] transition-[filter,scale] duration-200 sm:scale-[calc(1-0.03*var(--nested-dialogs,0))]",
                   className
                 )}
                 style={{
                   ...(baseStyle as React.CSSProperties | undefined),
                   ...(props.style as React.CSSProperties | undefined),
                 }}
-                initial={{ opacity: 0, scale: 0.97, x: "-50%", y: position === "top" ? 0 : "-50%" }}
+                initial={{ opacity: 0, scale: 0.97 }}
                 animate={{
                   opacity: exiting ? 0 : 1,
                   scale: exiting ? 0.97 : 1,
-                  x: "-50%",
-                  y: position === "top" ? 0 : "-50%",
                 }}
                 transition={exiting ? spring.slow.exit : spring.slow}
                 onAnimationComplete={() => {
@@ -305,8 +309,9 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
                       render={
                         <Button
                           variant="ghost"
-                          size="icon-sm"
-                          className="absolute right-3 top-3"
+                          // bookmarkest: coss skin — coss's 32px ghost close in the corner
+                          size="icon"
+                          className={cn("absolute end-2 top-2 size-8", closeClassName)}
                         >
                           <XIcon />
                           <span className="sr-only">Close</span>

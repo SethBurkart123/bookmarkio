@@ -1,8 +1,7 @@
-import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { DialogBackdrop, DialogPortal, DialogViewport } from "@/components/ui/dialog";
+import { Button } from "@/components/fluid/button";
+import { Dialog, DialogContent } from "@/components/fluid/dialog";
 import { api } from "./api";
 
 const IMAGE_FILE = /\.(avif|gif|jpe?g|png|webp)$/i;
@@ -74,42 +73,40 @@ export function MediaViewer() {
   const src = shown?.srcs[shown.at];
   const many = (shown?.srcs.length ?? 0) > 1;
   const go = (step: number) => setShown((s) => s && { ...s, at: (s.at + step + s.srcs.length) % s.srcs.length });
-  const edge = "fixed top-1/2 size-10 -translate-y-1/2 rounded-full bg-black/50 text-white hover:bg-black/70";
+  const edge = "absolute top-1/2 size-10 -translate-y-1/2 rounded-full bg-black/50 text-white hover:bg-black/70";
 
   return (
-    <DialogPrimitive.Root open={!!shown} onOpenChange={(open) => !open && setShown(undefined)}>
-      <DialogPortal>
-        <DialogBackdrop className="bg-black/85 backdrop-blur-none" />
-        <DialogViewport className="grid-rows-1 place-items-center">
-          <DialogPrimitive.Popup
-            aria-label="Image"
-            finalFocus={back}
-            className="outline-none"
-            onKeyDown={(e) => many && (e.key === "ArrowLeft" ? go(-1) : e.key === "ArrowRight" && go(1))}
-          >
-            <img src={src} alt="" className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] rounded-lg object-contain" />
-            {many && (
-              <>
-                <Button size="icon" variant="ghost" aria-label="Previous image" className={`${edge} start-4`} onClick={() => go(-1)}>
-                  <ChevronLeftIcon />
-                </Button>
-                <Button size="icon" variant="ghost" aria-label="Next image" className={`${edge} end-4`} onClick={() => go(1)}>
-                  <ChevronRightIcon />
-                </Button>
-              </>
-            )}
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="Open original"
-              className="fixed end-4 top-4 rounded-full bg-black/50 text-white hover:bg-black/70"
-              render={<a href={src} target="_blank" rel="noreferrer" />}
-            >
-              <ExternalLinkIcon />
+    <Dialog open={!!shown} onOpenChange={(open) => !open && setShown(undefined)}>
+      {/* The panel fills the screen as the dark scrim (over the dialog's own dim), so the arrows sit at the screen's edges and a click beside the picture closes it. */}
+      <DialogContent
+        aria-label="Image"
+        finalFocus={back}
+        showCloseButton={false}
+        className="inset-0 grid w-full max-w-none translate-x-0 translate-y-0 place-items-center rounded-none border-0 bg-black/78 p-4 shadow-none before:hidden"
+        onClick={(e) => e.target === e.currentTarget && setShown(undefined)}
+        onKeyDown={(e) => many && (e.key === "ArrowLeft" ? go(-1) : e.key === "ArrowRight" && go(1))}
+      >
+        <img src={src} alt="" className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] rounded-lg object-contain" />
+        {many && (
+          <>
+            <Button size="icon" variant="ghost" aria-label="Previous image" className={`${edge} start-4`} onClick={() => go(-1)}>
+              <ChevronLeftIcon />
             </Button>
-          </DialogPrimitive.Popup>
-        </DialogViewport>
-      </DialogPortal>
-    </DialogPrimitive.Root>
+            <Button size="icon" variant="ghost" aria-label="Next image" className={`${edge} end-4`} onClick={() => go(1)}>
+              <ChevronRightIcon />
+            </Button>
+          </>
+        )}
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="Open original"
+          className="absolute end-4 top-4 rounded-full bg-black/50 text-white hover:bg-black/70"
+          render={<a href={src} target="_blank" rel="noreferrer" />}
+        >
+          <ExternalLinkIcon />
+        </Button>
+      </DialogContent>
+    </Dialog>
   );
 }

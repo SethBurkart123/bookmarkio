@@ -6,7 +6,7 @@ import type { Plugin, TimelineProps } from "./feed.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { typing } from "./keys.ts";
 import { TagPill, type Tag } from "./tags.tsx";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "@/lib/utils";
 
 const SIZES = [180, 240, 320, 420]; // px, a tile's narrowest width at each step of TileSize
@@ -59,27 +59,22 @@ const useSize = () => useSyncExternalStore(onSize, () => size);
 /** Smaller or larger tiles; the panel's width still sets how many fit in a row. */
 export function TileSize() {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <input
-            type="range"
-            min={0}
-            max={SIZES.length - 1}
-            value={useSize()}
-            aria-label="Tile size"
-            className="w-16 cursor-pointer accent-foreground"
-            onChange={(e) => {
-              size = e.target.valueAsNumber;
-              try {
-                localStorage.setItem(SIZE, String(size));
-              } catch {}
-              dispatchEvent(new Event("bookmarkest:tile"));
-            }}
-          />
-        }
+    <Tooltip content="Tile size" side="bottom">
+      <input
+        type="range"
+        min={0}
+        max={SIZES.length - 1}
+        value={useSize()}
+        aria-label="Tile size"
+        className="w-16 cursor-pointer accent-foreground"
+        onChange={(e) => {
+          size = e.target.valueAsNumber;
+          try {
+            localStorage.setItem(SIZE, String(size));
+          } catch {}
+          dispatchEvent(new Event("bookmarkest:tile"));
+        }}
       />
-      <TooltipPopup side="bottom">Tile size</TooltipPopup>
     </Tooltip>
   );
 }

@@ -2,9 +2,9 @@ import { ScanIcon, WaypointsIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PageGraph } from "../../src/contracts.ts";
 import { api } from "../api.ts";
-import { Button } from "../components/ui/button.tsx";
+import { Button } from "../components/fluid/button.tsx";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "../components/ui/empty.tsx";
-import { Switch } from "../components/ui/switch.tsx";
+import { Switch } from "../components/fluid/switch.tsx";
 import type { Plugin } from "../feed.tsx";
 import { faviconOf } from "../filters.tsx";
 import { openPage, usePages } from "./pages.ts";
@@ -54,19 +54,19 @@ export function Graph({ current }: { current?: string }) {
         </Empty>
       )}
       <div className="absolute top-3 right-3 flex items-center gap-1">
-        <label className="flex items-center gap-2 px-2 text-muted-foreground text-sm">
-          <Switch
-            checked={bookmarks}
-            onCheckedChange={(on) => {
-              setBookmarks(on);
-              try {
-                localStorage.setItem(BOOKMARKS, String(on));
-              } catch {}
-            }}
-          />
-          Bookmarks
-        </label>
-        <Button variant="ghost" size="icon-sm" aria-label="Fit" onClick={() => graph.current?.fit()}>
+        <Switch
+          size="compact"
+          className="px-2 text-muted-foreground"
+          label="Bookmarks"
+          checked={bookmarks}
+          onToggle={() => {
+            setBookmarks(!bookmarks);
+            try {
+              localStorage.setItem(BOOKMARKS, String(!bookmarks));
+            } catch {}
+          }}
+        />
+        <Button variant="ghost" size="icon-compact" aria-label="Fit" onClick={() => graph.current?.fit()}>
           <ScanIcon />
         </Button>
       </div>

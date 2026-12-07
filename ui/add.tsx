@@ -4,11 +4,11 @@ import type { Bookmark, RenderedBookmark } from "../src/contracts.ts";
 import { api, bytes } from "./api.ts";
 import { IconButton } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
+import { Button } from "@/components/fluid/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/fluid/dialog";
+import { ScrollArea } from "@/components/fluid/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/fluid/select";
 import type { IconComponent } from "@/lib/icon-context";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogPopup, DialogTitle } from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 
 type Props = { open: boolean; onOpenChange(open: boolean): void };
@@ -138,10 +138,11 @@ export function Add({ open, onOpenChange }: Props) {
   // The link bar stays put (index.css pins it to the bottom of a centred box); what the link would be saved as grows above it.
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogPopup
+      <DialogContent
         data-add
+        position="top"
         showCloseButton={false}
-        className="max-w-2xl"
+        className="flex max-w-2xl flex-col p-0"
         onPaste={(e) => {
           if (!e.clipboardData.files.length) return;
           e.preventDefault();
@@ -150,7 +151,7 @@ export function Add({ open, onOpenChange }: Props) {
       >
         <DialogTitle className="sr-only">Add a link</DialogTitle>
         {(url || files.length > 0) && (
-          <ScrollArea scrollFade className="h-auto min-h-0">
+          <ScrollArea className="flex min-h-0 flex-col">
             <div ref={hideBroken} className="p-5 pb-4">
               {files.length > 0 ? (
                 <div className="flex flex-col gap-3">
@@ -228,12 +229,11 @@ export function Add({ open, onOpenChange }: Props) {
               </SelectContent>
             </Select>
           )}
-          <Button className="rounded-full" disabled={!url && !files.length} loading={saving} onClick={() => void save()}>
+          <Button className="rounded-full" disabled={!url && !files.length} loading={saving} shortcut="↵" onClick={() => void save()}>
             Save
-            <kbd className="text-xs opacity-64">↵</kbd>
           </Button>
         </div>
-      </DialogPopup>
+      </DialogContent>
     </Dialog>
   );
 }

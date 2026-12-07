@@ -7,9 +7,9 @@ import { PlatformIcon } from "./filters.tsx";
 import { Backlinks } from "./notes/backlinks.tsx";
 import { Note } from "./notes/note.tsx";
 import { PILL, TagPicker } from "./tags.tsx";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/fluid/button";
+import { Tooltip } from "@/components/fluid/tooltip";
 import { toastManager } from "@/components/ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -208,9 +208,8 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
 
 export function IconButton({ label, ...props }: { label: string } & React.ComponentProps<typeof Button>) {
   return (
-    <Tooltip>
-      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" className="rounded-full text-muted-foreground hover:text-foreground" aria-label={label} {...props} />} />
-      <TooltipPopup>{label}</TooltipPopup>
+    <Tooltip content={label}>
+      <Button variant="ghost" size="icon-compact" className="rounded-full" aria-label={label} {...props} />
     </Tooltip>
   );
 }

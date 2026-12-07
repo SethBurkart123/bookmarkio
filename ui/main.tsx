@@ -7,7 +7,7 @@ import { Add } from "./add.tsx";
 import { api } from "./api.ts";
 import { Feed, type Filter } from "./feed.tsx";
 import { MediaViewer } from "./media.tsx";
-import { combine, Filters, ROW, type Single } from "./filters.tsx";
+import { combine, Filters, type Single } from "./filters.tsx";
 import { AddMenu } from "./notes/add.tsx";
 import { Browse } from "./notes/browse.tsx";
 import { Graph } from "./notes/graph.tsx";
@@ -30,8 +30,9 @@ import {
   SidebarMenuItem,
   SidebarProvider,
   useSidebar,
-} from "@/components/ui/sidebar";
+} from "@/components/fluid/sidebar";
 import { ToastProvider, toastManager } from "@/components/ui/toast";
+import { FluidProvider } from "@/lib/fluid-provider";
 
 function App() {
   const [plugins, setPlugins] = useState<Api["GET /api/plugins"]["out"]>([]);
@@ -159,7 +160,7 @@ function App() {
       <Add open={adding} onOpenChange={setAdding} />
       <MediaViewer />
       {accounts && <Settings open={settings !== undefined} onOpenChange={() => leave({ settings: undefined })} accounts={accounts} plugins={plugins} apply={apply} section={settings || undefined} />}
-      <Sidebar variant="inset">
+      <Sidebar variant="inset" rail={false}>
         {/* In the desktop window the strip above the button is the title bar: it drags and clears the traffic lights. */}
         <SidebarHeader data-drag-region className="in-data-desktop:pt-10">
           <AddMenu onLink={() => setAdding(true)} />
@@ -182,17 +183,16 @@ function App() {
               </SidebarMenuItem>
             )}
             <SidebarMenuItem>
-              <SidebarMenuButton className={ROW} onClick={() => openSettings(stuck?.plugin)}>
-                <SettingsIcon className="text-muted-foreground" />
+              <SidebarMenuButton icon={SettingsIcon} onClick={() => openSettings(stuck?.plugin)}>
                 Settings
-                {stuck && <TriangleAlertIcon className="ms-auto text-warning-foreground" aria-label="Needs attention" role="img" />}
+                {stuck && <TriangleAlertIcon className="ms-auto size-4 text-warning-foreground" aria-label="Needs attention" role="img" />}
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
       {/* The content is one inset panel on the darker window, like a sheet of paper on a desk. */}
-      <SidebarInset className="h-svh min-w-0 overflow-hidden md:h-[calc(100svh-1rem)] md:border">
+      <SidebarInset className="h-svh overflow-hidden md:h-[calc(100svh-1rem)] md:border">
         <TopBar
           facets={facets}
           accounts={accounts ?? []}
@@ -225,10 +225,12 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   // Base UI would inject a <style> tag, which the CSP blocks; index.css ships that rule instead.
   <CSPProvider disableStyleElements>
-    <ToastProvider>
-      <SidebarProvider style={{ "--sidebar-width": "15rem" } as CSSProperties}>
-        <App />
-      </SidebarProvider>
-    </ToastProvider>
+    <FluidProvider>
+      <ToastProvider>
+        <SidebarProvider width="15rem" shortcut={null}>
+          <App />
+        </SidebarProvider>
+      </ToastProvider>
+    </FluidProvider>
   </CSPProvider>,
 );

@@ -25,6 +25,13 @@ export const popupMotionClass =
   "data-[side=right]:origin-left data-[side=right]:[--popup-enter-y:0px] " +
   "[[data-side=right]_&]:origin-left [[data-side=right]_&]:[--popup-enter-y:0px]";
 
+// bookmarkest: coss skin — coss ui's popup surface in place of Fluid's surface ladder: hairline border, popover fill,
+// shadow-lg/5, and the inner edge (a bottom shade in light, a top highlight in dark). The host must be `relative`.
+export const popupSurfaceClass =
+  "relative border bg-popover not-dark:bg-clip-padding text-popover-foreground shadow-lg/5 " +
+  "before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] " +
+  "before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]";
+
 /**
  * Popup lists scroll inside ScrollArea: the hover-revealed thumb instead of
  * the platform scrollbar, and a scroll-aware fade on the viewport. The popup

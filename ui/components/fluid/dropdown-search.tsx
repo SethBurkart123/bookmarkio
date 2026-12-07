@@ -18,8 +18,6 @@ import {
 import { cn } from "@/lib/utils";
 import { useIcons } from "@/lib/icon-context";
 import { useSize } from "@/lib/size-context";
-import { useSurface } from "@/lib/surface-context";
-import { SURFACE_BG } from "@/lib/surface-classes";
 import { usePopupShape } from "@/lib/shape-context";
 
 // ---------------------------------------------------------------------------
@@ -240,7 +238,6 @@ const DropdownSearch = forwardRef<HTMLInputElement, DropdownSearchProps>(
     // The popup surface, painted explicitly: rows scroll underneath the sticky
     // field, and the field's parent is often a display:contents group (the
     // menu's radio group) that `bg-inherit` would resolve to transparent.
-    const surface = useSurface();
     const shape = usePopupShape();
     const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -376,7 +373,8 @@ const DropdownSearch = forwardRef<HTMLInputElement, DropdownSearchProps>(
         // divider: the same 4px as the popup's sides.
         className={cn(
           "group/search sticky top-0 z-20 -mx-1 -mt-1 mb-1 box-content flex shrink-0 items-center border-b border-border/60 py-1",
-          SURFACE_BG[surface],
+          // bookmarkest: coss skin — the popup is coss's bg-popover now, not a surface step
+          "bg-popover",
           sizeClasses.control,
           sizeClasses.gap,
           compact ? "px-2.5" : "px-3",

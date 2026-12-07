@@ -143,13 +143,17 @@ function getSlideOffset(side: TooltipSide) {
   }
 }
 
-// The bubble's label: inverted text at caption size. Trim recenters it; the
+// The bubble's label: popover text at caption size. Trim recenters it; the
 // padding bump only applies where text-box is supported, keeping the same
 // overall height (~24px) as untrimmed browsers.
+// bookmarkest: coss skin — coss's tooltip: popover fill, hairline border, rounded-md, shadow-md/5 and its inner edge.
+const bubbleSurface =
+  "rounded-md border bg-popover not-dark:bg-clip-padding shadow-md/5 before:pointer-events-none before:absolute before:inset-0 " +
+  "before:rounded-[inherit] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]";
 const bubbleText =
-  "text-background text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] px-2 py-1 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both]:py-2";
+  "text-popover-foreground text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] px-2 py-1 [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both]:py-2";
 
-/** A keystroke in the bubble's inverted colors, one cap per key. Negative
+/** A keystroke in the bubble, one cap per key. Negative
  *  margins keep the caps out of the row's height, so they never make a
  *  bubble taller. */
 function TooltipShortcut({
@@ -162,7 +166,7 @@ function TooltipShortcut({
   return (
     <KeyCaps
       keys={children}
-      tone="inverted"
+      // bookmarkest: coss skin — the bubble is light on light now, so the caps take the default tone
       className={cn("-my-[5px]", className)}
     />
   );
@@ -450,7 +454,7 @@ function GroupBubble({
     >
       <motion.div
         ref={shapeRef}
-        className={cn("absolute bg-foreground", shape.bg)}
+        className={cn("absolute", shape.bg, bubbleSurface)}
         style={{
           left: mv.left,
           right: mv.right,
@@ -708,9 +712,10 @@ function Tooltip({
                   ) : (
                     <motion.div
                       className={cn(
-                        "bg-foreground",
+                        "relative",
                         bubbleText,
                         shape.bg,
+                        bubbleSurface,
                         className
                       )}
                       style={{ fontVariationSettings: fontWeights.normal }}

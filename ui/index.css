@@ -156,12 +156,11 @@
 .base-ui-disable-scrollbar::-webkit-scrollbar { display: none; }
 
 /* The Add dialog's link bar sits 16px above the window's bottom edge, so Save never moves;
-   a preview grows upward to the box's height and scrolls beyond it. */
-[data-slot="dialog-viewport"]:has(> [data-add]) { --add-box: min(70dvh, 36rem); }
-@media (min-width: 40rem) {
-  [data-slot="dialog-viewport"]:has(> [data-add]) { grid-template-rows: 1fr auto; padding-bottom: 1rem; }
-  [data-add] { max-height: var(--add-box); }
-}
+   a preview grows upward to the box's height and scrolls beyond it.
+   Fluid's popup is fixed; position="top" drops its centring translate, so the box is held by its bottom edge. */
+[data-add] { top: auto; bottom: 1rem; max-height: min(70dvh, 36rem); }
+/* The box has only a max-height, so the scroll viewport's height:100% never resolves; it shrinks as a flex item instead. */
+[data-add] [data-slot="scroll-area-viewport"] { height: auto; min-height: 0; }
 /* A link card's image keeps its own shape, never more than 40% of the box; text is cut by whole lines. */
 [data-add] .plugin-body img { background: var(--muted); }
 [data-add] .plugin-body .web-image { aspect-ratio: auto; width: fit-content; }

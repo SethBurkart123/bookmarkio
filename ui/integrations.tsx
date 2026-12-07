@@ -24,18 +24,18 @@ import {
 import { cloneElement, useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { accountName, COMPLETE_PER_RUN, type Account, type Api, type AppEvent, type MediaPolicy, type SettingField, type Settings } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
-import { Confirm, Fields, IconButton, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
+import { Confirm, Fields, IconButton, MediaControls, Pane, Section, SettingRow, SwitchRow } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Button } from "@/components/fluid/button";
+import { Card } from "@/components/fluid/card";
+import { Input } from "@/components/fluid/input";
 import { DropdownContent, DropdownLabel, DropdownMenu, DropdownSeparator, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
 import { Empty, EmptyContent, EmptyDescription, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
+import { Switch } from "@/components/fluid/switch";
+import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "@/lib/utils";
 
 export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings };
@@ -67,10 +67,7 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
 
   const connectButton = (
     <SignInMenu plugin={plugin.id} accounts={all} plugins={plugins} onPick={connect}>
-      <Button>
-        <LogInIcon />
-        Connect
-      </Button>
+      <Button leadingIcon={LogInIcon}>Connect</Button>
     </SignInMenu>
   );
   // The plugin list reloads on window focus, which brings the saved values back.
@@ -127,14 +124,14 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
       }
     >
       <section className="grid gap-2">
-        <Card className="divide-y">
+        <Card className="min-h-0 divide-y overflow-hidden rounded-xl border pb-0">
           {own.map((x) => {
             const name = nameOf(x);
             const shared = all.filter((y) => y.profile === x.profile && y.id !== x.id);
             const busy = x.status === "syncing" || waiting.includes(x.id);
             const status = STATUS[x.status];
             return (
-              <div key={x.id} onClick={() => setSelected(x.id)} className={cn("flex min-h-12 items-center gap-3 ps-4 pe-2 text-sm", own.length > 1 && x.id === a.id && "bg-accent/50")}>
+              <div key={x.id} onClick={() => setSelected(x.id)} className={cn("flex min-h-12 items-center gap-3 ps-4 pe-2 text-sm", own.length > 1 && x.id === a.id && "bg-active")}>
                 {x.identity?.avatar ? (
                   <img src={x.identity.avatar} alt="" className="-mx-1 size-6 shrink-0 rounded-full bg-muted" />
                 ) : (
@@ -144,7 +141,7 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
                 )}
                 {editing === x.id ? (
                   <Input
-                    size="sm"
+                    size="compact"
                     autoFocus
                     aria-label="Name"
                     defaultValue={name}
@@ -180,25 +177,22 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
                   {x.count.toLocaleString()}
                 </span>
                 {x.status === "needs_auth" ? (
-                  <Button variant="outline" size="sm" loading={waiting.includes(x.id)} onClick={() => api("POST /api/accounts/:id/signin", { id: x.id }).then(() => signIn(x))}>
-                    <LogInIcon />
+                  <Button variant="tertiary" size="compact" leadingIcon={LogInIcon} loading={waiting.includes(x.id)} onClick={() => api("POST /api/accounts/:id/signin", { id: x.id }).then(() => signIn(x))}>
                     Sign in again
                   </Button>
                 ) : (
-                  <Button variant="ghost" size="sm" className="text-muted-foreground tabular-nums" disabled={busy || !!status} onClick={() => api("POST /api/accounts/:id/sync", { id: x.id })}>
-                    {busy ? <Spinner /> : <RefreshCwIcon />}
+                  <Button variant="ghost" size="compact" className="text-muted-foreground tabular-nums" leadingIcon={busy ? Spinner : RefreshCwIcon} disabled={busy || !!status} onClick={() => api("POST /api/accounts/:id/sync", { id: x.id })}>
                     {x.lastSyncedAt ? ago(x.lastSyncedAt) : "Sync now"}
                   </Button>
                 )}
-                {own.length > 1 && <Switch checked={x.enabled} aria-label={`Sync ${name}`} onCheckedChange={(enabled) => update(x.id, { enabled })} />}
+                {own.length > 1 && <Switch className="p-0 [&>span:last-child]:sr-only" checked={x.enabled} label={`Sync ${name}`} onToggle={() => update(x.id, { enabled: !x.enabled })} />}
                 {remove(x, name)}
               </div>
             );
           })}
         </Card>
         <SignInMenu plugin={plugin.id} accounts={all} plugins={plugins} onPick={connect}>
-          <Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground">
-            <PlusIcon />
+          <Button variant="ghost" size="compact" className="justify-self-start text-muted-foreground" leadingIcon={PlusIcon}>
             Add account
           </Button>
         </SignInMenu>
@@ -221,17 +215,14 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
           a.feeds.map((f) => {
             const Icon = FEED_ICONS[f.id] ?? ListIcon;
             return (
-              <SettingRow key={f.id} as="label" icon={<Icon />} label={f.name}>
-                <Switch checked={!a.feedsOff?.includes(f.id)} onCheckedChange={(on) => toggleFeed(f.id, on)} />
-              </SettingRow>
+              <SwitchRow key={f.id} icon={<Icon />} label={f.name} checked={!a.feedsOff?.includes(f.id)} onToggle={() => toggleFeed(f.id, !!a.feedsOff?.includes(f.id))} />
             );
           })
         ) : (
           <p className="px-4 py-3.5 text-muted-foreground text-sm">Lists appear after the first sync.</p>
         )}
         {plugin.full && (
-          <SettingRow
-            as="label"
+          <SwitchRow
             icon={<ScrollTextIcon />}
             label={
               <>
@@ -247,9 +238,9 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
                 </span>
               </>
             }
-          >
-            <Switch checked={!!a.full} onCheckedChange={(full) => update(id, { full })} />
-          </SettingRow>
+            checked={!!a.full}
+            onToggle={() => update(id, { full: !a.full })}
+          />
         )}
       </Section>
 
@@ -279,9 +270,10 @@ const Chip = ({ className, children }: { className?: string; children: ReactNode
 
 /** An icon whose meaning is its tooltip. */
 const Cue = ({ label, children }: { label: string; children: ReactElement }) => (
-  <Tooltip>
-    <TooltipTrigger render={<span role="img" aria-label={label} className="flex shrink-0" />}>{children}</TooltipTrigger>
-    <TooltipPopup>{label}</TooltipPopup>
+  <Tooltip content={label}>
+    <span role="img" aria-label={label} className="flex shrink-0">
+      {children}
+    </span>
   </Tooltip>
 );
 
@@ -339,8 +331,7 @@ export function CopyButton({ text, children, ...props }: { text(): string; child
       setTimeout(() => setCopied(false), 1500);
     });
   return (
-    <Button {...props} onClick={copy}>
-      {copied ? <CheckIcon /> : <CopyIcon />}
+    <Button {...props} leadingIcon={copied ? CheckIcon : CopyIcon} onClick={copy}>
       {copied ? "Copied" : children}
     </Button>
   );

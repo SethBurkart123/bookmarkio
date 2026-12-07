@@ -2,10 +2,10 @@ import { XIcon } from "lucide-react";
 import { useState } from "react";
 import { accountName, type Account, type Api } from "../src/contracts.ts";
 import { api } from "./api.ts";
-import { PlatformIcon, ROW } from "./filters.tsx";
-import { SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
+import { PlatformIcon } from "./filters.tsx";
+import { SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/fluid/sidebar";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "@/lib/utils";
 
 type Plugin = Api["GET /api/plugins"]["out"][number];
@@ -41,27 +41,22 @@ function Row({ account: a, plugin, onOpen }: { account: Account; plugin: Plugin;
   const reveal = "group-focus-within/menu-item:invisible group-hover/menu-item:invisible pointer-coarse:invisible";
   return (
     <SidebarMenuItem className={stopping ? "opacity-64" : undefined}>
-      <SidebarMenuButton className={cn(ROW, "group-has-data-[sidebar=menu-action]/menu-item:pe-2")} onClick={() => onOpen(a.plugin)}>
+      <SidebarMenuButton onClick={() => onOpen(a.plugin)}>
         {/* The favicon names the platform, leaving the width to what it is reading. */}
         <PlatformIcon plugin={plugin} className="animate-pulse" />
         <span className="sr-only">{accountName(a, plugin.name)}</span>
         <span className="min-w-0 flex-1 truncate">{what}</span>
         <span className={cn("text-muted-foreground text-xs tabular-nums", stopping ? "invisible" : reveal)}>{count}</span>
       </SidebarMenuButton>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <SidebarMenuAction
-              className={cn("right-1.5", !stopping && "opacity-0 group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100 pointer-coarse:opacity-100")}
-              aria-label="Stop sync"
-              disabled={stopping}
-              onClick={stop}
-            />
-          }
+      <Tooltip content="Stop sync">
+        <SidebarMenuAction
+          className={cn(!stopping && "opacity-0 group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100 pointer-coarse:opacity-100")}
+          aria-label="Stop sync"
+          disabled={stopping}
+          onClick={stop}
         >
           {stopping ? <Spinner /> : <XIcon />}
-        </TooltipTrigger>
-        <TooltipPopup>Stop sync</TooltipPopup>
+        </SidebarMenuAction>
       </Tooltip>
     </SidebarMenuItem>
   );

@@ -3,7 +3,7 @@ import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
 import type { View } from "../topbar.tsx";
 import { createPage, openPage, pageTitle, usePages } from "./pages.ts";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/fluid/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { DataTable, useDataTable, type ColumnDef } from "@/components/fluid/data-table";
 import { cn } from "@/lib/utils";
@@ -51,8 +51,7 @@ export function Browse({ folder, view }: { folder?: string; view: View }) {
           </EmptyMedia>
           <EmptyDescription>Nothing here yet</EmptyDescription>
         </EmptyHeader>
-        <Button size="sm" onClick={() => createPage(folder)}>
-          <PlusIcon />
+        <Button size="compact" leadingIcon={PlusIcon} onClick={() => createPage(folder)}>
           New page
         </Button>
       </Empty>
@@ -83,12 +82,10 @@ export function Browse({ folder, view }: { folder?: string; view: View }) {
             );
           })}
         </nav>
-        <Button variant="ghost" size="sm" onClick={() => createPage(folder)}>
-          <PlusIcon />
+        <Button variant="ghost" size="compact" leadingIcon={PlusIcon} onClick={() => createPage(folder)}>
           New page
         </Button>
-        <Button variant="ghost" size="sm" onClick={() => createPage(folder, "folder")}>
-          <FolderPlusIcon />
+        <Button variant="ghost" size="compact" leadingIcon={FolderPlusIcon} onClick={() => createPage(folder, "folder")}>
           New folder
         </Button>
       </header>
