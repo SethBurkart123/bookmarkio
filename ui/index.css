@@ -138,9 +138,6 @@
   html { -webkit-font-smoothing: antialiased; overscroll-behavior: none; scrollbar-color: var(--border) transparent; }
   body { @apply relative bg-background text-foreground font-sans; text-wrap: pretty; }
   * { scrollbar-width: thin; }
-  @media (prefers-reduced-motion: reduce) {
-    *, ::before, ::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
-  }
   code, kbd, samp, pre { font-family: var(--font-mono); }
   /* Everything clickable says so, once, here. */
   :is(button, a[href], summary, select, [role="button"], [role="switch"], [role="checkbox"], [role="tab"], [role="option"], [role="menuitem"], label:has(input, button)):not(:disabled, [aria-disabled="true"]) {
