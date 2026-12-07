@@ -48,7 +48,7 @@ export function Section({ title, action, children }: { title: string; action?: R
         <h3 className="font-medium text-muted-foreground text-sm">{title}</h3>
         {action}
       </div>
-      <Card className="min-h-0 divide-y pb-0">{children}</Card>
+      <Card className="min-h-0 divide-y overflow-hidden rounded-xl border pb-0">{children}</Card>
     </section>
   );
 }
