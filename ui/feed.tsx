@@ -133,6 +133,7 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
       onReached={() => setReach(undefined)}
       onClose={close}
       edit={edits[selected]}
+      moments={t.items.find((b) => b.id === selected)?.moments}
       onSaved={saved}
     />
   );
@@ -242,7 +243,8 @@ function Notice({ icon, text, children }: { icon: ReactNode; text: string; child
   );
 }
 
-type List = { key?: string; items: RenderedBookmark[]; total?: number; next: number; done: boolean; fresh: RenderedBookmark[]; gap: boolean };
+type Found = Api["GET /api/bookmarks"]["out"];
+type List = { key?: string; items: Found; total?: number; next: number; done: boolean; fresh: Found; gap: boolean };
 
 /**
  * Pages of a query, plus posts that arrived since: each refresh fetches only the first page and keeps the posts
