@@ -60,6 +60,50 @@ test("bookmarks filter by collection and tag", () => {
   expect(found({ tag: "nope" })).toEqual([]);
 });
 
+// Three posts: posted in Jan, Feb and Mar (the last only saved), each with something to tell it apart.
+const query = (() => {
+  const id = "f-query";
+  store.saveAccount(account(id));
+  const video = { type: "video" as const, url: "https://v" };
+  store.saveBookmark(bookmark(id, "jan", "2026-03-10T09:00:00Z", { createdAt: "2026-01-15T23:00:00Z", author: "Ada Lovelace (@ada)", collections: ["Likes"], tags: ["ai"], attachments: [video] }));
+  store.saveBookmark(bookmark(id, "feb", "2026-02-20T00:00:00Z", { createdAt: "2026-02-01T00:00:00Z", author: "Grace (@hopper)", tags: ["ui"], attachments: [{ type: "image", url: "https://i" }] }));
+  store.saveBookmark(bookmark(id, "mar", "2026-03-31T23:59:59Z", { author: "100%_real" }));
+  return (q: object) => store.bookmarks({ accountId: id, ...q }).map((b) => b.externalId);
+})();
+
+test("posted: a range of days, both included, posted else saved", () => {
+  expect(query({ posted: "2026-01-15..2026-02-01" })).toEqual(["feb", "jan"]);
+  expect(query({ posted: "2026-02-02.." })).toEqual(["mar"]);
+  expect(query({ posted: "..2026-01-15" })).toEqual(["jan"]);
+});
+
+test("saved: a range of days, both included", () => {
+  expect(query({ saved: "2026-03-01..2026-03-31" })).toEqual(["mar", "jan"]);
+  expect(query({ saved: "..2026-02-20" })).toEqual(["feb"]);
+});
+
+test("media: an attachment of any of the types", () => {
+  expect(query({ media: ["video"] })).toEqual(["jan"]);
+  expect(query({ media: ["image", "video"] })).toEqual(["feb", "jan"]);
+});
+
+test("authorHas: the author contains it, any case, the name or the handle, wildcards literal", () => {
+  expect(query({ authorHas: "lovel" })).toEqual(["jan"]);
+  expect(query({ authorHas: "HOPPER" })).toEqual(["feb"]);
+  expect(query({ authorHas: "0%_" })).toEqual(["mar"]);
+  expect(query({ authorHas: "%" })).toEqual(["mar"]);
+});
+
+test("notScope: in none of the scopes", () => {
+  expect(query({ notScope: ["x/Likes"] })).toEqual(["mar", "feb"]);
+  expect(query({ notScope: ["x"] })).toEqual([]);
+});
+
+test("notTag: carries none of the tags", () => {
+  expect(query({ notTag: ["ai"] })).toEqual(["mar", "feb"]);
+  expect(query({ notTag: ["ai", "ui"] })).toEqual(["mar"]);
+});
+
 test("facets count per plugin with its collections, and per tag", () => {
   const save = (plugin: string, externalId: string, collections: string[], tags: string[]) =>
     store.saveBookmark(bookmark(`f-facets-${plugin}`, externalId, "2026-01-01", { plugin, collections, tags }));

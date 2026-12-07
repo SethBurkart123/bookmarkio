@@ -23,14 +23,21 @@ const Location = z.object({ location: z.string() });
 export const Selection = { engines: z.array(z.string()).optional(), weights: z.record(z.string(), z.number().min(0).max(10)).optional(), reranker: z.string().nullable().optional() };
 export const SettingValues = z.record(z.string(), z.union([z.boolean(), z.number(), z.string()]));
 const TagPatch = z.object({ color: z.enum(TAG_COLORS).nullable().optional(), icon: z.string().regex(/^[a-z0-9-]{1,40}$/).nullable().optional() });
+const DAYS = /^(\d{4}-\d{2}-\d{2})?\.\.(\d{4}-\d{2}-\d{2})?$/;
 const BookmarksQuery = z.object({
   q: z.string().optional(),
   plugin: z.string().optional(),
   collection: z.string().optional(),
   tag: z.array(z.string()).optional(),
   scope: z.array(z.string()).optional(),
+  notTag: z.array(z.string()).optional(),
+  notScope: z.array(z.string()).optional(),
   url: z.string().optional(),
   author: z.string().optional(),
+  authorHas: z.string().optional(),
+  posted: z.string().regex(DAYS).optional(),
+  saved: z.string().regex(DAYS).optional(),
+  media: z.array(z.enum(["image", "video", "other"])).optional(),
   sort: z.enum(["posted", "saved", "title", "author"]).optional(),
   dir: z.enum(["asc", "desc"]).optional(),
   offset: z.coerce.number().int().min(0).default(0),
@@ -385,7 +392,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/bookmarks", async (c) => {
-    const repeated = { tag: c.req.queries("tag"), scope: c.req.queries("scope") };
+    const repeated = Object.fromEntries(["tag", "scope", "notTag", "notScope", "media"].map((key) => [key, c.req.queries(key)]));
     const { q, offset, limit, ...where } = parse(BookmarksQuery, { ...c.req.query(), ...repeated });
     const hits = q ? await deps.index.search(q, 200) : undefined;
     const ids = hits?.map(h => h.id);

@@ -74,7 +74,13 @@ type BookmarkQuery = {
   accountId?: string; plugin?: string; collection?: string; tag?: string | string[]; url?: string; author?: string; ids?: string[]; sort?: BookmarkSort; dir?: "asc" | "desc"; partial?: boolean;
   /** "<plugin>" or "<plugin>/<collection>": a bookmark in any of them. */
   scope?: string[];
+  notScope?: string[]; notTag?: string[]; authorHas?: string;
+  /** "<from>..<to>": days, both included, either may be left out. */
+  posted?: string; saved?: string;
+  media?: string[]; // an attachment of any of these types
 };
+/** A LIKE pattern for text anywhere, with the wildcards taken literally. */
+const containing = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
 
 /** Each has an index ending in id, so a page in either direction reads only its rows. title is what a row shows: the title, else the text. */
 const SORTS: Record<BookmarkSort, string> = {
@@ -109,17 +115,20 @@ function filter(q: BookmarkQuery) {
     params.push(value);
   }
   if (membership.length > 1) where.push(`EXISTS (SELECT 1 FROM memberships m WHERE ${membership.join(" AND ")})`);
-  if (q.scope?.length) {
-    where.push(inScope);
-    const pairs = q.scope.map((s) => {
+  for (const [scopes, not] of [[q.scope, ""], [q.notScope, "NOT "]] as const) {
+    if (!scopes?.length) continue;
+    where.push(not + inScope);
+    const pairs = scopes.map((s) => {
       const [plugin, ...collection] = s.split("/"); // plugin ids have no "/"; collection names may
       return [plugin, collection.length ? collection.join("/") : null];
     });
     params.push(JSON.stringify(pairs));
   }
-  for (const tag of [q.tag ?? []].flat().filter(Boolean)) { // every tag
-    where.push(hasValue("tags"));
-    params.push(tag);
+  for (const [tags, not] of [[q.tag, ""], [q.notTag, "NOT "]] as const) {
+    for (const tag of [tags ?? []].flat().filter(Boolean)) { // every tag, or none of them
+      where.push(not + hasValue("tags"));
+      params.push(tag);
+    }
   }
   if (q.url) {
     where.push("json_extract(b.doc, '$.url') = ?");
@@ -128,6 +137,25 @@ function filter(q: BookmarkQuery) {
   if (q.author) {
     where.push("json_extract(b.doc, '$.author') = ?");
     params.push(q.author);
+  }
+  if (q.authorHas) {
+    where.push("json_extract(b.doc, '$.author') LIKE ? ESCAPE '\\'");
+    params.push(containing(q.authorHas));
+  }
+  for (const key of ["posted", "saved"] as const) {
+    const [from, to] = q[key]?.split("..") ?? [];
+    if (from) {
+      where.push(`${SORTS[key]} >= ?`);
+      params.push(from);
+    }
+    if (to) {
+      where.push(`${SORTS[key]} < date(?, '+1 day')`);
+      params.push(to);
+    }
+  }
+  if (q.media?.length) {
+    where.push("EXISTS (SELECT 1 FROM json_each(b.doc, '$.attachments') a WHERE json_extract(a.value, '$.type') IN (SELECT value FROM json_each(?)))");
+    params.push(JSON.stringify(q.media));
   }
   if (q.partial) where.push("json_extract(b.doc, '$.partial')");
   const from = `FROM ${q.ids ? "json_each(?) j JOIN bookmarks b ON b.id = j.value" : "bookmarks b"} ${where.length ? `WHERE ${where.join(" AND ")}` : ""}`;
@@ -232,12 +260,13 @@ export const store = {
     return db.query<Doc, SQLQueryBindings[]>(sql).all(...params, q.limit ?? -1, q.offset ?? 0).map(toBookmark); // LIMIT -1 means no limit
   },
 
-  /** Distinct (plugin, author) pairs whose author contains q, most saved first. */
-  creators(q = "", limit = 8): { plugin: string; author: string; count: number }[] {
+  /** Distinct (plugin, author) pairs whose author contains q, most saved first, with a face from where plugins keep one. */
+  creators(q = "", limit = 8): { plugin: string; author: string; count: number; avatar: string | null }[] {
     return db
-      .query<{ plugin: string; author: string; count: number }, [string, number]>(`SELECT plugin, json_extract(doc, '$.author') AS author, count(*) AS count
+      .query<{ plugin: string; author: string; count: number; avatar: string | null }, [string, number]>(`SELECT plugin, json_extract(doc, '$.author') AS author, count(*) AS count,
+        max(coalesce(json_extract(doc, '$.meta.author.avatar'), json_extract(doc, '$.meta.avatar'), json_extract(doc, '$.meta.channelAvatar'))) AS avatar
         FROM bookmarks WHERE author <> '' AND author LIKE ? ESCAPE '\\' GROUP BY plugin, author ORDER BY count DESC, author LIMIT ?`)
-      .all(`%${q.replace(/[\\%_]/g, "\\$&")}%`, limit);
+      .all(containing(q), limit);
   },
 
   /** How many bookmarks() would return without limit and offset. */

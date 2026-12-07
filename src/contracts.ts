@@ -437,15 +437,21 @@ export interface Api {
   "POST /api/accounts/:id/cancel": {};
   /**
    * Newest saved first, or best match first when q is set (q searches the top 200 matches); sort orders either by a field, ties by id.
-   * title sorts by the title, else the text. scope ("<plugin>" or "<plugin>/<collection>") and tag repeat: any scope, every tag.
+   * title sorts by the title, else the text. scope ("<plugin>" or "<plugin>/<collection>") and tag repeat: any scope, every tag;
+   * notScope and notTag: none of them. authorHas: the author contains it, any case. posted and saved: "<from>..<to>", days
+   * (UTC), both included, either may be left out. media repeats: an attachment of any of these types.
    * The X-Total-Count header holds the number of matches before offset and limit. html is the card view.
    */
   "GET /api/bookmarks": {
-    query: { q?: string; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; author?: string; sort?: BookmarkSort; dir?: "asc" | "desc"; offset?: number; limit?: number };
+    query: {
+      q?: string; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; author?: string;
+      notScope?: string | string[]; notTag?: string | string[]; authorHas?: string; posted?: string; saved?: string; media?: Attachment["type"] | Attachment["type"][];
+      sort?: BookmarkSort; dir?: "asc" | "desc"; offset?: number; limit?: number;
+    };
     out: (RenderedBookmark & { moments?: Moment[] })[];
   };
-  /** Distinct (plugin, author) pairs whose author contains q (any case), most saved first; limit defaults to 8, at most 50. */
-  "GET /api/creators": { query: { q?: string; limit?: number }; out: { plugin: string; author: string; count: number }[] };
+  /** Distinct (plugin, author) pairs whose author contains q (any case), most saved first; limit defaults to 8, at most 50. avatar: their face, when a post has it. */
+  "GET /api/creators": { query: { q?: string; limit?: number }; out: { plugin: string; author: string; count: number; avatar: string | null }[] };
   /** html is the view asked for, detail by default. */
   "GET /api/bookmarks/:id": { query: { view?: "card" | "detail" }; out: RenderedBookmark };
   /** note "" removes it. addTags and removeTags change the stored tags; tags replaces them. */

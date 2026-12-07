@@ -12,15 +12,15 @@ const bookmark = (plugin: string, n: number, author?: string): Bookmark => ({
 });
 store.saveBookmark(bookmark("x", 1, "Ada_Lovelace"));
 store.saveBookmark(bookmark("x", 2, "Ada_Lovelace"));
-store.saveBookmark(bookmark("youtube", 3, "AdaXLovelace"));
+store.saveBookmark({ ...bookmark("youtube", 3, "AdaXLovelace"), meta: { channelAvatar: "https://a/face.jpg" } });
 store.saveBookmark(bookmark("x", 4));
 
-test("creators: distinct plugin and author, any case, most saved first, wildcards literal, no empty authors", async () => {
+test("creators: distinct plugin and author, any case, most saved first, wildcards literal, no empty authors, with a face", async () => {
   expect(await get("/api/creators?q=ada")).toEqual([
-    { plugin: "x", author: "Ada_Lovelace", count: 2 },
-    { plugin: "youtube", author: "AdaXLovelace", count: 1 },
+    { plugin: "x", author: "Ada_Lovelace", count: 2, avatar: null },
+    { plugin: "youtube", author: "AdaXLovelace", count: 1, avatar: "https://a/face.jpg" },
   ]);
-  expect(await get("/api/creators?q=a_l")).toEqual([{ plugin: "x", author: "Ada_Lovelace", count: 2 }]);
+  expect(await get("/api/creators?q=a_l")).toEqual([{ plugin: "x", author: "Ada_Lovelace", count: 2, avatar: null }]);
   expect(await get("/api/creators?limit=1")).toHaveLength(1);
   expect(await get("/api/creators")).toHaveLength(2);
 });
@@ -29,4 +29,6 @@ test("bookmarks filter by author, combined with the other filters", async () => 
   const ids = async (query: string) => ((await get(`/api/bookmarks?${query}`)) as Bookmark[]).map((b) => b.id);
   expect(await ids("author=Ada_Lovelace")).toEqual(["x:2", "x:1"]);
   expect(await ids("author=AdaXLovelace&plugin=x")).toEqual([]);
+  expect(await ids("authorHas=ada&notScope=youtube&posted=2026-01-01..2026-01-02")).toEqual(["x:2", "x:1"]);
+  expect((await fetch(server.url + "/api/bookmarks?posted=2026-1-1..")).status).toBe(400);
 });
