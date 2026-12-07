@@ -207,7 +207,8 @@ export function BookmarkGrid({ t, edits, selected, marks, platform, onSelect, on
           </div>
         ))}
       </div>
-      {children}
+      {/* Only the empty states: a skeleton below the tiles grows the scroll and then drops it when the page lands. */}
+      {data.length === 0 && children}
     </div>
   );
 }
