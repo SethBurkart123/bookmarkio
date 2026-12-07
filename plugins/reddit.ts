@@ -32,16 +32,17 @@ const str = z.string().nullish();
 const num = z.number().nullish();
 const flag = z.boolean().nullish();
 const source = z.object({ url: str, width: num, height: num });
-const video = z.object({ fallback_url: str, width: num, height: num, duration: num, is_gif: flag, has_audio: flag });
+const video = z.object({ fallback_url: str, width: num, height: num, duration: num });
 const embed = z.object({
   reddit_video: video.nullish(),
-  oembed: z.object({ url: str }).nullish(),
+  oembed: z.object({ url: str, thumbnail_url: str }).nullish(),
 });
 const record = z.object({
   name: z.string(), permalink: z.string().startsWith("/"), subreddit: z.string(),
   title: str, author: str, created_utc: num, body: str, selftext: str,
   link_title: str, link_permalink: str, link_id: str, link_author: str, link_flair_text: str,
   link_flair_background_color: str, link_flair_text_color: str, subreddit_icon: str,
+  sr_detail: z.object({ community_icon: str, icon_img: str }).nullish(),
   score: num, upvote_ratio: num, num_comments: num, total_awards_received: num,
   over_18: flag, spoiler: flag, locked: flag, archived: flag, removed_by_category: str,
   post_hint: str, is_self: flag, is_video: flag, is_gallery: flag, domain: str,
@@ -66,6 +67,10 @@ const listing = z.object({
   }),
 });
 
+function mediaUrl(...urls: (string | null | undefined)[]) {
+  return urls.find(url => url && /^https?:\/\//i.test(url))?.replaceAll("&amp;", "&");
+}
+
 function permalink(path: string) {
   const url = new URL(path, origin);
   if (url.origin !== origin) throw new Error("Unexpected Reddit permalink origin");
@@ -82,13 +87,15 @@ function item({ kind, data: d }: z.infer<typeof listing>["data"]["children"][num
   const title = comment ? d.link_title : d.title;
   const media = post.secure_media ?? post.media;
   const preview = post.preview?.images[0]?.source;
+  const poster = mediaUrl(preview?.url, post.thumbnail, media?.oembed?.thumbnail_url);
   const hosted = media?.reddit_video ?? (media?.oembed ? undefined : post.preview?.reddit_video_preview);
   const target = post.url_overridden_by_dest ?? post.url;
   const image = post.post_hint === "image" || (!!target && /\.(?:jpe?g|png|gif|webp|avif)(?:[?#]|$)/i.test(target));
   const type = post.is_gallery || post.gallery_data ? "gallery" : hosted || post.is_video || media?.oembed ? "video"
     : post.poll_data ? "poll" : post.is_self ? "self" : image ? "image" : "link";
   const meta: Meta = {
-    kind: comment ? "comment" : "post", markdown, subreddit: d.subreddit, subredditIcon: d.subreddit_icon || undefined,
+    kind: comment ? "comment" : "post", markdown, subreddit: d.subreddit,
+    subredditIcon: mediaUrl(d.sr_detail?.community_icon, d.sr_detail?.icon_img, d.subreddit_icon),
     postType: comment ? undefined : parent || d.crosspost_parent ? "crosspost" : type,
     score: d.score ?? undefined, upvoteRatio: d.upvote_ratio ?? undefined, commentCount: d.num_comments ?? undefined,
     awardCount: d.total_awards_received ?? undefined, flair: d.link_flair_text ? {
@@ -122,16 +129,13 @@ function item({ kind, data: d }: z.infer<typeof listing>["data"]["children"][num
         });
       }
     } else if (hosted || post.is_video) {
-      // A DASH fallback can be video-only. Let yt-dlp resolve the streams from the post.
-      attach("video", { url: hosted?.fallback_url && (hosted.is_gif || hosted.has_audio === false)
-        ? hosted.fallback_url : permalink(post.permalink), poster: preview?.url ?? undefined,
+      attach("video", { url: mediaUrl(hosted?.fallback_url) ?? permalink(post.permalink), poster,
         duration: hosted?.duration ?? undefined, width: hosted?.width ?? undefined, height: hosted?.height ?? undefined });
-    } else if (media?.oembed) {
-      meta.embedUrl = target ?? media.oembed.url ?? undefined;
     } else {
-      if (type === "link" && target) meta.link = { url: target, domain: post.domain ?? undefined };
-      const asset = type === "image" ? target ?? preview?.url : preview?.url
-        ?? (post.thumbnail?.startsWith("https://") ? post.thumbnail : undefined);
+      if (media?.oembed) meta.embedUrl = target ?? media.oembed.url ?? undefined;
+      const link = meta.embedUrl ?? (type === "link" ? target : undefined);
+      if (link) meta.link = { url: link, domain: post.domain ?? undefined };
+      const asset = type === "image" ? mediaUrl(target) ?? poster : poster;
       if (asset) attach("image", { url: asset, width: preview?.width ?? undefined, height: preview?.height ?? undefined });
     }
     if (post.poll_data) meta.poll = { options: post.poll_data.options.map(o => o.text),
@@ -141,23 +145,25 @@ function item({ kind, data: d }: z.infer<typeof listing>["data"]["children"][num
     Bun.markdown.ansi(s!, { colors: false, columns: 0 }).trim());
   return { externalId: d.name, url, title: title ?? undefined, author: d.author ?? undefined,
     createdAt: d.created_utc == null ? undefined : new Date(d.created_utc * 1000).toISOString(),
-    text: [...text, parent?.title, meta.link?.url, meta.link?.domain, meta.embedUrl, ...(meta.poll?.options ?? [])].filter(Boolean).join("\n\n"),
+    text: [...text, parent?.title, meta.link?.url, meta.link?.domain, ...(meta.poll?.options ?? [])].filter(Boolean).join("\n\n"),
     attachments, meta };
 }
 
-async function readJSON(page: SyncContext["page"], url: string): Promise<unknown> {
+async function readJSON(page: SyncContext["page"], url: string, single = false): Promise<unknown> {
   const result = await page.evaluate(async path => {
     const r = await fetch(path);
     const json = r.headers.get("content-type")?.includes("json");
     return { status: r.status, login: new URL(r.url).pathname.startsWith("/login"), data: json ? await r.json() : undefined };
   }, url);
   if (result.status === 429) throw new Error("Reddit rate limited the request (429), stopping");
-  if (result.login || [401, 403].includes(result.status)) throw new NeedsAuth("Reddit denied access to the private listing");
+  if (single && !result.login && (result.status === 404 || result.status === 410 ||
+    (result.status === 403 && result.data?.reason === "private"))) return null;
+  if (result.login || [401, 403].includes(result.status)) throw new NeedsAuth("Sign in to Reddit to access this resource");
   if (result.status !== 200) throw new Error(`Reddit returned HTTP ${result.status}`);
   return result.data;
 }
 
-async function* sync({ page, log }: SyncContext, feed: { id: string; name: string }) {
+async function signedInUser(page: SyncContext["page"]) {
   // The profile alias resolves the current username without cookies or OAuth tokens in plugin code.
   const response = await page.goto(loginUrl, { waitUntil: "domcontentloaded" });
   if (response?.status() === 429) throw new Error("Reddit rate limited profile lookup (429)");
@@ -178,10 +184,15 @@ async function* sync({ page, log }: SyncContext, feed: { id: string; name: strin
     user = me.data.data.name;
   }
 
+  return user;
+}
+
+async function* sync({ page, log }: SyncContext, feed: { id: string; name: string }) {
+  const user = await signedInUser(page);
   const seen = new Set<string>();
   const cursors = new Set<string>();
   const endpoint = new URL(`/user/${encodeURIComponent(user)}/${feed.id}.json`, origin);
-  endpoint.search = "limit=100&raw_json=1&sort=new";
+  endpoint.search = "limit=100&raw_json=1&sort=new&sr_detail=1";
   for (let n = 1; ; n++) {
     await page.waitForTimeout(1000 + Math.random() * 1000);
     const parsed = listing.safeParse(await readJSON(page, endpoint.href));
@@ -198,6 +209,44 @@ async function* sync({ page, log }: SyncContext, feed: { id: string; name: strin
     cursors.add(after);
     endpoint.searchParams.set("after", after);
   }
+}
+
+function redditLink(url: URL) {
+  if (!/^https?:$/.test(url.protocol)) return;
+  const short = url.hostname === "redd.it";
+  if (!short && !/^(?:(?:www|old|new|np)\.)?reddit\.com$/.test(url.hostname)) return;
+  const path = short ? "/comments" + url.pathname : url.pathname;
+  if (short && !/^\/[a-z0-9]+\/?$/i.test(url.pathname)) return;
+  const match = /^\/(?:r\/([\w-]+)\/)?comments\/([a-z0-9]+)(?:\/[^/]+(?:\/([a-z0-9]+))?)?\/?$/i.exec(path);
+  if (!match) return;
+  const [, subreddit, post, comment] = match;
+  return { path: path.replace(/\/$/, ""), subreddit, post: post!.toLowerCase(),
+    externalId: comment ? "t1_" + comment.toLowerCase() : "t3_" + post!.toLowerCase() };
+}
+
+async function fetchItem({ page }: SyncContext, url: URL) {
+  const link = redditLink(url);
+  if (!link) return;
+  await signedInUser(page);
+  const json = await readJSON(page, origin + link.path + ".json?raw_json=1&sr_detail=1&context=0&depth=1&limit=1", true);
+  if (json === null) return;
+  // context=0 puts the requested comment at the top level. Reddit also returns "more" placeholders.
+  const comments = z.object({ kind: z.literal("Listing"), data: z.object({
+    children: z.array(z.union([z.object({ kind: z.literal("more") }), z.object({ kind: z.literal("t1"), data: record })])),
+  }) });
+  const [posts, replies] = z.tuple([listing, comments]).parse(json);
+  const post = posts.data.children[0];
+  if (!post) return;
+  if (post.kind !== "t3" || post.data.name !== "t3_" + link.post) throw new Error("Unexpected Reddit parent post");
+  let entry = post;
+  if (link.externalId !== post.data.name) {
+    const reply = replies.data.children.find(row => row.kind === "t1" && row.data.name === link.externalId);
+    if (reply?.kind !== "t1") return;
+    entry = { kind: "t1", data: { ...reply.data, link_title: post.data.title, link_permalink: post.data.permalink,
+      link_author: post.data.author, sr_detail: reply.data.sr_detail ?? post.data.sr_detail } };
+  }
+  const result = item(entry);
+  if (!result.meta?.deleted && !result.meta?.removed) return result;
 }
 
 type View = "card" | "detail";
@@ -386,6 +435,14 @@ export default {
     { id: "upvoted", name: "Upvoted" },
   ],
   sync,
+  fetch: fetchItem,
+  fromUrl(url, page) {
+    const link = redditLink(url);
+    if (!link) return;
+    const meta: Meta = { kind: link.externalId.startsWith("t1_") ? "comment" : "post", subreddit: link.subreddit ?? "",
+      markdown: page.description ?? "", removed: false, deleted: false, media: [] };
+    return { externalId: link.externalId, url: origin + link.path, title: page.title, author: page.author, text: meta.markdown, meta };
+  },
   // One column: community line, title, then text / media / link, then the counts.
   css: `
 .reddit-post > * + * { margin-top: 8px; }
