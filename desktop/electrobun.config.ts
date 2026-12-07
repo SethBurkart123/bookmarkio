@@ -1,5 +1,4 @@
 import type { ElectrobunConfig } from "electrobun";
-import { join } from "node:path";
 
 export default {
   app: {
@@ -9,8 +8,11 @@ export default {
   },
   build: {
     mainProcess: "bun",
-    // the bundled main runs from inside the .app, so the repo path is fixed at build time
-    bun: { entrypoint: "src/index.ts", define: { REPO_ROOT: JSON.stringify(join(import.meta.dir, "..")) } },
+    bun: { entrypoint: "src/index.ts" },
+    // Staged by `bun run stage`: the server's source, UI, plugins and production node_modules, less what it never loads
+    // (other platforms' onnxruntime, onnxruntime-web which transformers inlines, a model cache Bun's package cache may carry).
+    copy: { server: "server" },
     mac: { bundleCEF: false },
   },
+  runtime: { exitOnLastWindowClosed: false },
 } satisfies ElectrobunConfig;
