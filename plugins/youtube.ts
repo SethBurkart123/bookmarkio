@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { html, mediaSrc, NeedsAuth, type Feed, type Item, type Plugin, type SyncContext } from "../src/contracts";
+import { html, mediaSrc, NeedsAuth, type Bookmark, type Feed, type Item, type Plugin, type SyncContext } from "../src/contracts";
+import { fetchPublic } from "../src/outbound";
 
 const origin = "https://www.youtube.com";
+const watch = (id: string) => origin + "/watch?v=" + encodeURIComponent(id);
 type Page = SyncContext["page"];
 // YouTube nests renderer variants inside JSON envelopes. Check the required shape at each boundary.
 type Row = Record<string, any>;
@@ -21,6 +23,7 @@ export type Meta = {
   likeCount?: number;
   liked?: true; // The signed-in account liked this video.
   publishedText?: string; // As displayed, often relative.
+  autoCaptions?: true; // The transcript is YouTube's speech recognition, not the creator's captions.
   isShort: boolean;
   isLive: boolean; // Currently live.
   unavailable: boolean; // Visible but unplayable. YouTube can also hide rows entirely.
@@ -228,10 +231,10 @@ function video(row: Row, position: number, liked: boolean): Item {
   const image = largest(v.thumbnail?.thumbnails ?? thumbnail?.image?.sources);
   // ytimg serves the original asset at this path; sqp/rs select a resized variant.
   const thumbnailUrl = image && /^https:\/\/i\.ytimg\.com\/vi(?:_webp)?\//.test(image) ? image.split("?")[0] : image;
-  return { externalId: id, url: origin + "/watch?v=" + encodeURIComponent(id),
+  return { externalId: id, url: watch(id),
     title, author: byline?.text ?? author?.content ?? (bylineParts.map(p => p.text?.content).filter(Boolean).join(", ") || undefined), text: label(v.descriptionSnippet) ?? "",
     createdAt: youtubeCreatedAt(meta.publishedText, new Date().toISOString()),
-    attachments: thumbnailUrl ? [{ type: "image", url: thumbnailUrl }] : [], meta,
+    attachments: [...thumbnailUrl ? [{ type: "image" as const, url: thumbnailUrl }] : [], ...meta.unavailable ? [] : [{ type: "video" as const, url: watch(id) }]], meta,
     // Playlist rows carry no description or exact publish date; fetch has nothing to read for an unplayable one.
     partial: meta.unavailable ? undefined : true };
 }
@@ -288,14 +291,12 @@ async function fetchVideo({ page }: SyncContext, url: URL): Promise<Item | undef
   const like = field(primary.videoActions, "likeButtonViewModel");
   const likes = m.likeCount ?? field(like, "accessibilityText")?.match(/([\d,]+) other people/i)?.[1]?.replaceAll(",", "");
   const seconds = Number(v.lengthSeconds);
-  const minutes = Math.floor(seconds / 60);
-  const pad = (n: number) => String(n).padStart(2, "0");
   const channelUrl = m.ownerProfileUrl ?? origin + "/channel/" + v.channelId;
   const meta: Meta = {
     channelId: v.channelId, channelUrl, channelHandle: new URL(channelUrl).pathname.match(/^\/(@[^/]+)/)?.[1],
     channelAvatar: largest(owner.thumbnail?.thumbnails), subscribersText: label(owner.subscriberCountText),
     durationSeconds: seconds,
-    durationText: (minutes >= 60 ? Math.floor(minutes / 60) + ":" + pad(minutes % 60) : minutes) + ":" + pad(seconds % 60),
+    durationText: clock(seconds),
     viewCount: Number(v.viewCount), likeCount: /^\d+$/.test(likes) ? Number(likes) : undefined,
     liked: field(like, "likeStatus") === "LIKE" || field(like, "isToggled") === true || undefined,
     publishedText: label(primary.relativeDateText),
@@ -306,9 +307,49 @@ async function fetchVideo({ page }: SyncContext, url: URL): Promise<Item | undef
   const image = largest(images.filter(i => i.url.includes("/maxresdefault."))) ?? largest(images);
   if (!image) expected("a watch page thumbnail", v.thumbnail);
   return { externalId: id, url: origin + path, title: v.title, author: v.author, text: v.shortDescription,
-    createdAt: new Date(date).toISOString(), attachments: [{ type: "image", url: image }], meta };
+    createdAt: new Date(date).toISOString(), attachments: [{ type: "image", url: image }, { type: "video", url: origin + path }], meta };
 }
 
+/** yt-dlp's formats for the captions in the video's own language: the creator's first, then YouTube's speech recognition, never a translation. */
+export function captions(info: Row): { url: string; auto: boolean } | undefined {
+  const own: Row = info.subtitles ?? {}, auto: Row = info.automatic_captions ?? {};
+  const lang = info.language ?? Object.keys(auto).find((k) => k.endsWith("-orig"))?.slice(0, -5);
+  const choices: [Row[] | undefined, boolean][] = [[own[lang], false], [auto[`${lang}-orig`], true], [auto[lang], true],
+    ...Object.entries(own).filter(([k]) => k !== "live_chat").map(([, formats]): [Row[], boolean] => [formats, false])];
+  for (const [formats, isAuto] of choices) {
+    const url = formats?.find((f) => f.ext === "json3")?.url;
+    if (url) return { url, auto: isAuto };
+  }
+}
+
+/** The full description and transcript through yt-dlp, signed out, so every saved video is searchable whether or not it is downloaded. */
+async function enrich(b: Bookmark): Promise<Partial<Item> | undefined> {
+  if (b.transcript || (b.meta as Meta).unavailable || !Bun.which("yt-dlp")) return;
+  const proc = Bun.spawn(["yt-dlp", "-J", "--no-playlist", "--", b.url], { stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  if ((await proc.exited) !== 0) {
+    const error = err.match(/ERROR: (.*)/)?.[1] ?? "yt-dlp failed";
+    if (/private video|no longer available|has been removed|confirm your age/i.test(error)) return { transcript: [] }; // nothing to read, now or later
+    throw new Error(error);
+  }
+  const info = JSON.parse(out);
+  const track = captions(info);
+  const res = track && (await fetchPublic(track.url));
+  if (res && !res.ok) throw new Error(`YouTube captions: HTTP ${res.status}`);
+  const events: Row[] = res ? ((await res.json()).events ?? []) : [];
+  const transcript = events.flatMap((e) => {
+    const text = e.segs?.map((s: Row) => s.utf8).join("").trim();
+    return text ? [{ start: e.tStartMs / 1000, text }] : [];
+  });
+  return { text: info.description ?? b.text, author: info.channel ?? b.author, transcript, meta: { autoCaptions: track?.auto || undefined } };
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+/** 75 → "1:15", 3675 → "1:01:15". */
+const clock = (seconds: number) => {
+  const s = Math.floor(seconds), m = Math.floor(s / 60);
+  return (m >= 60 ? Math.floor(m / 60) + ":" + pad(m % 60) : m) + ":" + pad(s % 60);
+};
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const full = new Intl.NumberFormat();
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -319,7 +360,7 @@ const ago = (date: Date) => {
   const [unit, size] = UNITS.find(([, size]) => Math.abs(seconds) >= size) ?? UNITS[5];
   return relative.format(Math.round(seconds / size), unit);
 };
-const play = html`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></svg>`;
+const download = html`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></svg>`;
 const thumbUp = (label: string) => html`<svg class="icon" viewBox="0 0 24 24" role="img" aria-label="${label}"><path d="M7 10v12" /><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" /></svg>`;
 // A link ends before trailing punctuation, as in "(see https://example.com)."
 const linked = (text: string) =>
@@ -333,14 +374,15 @@ export default {
   feeds,
   sync,
   fetch: fetchVideo,
+  enrich,
   full: ["Full description", "Exact publish date", "Like count"],
   // A pasted link becomes the same bookmark a sync would store, so the two merge. The public page gives no duration or views.
   fromUrl(url, page) {
     const id = videoId(url);
     if (!id) return;
     return {
-      externalId: id, url: origin + "/watch?v=" + encodeURIComponent(id), title: page.title, author: page.author, text: page.description ?? "",
-      attachments: page.image ? [{ type: "image", url: page.image }] : [],
+      externalId: id, url: watch(id), title: page.title, author: page.author, text: page.description ?? "",
+      attachments: [...page.image ? [{ type: "image" as const, url: page.image }] : [], { type: "video", url: watch(id) }],
       meta: { isShort: url.pathname.startsWith("/shorts/") },
     };
   },
@@ -351,13 +393,16 @@ export default {
 .youtube-info { flex: 999 1 0; min-width: 55%; }
 .youtube-info > .meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .youtube-watch { display: block; }
+button.youtube-watch { width: 100%; padding: 0; border: 0; cursor: pointer; }
+.youtube-transcript time { margin-right: 8px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .youtube-thumb { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: var(--muted); }
 /* Outranks the shared img rule's height: auto; cover crops the bars baked into 4:3 hqdefault. */
 .plugin-body .youtube-thumb img:not(.avatar) { position: absolute; inset: 0; height: 100%; }
 .youtube-badge, .youtube-play { position: absolute; color: #fff; background: rgb(0 0 0 / 0.65); }
 .youtube-badge { right: 6px; bottom: 6px; padding: 0 4px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums; }
-.youtube-play { inset: 0; display: grid; place-items: center; width: 48px; height: 48px; margin: auto; border-radius: 9999px; }
-.plugin-body .youtube-play .icon { width: 20px; height: 20px; fill: currentColor; stroke: none; }
+.youtube-play { inset: 0; display: flex; align-items: center; gap: 8px; width: max-content; height: 40px; margin: auto; padding: 0 16px; border-radius: 9999px; font-size: 14px; font-weight: 500; }
+.plugin-body .youtube-play .icon { width: 18px; height: 18px; color: inherit; }
+[aria-busy="true"] > .youtube-play { visibility: hidden; }
 .plugin-body .youtube-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15px; font-weight: 500; }
 .plugin-body .youtube-off .youtube-title { color: var(--muted-foreground); }
 .plugin-body .metrics .youtube-liked { color: var(--tag-red); }
@@ -384,20 +429,24 @@ export default {
     const likes = (liked || m.likeCount != null) && html`<span class="${liked && "youtube-liked"}">${thumbUp(liked ? "Liked" : "Likes")}<b>${m.likeCount ? count.format(m.likeCount) : ""}</b></span>`;
     const facts = (views || published || likes) && html`<footer class="metrics">${views}${published && html`<span>${published}</span>`}${likes}</footer>`;
     const channel = b.author ?? m.channelHandle;
+    const poster = html`${image && html`<img src="${mediaSrc(image)}" alt="" width="480" height="270" loading="lazy" />`}
+      ${badge && html`<span class="youtube-badge">${badge}</span>`}`;
     // Played on YouTube: data-play="" keeps the thumbnail out of the app's image viewer (see Plugin.render).
-    const thumb = html`<div class="youtube-thumb" data-play="">
-      ${image && html`<img src="${mediaSrc(image)}" alt="" width="480" height="270" loading="lazy" />`}
-      ${detail && !m.unavailable && html`<span class="youtube-play">${play}</span>`}
-      ${badge && html`<span class="youtube-badge">${badge}</span>`}
-    </div>`;
+    const thumb = html`<div class="youtube-thumb" data-play="">${poster}</div>`;
     const title = html`<h3 class="youtube-title" dir="auto">${b.title}</h3>`;
     if (view === "card")
       return html`<article class="youtube-card${m.unavailable ? " youtube-off" : ""}">
         ${thumb}
         <div class="youtube-info">${title}${channel && html`<p class="meta">${channel}</p>`}${facts}</div>
       </article>`;
+    // The saved file plays here; an unsaved one downloads on click (data-play, through yt-dlp) and then plays.
+    const at = b.attachments.findIndex((a) => a.type === "video");
+    const video = b.attachments[at];
+    const player = video?.path ? html`<video src="${mediaSrc(video)}" poster="${image && mediaSrc(image)}" width="1280" height="720" controls preload="metadata"></video>`
+      : video && !m.unavailable ? html`<button type="button" class="youtube-thumb youtube-watch" data-play="${at}" aria-label="Download and play ${b.title}">${poster}<span class="youtube-play">${download}Download</span></button>`
+      : html`<a class="youtube-watch" href="${b.url}" aria-label="Watch ${b.title}">${thumb}</a>`;
     return html`<article class="youtube-detail${m.unavailable ? " youtube-off" : ""}">
-      <a class="youtube-watch" href="${b.url}" aria-label="Watch ${b.title}">${thumb}</a>
+      ${player}
       ${title}
       ${channel && html`<div class="youtube-by">
         ${m.channelAvatar && html`<img class="avatar" src="${m.channelAvatar}" alt="" width="40" height="40" loading="lazy" />`}
@@ -405,6 +454,8 @@ export default {
       </div>`}
       ${facts}
       ${b.text && html`<p class="text" dir="auto">${linked(b.text)}</p>`}
+      ${!!b.transcript?.length && html`<details class="youtube-transcript"><summary>Transcript${m.autoCaptions && " (auto-generated)"}</summary>
+        ${b.transcript.map((c) => html`<p><time>${clock(c.start)}</time> <span dir="auto">${c.text}</span></p>`)}</details>`}
     </article>`;
   },
 } satisfies Plugin;

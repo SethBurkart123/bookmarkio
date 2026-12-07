@@ -1,6 +1,6 @@
 import { expect, jest, test } from "bun:test";
 import type { Page } from "playwright-core";
-import youtube from "../plugins/youtube";
+import youtube, { captions } from "../plugins/youtube";
 import { NeedsAuth } from "../src/contracts";
 
 const url = new URL("https://www.youtube.com/watch?v=abcdefghijk");
@@ -45,4 +45,13 @@ test("a page that never finishes loading hits the ceiling, naming what it waited
   } finally {
     jest.useRealTimers();
   }
+});
+
+test("captions are the creator's in the spoken language, else YouTube's speech recognition, never a translation", () => {
+  const track = (name: string) => [{ ext: "vtt", url: `${name}.vtt` }, { ext: "json3", url: name }];
+  const asr = { "ko-orig": track("ko-orig"), ko: track("ko"), "en-ko": track("en-ko") };
+  expect(captions({ language: "ko", subtitles: { en: track("en"), ko: track("ko-own") }, automatic_captions: asr })).toEqual({ url: "ko-own", auto: false });
+  expect(captions({ language: null, subtitles: { live_chat: track("chat") }, automatic_captions: asr })).toEqual({ url: "ko-orig", auto: true });
+  expect(captions({ language: "ko", subtitles: { en: track("en") }, automatic_captions: {} })).toEqual({ url: "en", auto: false });
+  expect(captions({ subtitles: {}, automatic_captions: { "en-ko": track("en-ko") } })).toBeUndefined();
 });

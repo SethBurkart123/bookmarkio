@@ -89,12 +89,13 @@ test("videos follow their switch", async () => {
 });
 
 test("saveOne saves a video the switches leave out, keeps it on the bookmark, and throws when it cannot", async () => {
-  const b = bookmark([["video", "/clip.mp4"], ["video", "/big.bin"]], policy({ videos: false }));
+  const b = bookmark([["video", "/clip.mp4"], ["video", "/missing"], ["video", "/big.bin"]], policy({ videos: false }));
   const a = await media.saveOne(b, 0);
   expect(stored(b)[0]).toEqual(a);
   expect(await Bun.file(join(paths.media, a.path!)).bytes()).toEqual(MP4);
   expect(await media.saveOne({ ...b, attachments: stored(b) }, 0)).toEqual(a); // already saved: no second download
-  await expect(media.saveOne(b, 1)).rejects.toThrow("over the size limit");
+  await expect(media.saveOne(b, 1)).rejects.toThrow("HTTP 404");
+  await expect(media.saveOne(b, 2)).rejects.toThrow("over the size limit");
 });
 
 test("over maxMb is skipped with and without Content-Length, leaving no partial file", async () => {

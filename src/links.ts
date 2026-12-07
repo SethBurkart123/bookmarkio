@@ -107,8 +107,7 @@ export function stillOurs(account: Pick<Account, "id" | "uid">) {
 export async function fetchPost(access: Access, plugin: Plugin, account: Account, url: URL, opts?: { replies?: boolean }) {
   const read = (page: SyncContext["page"]) => plugin.fetch!({ page, account, log: () => {}, settings: settingsOf(plugin) }, url, opts);
   try {
-    if (opts?.replies) return await access.withPage(account.profile, read, { separateTab: true });
-    return await access.withPage(account.profile, read);
+    return await access.withPage(account.profile, read, { separateTab: true });
   } catch (e) {
     if (e instanceof Error && e.name === "NeedsAuth" && stillOurs(account)) store.updateAccount(account.id, { status: "needs_auth" });
     throw e;

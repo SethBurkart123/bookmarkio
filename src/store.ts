@@ -58,10 +58,16 @@ const toAccount = (r: Doc): Account => {
 };
 const toBookmark = (r: Doc): Bookmark => ({ collections: [], tags: [], ...JSON.parse(r.doc) });
 const hasValue = (field: string) => `EXISTS (SELECT 1 FROM json_each(b.doc, '$.${field}') WHERE value = ?)`;
+/** Every platform's collection of the posts whose video is saved here; read from the attachments, never stored. */
+const DOWNLOADED = "Downloaded";
+const video = (also = "") => `EXISTS (SELECT 1 FROM json_each(b.doc, '$.attachments') a WHERE json_extract(a.value, '$.type') = 'video'${also})`;
+const hasVideo = video();
+const downloaded = video(" AND json_extract(a.value, '$.path') IS NOT NULL");
 /** Takes a JSON array of [plugin, collection or null] pairs. */
 const inScope = `EXISTS (SELECT 1 FROM memberships m, json_each(?) s
   WHERE m.bookmark = b.id AND m.plugin = json_extract(s.value, '$[0]')
-  AND (json_extract(s.value, '$[1]') IS NULL OR m.collection = json_extract(s.value, '$[1]')))`;
+  AND (json_extract(s.value, '$[1]') IS NULL OR m.collection = json_extract(s.value, '$[1]') OR
+    (json_extract(s.value, '$[1]') = '${DOWNLOADED}' AND m.plugin = b.plugin AND ${downloaded})))`;
 
 type BookmarkQuery = {
   ownerId?: string; // the content owner, for media and signed-in reads
@@ -79,6 +85,9 @@ const SORTS: Record<BookmarkSort, string> = {
 };
 for (const old of ["saved_at", "by_created"]) db.run(`DROP INDEX IF EXISTS bookmarks_${old}`); // replaced by bookmarks_by_saved and _by_posted
 for (const [sort, expr] of Object.entries(SORTS)) db.run(`CREATE INDEX IF NOT EXISTS bookmarks_by_${sort} ON bookmarks (${expr.replaceAll("b.", "")}, id)`);
+// YouTube posts saved before their video was an attachment gain it, so every one downloads on click (the default policy leaves videos off).
+db.run(`UPDATE bookmarks AS b SET doc = json_insert(doc, '$.attachments[#]', json_object('type', 'video', 'url', json_extract(doc, '$.url')))
+  WHERE plugin = 'youtube' AND json_extract(doc, '$.meta.unavailable') IS NOT 1 AND NOT ${hasVideo}`);
 
 /** The FROM and WHERE clauses for a query, with their parameters. */
 function filter(q: BookmarkQuery) {
@@ -92,6 +101,10 @@ function filter(q: BookmarkQuery) {
   const membership = ["m.bookmark = b.id"];
   for (const [field, value] of [["account", q.accountId], ["plugin", q.plugin], ["collection", q.collection]] as const) {
     if (!value) continue;
+    if (field === "collection" && value === DOWNLOADED) {
+      membership.push("m.plugin = b.plugin", downloaded);
+      continue;
+    }
     membership.push(`m.${field} = ?`);
     params.push(value);
   }
@@ -236,8 +249,10 @@ export const store = {
   /** Counts for the sidebar. Plugin names are filled in by the server. */
   facets(): { plugins: { id: string; count: number; collections: Count[] }[]; tags: Count[] } {
     const collections = db
-      .query<Count & { plugin: string }, []>(`SELECT plugin, collection AS name, count(DISTINCT bookmark) AS count
-        FROM memberships WHERE collection <> '' GROUP BY plugin, collection ORDER BY count DESC, name`)
+      .query<Count & { plugin: string }, []>(`SELECT * FROM (SELECT plugin, collection AS name, count(DISTINCT bookmark) AS count
+        FROM memberships WHERE collection <> '' GROUP BY plugin, collection
+        UNION ALL SELECT b.plugin, '${DOWNLOADED}', sum(${downloaded}) FROM bookmarks b WHERE ${hasVideo} AND EXISTS (SELECT 1 FROM memberships m WHERE m.bookmark=b.id AND m.plugin=b.plugin) GROUP BY b.plugin)
+        ORDER BY name = '${DOWNLOADED}' DESC, count DESC, name`) // Downloaded leads, even at 0, wherever a platform has videos
       .all();
     const plugins = db
       .query<{ id: string; count: number }, []>("SELECT plugin AS id, count(DISTINCT bookmark) AS count FROM memberships GROUP BY plugin ORDER BY plugin")

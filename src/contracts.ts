@@ -68,6 +68,8 @@ export interface Item {
   savedAt?: string; // when the user saved it, if the platform says
   attachments?: Attachment[];
   meta?: Record<string, unknown>; // whatever render() needs
+  /** A video's spoken words, start in seconds; [] when it has none. Search covers it. */
+  transcript?: { start: number; text: string }[];
   /** Set by sync when fetch would add more (the rest of a thread, a description); a fetched item clears it. */
   partial?: true;
 }
@@ -150,6 +152,12 @@ export interface Plugin {
    * undefined when the post is gone or the URL is not this plugin's. Throw NeedsAuth when logged out.
    */
   fetch?(ctx: SyncContext, url: URL, opts?: { replies?: boolean }): Promise<Item | undefined>;
+  /**
+   * Fields a public read adds to a stored post (a full description, a transcript), without signing in. The app calls it in the
+   * background, one post at a time: for every post at start and for each one as it is saved. undefined: nothing to add, and
+   * nothing was read. A throw is retried at the next start; one naming HTTP 429 pauses the reads for a while.
+   */
+  enrich?(bookmark: Bookmark): Promise<Partial<Item> | undefined>;
   /** What fetch adds to a partial post, as 2–5 short noun phrases; without it Account.full has nothing to do. */
   full?: string[];
   /**
@@ -298,7 +306,7 @@ export interface Access {
 export interface Media {
   /** Downloads the attachments the account's policy allows and stores their path/bytes on the bookmark. */
   save(bookmark: Bookmark): Promise<void>;
-  /** Downloads one attachment whatever the policy's switches say (the user asked to play it) and returns it with its path. Throws when it fails. */
+  /** Downloads one attachment whatever the policy says, its size limit too (the user asked to play it), and returns it with its path. Throws when it fails. */
   saveOne(bookmark: Bookmark, index: number): Promise<Attachment>;
   /** Bytes on disk per account id. */
   usage(): Promise<Record<string, number>>;

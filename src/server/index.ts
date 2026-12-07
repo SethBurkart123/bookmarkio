@@ -5,6 +5,7 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
 import { DEFAULT_MEDIA_POLICY, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
+import { enrichFirst } from "../enrich";
 import { ADDED, fileHandoff, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload, removeOrphanMedia } from "../media";
 import { PORT, paths } from "../paths";
@@ -400,6 +401,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/bookmarks/:id", async (c) => {
+    if (c.req.query("view") !== "card") enrichFirst(c.req.param("id"));
     return c.json((await render([bookmark(c.req.param("id"))], c.req.query("view") === "card" ? "card" : "detail"))[0]);
   });
 

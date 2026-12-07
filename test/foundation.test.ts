@@ -77,6 +77,15 @@ test("facets count per plugin with its collections, and per tag", () => {
   ]);
 });
 
+test("Downloaded holds the posts whose video is saved, in facets and in a scope or collection query", () => {
+  const video = (path?: string) => [{ type: "image" as const, url: "i", path: "x/i.jpg" }, { type: "video" as const, url: "v", path }];
+  store.saveBookmark(bookmark("f-dl", "1", "2026-01-01", { plugin: "f-dl", attachments: video("f-dl/v.mp4") }));
+  store.saveBookmark(bookmark("f-dl", "2", "2026-01-01", { plugin: "f-dl", attachments: video(), collections: ["Likes"] }));
+  expect(store.facets().plugins.find((p) => p.id === "f-dl")?.collections).toEqual([{ name: "Downloaded", count: 1 }, { name: "Likes", count: 1 }]);
+  expect(store.bookmarks({ scope: ["f-dl/Downloaded"] }).map((b) => b.id)).toEqual(["f-dl:1"]);
+  expect(store.bookmarks({ collection: "Downloaded", plugin: "f-dl" }).map((b) => b.id)).toEqual(["f-dl:1"]);
+});
+
 test("a bookmark saved without collections or tags reads them as []", () => {
   const { collections, tags, ...v1 } = bookmark("f-v1", "1", "2026-01-01");
   store.saveBookmark(v1 as Bookmark);

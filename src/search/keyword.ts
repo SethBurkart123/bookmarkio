@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import type { Bookmark, SearchEngine } from "../contracts";
 
-export const bodyOf = (b: Bookmark) => [b.author, b.text, b.note, ...b.tags].filter(Boolean).join("\n");
+export const bodyOf = (b: Bookmark) => [b.author, b.text, b.transcript?.map((c) => c.text).join(" "), b.note, ...b.tags].filter(Boolean).join("\n");
 
 export function createKeyword(): SearchEngine {
   const db = new Database(":memory:");
