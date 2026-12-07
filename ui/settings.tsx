@@ -1,10 +1,10 @@
-import { ChevronLeftIcon, HardDriveIcon, PlusIcon } from "lucide-react";
+import { ChevronLeftIcon, HardDriveIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { PlatformIcon } from "./filters.tsx";
 import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
-import { EngineIcon, EnginePane, engineCue, useSearch } from "./search.tsx";
+import { EngineIcon, EnginePane, engineCue, SearchPane, useSearch } from "./search.tsx";
 import { AddPlatform } from "./store.tsx";
 import { Storage } from "./storage.tsx";
 import { Button } from "@/components/fluid/button";
@@ -24,7 +24,7 @@ const note = (e: Event) => {
 addEventListener("pointerdown", note, true);
 addEventListener("keydown", note, true);
 
-/** Platforms and storage in one dialog; `section` (a plugin id, "storage" or "add") picks the pane it opens on. */
+/** Search, platforms and storage in one dialog; `section` (a plugin id, "search", "storage" or "add") picks the pane it opens on. */
 export function Settings({ open, onOpenChange, ...props }: Props & { open: boolean; onOpenChange(open: boolean): void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -83,6 +83,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         <TabsPrimitive.List activateOnFocus className="grid grid-cols-1 gap-5">
           <div className="grid grid-cols-1 gap-0.5">
             <Heading>Search</Heading>
+            {row("search", <SearchIcon />, "Search")}
             {engines.map((e) => row(`search:${e.id}`, <EngineIcon engine={e} />, e.name, engineCue(e), !e.enabled, { label: `Use ${e.name}`, on: e.enabled, onToggle: () => search.toggle(e) }))}
             {row("add-search", <PlusIcon />, "Add search plugin")}
           </div>
@@ -114,6 +115,9 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         ))}
         <TabsPanel value="add" className={PANEL}>
           <AddPlatform plugins={list} accounts={accounts} open={setTab} signIn={signIn} />
+        </TabsPanel>
+        <TabsPanel value="search" className={PANEL}>
+          <SearchPane search={search} />
         </TabsPanel>
         {engines.map((e) => (
           <TabsPanel key={e.id} value={`search:${e.id}`} className={PANEL}>

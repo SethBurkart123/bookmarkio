@@ -1,9 +1,11 @@
-import { ImageIcon, ListOrderedIcon, RotateCwIcon, SearchIcon, SparklesIcon, TextSearchIcon, TriangleAlertIcon, XIcon, type LucideIcon } from "lucide-react";
+import { ImageIcon, ListOrderedIcon, RotateCwIcon, SearchIcon, SlidersHorizontalIcon, SparklesIcon, TextSearchIcon, TriangleAlertIcon, XIcon, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Api, SearchState } from "../src/contracts.ts";
 import { api } from "./api.ts";
-import { Fields, IconButton, Pane, Section, SettingRow } from "./controls.tsx";
+import { Fields, IconButton, Pane, Section, SettingRow, SwitchRow } from "./controls.tsx";
+import { Switch } from "@/components/fluid/switch";
 import { Alert, AlertTitle } from "@/components/ui/alert";
+import { Empty, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "@/components/ui/number-field";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -12,7 +14,7 @@ export type Engine = SearchState["engines"][number] & { reranker?: true };
 type Search = ReturnType<typeof useSearch>;
 
 const ICONS: Record<string, LucideIcon> = { keyword: TextSearchIcon, text: TextSearchIcon, semantic: SparklesIcon, images: ImageIcon };
-export const EngineIcon = ({ engine }: { engine: Engine }) => {
+export const EngineIcon = ({ engine }: { engine: { id: string; reranker?: true } }) => {
   const Icon = ICONS[engine.id] ?? (engine.reranker ? ListOrderedIcon : SearchIcon);
   return <Icon />;
 };
@@ -42,14 +44,13 @@ export function useSearch() {
   return { engines, toggle, weigh, reload };
 }
 
-/** What an engine's nav row shows after its name: that it is indexing, else that it failed, else a weight other than 1. */
+/** What an engine's nav row shows after its name: that it is indexing, else that it failed. */
 export function engineCue(e: Engine) {
   if (e.progress) return <Spinner className="size-4 shrink-0 text-muted-foreground" />;
   if (e.enabled && e.error) return <TriangleAlertIcon role="img" aria-label="Needs attention" className="size-4 shrink-0 text-warning" />;
-  if (e.weight !== 1) return <span className="text-muted-foreground text-xs tabular-nums" aria-label={`Weight ${e.weight}`}>×{number.format(e.weight)}</span>;
 }
 
-/** One engine: its index progress, its last error, its weight and the settings it declares. */
+/** One engine: its index progress, its last error and the settings it declares. */
 export function EnginePane({ engine: e, search }: { engine: Engine; search: Search }) {
   const failed = e.enabled && !e.progress && e.error;
   return (
@@ -87,21 +88,49 @@ export function EnginePane({ engine: e, search }: { engine: Engine; search: Sear
           <AlertTitle className="[overflow-wrap:anywhere]">{e.error}</AlertTitle>
         </Alert>
       )}
-      {(!e.reranker || !!e.settings?.length) && (
+      {e.settings?.length ? (
         <Section title="Settings">
-          {!e.reranker && (
-            <SettingRow as="label" label="Weight">
+          <Fields fields={e.settings} values={e.values} onChange={(body) => api("PUT /api/plugins/:id/settings", { id: e.id, body }).then(search.reload)} />
+        </Section>
+      ) : (
+        <Empty>
+          <EmptyMedia variant="icon">
+            <SlidersHorizontalIcon />
+          </EmptyMedia>
+          <EmptyTitle>No settings</EmptyTitle>
+        </Empty>
+      )}
+    </Pane>
+  );
+}
+
+/** The search overview: every engine with its switch and weight, then the re-rankers. The only place weights live. */
+export function SearchPane({ search }: { search: Search }) {
+  const toggle = (e: Engine) => ({ label: e.name, checked: e.enabled, onToggle: () => search.toggle(e) });
+  return (
+    <Pane icon={<SearchIcon />} title="Search">
+      <Section title="Engines">
+        {search.engines
+          .filter((e) => !e.reranker)
+          .map((e) => (
+            <SettingRow key={e.id} label={e.name} icon={<EngineIcon engine={e} />}>
               {/* Keyed by the saved weight, so a save elsewhere shows here. */}
-              <NumberField key={e.weight} className="w-auto" size="sm" min={0} max={10} step={0.5} defaultValue={e.weight} onValueCommitted={(w) => w != null && w !== e.weight && search.weigh(e, w)}>
+              <NumberField key={e.weight} disabled={!e.enabled} className="w-auto" size="sm" min={0} max={10} step={0.5} defaultValue={e.weight} onValueCommitted={(w) => w != null && w !== e.weight && search.weigh(e, w)}>
                 <NumberFieldGroup className="w-16">
-                  <NumberFieldInput className="text-end tabular-nums" onKeyDown={(k) => k.key === "Enter" && k.currentTarget.blur()} />
+                  <NumberFieldInput aria-label={`${e.name} weight`} className="text-end tabular-nums" onKeyDown={(k) => k.key === "Enter" && k.currentTarget.blur()} />
                 </NumberFieldGroup>
               </NumberField>
+              <Switch className="p-0 [&>span:last-child]:sr-only" size="compact" {...toggle(e)} />
             </SettingRow>
-          )}
-          {!!e.settings?.length && <Fields fields={e.settings} values={e.values} onChange={(body) => api("PUT /api/plugins/:id/settings", { id: e.id, body }).then(search.reload)} />}
-        </Section>
-      )}
+          ))}
+      </Section>
+      <Section title="Reranker">
+        {search.engines
+          .filter((e) => e.reranker)
+          .map((e) => (
+            <SwitchRow key={e.id} icon={<EngineIcon engine={e} />} {...toggle(e)} />
+          ))}
+      </Section>
     </Pane>
   );
 }

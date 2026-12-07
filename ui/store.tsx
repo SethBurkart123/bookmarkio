@@ -5,6 +5,7 @@ import { api } from "./api.ts";
 import { Confirm, ConfirmPopup, IconButton, Pane, Section } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { CopyButton, SignInMenu, type Plugin } from "./integrations.tsx";
+import { EngineIcon } from "./search.tsx";
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/fluid/button";
 import { Card } from "@/components/fluid/card";
@@ -98,7 +99,7 @@ export function AddPlatform({ search, plugins, accounts, open, signIn }: Props) 
               <div key={p.id} className="relative flex min-h-14 items-center gap-3 px-4 py-2.5 has-[[data-row]:hover]:bg-hover">
                 <span className="grid size-8 shrink-0 place-items-center rounded-lg border bg-background">
                   {/* Not the catalogue's site icon: fetching it would tell that site who is browsing the catalogue. */}
-                  <PlatformIcon plugin={loaded ?? { ...p, site: undefined }} />
+                  {search ? <EngineIcon engine={loaded ?? p} /> : <PlatformIcon plugin={loaded ?? { ...p, site: undefined }} />}
                 </span>
                 <div className="grid w-0 flex-1">
                   <div className="flex min-w-0 items-baseline gap-2">
