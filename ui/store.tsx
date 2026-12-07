@@ -102,7 +102,7 @@ export function AddPlatform({ search, plugins, accounts, open, signIn }: Props) 
           {shown.map((p) => {
             const loaded = plugins.find((x) => x.id === p.id);
             return (
-              <div key={p.id} className="relative flex min-h-14 items-center gap-3 px-4 py-2.5 has-[[data-row]:hover]:bg-hover">
+              <div key={p.id} className="relative flex min-h-14 items-center gap-3 px-4 py-2.5 hover:bg-hover">
                 <span className="grid size-8 shrink-0 place-items-center rounded-lg border bg-background">
                   {/* Not the catalogue's site icon: fetching it would tell that site who is browsing the catalogue. */}
                   {search ? <EngineIcon engine={loaded ?? p} /> : <PlatformIcon plugin={loaded ?? { ...p, site: undefined }} />}
