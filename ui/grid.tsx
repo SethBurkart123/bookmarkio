@@ -6,6 +6,7 @@ import type { Plugin, TimelineProps } from "./feed.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { typing } from "./keys.ts";
 import { TagPill, type Tag } from "./tags.tsx";
+import { Slider } from "@/components/fluid/slider";
 import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -63,16 +64,18 @@ const useSize = () => useSyncExternalStore(onSize, () => size);
 /** Smaller or larger tiles; the panel's width still sets how many fit in a row. */
 export function TileSize() {
   return (
-    <Tooltip content="Tile size" side="bottom">
-      <input
-        type="range"
+    <Tooltip content="Tile size" side="left">
+      <Slider
+        size="compact"
+        label="Tile size"
         min={0}
         max={SIZES.length - 1}
+        step={1}
+        showValue={false}
+        className="mb-0 h-8 w-20"
         value={useSize()}
-        aria-label="Tile size"
-        className="w-16 cursor-pointer accent-foreground"
-        onChange={(e) => {
-          size = e.target.valueAsNumber;
+        onChange={(v) => {
+          size = v as number;
           try {
             localStorage.setItem(SIZE, String(size));
           } catch {}
