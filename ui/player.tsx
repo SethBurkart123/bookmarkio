@@ -112,6 +112,7 @@ function useStoryboard(video: HTMLVideoElement, container: HTMLElement | null) {
       copy.src = video.currentSrc;
       await on("loadedmetadata");
       const { duration, videoWidth, videoHeight } = copy;
+      if (!Number.isFinite(duration)) return; // a live stream has no end to spread frames over
       const n = Math.min(100, Math.ceil(duration / 2));
       const [w, h, step] = [160, Math.round((160 * videoHeight) / videoWidth), duration / n];
       const canvas = document.createElement("canvas");
