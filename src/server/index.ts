@@ -434,7 +434,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.post("/api/shutdown", (c) => {
-    setTimeout(() => process.exit(0), 100); // lets the response flush first
+    setTimeout(() => process.kill(process.pid, "SIGTERM"), 100); // lets the response flush first; main.ts closes the browsers
     return c.json({});
   });
 

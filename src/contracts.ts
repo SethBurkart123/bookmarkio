@@ -212,6 +212,8 @@ export interface Access {
   capture(profile: string, url: string, opts?: { waitMs?: number; scrolls?: number }): Promise<Capture>;
   /** Deletes the profile with its identity and captures. */
   deleteProfile(profile: string): Promise<void>;
+  /** Closes every open browser. */
+  close(): Promise<void>;
 }
 
 export interface Media {

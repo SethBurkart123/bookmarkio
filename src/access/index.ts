@@ -50,18 +50,21 @@ async function open(profile: string, headless: boolean) {
   return Camoufox({ headless, user_data_dir, os: HOST_OS, ...(await identity(profile)), i_know_what_im_doing: true });
 }
 
+const browsers = new Set<Promise<BrowserContext>>();
 const active = new Map<string, { context: Promise<BrowserContext>; tabs: Set<Promise<unknown>> }>();
 
 /** Holds the profile until its owner and any tabs sharing the browser are done. */
 function session<T>(profile: string, headless: boolean, fn: (context: BrowserContext) => Promise<T>): Promise<T> {
   return exclusive(profile, async () => {
     const context = open(profile, headless);
+    browsers.add(context);
     const tabs = new Set<Promise<unknown>>();
     if (headless) active.set(profile, { context, tabs });
     try {
       return await fn(await context);
     } finally {
       if (headless) active.delete(profile);
+      browsers.delete(context);
       await Promise.allSettled(tabs);
       // Camoufox quits by itself when its last window closes, so the context may already be gone.
       await context.then((browser) => browser.close()).catch(() => {});
@@ -150,5 +153,9 @@ export function createAccess(): Access {
         for (const dir of await readdir(paths.captures).catch(() => []))
           if (captures.test(dir)) await rm(join(paths.captures, dir), { recursive: true });
       }),
+
+    close: async () => {
+      await Promise.allSettled([...browsers].map((context) => context.then((browser) => browser.close())));
+    },
   };
 }
