@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import type { Api, MediaPolicy } from "../src/contracts.ts";
 import { api, bytes } from "./api.ts";
-import { Confirm, MediaControls, PageHeader } from "./controls.tsx";
+import { Confirm, MediaControls, PageHeader, SettingRow } from "./controls.tsx";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardDescription, CardHeader, CardPanel, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+
+const KEPT = "Posts stay in your library and show their media from the original site.";
 
 export function Storage() {
   const [policy, setPolicy] = useState<MediaPolicy>();
@@ -17,62 +18,46 @@ export function Storage() {
     api("GET /api/media/policy").then(setPolicy);
     loadUsage();
   }, []);
+  const accounts = Object.entries(usage?.accounts ?? {}).sort(([, a], [, b]) => b - a);
 
   return (
     <>
       <PageHeader>
-        <h1 className="font-semibold">Storage</h1>
+        <h1 className="font-semibold text-sm">Storage</h1>
       </PageHeader>
-      <div className="mx-auto grid w-full max-w-3xl gap-4 px-4 py-6">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Media</CardTitle>
-            <CardDescription>What every account saves to disk, unless the account sets its own.</CardDescription>
-          </CardHeader>
-          <CardPanel>{policy ? <MediaControls policy={policy} onChange={(p) => api("PUT /api/media/policy", { body: p }).then(setPolicy)} /> : <Skeleton className="h-8" />}</CardPanel>
-        </Card>
+      {stopped ? (
+        <p className="m-auto p-6 text-muted-foreground text-sm">Server stopped. You can close this window.</p>
+      ) : (
+        <div className="flex w-full max-w-180 flex-1 flex-col gap-6 px-6 py-4">
+          {policy && <MediaControls policy={policy} onChange={(p) => api("PUT /api/media/policy", { body: p }).then(setPolicy)} />}
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Disk usage</CardTitle>
-            <CardDescription>{usage ? `${bytes(usage.total)} in total` : "Measuring…"}</CardDescription>
-            {usage && (
-              <CardAction>
-                <Confirm label="Delete all media" question="Delete every saved file?" onConfirm={() => deleteMedia()} />
-              </CardAction>
-            )}
-          </CardHeader>
-          {usage && Object.keys(usage.accounts).length > 0 && (
-            <CardPanel>
-              <ul className="divide-y">
-                {Object.entries(usage.accounts).map(([account, n]) => (
-                  <li key={account} className="flex items-center gap-3 py-2.5 text-sm">
+          <section className="divide-y border-t">
+            <SettingRow label="Disk usage">
+              <span className="text-sm tabular-nums">
+                {usage ? bytes(usage.total) : <Skeleton className="h-4 w-14 transition-opacity delay-200 duration-0 starting:opacity-0" />}
+              </span>
+              {usage && usage.total > 0 && (
+                <Confirm label="Delete" question={`Delete all ${bytes(usage.total)} of saved media?`} description={`Removes the files of every account. ${KEPT}`} onConfirm={() => deleteMedia()} />
+              )}
+            </SettingRow>
+            {accounts.length > 1 && (
+              <ul className="ml-6 divide-y text-sm">
+                {accounts.map(([account, n]) => (
+                  <li key={account} className="flex min-h-12 items-center gap-4 py-2">
                     <span className="min-w-0 flex-1 truncate">{account}</span>
                     <span className="text-muted-foreground tabular-nums">{bytes(n)}</span>
-                    <Confirm label="Delete media" question={`Delete ${account}'s saved media?`} onConfirm={() => deleteMedia(account)} />
+                    <Confirm label="Delete" question={`Delete ${bytes(n)} of media from ${account}?`} description={KEPT} onConfirm={() => deleteMedia(account)} />
                   </li>
                 ))}
               </ul>
-            </CardPanel>
-          )}
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Server</CardTitle>
-            <CardDescription>
-              {stopped ? "Server stopped. You can close this window." : "The server keeps syncing in the background after you close this window."}
-            </CardDescription>
-            {!stopped && (
-              <CardAction>
-                <Button variant="outline" size="sm" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
-                  Stop server
-                </Button>
-              </CardAction>
             )}
-          </CardHeader>
-        </Card>
-      </div>
+          </section>
+
+          <Button variant="ghost" size="sm" className="mt-auto -ms-2.5 self-start text-muted-foreground" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
+            Stop server
+          </Button>
+        </div>
+      )}
     </>
   );
 }

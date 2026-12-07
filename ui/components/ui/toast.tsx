@@ -46,23 +46,6 @@ function getSwipeDirection(position: ToastPosition): SwipeDirection[] {
   return ["right", verticalDirection];
 }
 
-function upsertReplayClassName(toast: {
-  type?: string;
-  updateKey?: number;
-}): string | undefined {
-  const k = toast.updateKey ?? 0;
-  if (k <= 0) return undefined;
-  const isEven = k % 2 === 0;
-  if (toast.type === "error") {
-    return isEven
-      ? "animate-toast-error-even motion-reduce:animate-none"
-      : "animate-toast-error-odd motion-reduce:animate-none";
-  }
-  return isEven
-    ? "animate-toast-success-even motion-reduce:animate-none"
-    : "animate-toast-success-odd motion-reduce:animate-none";
-}
-
 function Toasts({
   position,
   portalProps,
@@ -141,7 +124,6 @@ function Toasts({
                 "data-expanded:data-ending-style:data-[swipe-direction=right]:transform-[translateX(calc(var(--toast-swipe-movement-x)+100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
                 "data-expanded:data-ending-style:data-[swipe-direction=up]:transform-[translateY(calc(var(--toast-swipe-movement-y)-100%-var(--toast-inset)))]",
                 "data-expanded:data-ending-style:data-[swipe-direction=down]:transform-[translateY(calc(var(--toast-swipe-movement-y)+100%+var(--toast-inset)))]",
-                upsertReplayClassName(toast),
               )}
               {...toastData?.rootProps}
               data-position={position}
@@ -226,8 +208,7 @@ function AnchoredToasts({
                   tooltipStyle
                     ? "rounded-md shadow-md/5 before:rounded-[calc(var(--radius-md)-1px)]"
                     : "rounded-lg shadow-lg/5 before:rounded-[calc(var(--radius-lg)-1px)]",
-                  upsertReplayClassName(toast),
-                )}
+                  )}
                 {...toastData?.rootProps}
                 data-slot="toast-popup"
                 toast={toast}

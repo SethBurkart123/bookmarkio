@@ -1,19 +1,17 @@
 import { CSPProvider } from "@base-ui/react/csp-provider";
-import { BookmarkIcon, HardDriveIcon, LibraryIcon, UsersIcon, WifiOffIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CircleAlertIcon } from "lucide-react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import type { Account, AppEvent, Facets } from "../src/contracts.ts";
-import { Accounts } from "./accounts.tsx";
 import { api } from "./api.ts";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Integrations } from "./integrations.tsx";
+import { Palette, type View } from "./palette.tsx";
 import {
   Sidebar,
   SidebarContent,
-  SidebarGroup,
-  SidebarHeader,
+  SidebarFooter,
   SidebarInset,
   SidebarMenu,
-  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
@@ -23,14 +21,11 @@ import { ToastProvider, toastManager } from "@/components/ui/toast";
 import { Feed, Filters, type Filter } from "./feed.tsx";
 import { Storage } from "./storage.tsx";
 
-const VIEWS = [
-  ["Feed", LibraryIcon],
-  ["Accounts", UsersIcon],
-  ["Storage", HardDriveIcon],
-] as const;
+// Matches no row of the tree, so nothing in it looks selected while Integrations or Storage is open.
+const ELSEWHERE: Filter = { plugin: "\u0000" };
 
 function App() {
-  const [view, setView] = useState<(typeof VIEWS)[number][0]>("Feed");
+  const [view, setView] = useState<View>("Library");
   const [plugins, setPlugins] = useState<{ id: string; name: string }[]>([]);
   const [accounts, setAccounts] = useState<Account[]>();
   const [facets, setFacets] = useState<Facets>();
@@ -49,11 +44,22 @@ function App() {
     }
   }
 
+  const show = (v: View) => {
+    setView(v);
+    setOpenMobile(false);
+  };
+  const pick = (f: Filter) => {
+    setFilter(f);
+    show("Library");
+  };
+
   useEffect(() => void api("GET /api/facets").then(setFacets), [bookmarksChanged]);
 
   useEffect(() => {
     const loadAccounts = () => api("GET /api/accounts").then(setAccounts);
-    api("GET /api/plugins").then(setPlugins);
+    // On focus too, so a platform an agent added shows up without a reload.
+    const loadPlugins = () => api("GET /api/plugins").then(setPlugins);
+    loadPlugins();
     loadAccounts();
 
     const events = new EventSource("/api/events");
@@ -74,64 +80,53 @@ function App() {
     };
 
     // Every failed action lands here, so no call site needs its own error UI.
-    const onRejection = (e: PromiseRejectionEvent) =>
-      toastManager.add({ type: "error", title: e.reason instanceof Error ? e.reason.message : String(e.reason) });
+    const onRejection = ({ reason }: PromiseRejectionEvent) => {
+      // fetch rejects with a TypeError whose text differs per engine ("Load failed", "Failed to fetch").
+      const unreachable = reason instanceof TypeError && /load failed|fetch/i.test(reason.message);
+      toastManager.add({ type: "error", title: unreachable ? "Can't reach the server." : reason instanceof Error ? reason.message : String(reason) });
+    };
     addEventListener("unhandledrejection", onRejection);
+    addEventListener("focus", loadPlugins);
     return () => {
       events.close();
       clearTimeout(refresh);
       removeEventListener("unhandledrejection", onRejection);
+      removeEventListener("focus", loadPlugins);
     };
   }, []);
 
-  const attention = accounts?.filter((a) => a.status === "paused" || a.status === "needs_auth").length;
+  const names = Object.fromEntries(plugins.map((p) => [p.id, p.name]));
+  const stuck = accounts?.some((a) => a.status === "paused" || a.status === "needs_auth");
   return (
     <>
       {/* Served by the API, not bundled; React 19 hoists it into <head>. */}
       <link rel="stylesheet" href="/plugins.css" precedence="plugins" />
+      <Palette facets={facets} accounts={accounts ?? []} names={names} onView={show} onFilter={pick} />
       <Sidebar>
-        <SidebarHeader className="flex-row items-center gap-2 px-4 pt-4 font-semibold text-foreground">
-          <BookmarkIcon className="size-4" /> bookmarkest
-        </SidebarHeader>
-        <SidebarContent>
-          <SidebarGroup>
-            <SidebarMenu>
-              {VIEWS.map(([v, Icon]) => (
-                <SidebarMenuItem key={v}>
-                  <SidebarMenuButton
-                    isActive={view === v}
-                    aria-current={view === v ? "page" : undefined}
-                    onClick={() => {
-                      setView(v);
-                      setOpenMobile(false);
-                    }}
-                  >
-                    <Icon />
-                    <span>{v}</span>
-                  </SidebarMenuButton>
-                  {v === "Accounts" && attention ? (
-                    <SidebarMenuBadge className="bg-destructive/12 text-destructive-foreground" aria-label={`${attention} need attention`}>
-                      {attention}
-                    </SidebarMenuBadge>
-                  ) : null}
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroup>
-          {view === "Feed" && facets && <Filters facets={facets} filter={filter} onFilter={setFilter} />}
-        </SidebarContent>
+        <SidebarContent>{facets && <Filters facets={facets} accounts={accounts} filter={view === "Library" ? filter : ELSEWHERE} onFilter={pick} />}</SidebarContent>
+        <SidebarFooter className="border-t">
+          <SidebarMenu>
+            {!online && (
+              <SidebarMenuItem className="flex h-7 items-center px-2 text-warning-foreground text-xs" role="status">
+                Offline
+              </SidebarMenuItem>
+            )}
+            {(["Integrations", "Storage"] as const).map((v) => (
+              <SidebarMenuItem key={v}>
+                <SidebarMenuButton isActive={view === v} aria-current={view === v ? "page" : undefined} onClick={() => show(v)}>
+                  {v}
+                  {v === "Integrations" && stuck && <CircleAlertIcon className="ms-auto text-warning" aria-label="Needs attention" role="img" />}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        </SidebarFooter>
       </Sidebar>
-      <SidebarInset>
-        {!online && (
-          <Alert variant="warning" className="m-4 mb-0 w-auto" role="status">
-            <WifiOffIcon />
-            <AlertDescription>Lost the connection to the server. Reconnecting…</AlertDescription>
-          </Alert>
+      <SidebarInset className="h-svh min-w-0 overflow-y-auto">
+        {view === "Library" && accounts && (
+          <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={pick} tags={facets?.tags ?? []} refresh={bookmarksChanged} onConnect={() => show("Integrations")} />
         )}
-        {view === "Feed" && accounts && (
-          <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={setFilter} tags={facets?.tags ?? []} refresh={bookmarksChanged} onConnect={() => setView("Accounts")} />
-        )}
-        {view === "Accounts" && accounts && <Accounts accounts={accounts} plugins={plugins} apply={apply} />}
+        {view === "Integrations" && accounts && <Integrations accounts={accounts} plugins={plugins} apply={apply} />}
         {view === "Storage" && <Storage />}
       </SidebarInset>
     </>
@@ -142,7 +137,7 @@ createRoot(document.getElementById("root")!).render(
   // Base UI would inject a <style> tag, which the CSP blocks; index.css ships that rule instead.
   <CSPProvider disableStyleElements>
     <ToastProvider>
-      <SidebarProvider>
+      <SidebarProvider style={{ "--sidebar-width": "15rem" } as CSSProperties}>
         <App />
       </SidebarProvider>
     </ToastProvider>

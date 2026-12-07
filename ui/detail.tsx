@@ -1,7 +1,7 @@
-import { ExternalLinkIcon, NotebookPenIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { XIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
-import { ago, api } from "./api.ts";
+import { api } from "./api.ts";
 import { Button } from "@/components/ui/button";
 import {
   Combobox,
@@ -14,99 +14,75 @@ import {
   ComboboxPopup,
   ComboboxValue,
 } from "@/components/ui/combobox";
-import { Label } from "@/components/ui/label";
-import { Sheet, SheetPanel, SheetPopup, SheetTitle } from "@/components/ui/sheet";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useMediaQuery } from "@/hooks/use-media-query";
+import { cn } from "@/lib/utils";
 
-type Props = { id: string; refresh: number; names: Record<string, string>; tags: Facets["tags"]; onClose(): void };
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
-export function Detail({ id, refresh, names, tags, onClose }: Props) {
-  const [b, setB] = useState<RenderedBookmark>();
-  // Beside the timeline when there is room for both, over it otherwise.
-  const wide = useMediaQuery("xl");
+type Props = {
+  id: string;
+  refresh: number;
+  tags: Facets["tags"];
+  /** Shown in a sheet, which gets a close button; the reading pane has none. */
+  sheet: boolean;
+  onClose(): void;
+  onSaved(b: Bookmark): void;
+};
 
-  useEffect(() => void api("GET /api/bookmarks/:id", { id }).then(setB), [refresh]);
+/** The opened post, with the owner's tags and note. The previous post stays until the next one arrives. */
+export function Detail({ id, refresh, tags, sheet, onClose, onSaved }: Props) {
+  const [b, setB] = useState<RenderedBookmark | null>(); // null: removed
 
-  const saved = (updated: Bookmark) => setB((prev) => prev && { ...prev, ...updated });
-  const content = b ? (
-    <div className="flex flex-col gap-5">
-      <div className="pe-10">
-        <BookmarkMeta b={b} plugin={names[b.plugin] ?? b.plugin} />
-      </div>
-      <div className="plugin-body text-[0.9375rem]" dangerouslySetInnerHTML={{ __html: b.html }} />
-      <p className="text-muted-foreground text-xs">
-        Saved <time dateTime={b.savedAt}>{new Date(b.savedAt).toLocaleString()}</time>
-        {b.collections.length > 0 && ` · in ${b.collections.join(", ")}`}
-      </p>
-      <div className="grid gap-2 border-t pt-5">
-        <Label>Tags</Label>
-        <Tags id={id} tags={b.tags} known={tags.map((t) => t.name)} onSaved={saved} />
-      </div>
-      <div className="grid gap-2">
-        <Label htmlFor="note">Note</Label>
-        <Note id={id} note={b.note ?? ""} />
-      </div>
-    </div>
-  ) : (
-    <div className="grid gap-3" aria-busy="true">
-      <Skeleton className="h-4 w-1/3" />
-      <Skeleton className="h-48" />
-      <Skeleton className="h-8" />
-    </div>
-  );
-
-  if (!wide)
-    return (
-      <Sheet open onOpenChange={(open) => !open && onClose()}>
-        <SheetPopup className="max-w-2xl">
-          <SheetTitle className="sr-only">Bookmark</SheetTitle>
-          <SheetPanel>{content}</SheetPanel>
-        </SheetPopup>
-      </Sheet>
-    );
-  return <Aside onClose={onClose}>{content}</Aside>;
-}
-
-function Aside({ onClose, children }: { onClose(): void; children: ReactNode }) {
-  const panel = useRef<HTMLElement>(null);
-  useEffect(() => panel.current!.focus(), []);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <aside
-      ref={panel}
-      tabIndex={-1}
-      aria-label="Bookmark"
-      className="sticky top-20 max-h-[calc(100svh-6.5rem)] w-[min(40rem,45%)] shrink-0 self-start overflow-y-auto rounded-2xl border bg-card p-6 shadow-xs/5 outline-none"
-    >
-      <Button variant="ghost" size="icon-sm" className="absolute end-4 top-4" aria-label="Close" onClick={onClose}>
-        <XIcon />
-      </Button>
-      {children}
-    </aside>
-  );
-}
+    let current = true;
+    api("GET /api/bookmarks/:id", { id }).then(
+      (next) => current && setB(next),
+      (e: Error) => {
+        if (!current) return;
+        if (!e.message.startsWith("Unknown bookmark")) throw e;
+        setB(null);
+      },
+    );
+    return () => void (current = false);
+  }, [id, refresh]);
 
-/** Platform · author · when, and the way out to the original. */
-export function BookmarkMeta({ b, plugin }: { b: RenderedBookmark; plugin: string }) {
+  if (b === null)
+    return (
+      <div className="flex h-full flex-col items-center justify-center p-6 text-muted-foreground text-sm">
+        This post was removed with its account.
+        <Button variant="outline" className="mt-4" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    );
+  if (!b) return null;
+
+  // A save that lands after switching posts belongs to the previous one.
+  const saved = (next: Bookmark) => {
+    setB((prev) => (prev?.id === next.id ? { ...prev, ...next } : prev));
+    onSaved(next);
+  };
   return (
-    <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
-      <span className="font-medium text-foreground/80">{plugin}</span>
-      {b.author && <span className="truncate">· {b.author}</span>}
-      <span>·</span>
-      <time className="whitespace-nowrap" dateTime={b.savedAt} title={new Date(b.savedAt).toLocaleString()}>
-        {ago(b.savedAt)}
-      </time>
-      {b.note && <NotebookPenIcon className="size-3.5" aria-label="Has a note" />}
-      <Button variant="ghost" size="xs" className="ms-auto text-muted-foreground" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
-        Open original <ExternalLinkIcon />
-      </Button>
-    </div>
+    <>
+      {sheet && (
+        <Button variant="ghost" size="icon-sm" className="absolute end-3 top-3 z-10" aria-label="Close" onClick={onClose}>
+          <XIcon />
+        </Button>
+      )}
+      <div className={cn("mx-auto max-w-150 p-6", sheet && "pt-12")}>
+        <div data-view="detail" className="plugin-body" dangerouslySetInnerHTML={{ __html: b.html }} />
+        <div className="mt-3 flex items-center justify-between text-muted-foreground text-xs tabular-nums">
+          Saved {day.format(new Date(b.savedAt))}
+          <Button variant="ghost" size="sm" className="-me-2.5 text-muted-foreground" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
+            Open original ↗
+          </Button>
+        </div>
+        <div key={b.id} className="mt-3 grid gap-3 border-t pt-6">
+          <Tags id={b.id} tags={b.tags} known={tags.map((t) => t.name)} onSaved={saved} />
+          <Note id={b.id} note={b.note ?? ""} onSaved={saved} />
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -134,33 +110,34 @@ function Tags({ id, tags, known, onSaved }: TagsProps) {
     >
       <ComboboxChips>
         <ComboboxValue>
-          {(value: string[]) => (
-            <>
-              {value.map((t) => (
-                <ComboboxChip key={t} removeProps={{ "aria-label": `Remove tag ${t}` }}>
-                  #{t}
-                </ComboboxChip>
-              ))}
-              <ComboboxChipsInput
-                aria-label="Add tag"
-                placeholder={value.length ? undefined : "Add tag"}
-                onKeyDown={(e) => {
-                  // Enter on a highlighted suggestion picks it; otherwise it creates what was typed.
-                  if (!(e.key === "," || (e.key === "Enter" && highlighted.current === undefined))) return;
-                  e.preventDefault();
-                  add();
-                }}
-              />
-            </>
-          )}
+          {(value: string[]) =>
+            value.map((t) => (
+              <ComboboxChip key={t} removeProps={{ "aria-label": `Remove tag ${t}` }}>
+                {t}
+              </ComboboxChip>
+            ))
+          }
         </ComboboxValue>
+        <ComboboxChipsInput
+          id="tags"
+          aria-label="Tags"
+          placeholder={tags.length ? undefined : "Add tag"}
+          onKeyDown={(e) => {
+            // With the list closed, Base UI's Escape would clear every tag; here it only leaves the field.
+            if (e.key === "Escape" && e.currentTarget.getAttribute("aria-expanded") !== "true") return e.preventBaseUIHandler();
+            // Enter on a highlighted suggestion picks it; otherwise it creates what was typed.
+            if (!(e.key === "," || (e.key === "Enter" && highlighted.current === undefined))) return;
+            e.preventDefault();
+            add();
+          }}
+        />
       </ComboboxChips>
       <ComboboxPopup>
-        <ComboboxEmpty>{input.trim() ? `Press Enter to add “${input.trim()}”` : "No tags yet. Type one and press Enter."}</ComboboxEmpty>
+        {input.trim() && <ComboboxEmpty>Add “{input.trim()}”</ComboboxEmpty>}
         <ComboboxList>
           {(t: string) => (
             <ComboboxItem key={t} value={t}>
-              #{t}
+              {t}
             </ComboboxItem>
           )}
         </ComboboxList>
@@ -170,7 +147,7 @@ function Tags({ id, tags, known, onSaved }: TagsProps) {
 }
 
 /** Saves after a pause, on blur and on close. Live refreshes never overwrite text that is being typed or not yet saved. */
-function Note({ id, note }: { id: string; note: string }) {
+function Note({ id, note, onSaved }: { id: string; note: string; onSaved(b: Bookmark): void }) {
   const [text, setText] = useState(note);
   const latest = useRef(note);
   const saved = useRef(note);
@@ -182,14 +159,14 @@ function Note({ id, note }: { id: string; note: string }) {
     if (latest.current === previous) return;
     saved.current = latest.current;
     // On failure, the text counts as unsaved again so the next pause or blur retries it.
-    void api("PATCH /api/bookmarks/:id", { id, body: { note: latest.current } }).catch((e) => {
+    void api("PATCH /api/bookmarks/:id", { id, body: { note: latest.current } }).then(onSaved, (e) => {
       saved.current = previous;
       throw e;
     });
   };
 
   useEffect(() => {
-    const timer = setTimeout(save, 800);
+    const timer = setTimeout(save, 600);
     return () => clearTimeout(timer);
   }, [text]);
   useEffect(() => save, []);
@@ -204,8 +181,9 @@ function Note({ id, note }: { id: string; note: string }) {
     <Textarea
       ref={field}
       id="note"
+      aria-label="Note"
+      className="[&_textarea]:resize-none"
       placeholder="Add a note"
-      rows={4}
       value={text}
       onChange={(e) => setText(e.target.value)}
       onBlur={save}
