@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { plugin } from "bun";
 import * as contracts from "./contracts";
 import type { Plugin } from "./contracts";
+import { fetchPublic } from "./outbound";
 import { paths } from "./paths";
 import { store } from "./store";
 
@@ -10,7 +11,7 @@ import { store } from "./store";
 plugin({
   name: "bookmarkest",
   setup(build) {
-    build.module("bookmarkest", () => ({ exports: contracts, loader: "object" }));
+    build.module("bookmarkest", () => ({ exports: { ...contracts, fetchPublic }, loader: "object" }));
   },
 });
 

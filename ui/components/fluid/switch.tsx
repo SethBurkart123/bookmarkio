@@ -27,7 +27,8 @@ import { useShape } from "@/lib/shape-context";
 // ---------------------------------------------------------------------------
 
 interface SwitchProps extends HTMLAttributes<HTMLDivElement> {
-  label: string;
+  // bookmarkest: a row label may carry chips under its text.
+  label: React.ReactNode;
   checked: boolean;
   /** Called by a click, the keyboard, or a drag released past the
    *  midpoint. Update `checked` here. */

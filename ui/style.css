@@ -236,3 +236,74 @@
 .plugin-body hr {
   border-top: 1px solid var(--border);
 }
+
+/* A <button data-action> (Plugin.render): a quiet pill with its icon; while it loads a spinner takes the icon's place. */
+.plugin-body button[data-action] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.plugin-body button[data-action]:hover {
+  background: var(--accent);
+}
+
+.plugin-body button[data-action]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.plugin-body button[data-action] .icon {
+  color: var(--muted-foreground);
+}
+
+.plugin-body button[aria-busy="true"] {
+  cursor: default;
+}
+
+.plugin-body button[aria-busy="true"] .icon {
+  visibility: hidden;
+}
+
+.plugin-body button[aria-busy="true"]::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--muted-foreground);
+  border-right-color: transparent;
+  border-radius: 9999px;
+  animation: action-spin 0.7s linear infinite;
+}
+
+@keyframes action-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Why the action failed, on its row; a sign-in link when that is the fix. */
+.plugin-body .action-failure {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 12px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+.plugin-body .action-failure button {
+  color: var(--brand);
+  font-weight: 500;
+  cursor: pointer;
+}

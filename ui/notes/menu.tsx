@@ -3,7 +3,7 @@ import { Extension, type Range, type Editor as Tiptap } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { ReactRenderer } from "@tiptap/react";
-import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
+import { exitSuggestion, Suggestion, type SuggestionProps } from "@tiptap/suggestion";
 import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { cn } from "../lib/utils.ts";
 
@@ -36,7 +36,6 @@ function Menu({ items: next, loading, command, empty, ref }: Props) {
 
   useImperativeHandle(ref, () => ({
     onKeyDown(event) {
-      if (event.key === "Escape") return true;
       if (!items.length) return false;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const step = event.key === "ArrowDown" ? 1 : -1;
@@ -101,6 +100,8 @@ export function menu(options: {
   const key = new PluginKey(options.name);
   // Only an async source is debounced, so a local list filters on every keystroke and the first query never waits.
   let async = false;
+  // The query length that last had results.
+  let hit = 0;
 
   return Extension.create({
     name: options.name,
@@ -112,6 +113,12 @@ export function menu(options: {
           char: options.char,
           decorationClass: "notes-menu-trigger",
           decorationContent: options.placeholder,
+          allowSpaces: true,
+          // Opens only on a freshly typed trigger and ends on a space right after it, so leftover "@text" never reopens and "at @ 5" stays prose.
+          allow: ({ state, range, isActive }) => {
+            const query = state.doc.textBetween(range.from + options.char.length, range.to);
+            return isActive ? !/^\s/.test(query) : !query;
+          },
           floatingUi: {
             strategy: "fixed",
             middleware: [
@@ -130,7 +137,11 @@ export function menu(options: {
             if (signal.aborted) return [];
             const result = options.items(query, editor);
             async = result instanceof Promise;
-            return result;
+            const items = await result;
+            // Three characters typed past the last results end the query: the menu closes and the text stays as typed.
+            if (items.length || !query) hit = query.length;
+            else if (query.length - hit >= 3 && !signal.aborted) exitSuggestion(editor.view, key);
+            return items;
           },
           command: ({ editor, range, props }) => props.run(editor, range),
           render: () => {
@@ -138,6 +149,7 @@ export function menu(options: {
             let unmount = () => {};
             return {
               onStart: (props) => {
+                hit = 0;
                 renderer = new ReactRenderer(Menu, {
                   editor: props.editor,
                   props: { ...props, empty: options.empty ?? "No results" },

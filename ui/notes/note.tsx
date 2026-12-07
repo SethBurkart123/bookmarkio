@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Bookmark } from "../../src/contracts.ts";
-import { Editor } from "./editor.tsx";
+import { Editor, focusEnd } from "./editor.tsx";
 import { draft, flush, loaded, pending } from "./save.ts";
 
 type Props = { id: string; note: string; onSaved(b: Bookmark): void };
@@ -43,8 +43,8 @@ function BookmarkNote({ id, note, onSaved }: Props) {
       tabIndex={-1}
       aria-label="Note"
       className="min-h-20 cursor-text rounded-lg border border-input bg-background px-3 py-1.5 text-sm shadow-xs/5 outline-none ring-ring/24 transition-shadow focus-within:border-ring focus-within:ring-[3px] dark:bg-input/32"
-      // The "n" shortcut and clicks on the padding put the caret in the document.
-      onFocus={(e) => e.target === e.currentTarget && box.current?.querySelector<HTMLElement>(".ProseMirror")?.focus()}
+      // The "n" shortcut and clicks on the padding put the caret at the end of the document.
+      onFocus={(e) => e.target === e.currentTarget && focusEnd(box.current)}
       onBlur={(e) => box.current?.contains(e.relatedTarget) || void flush(key)}
     >
       <Editor compact value={doc.text} docKey={`${id}:${doc.loads}`} placeholder="Add a note" onChange={change} />

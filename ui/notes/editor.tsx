@@ -3,6 +3,7 @@ import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { Placeholder } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
 import { TextSelection } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { Extension, Node, type Editor as Tiptap } from "@tiptap/core";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
@@ -12,6 +13,7 @@ import { Marked, type marked } from "marked";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "../lib/utils.ts";
+import { cleanHTML, pasteMarkdown } from "./clipboard.ts";
 import { references } from "./references.tsx";
 import { pasteAs } from "./paste.tsx";
 import { slash } from "./slash.tsx";
@@ -54,20 +56,22 @@ export function Editor(props: {
       slash(() => (latest.current.compact ? undefined : latest.current.pageId)),
       ...references,
       pasteAs,
+      pasteMarkdown,
     ],
     // WebKit reads autocorrect and autocapitalize from the editing root only, so the root drops them while the caret is in code.
     editorProps: {
       attributes: ({ selection: { $from } }) => ($from.parent.type.spec.code || $from.marks().some((m) => m.type.name === "code") ? CODE : {}),
-      // Pasted and dropped HTML loses what the CSP would refuse (and what could run) before ProseMirror reads it.
-      transformPastedHTML: (html) => {
-        // Chromium reports CSP even while parsing an inert document, so styles are renamed out of the way first; the walk below is the real filter.
-        const quiet = html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/(<[^>]*\s)style\s*=/gi, "$1data-style=");
-        const { body } = new DOMParser().parseFromString(quiet, "text/html");
-        for (const el of body.querySelectorAll("script, style, iframe, object, embed, link, meta")) el.remove();
-        for (const el of body.querySelectorAll("*"))
-          for (const { name } of [...el.attributes]) if (name.endsWith("style") || name.startsWith("on")) el.removeAttribute(name);
-        return body.innerHTML;
+      // Copied text is the selection's markdown, so a card or mention keeps its reference outside the editor.
+      clipboardTextSerializer: (slice): string => editor.markdown!.serialize({ type: "doc", content: slice.content.toJSON() }),
+      // Cards and chips take no native highlight: a selection across them marks each one inside it.
+      decorations: ({ doc, selection: { from, to } }) => {
+        const inside: Decoration[] = [];
+        doc.nodesBetween(from, to, (node, pos) => {
+          if (node.type.spec.atom && pos >= from && pos + node.nodeSize <= to) inside.push(Decoration.node(pos, pos + node.nodeSize, { class: "is-selected" }));
+        });
+        return DecorationSet.create(doc, inside);
       },
+      transformPastedHTML: (html) => cleanHTML(html).innerHTML,
     },
     onUpdate: ({ editor }) => latest.current.onChange(editor.getMarkdown()),
   });
@@ -97,6 +101,16 @@ export function Editor(props: {
       <Toolbar editor={editor} />
     </>
   );
+}
+
+/** The caret at the end of the editor in root, on a new empty line when the document ends in a block that takes no typing. */
+export function focusEnd(root: Element | null) {
+  const editor = root?.querySelector<HTMLElement & { editor?: Tiptap }>(".ProseMirror")?.editor;
+  if (!editor) return;
+  const { doc } = editor.state;
+  const chain = editor.chain();
+  if (doc.lastChild?.isLeaf || doc.lastChild?.type.spec.code) chain.insertContentAt(doc.content.size, { type: "paragraph" });
+  chain.focus("end").run();
 }
 
 const CODE = { spellcheck: "false", autocorrect: "off", autocapitalize: "off", autocomplete: "off" };

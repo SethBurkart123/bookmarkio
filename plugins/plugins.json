@@ -2,5 +2,14 @@
   { "id": "x", "name": "X", "description": "Bookmarks, likes and reposts" },
   { "id": "youtube", "name": "YouTube", "description": "Watch later, liked videos and playlists" },
   { "id": "reddit", "name": "Reddit", "description": "Saved and upvoted posts and comments" },
+  { "id": "arxiv", "name": "arXiv", "description": "Papers from arXiv, alphaXiv and Hugging Face links" },
+  { "id": "wikipedia", "name": "Wikipedia", "description": "Articles in any language" },
+  { "id": "bluesky", "name": "Bluesky", "description": "Posts and threads from Bluesky links" },
+  { "id": "hackernews", "name": "Hacker News", "description": "Stories, Ask HN and comments with their top replies" },
+  { "id": "github", "name": "GitHub", "description": "Repositories, issues, pull requests, releases and gists" },
+  { "id": "mastodon", "name": "Mastodon", "description": "Posts from any Mastodon server" },
+  { "id": "stackexchange", "name": "Stack Overflow", "description": "Questions and answers from Stack Exchange sites" },
+  { "id": "tiktok", "name": "TikTok", "description": "Videos and photo posts from TikTok links" },
+  { "id": "spotify", "name": "Spotify", "description": "Tracks, albums, playlists, podcasts and artists" },
   { "id": "web", "name": "Links", "description": "Any page you add by its link" }
 ]

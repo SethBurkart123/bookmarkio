@@ -174,8 +174,6 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
         "[&_[data-slot=selection-fill]]:max-w-full [&_.table-row-highlight]:max-w-full",
         // Edge fades for sideways scrolling, which this table doesn't do; they tinted the ends of the marked rows.
         "[&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden",
-        // Narrows to the feed's column when the reading pane opens beside it (the pane only opens at this width).
-        selected && "min-[1100px]:w-(--col) min-[1100px]:border-e",
       )}
     >
       {body}

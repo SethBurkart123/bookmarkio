@@ -98,9 +98,9 @@ async function readMeta(url: URL): Promise<LinkMeta> {
 export const ADDED = "Added";
 
 /** One post through the account's signed-in page. Signed out marks the account needs_auth, as a sync does. */
-export async function fetchPost(access: Access, plugin: Plugin, account: Account, url: URL) {
+export async function fetchPost(access: Access, plugin: Plugin, account: Account, url: URL, opts?: { replies?: boolean }) {
   try {
-    return await access.withPage(account.profile, (page) => plugin.fetch!({ page, account, log: () => {} }, url));
+    return await access.withPage(account.profile, (page) => plugin.fetch!({ page, account, log: () => {} }, url, opts));
   } catch (e) {
     if (e instanceof Error && e.name === "NeedsAuth") store.updateAccount(account.id, { status: "needs_auth" });
     throw e;
@@ -129,8 +129,8 @@ export function merge(stored: Bookmark, item: Item): Bookmark {
 }
 
 /** Re-reads a stored post through its plugin's fetch and stores the merge; undefined when the post is gone, which drops its partial mark. */
-export async function reload(deps: { access: Access; media: Media; index: SearchIndex }, plugin: Plugin, account: Account, stored: Bookmark) {
-  const item = await fetchPost(deps.access, plugin, account, new URL(stored.url));
+export async function reload(deps: { access: Access; media: Media; index: SearchIndex }, plugin: Plugin, account: Account, stored: Bookmark, opts?: { replies?: boolean }) {
+  const item = await fetchPost(deps.access, plugin, account, new URL(stored.url), opts);
   const current = store.bookmark(stored.id); // re-read: the fetch may have waited behind a sync that changed it
   if (!current) return;
   if (!item) {
@@ -154,6 +154,22 @@ function added(item: Item, plugin: string, accountId: string, fetched: boolean):
   return b.collections.includes(ADDED) ? b : { ...b, collections: [...b.collections, ADDED] };
 }
 
+/** Tests shorten this; the app never does. */
+export const claimWait = { ms: 10_000 };
+
+/** The plugin's Item for the link; undefined when it passes, throws or gives no answer within claimWait, so one plugin never fails or hangs a save. */
+async function claim(plugin: Plugin, url: URL, page: LinkMeta): Promise<Item | undefined> {
+  let timer: Timer | undefined;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(reject, claimWait.ms, new Error(`no answer in ${claimWait.ms} ms`))));
+  try {
+    return await Promise.race([plugin.fromUrl?.(url, page), late]);
+  } catch (e) {
+    console.warn(`${plugin.id} could not claim ${url}: ${e}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * What a pasted link would be stored as, and every platform plugin that claims it; stores nothing. The chosen claimant
  * (the first by default) reads it. Throws a readable error; a local-network link is only an error for a preview, a save keeps it unread.
@@ -165,7 +181,8 @@ export async function resolveLink(href: string, access: Access, preview = false,
   const plugins = (await loadPlugins()).sort((a, b) => Number(a.id === "web") - Number(b.id === "web"));
 
   const bare: LinkMeta = { url: normalise(url), title: url.hostname, siteName: url.hostname };
-  const claims = plugins.filter((p) => p.id !== "web" && p.fromUrl?.(url, bare));
+  const claimed = await Promise.all(plugins.map((p) => p.id !== "web" && claim(p, url, bare)));
+  const claims = plugins.filter((_, i) => claimed[i]);
   const chosen = choice === undefined ? claims[0] : claims.find((p) => p.id === choice);
   if (choice !== undefined && !chosen) throw new Error(`${choice} does not take this link`);
   const account = chosen && store.accounts().find((a) => a.plugin === chosen.id && a.status !== "needs_auth");
@@ -179,7 +196,7 @@ export async function resolveLink(href: string, access: Access, preview = false,
     return bare;
   });
   for (const plugin of chosen ? [chosen, ...plugins] : plugins) {
-    const item = plugin.fromUrl?.(url, page);
+    const item = await claim(plugin, url, page);
     if (!item) continue;
     // Under the plugin's account when there is one, so the link merges with its synced copy.
     const accountId = store.accounts().find((a) => a.plugin === plugin.id)?.id ?? plugin.id;

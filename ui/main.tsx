@@ -1,18 +1,21 @@
 import { CSPProvider } from "@base-ui/react/csp-provider";
-import { PlusIcon, SettingsIcon, TriangleAlertIcon, WifiOffIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { SettingsIcon, TriangleAlertIcon, WifiOffIcon } from "lucide-react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import type { Api, AppEvent, Facets } from "../src/contracts.ts";
 import { Add } from "./add.tsx";
 import { api } from "./api.ts";
 import { Feed, type Filter } from "./feed.tsx";
 import { combine, Filters, type Single } from "./filters.tsx";
+import { AddMenu } from "./notes/add.tsx";
+import { Browse } from "./notes/browse.tsx";
 import { PageView } from "./notes/page.tsx";
+import { usePages } from "./notes/pages.ts";
 import { NotesTree } from "./notes/tree.tsx";
 import { Settings } from "./settings.tsx";
 import { Syncing } from "./syncing.tsx";
-import { TopBar, type View } from "./topbar.tsx";
-import { Button } from "@/components/fluid/button";
+import { TopBar } from "./topbar.tsx";
+import { leave, navigate, useNav } from "./url.ts";
 import {
   Sidebar,
   SidebarContent,
@@ -28,43 +31,37 @@ import {
 import { ToastProvider, toastManager } from "@/components/ui/toast";
 import { FluidProvider } from "@/lib/fluid-provider";
 
-const VIEW = "bookmarkest.view";
-
 function App() {
   const [plugins, setPlugins] = useState<Api["GET /api/plugins"]["out"]>([]);
   const [accounts, setAccounts] = useState<Api["GET /api/accounts"]["out"]>();
   const [facets, setFacets] = useState<Facets>();
-  // The selection, in the order it was made: one sidebar row, or what the search combined.
-  const [filters, setFilters] = useState<Single[]>([]);
+  // The selection (in the order it was made: one sidebar row, or what the search combined), the open page and Settings section live in the address.
+  const nav = useNav();
+  const { filters, page, settings } = nav;
   const filter = useMemo(() => combine(filters), [filters]);
   const [bookmarksChanged, setBookmarksChanged] = useState(0);
   const [online, setOnline] = useState(true);
-  // null while closed; otherwise the section Settings opens on ("" for its default).
-  const [settings, setSettings] = useState<string | null>(null);
-  const [view, setView] = useState<View>(() => {
-    try {
-      const saved = localStorage.getItem(VIEW);
-      return saved === "table" || saved === "grid" ? saved : "feed";
-    } catch {
-      return "feed";
-    }
-  });
+  const view = nav.view ?? "feed";
+  const pages = usePages();
+  // The open page value is a page, or a folder or "notes" to browse, or "graph", which marks the page open before it.
+  const browsing = page === "notes" || pages?.find((p) => p.id === page)?.kind === "folder";
+  const [before, setBefore] = useState<string>();
+  if (page && page !== "graph" && !browsing && pages && page !== before) setBefore(page);
+  const name = page ? pages?.find((p) => p.id === page)?.title : filters.map((f) => f.collection ?? f.tag ?? f.author ?? plugins.find((p) => p.id === f.plugin)?.name).join(", ");
+  useEffect(() => void (document.title = name || "bookmarkest"), [name]);
   const [adding, setAdding] = useState(false);
-  const [page, setPage] = useState<string>();
-  const research = useRef<string>(undefined); // a search typed while a page was open, for the Feed once it is back
   const { setOpenMobile } = useSidebar();
-  const pickFilters = (next: Single[]) => {
-    setFilters(next);
-    setPage(undefined);
-  };
+  // A new selection starts over: the page and the open post close.
+  const pickFilters = (next: Single[]) => navigate({ filters: next, page: undefined, post: undefined });
   // A sidebar row replaces the whole selection.
   const pickFilter = (next: Single) => pickFilters(Object.values(next).some(Boolean) ? [next] : []);
   // The timeline asks for everything ({}) or adds the tag clicked on a post ({ ...filter, tag }).
-  const fromFeed = (next: Filter) => setFilters(typeof next.tag === "string" ? [...filters.filter((f) => f.tag !== next.tag), { tag: next.tag }] : []);
+  const fromFeed = (next: Filter) => pickFilters(typeof next.tag === "string" ? [...filters.filter((f) => f.tag !== next.tag), { tag: next.tag }] : []);
 
   useEffect(() => {
     const onPage = (e: Event) => {
-      setPage((e as CustomEvent<string | undefined>).detail);
+      const id = (e as CustomEvent<string | undefined>).detail;
+      navigate({ page: id }, id ? "push" : "replace"); // no id: the page is gone, so Back should not return to it
       setOpenMobile(false);
     };
     const onCreator = (e: Event) => pickFilter((e as CustomEvent<Single>).detail);
@@ -75,22 +72,15 @@ function App() {
       removeEventListener("bookmarkest:creator", onCreator);
     };
   }, []);
-  // Searching leaves the page for the library; the Feed mounts first (child effects run before this one), then hears it again.
+  // A new search closes the open post; one made on a page leaves it for the library, while an empty field there is no search.
   useEffect(() => {
-    if (!page) {
-      if (research.current !== undefined) dispatchEvent(new CustomEvent("bookmarkest:search", { detail: research.current }));
-      research.current = undefined;
-      return;
-    }
     const onSearch = (e: Event) => {
-      const q = (e as CustomEvent<string>).detail;
-      if (!q.trim()) return;
-      research.current = q;
-      setPage(undefined);
+      const q = (e as CustomEvent<string>).detail.trim();
+      if (page ? q : q !== nav.q) navigate({ q, page: undefined, post: undefined }, page ? "push" : "replace");
     };
     addEventListener("bookmarkest:search", onSearch);
     return () => removeEventListener("bookmarkest:search", onSearch);
-  }, [page]);
+  }, [page, nav.q]);
 
   function apply(e: AppEvent) {
     if (e.type === "account") {
@@ -103,7 +93,7 @@ function App() {
   }
 
   const openSettings = (section = "") => {
-    setSettings(section);
+    navigate({ settings: section });
     setOpenMobile(false);
   };
 
@@ -112,12 +102,6 @@ function App() {
     loadFacets();
     if (bookmarksChanged) api("GET /api/accounts").then(setAccounts); // their saved counts moved
   }, [bookmarksChanged]);
-  const pickView = (next: View) => {
-    setView(next);
-    try {
-      localStorage.setItem(VIEW, next);
-    } catch {}
-  };
 
   useEffect(() => {
     const loadAccounts = () => api("GET /api/accounts").then(setAccounts);
@@ -171,19 +155,20 @@ function App() {
       {/* Served by the API, not bundled; React 19 hoists it into <head>. */}
       <link rel="stylesheet" href="/plugins.css" precedence="plugins" />
       <Add open={adding} onOpenChange={setAdding} />
-      {accounts && <Settings open={settings !== null} onOpenChange={() => setSettings(null)} accounts={accounts} plugins={plugins} apply={apply} section={settings || undefined} />}
+      {accounts && <Settings open={settings !== undefined} onOpenChange={() => leave({ settings: undefined })} accounts={accounts} plugins={plugins} apply={apply} section={settings || undefined} />}
       <Sidebar variant="inset" rail={false}>
         {/* In the desktop window the strip above the button is the title bar: it drags and clears the traffic lights. */}
         <SidebarHeader data-drag-region className="in-data-desktop:pt-10">
-          <Button className="w-full" leadingIcon={PlusIcon} shortcut="A" onClick={() => setAdding(true)}>
-            Add link
-          </Button>
+          <AddMenu onLink={() => setAdding(true)} />
         </SidebarHeader>
         <SidebarContent>
-          {/* While a page is open, or the search combined several, no library row is the selection. */}
-          {facets && <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter} />}
+          {/* While notes are open, or the search combined several, no library row is the selection. */}
+          {facets && (
+            <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter}>
+              <NotesTree selected={page} />
+            </Filters>
+          )}
         </SidebarContent>
-        <NotesTree selected={page} />
         <SidebarFooter>
           <Syncing accounts={accounts} plugins={plugins} onOpen={openSettings} />
           <SidebarMenu>
@@ -213,11 +198,14 @@ function App() {
           onAdd={() => setAdding(true)}
           onSettings={openSettings}
           view={view}
-          onView={pickView}
+          onView={(view) => navigate({ view })}
         />
         <div className="min-h-0 flex-1">
-          {page ? (
-            <PageView id={page} plugins={plugins} tags={facets?.tags ?? []} refresh={bookmarksChanged} />
+          {browsing ? (
+            <Browse folder={page === "notes" ? undefined : page} view={view} />
+          ) : page ? (
+            // Wait for the pages: until then a folder's id would open as a page.
+            pages && <PageView id={page} plugins={plugins} tags={facets?.tags ?? []} refresh={bookmarksChanged} />
           ) : accounts && (
             <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} tags={facets?.tags ?? []} refresh={bookmarksChanged} view={view} />
           )}

@@ -11,6 +11,9 @@ export interface MediaPolicy {
 }
 
 /** The global policy lives in store.setting("media", DEFAULT_MEDIA_POLICY). */
+/** How many partial posts one sync completes through fetch when Account.full is on. */
+export const COMPLETE_PER_RUN = 40;
+
 export const DEFAULT_MEDIA_POLICY: MediaPolicy = { enabled: true, images: true, videos: false, other: false, maxMb: 50 };
 
 export interface Account {
@@ -33,6 +36,12 @@ export interface Account {
   /** Only while syncing, about once a second: the feed being walked, new items so far, and the completion pass once it runs. */
   progress?: { feed?: string; fresh: number; full?: { done: number; left: number } };
   identity?: Identity; // who the profile is signed in as, from the plugin's whoami at the last sync
+  label?: string; // the user's own name for it
+}
+
+/** How an account is named everywhere: the user's label, else who it is signed in as, else "<Platform> account <n>" in creation order. */
+export function accountName(a: Pick<Account, "id" | "plugin" | "label" | "identity">, platform: string) {
+  return a.label ?? a.identity?.name ?? `${platform} account ${a.id === a.plugin ? 1 : a.id.slice(a.plugin.length + 1)}`;
 }
 
 export interface Identity {
@@ -124,16 +133,24 @@ export interface Plugin {
    * Plugins are asked before web, which takes every link; the same externalId as sync merges a pasted link with its synced copy.
    * A plugin with fetch and a signed-in account is first asked with the URL alone (page.title and siteName are the hostname):
    * if it claims the link, fetch reads the post and the public page is never loaded.
+   * May read the platform's public API through fetchPublic; must return undefined at once for links that are not its own.
    */
-  fromUrl?(url: URL, page: LinkMeta): Item | undefined;
+  fromUrl?(url: URL, page: LinkMeta): Item | undefined | Promise<Item | undefined>;
   /**
    * One post, complete (a thread, exact dates), read through the signed-in page: refreshes a stored post and reads pasted links.
    * undefined when the post is gone or the URL is not this plugin's. Throw NeedsAuth when logged out.
    */
-  fetch?(ctx: SyncContext, url: URL): Promise<Item | undefined>;
+  fetch?(ctx: SyncContext, url: URL, opts?: { replies?: boolean }): Promise<Item | undefined>;
+  /** What fetch adds to a partial post, as 2–5 short noun phrases; without it Account.full has nothing to do. */
+  full?: string[];
   /**
    * "card" is the entry in the timeline; "detail" is the opened post with everything saved about it.
    * Build with html`` so text is escaped. No scripts: use <details>, <video controls> and links for interaction.
+   * Media the app handles: a content <img>, bare or in a link to the image file, opens in the app's viewer (not .avatar, not
+   * under 64 px wide). A video with no saved copy (no `path`) renders as its poster in an element with data-play="<attachment
+   * index>" (a dark box when there is no poster); the app saves that file on click and plays it in place. data-play="" marks a
+   * poster the app cannot play (it is a link elsewhere); images inside any [data-play] never open the viewer.
+   * Detail only: <button data-action="refresh"> re-reads the post through fetch, data-action="replies" also with opts.replies.
    */
   render(bookmark: Bookmark, view: "card" | "detail"): Html;
   css?: string;
@@ -198,6 +215,8 @@ export interface Access {
 export interface Media {
   /** Downloads the attachments the account's policy allows and stores their path/bytes on the bookmark. */
   save(bookmark: Bookmark): Promise<void>;
+  /** Downloads one attachment whatever the policy's switches say (the user asked to play it) and returns it with its path. Throws when it fails. */
+  saveOne(bookmark: Bookmark, index: number): Promise<Attachment>;
   /** Bytes on disk per account id. */
   usage(): Promise<Record<string, number>>;
   /** Deletes saved media for one account, or all of it. */
@@ -241,6 +260,7 @@ export type BookmarkSort = "saved" | "created" | "title" | "author";
 export interface Page {
   id: string;
   parentId?: string; // absent: top level
+  kind?: "folder"; // set at creation, never changes; a folder holds children and no document (markdown ""). Absent: a page
   title: string; // "" is shown as "Untitled"
   icon?: string; // an emoji
   markdown: string; // the document; search matches it
@@ -248,7 +268,13 @@ export interface Page {
   createdAt: string;
   updatedAt: string;
 }
-export type PageSummary = Omit<Page, "markdown">;
+/** excerpt: the first ~200 characters of the page's plain text (markdown syntax and [[…]] references stripped, whitespace collapsed); "" for a folder. */
+export type PageSummary = Omit<Page, "markdown"> & { excerpt: string };
+export interface PageGraph {
+  nodes: ({ kind: "page"; id: string; title: string; icon?: string } | { kind: "bookmark"; id: string; title: string; plugin: string })[];
+  /** from is always a page id; to is a page id or a bookmark id as kind says. */
+  edges: { from: string; to: string; kind: "page" | "bookmark" }[];
+}
 
 export const TAG_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"] as const;
 export type TagColor = (typeof TAG_COLORS)[number];
@@ -278,14 +304,16 @@ export interface Source {
 export interface Api {
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
-  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; canFetch: boolean }[] };
+  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; canFetch: boolean; full?: string[] }[] };
   "GET /api/accounts": { out: (Account & { count: number })[] };
   /** Creates the account and opens its sign-in window. */
-  "POST /api/accounts": { in: { plugin: string }; out: Account };
+  /** profile: an existing account's, to reuse its sign-in; without it a new sign-in. */
+  "POST /api/accounts": { in: { plugin: string; profile?: string }; out: Account };
   /** Removes the account with its profile, bookmarks and media. */
   "DELETE /api/accounts/:id": {};
   /** Each key is optional. media null clears the override; enabled true also starts a sync. */
-  "PATCH /api/accounts/:id": { in: { media?: MediaPolicy | null; enabled?: boolean; feedsOff?: string[]; full?: boolean }; out: Account };
+  /** label "" removes it. */
+  "PATCH /api/accounts/:id": { in: { media?: MediaPolicy | null; enabled?: boolean; feedsOff?: string[]; full?: boolean; label?: string }; out: Account };
   /** These three return at once; progress arrives as events. */
   "POST /api/accounts/:id/signin": {};
   "POST /api/accounts/:id/sync": {};
@@ -312,7 +340,9 @@ export interface Api {
   /** Saves a link (http/https) into Added and any collections given. An already saved link comes back with the new tags and collections merged in. */
   "POST /api/bookmarks": { in: { url: string; plugin?: string; tags?: string[]; note?: string; collections?: string[] }; out: Bookmark };
   /** Re-reads the post through its plugin's fetch, keeping tags, note, collections and savedAt; html is the detail view. 400: the plugin cannot; 409: signed out; 404: gone. */
-  "POST /api/bookmarks/:id/refresh": { out: RenderedBookmark };
+  "POST /api/bookmarks/:id/refresh": { in: { replies?: boolean }; out: RenderedBookmark };
+  /** Saves one attachment now, whatever the media switches say (play on demand); 502 { error } when it cannot be loaded. */
+  "POST /api/bookmarks/:id/media": { in: { index: number }; out: Attachment };
   "GET /api/facets": { out: Facets };
   /** A key left out stays as it is; null clears it. The tag need not be on any bookmark yet. */
   "PUT /api/tags/:name": { in: { color?: TagColor | null; icon?: string | null }; out: {} };
@@ -332,12 +362,14 @@ export interface Api {
   "POST /api/plugins/install": { in: { location: string; id: string }; out: { id: string; changed: boolean } };
   /** Only a plugin installed from a Git source and used by no account (409). */
   "DELETE /api/plugins/:id": {};
-  /** Every page, parents before children, siblings by position. With q: pages whose title or text contains it, title matches first. With bookmark: pages that reference that bookmark id. */
-  "GET /api/pages": { query: { q?: string; bookmark?: string }; out: PageSummary[] };
+  /** Every page, parents before children, siblings by position. With q: pages whose title or text contains it, title matches first. With bookmark / page: pages that reference that bookmark / page id. */
+  "GET /api/pages": { query: { q?: string; bookmark?: string; page?: string }; out: PageSummary[] };
+  /** Nodes: every page that is not a folder; edges: each distinct [[page:…]] reference to another existing page. bookmarks: also referenced bookmarks. */
+  "GET /api/pages/graph": { query: { bookmarks?: boolean }; out: PageGraph };
   "GET /api/pages/:id": { out: Page };
   /** Added last among its siblings. */
-  "POST /api/pages": { in: { parentId?: string; title?: string; icon?: string; markdown?: string }; out: Page };
-  /** Each key optional. icon null clears it; parentId null moves it to the top level; 400 when the new parent is the page itself or under it. */
+  "POST /api/pages": { in: { parentId?: string; kind?: "folder"; title?: string; icon?: string; markdown?: string }; out: Page };
+  /** Each key optional. icon null clears it; parentId null moves it to the top level; 400 when the new parent is the page itself or under it, or markdown on a folder. */
   "PATCH /api/pages/:id": { in: { title?: string; icon?: string | null; markdown?: string; parentId?: string | null; position?: number }; out: Page };
   /** Removes the page and every page under it; ids lists all of them. */
   "DELETE /api/pages/:id": { out: { ids: string[] } };

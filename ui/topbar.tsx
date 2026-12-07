@@ -4,9 +4,11 @@ import type { Account, Facets, PageSummary, RenderedBookmark } from "../src/cont
 import { api } from "./api.ts";
 import { typing } from "./keys.ts";
 import type { Plugin } from "./feed.tsx";
+import { TileSize } from "./grid.tsx";
 import { collectionIcon, combine, ownCollections, PlatformIcon, type Single } from "./filters.tsx";
 import { openPage, pageTitle } from "./notes/pages.ts";
 import { PILL, TagMark } from "./tags.tsx";
+import { useNav } from "./url.ts";
 import {
   Autocomplete,
   AutocompleteCollection,
@@ -49,7 +51,8 @@ const search = (query: string) => dispatchEvent(new CustomEvent("bookmarkest:sea
 
 /** The app's one search, always at the top: filters, posts and commands as you type; Enter searches the current view. */
 export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, onAdd, onSettings, view, onView }: Props) {
-  const [text, setText] = useState("");
+  const { q } = useNav();
+  const [text, setText] = useState(q);
   const [open, setOpen] = useState(false);
   const [posts, setPosts] = useState<RenderedBookmark[]>([]);
   const [pages, setPages] = useState<PageSummary[]>([]);
@@ -79,6 +82,8 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
     };
   }, []);
 
+  // Back and Forward bring their search back into the field.
+  useEffect(() => setText(q), [q]);
   // An empty field is no search, however it got empty.
   useEffect(() => void (query || search("")), [query]);
 
@@ -279,15 +284,18 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
           </div>
         )}
       </div>
-      <SegmentedControl size="sm" className="justify-self-end" role="group" aria-label="View">
-        {VIEWS.map(({ value, label, Icon }) => (
-          <Tooltip key={value} content={label} side="bottom">
-            <SegmentedControlItem aria-label={label} aria-pressed={view === value} data-pressed={view === value ? "" : undefined} onClick={() => onView(value)}>
-              <Icon />
-            </SegmentedControlItem>
-          </Tooltip>
-        ))}
-      </SegmentedControl>
+      <div className="flex items-center gap-3 justify-self-end">
+        {view === "grid" && <TileSize />}
+        <SegmentedControl size="sm" role="group" aria-label="View">
+          {VIEWS.map(({ value, label, Icon }) => (
+            <Tooltip key={value} content={label} side="bottom">
+              <SegmentedControlItem aria-label={label} aria-pressed={view === value} data-pressed={view === value ? "" : undefined} onClick={() => onView(value)}>
+                <Icon />
+              </SegmentedControlItem>
+            </Tooltip>
+          ))}
+        </SegmentedControl>
+      </div>
     </header>
   );
 }

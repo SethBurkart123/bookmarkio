@@ -16,7 +16,7 @@ import { mcp } from "./mcp";
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
 
 const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
-const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional() });
+const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional(), label: z.string().max(80).optional() });
 const Location = z.object({ location: z.string() });
 const TagPatch = z.object({ color: z.enum(TAG_COLORS).nullable().optional(), icon: z.string().regex(/^[a-z0-9-]{1,40}$/).nullable().optional() });
 const BookmarksQuery = z.object({
@@ -112,31 +112,37 @@ export async function add(deps: Deps, input: { url: string; plugin?: string; tag
 }
 
 /** Re-reads a stored post through its plugin's fetch and merges it in (REST and MCP); returns the detail view. */
-export async function refreshBookmark(deps: Deps, id: string) {
+export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?: boolean }) {
   const stored = bookmark(id);
   const plugin = await loadPlugin(stored.plugin);
   const owner = store.account(stored.accountId);
   if (!plugin.fetch || !owner) throw new HTTPException(400, { message: `${plugin.name} cannot reload single posts` });
   const signedOut = new HTTPException(409, { message: `${plugin.name} is signed out` });
   if (owner.status === "needs_auth") throw signedOut;
-  const b = await reload(deps, plugin, owner, stored).catch((e) => {
+  const b = await reload(deps, plugin, owner, stored, opts).catch((e) => {
     throw e instanceof Error && e.name === "NeedsAuth" ? signedOut : e;
   });
-  if (!b) throw new HTTPException(404, { message: "The post is no longer available" });
+  if (!b) throw new HTTPException(404, { message: "This post is no longer available" });
   return (await render([b], "detail"))[0]!;
 }
 
-/** Creates an account for the plugin and opens its sign-in window; returns before the user has signed in. */
-export async function connect(deps: Deps, plugin: string) {
+/**
+ * Creates an account for the plugin and opens its sign-in window; returns before the user has signed in.
+ * With profile, the account joins that existing sign-in (one Google login covers YouTube and the rest); without, it gets a new one.
+ */
+export async function connect(deps: Deps, plugin: string, profile?: string) {
   await loginUrl(plugin).catch((e) => {
     throw new HTTPException(400, { message: `Cannot connect ${plugin}: ${message(e)}` });
   });
   let id = plugin;
   for (let n = 2; store.account(id); n++) id = `${plugin}-${n}`;
-  // Accounts of one plugin would overwrite each other's cookies, so each takes the first profile its plugin is not in yet.
-  const taken = new Set(store.accounts().filter((a) => a.plugin === plugin).map((a) => a.profile));
-  let profile = "default";
-  for (let n = 2; taken.has(profile); n++) profile = `default-${n}`;
+  const used = store.accounts();
+  if (profile === undefined) {
+    profile = "default";
+    for (let n = 2; used.some((a) => a.profile === profile); n++) profile = `default-${n}`;
+  } else if (!used.some((a) => a.profile === profile)) throw new HTTPException(400, { message: `No sign-in named ${profile}` });
+  // Two accounts of one plugin in one profile would share one platform login.
+  else if (used.some((a) => a.plugin === plugin && a.profile === profile)) throw new HTTPException(400, { message: `${plugin} already uses that sign-in` });
   const created: Account = { id, plugin, profile, status: "needs_auth", enabled: true, uid: crypto.randomUUID() };
   store.saveAccount(created);
   void signIn(deps, id);
@@ -211,7 +217,7 @@ export function serve(deps: Deps, port = PORT) {
     return new Response(blob, { headers }); // Bun answers Range requests for file bodies itself
   });
 
-  app.get("/api/plugins", async (c) => c.json((await loadPlugins()).map(({ id, name, loginUrl, fetch }) => ({ id, name, loginUrl, canFetch: !!fetch }))));
+  app.get("/api/plugins", async (c) => c.json((await loadPlugins()).map(({ id, name, loginUrl, fetch, full }) => ({ id, name, loginUrl, canFetch: !!fetch, full }))));
 
   app.get("/api/sources", async (c) => c.json(await sources()));
   app.post("/api/sources", async (c) => c.json(await addSource((await body(c, Location)).location)));
@@ -233,15 +239,19 @@ export function serve(deps: Deps, port = PORT) {
   app.get("/api/accounts", (c) => c.json(store.listAccounts()));
 
   app.post("/api/accounts", async (c) => {
-    const { plugin } = await body(c, z.object({ plugin: z.string() }));
-    return c.json(await connect(deps, plugin));
+    const { plugin, profile } = await body(c, z.object({ plugin: z.string(), profile: z.string().optional() }));
+    return c.json(await connect(deps, plugin, profile));
   });
 
   app.patch("/api/accounts/:id", async (c) => {
     const before = account(c.req.param("id"));
-    const { media, ...switches } = await body(c, AccountPatch);
-    // A key left out stays as it is; media null removes the override (updateAccount drops undefined keys).
-    const after = store.updateAccount(before.id, media === undefined ? switches : { ...switches, media: media ?? undefined });
+    const { media, label, ...switches } = await body(c, AccountPatch);
+    // A key left out stays as it is; media null and label "" remove theirs (updateAccount drops undefined keys).
+    const after = store.updateAccount(before.id, {
+      ...switches,
+      ...(media !== undefined && { media: media ?? undefined }),
+      ...(label !== undefined && { label: label.trim() || undefined }),
+    });
     if (after.enabled && !before.enabled && after.status === "idle") void deps.sync.run(before.id); // paused and signed-out accounts wait for the user
     return c.json(after);
   });
@@ -307,7 +317,22 @@ export function serve(deps: Deps, port = PORT) {
     return c.json(claims.length > 1 ? { ...rendered, claims: claims.map(({ id, name, loginUrl }) => ({ id, name, loginUrl })) } : rendered);
   });
 
-  app.post("/api/bookmarks/:id/refresh", async (c) => c.json(await refreshBookmark(deps, c.req.param("id"))));
+  app.post("/api/bookmarks/:id/media", async (c) => {
+    const id = c.req.param("id");
+    const { index } = await body(c, z.object({ index: z.number().int().min(0) }));
+    const one = () => deps.media.saveOne(bookmark(id), index);
+    // A video URL can expire (X): read the post again once when the plugin can, then retry.
+    const saved = await one().catch(() => refreshBookmark(deps, id).then(one)).catch((e) => {
+      console.warn(`media: on demand ${id}/${index}: ${message(e)}`);
+      throw new HTTPException(502, { message: "Can't load this video" });
+    });
+    return c.json(saved);
+  });
+
+  app.post("/api/bookmarks/:id/refresh", async (c) => {
+    const opts = await body(c, z.object({ replies: z.boolean().optional() }).optional());
+    return c.json(await refreshBookmark(deps, c.req.param("id"), opts));
+  });
 
   app.post("/api/bookmarks", async (c) => {
     return c.json(await add(deps, await body(c, z.object({ url: z.string(), plugin: z.string().optional(), tags: z.array(z.string()).optional(), note: z.string().optional(), collections: z.array(z.string()).optional() }))));

@@ -154,8 +154,10 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .ProseMirror-selectednode:has(> [data-ref]) {
   outline: none;
 }
-/* A selected reference gets a soft fill, only while the editor has focus. */
-.ProseMirror-focused .ProseMirror-selectednode > [data-ref] > button,
-.ProseMirror-focused .ProseMirror-selectednode > [data-ref]:not(:has(> button)) {
+/* A selected reference, alone or inside a wider selection, gets a soft fill, only while the editor has focus. */
+.ProseMirror-focused :is(.ProseMirror-selectednode, .is-selected) > [data-ref] > button,
+.ProseMirror-focused :is(.ProseMirror-selectednode, .is-selected) > [data-ref]:not(:has(> button)) {
   background: color-mix(in srgb, var(--brand) 12%, transparent);
 }
+/* A mention's hover card scrolls instead of clamping, so a long post reads in full. */
+[data-hover-card] .plugin-body[data-view="card"] .text { display: block; }

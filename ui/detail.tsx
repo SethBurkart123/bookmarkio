@@ -44,6 +44,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
       (e: Error) => {
         if (!current) return;
         if (!e.message.startsWith("Unknown bookmark")) throw e;
+        if (!b) return onClose(); // an address naming a post that is gone: just the list
         setB(null);
       },
     );
@@ -81,19 +82,41 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     });
-  // Through the signed-in account: brings a thread's remaining posts and fresh numbers. A slow platform can take half a minute,
-  // so nothing waits on it, and a failure speaks up only while its post is still open.
-  const reload = () => {
+  // Through the signed-in account: brings a thread's remaining posts (and replies, when asked) and fresh numbers.
+  // A slow platform can take half a minute, so nothing waits on it.
+  const reload = (replies?: boolean) => {
     const at = b.id;
     setReloading(at);
-    void api("POST /api/bookmarks/:id/refresh", { id: at })
-      .then(
-        (next) => setB((prev) => (prev?.id === next.id ? next : prev)),
-        (e: Error) => void (showing.current === at && toastManager.add({ type: "error", title: e.message })),
-      )
+    return api("POST /api/bookmarks/:id/refresh", { id: at, body: { replies } })
+      .then((next) => setB((prev) => (prev?.id === next.id ? next : prev)))
       .finally(() => setReloading((r) => (r === at ? undefined : r)));
   };
   const site = platform(b.plugin);
+  // A plugin's <button data-action> (see Plugin.render): busy while it loads, replaced with the post when it arrives,
+  // the reason beside it when it fails. The plugin's HTML is not React's, so the button is changed in place.
+  const act = (e: React.MouseEvent) => {
+    const button = (e.target as Element).closest<HTMLButtonElement>("button[data-action]");
+    const action = button?.dataset.action;
+    if (!button || (action !== "refresh" && action !== "replies")) return;
+    if (button.nextElementSibling?.classList.contains("action-failure")) button.nextElementSibling.remove();
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    reload(action === "replies").catch((err: Error & { status?: number }) => {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      const failure = document.createElement("span");
+      failure.className = "action-failure";
+      failure.setAttribute("role", "alert");
+      failure.textContent = err.status === 409 ? `Sign in to ${site.name} to load this` : err.message;
+      if (err.status === 409) {
+        const signIn = document.createElement("button");
+        signIn.textContent = "Sign in";
+        signIn.onclick = () => void api("POST /api/accounts/:id/signin", { id: b.accountId });
+        failure.append(signIn);
+      }
+      button.after(failure);
+    });
+  };
   return (
     <>
       <Bar>
@@ -105,7 +128,9 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
         ))}
         <span className="ms-auto flex gap-1">
           {site.canFetch && (
-            <IconButton label="Load full post" disabled={reloading === b.id} onClick={reload}>
+            <IconButton label={site.full ? `Load full post: ${site.full.join(", ")}` : "Load full post"} disabled={reloading === b.id}
+              onClick={() => reload().catch((e: Error) => void (showing.current === b.id && toastManager.add({ type: "error", title: e.message })))}
+            >
               <RefreshCwIcon className={cn(reloading === b.id && "animate-spin")} />
             </IconButton>
           )}
@@ -120,7 +145,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
       </Bar>
       <div className="@container">
         <div className="mx-auto grid max-w-240 gap-8 p-6 @4xl:grid-cols-[minmax(0,1fr)_15rem] @4xl:gap-12 @4xl:p-8">
-          <div data-view="detail" className="plugin-body min-w-0" dangerouslySetInnerHTML={{ __html: b.html }} />
+          <div data-view="detail" className="plugin-body min-w-0" onClick={act} dangerouslySetInnerHTML={{ __html: b.html }} />
           {/* The owner's own layer: a properties column beside the post when there is room, under it when not. */}
           <div key={b.id} className="grid content-start gap-6 border-t pt-6 @4xl:border-t-0 @4xl:pt-1">
             <Group label="Tags">
