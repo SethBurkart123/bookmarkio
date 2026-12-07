@@ -192,7 +192,7 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
         </SignInMenu>
       </section>
 
-      {error && (
+      {error && a.status !== "syncing" && (
         <Alert variant={a.status === "paused" ? "error" : "warning"}>
           {a.status === "paused" ? <CirclePauseIcon /> : <TriangleAlertIcon />}
           <AlertTitle className="[overflow-wrap:anywhere]">{error}</AlertTitle>
