@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Bookmark, Reranker, SearchContext, SearchEngine, SearchHit, SearchIndex, SearchSelection, SearchState } from "../contracts";
+import type { Bookmark, Moment, Reranker, SearchContext, SearchEngine, SearchHit, SearchIndex, SearchSelection, SearchState } from "../contracts";
 import { paths } from "../paths";
 import { loadSearchPlugins, settingsOf } from "../plugins";
 import { emit, store } from "../store";
@@ -16,6 +16,10 @@ type Config = { engines: string[]; weights?: Record<string, number>; reranker?: 
 type Job = { bookmark: Bookmark; done: PromiseWithResolvers<void> };
 /** One engine's indexing: single upserts first, the library feed behind them. total: the backlog's size when it was fed. */
 type Runner = { urgent: Map<string, Job>; backlog: Map<string, Bookmark>; total: number; abort: AbortController; running?: Promise<void> };
+
+function validMoment(m: Moment) {
+  return m && Number.isFinite(m.start) && m.start >= 0 && Number.isFinite(m.end) && m.end > m.start;
+}
 
 async function ranked(answer: Promise<SearchHit[]>) {
   const hits = await answer;
@@ -171,14 +175,14 @@ export function createSearchIndex(library?: string[]): SearchIndex {
       })));
       // Reciprocal rank: a score only falls with rank, so one engine keeps its order, and the stable sort gives a tie to the earlier engine.
       const scores = new Map<string, number>();
-      const offsets = new Map<string, number>();
+      const sections = new Map<string, Moment[]>();
       for (const { weight, hits } of answers) {
         const seen = new Set<string>();
-        for (const { id, at } of hits ?? []) {
+        for (const { id, moments } of hits ?? []) {
           if (seen.has(id) || removed.has(id)) continue;
           seen.add(id);
           scores.set(id, (scores.get(id) ?? 0) + weight / (RANK_K + seen.size));
-          if (at !== undefined && Number.isFinite(at) && at >= 0 && !offsets.has(id)) offsets.set(id, at);
+          if (!sections.has(id) && Array.isArray(moments) && moments.length && moments.every(validMoment)) sections.set(id, moments);
         }
       }
       let ids = [...scores].sort((a, b) => b[1] - a[1]).map(([id]) => id);
@@ -189,7 +193,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
         const best = await attempt(reranker, (ctx) => ranked(reranker.rerank(query, top, ctx)), deadline);
         if (best) ids = [...new Set([...best.map(h => h.id).filter(id => top.some(b => b.id === id)), ...ids])]; // its order, then the rest in theirs
       }
-      return ids.filter(id => !removed.has(id)).slice(0, limit).map(id => ({ id, at: offsets.get(id) }));
+      return ids.filter(id => !removed.has(id)).slice(0, limit).map(id => ({ id, moments: sections.get(id) }));
     },
 
     async state() {

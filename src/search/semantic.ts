@@ -1,15 +1,47 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { Bookmark, SearchContext, SearchEngine, SearchHit } from "../contracts";
+import type { Bookmark, Moment, SearchContext, SearchEngine, SearchHit } from "../contracts";
 import type { Request } from "./embed";
 import { bodyOf } from "./keyword";
 import { workerCall } from "./rpc";
 
-type Entry = { hash: string; offsets: (number | null)[]; vectors: Float32Array };
+type Entry = { hash: string; offsets: (Moment | number | null)[]; vectors: Float32Array };
 export const SEMANTIC_BATCH = 32;
 const DIMS = 768;
 const WINDOW = 2;
+const HIT = 0.7;
+const WINDOW_MARGIN = 0.06;
+
+type ScoredMoment = Moment & { score: number };
+function sections(videos: ScoredMoment[][]) {
+  const merged: ScoredMoment[] = [];
+  for (const windows of videos) {
+    const best = windows.reduce((max, w) => Math.max(max, w.score), -Infinity);
+    const cutoff = Math.max(HIT, best - WINDOW_MARGIN);
+    let last: ScoredMoment | undefined;
+    for (const w of windows) {
+      if (w.score < cutoff) continue;
+      if (last?.end === w.start) {
+        last.end = w.end;
+        last.score = Math.max(last.score, w.score);
+      } else {
+        last = { ...w };
+        merged.push(last);
+      }
+    }
+  }
+  // shortcut: moments omit attachment identity; add it if posts with several saved videos become common.
+  return merged.sort((a, b) => b.score - a.score).map(({ start, end }) => ({ start, end }));
+}
+
+async function videoDuration(file: string) {
+  if (!Bun.which("ffprobe")) return Infinity;
+  const proc = Bun.spawn(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "v:0",
+    "-show_entries", "stream=duration", "-of", "csv=p=0", file], { stdout: "pipe", stderr: "ignore" });
+  const seconds = parseFloat(await new Response(proc.stdout).text());
+  return await proc.exited === 0 && seconds > 0 ? seconds : Infinity;
+}
 
 export function createSemantic(library?: string[]): SearchEngine {
   const worker = workerCall<Request, { vector: Float32Array; device?: string } | null>(new URL("./embed.ts", import.meta.url));
@@ -54,19 +86,20 @@ export function createSemantic(library?: string[]): SearchEngine {
     for (const { b, text, hash, media } of batch) {
       const vectors = text ? [rows!.subarray(row, row + DIMS)] : [];
       row += vectors.length * DIMS;
-      const offsets: (number | null)[] = vectors.map(() => null);
+      const offsets: (Moment | null)[] = vectors.map(() => null);
       for (const a of media) {
         const file = ctx.mediaFile(a);
         if (!file) continue;
         if (a.type === "video" && !Bun.which("ffmpeg")) continue; // shortcut: video windows require a local ffmpeg.
-        for (let at = 0; ; at += WINDOW) {
-          const vector = await embed(a.type === "image" ? { image: file } : { video: file, at, seconds: WINDOW }, ctx);
+        const duration = a.type === "video" ? await videoDuration(file) : Infinity;
+        for (let start = 0; start < duration; start += WINDOW) {
+          const vector = await embed(a.type === "image" ? { image: file } : { video: file, start, seconds: WINDOW }, ctx);
           if (!vector) {
-            if (!at) ctx.log(`skipped unreadable ${a.type} of ${b.id}`);
+            if (!start) ctx.log(`skipped unreadable ${a.type} of ${b.id}`);
             break;
           }
           vectors.push(vector);
-          offsets.push(a.type === "video" ? at : null);
+          offsets.push(a.type === "video" ? { start, end: Math.min(start + WINDOW, duration) } : null);
           if (a.type === "image") break;
         }
       }
@@ -109,13 +142,21 @@ export function createSemantic(library?: string[]): SearchEngine {
       const hits: (SearchHit & { score: number })[] = [];
       for (const [id, { offsets, vectors }] of entries) {
         let best = -Infinity;
-        let at: number | undefined;
-        offsets.forEach((seconds, part) => {
+        const videos: ScoredMoment[][] = [];
+        offsets.forEach((offset, part) => {
           let score = 0;
           for (let i = 0; i < DIMS; i++) score += q[i]! * vectors[part * DIMS + i]!;
-          if (score > best) { best = score; at = seconds ?? undefined; }
+          best = Math.max(best, score);
+          if (offset === null) return;
+          // Older indexes stored just the start of each two-second window.
+          const window = typeof offset === "number" ? { start: offset, end: offset + WINDOW } : offset;
+          if (!window.start || !videos.length) videos.push([]);
+          videos[videos.length - 1]!.push({ ...window, score });
         });
-        if (best >= 0.7) hits.push({ id, at, score: best });
+        if (best >= HIT) {
+          const moments = sections(videos);
+          hits.push({ id, score: best, moments: moments.length ? moments : undefined });
+        }
       }
       return hits.sort((a, b) => b.score - a.score).slice(0, limit);
     },

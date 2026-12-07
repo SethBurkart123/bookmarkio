@@ -179,7 +179,8 @@ export type SettingField = {
 /** A plugin's current values by field key, defaults filled in. */
 export type Settings = Record<string, boolean | number | string>;
 
-export type SearchHit = { id: string; at?: number }; // start of the matching video window, in seconds
+export type Moment = { start: number; end: number }; // a matching section of a video, in seconds
+export type SearchHit = { id: string; moments?: Moment[] }; // best section first
 
 export interface SearchContext {
   dir: string; // <HOME>/search/<id>/, created: the plugin's own, for whatever index or cache it keeps
@@ -423,7 +424,7 @@ export interface Api {
    */
   "GET /api/bookmarks": {
     query: { q?: string; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; author?: string; sort?: BookmarkSort; dir?: "asc" | "desc"; offset?: number; limit?: number };
-    out: (RenderedBookmark & { at?: number })[];
+    out: (RenderedBookmark & { moments?: Moment[] })[];
   };
   /** Distinct (plugin, author) pairs whose author contains q (any case), most saved first; limit defaults to 8, at most 50. */
   "GET /api/creators": { query: { q?: string; limit?: number }; out: { plugin: string; author: string; count: number }[] };

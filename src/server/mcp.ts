@@ -76,7 +76,7 @@ function server(deps: Deps) {
     "list_bookmarks",
     {
       description:
-        "List the user's bookmarks newest saved first, or search them best match first when query is set (top 200 matches); sort orders either by a field (ties by id). Filters combine. Returns compact rows (text cut to 300 chars); page with offset until fewer than limit come back.",
+        "List the user's bookmarks newest saved first, or search them best match first when query is set (top 200 matches); sort orders either by a field (ties by id). Filters combine. Video search hits include matching moments in seconds, best section first. Returns compact rows (text cut to 300 chars); page with offset until fewer than limit come back.",
       inputSchema: {
         query: z.string().optional(),
         plugin: z.string().optional(),
@@ -94,14 +94,14 @@ function server(deps: Deps) {
     async ({ query, untagged, offset = 0, limit = 50, ...where }) => {
       const hits = query ? await deps.index.search(query, 200) : undefined;
       const ids = hits?.map(h => h.id);
-      const offsets = new Map(hits?.map(h => [h.id, h.at]));
+      const moments = new Map(hits?.map(h => [h.id, h.moments]));
       // shortcut: untagged filters in memory after loading every match; move it into the store's SQL if libraries reach ~100k.
       const rows = untagged
         ? store.bookmarks({ ids, ...where }).filter((b) => !b.tags.length).slice(offset, offset + limit)
         : store.bookmarks({ ids, ...where, offset, limit });
       return json(
         rows.map(({ id, plugin, collections, tags, note, url, title, author, text, createdAt, savedAt }) => ({
-          id, plugin, collections, tags, note, url, title, author, text: text.slice(0, 300), createdAt, savedAt, at: offsets.get(id),
+          id, plugin, collections, tags, note, url, title, author, text: text.slice(0, 300), createdAt, savedAt, moments: moments.get(id),
         })),
       );
     },

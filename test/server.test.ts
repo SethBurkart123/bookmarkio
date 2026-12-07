@@ -32,7 +32,7 @@ const access = {
 const media = { save: mock(), usage: mock(async () => ({})), delete: mock(async (_id?: string) => {}) } as unknown as Media;
 let searchIds: string[] = [];
 // The real core for state and set; what touches bookmarks is stubbed.
-const index: SearchIndex = Object.assign(createSearchIndex(), { upsert: mock(), remove: mock(async (_id: string) => {}), search: mock(async () => searchIds.map(id => ({ id, at: 8 }))) });
+const index: SearchIndex = Object.assign(createSearchIndex(), { upsert: mock(), remove: mock(async (_id: string) => {}), search: mock(async () => searchIds.map(id => ({ id, moments: [{ start: 8, end: 10 }, { start: 0, end: 4 }] }))) });
 const sync = {
   start: mock(),
   run: mock(async (_id: string) => {}),
@@ -167,7 +167,7 @@ test("bookmarks render through plugins, escape, fall back, and follow search ord
   expect((await (await api("/api/bookmarks?q=x")).json()).map((b: any) => b.id)).toEqual(["feed:1", "feed:2"]);
   searchIds = ["feed:2", "feed:1"];
   expect((await (await api("/api/bookmarks?q=x")).json()).map((b: any) => b.id)).toEqual(["feed:2", "feed:1"]);
-  expect(await (await api("/api/bookmarks?q=x&limit=1&offset=1")).json()).toMatchObject([{ id: "feed:1", at: 8 }]);
+  expect(await (await api("/api/bookmarks?q=x&limit=1&offset=1")).json()).toMatchObject([{ id: "feed:1", moments: [{ start: 8, end: 10 }, { start: 0, end: 4 }] }]);
 });
 
 test("collection and tag filters, with and without q", async () => {
@@ -385,7 +385,7 @@ test("MCP tools over HTTP", async () => {
   store.saveBookmark(bookmark("mcp", "mcp", 3, "three"));
   const list = async (args: Record<string, unknown>) => text(await client.callTool({ name: "list_bookmarks", arguments: { plugin: "mcp", ...args } }));
   searchIds = ["mcp:2"];
-  expect(await list({ query: "match" })).toMatchObject([{ id: "mcp:2", at: 8 }]);
+  expect(await list({ query: "match" })).toMatchObject([{ id: "mcp:2", moments: [{ start: 8, end: 10 }, { start: 0, end: 4 }] }]);
   expect((await list({ untagged: true })).map((r: any) => r.id)).toEqual(["mcp:3", "mcp:2"]);
   expect((await list({ untagged: true, offset: 1 })).map((r: any) => r.id)).toEqual(["mcp:2"]);
   expect((await list({ tag: "kept" }))[0].text).toHaveLength(300);

@@ -57,10 +57,10 @@ test("finds a bookmark by what its saved image shows", async () => {
   expect(await ids("a red square")).not.toContain("images:red");
 }, 300_000);
 
-test.skipIf(!Bun.which("ffmpeg"))("a later window in a locally saved video returns its time", async () => {
+test.skipIf(!Bun.which("ffmpeg"))("adjacent matching video windows merge and a later repeat stays separate", async () => {
   const path = join(media, "colors.mp4");
-  await Bun.$`ffmpeg -nostdin -v error -f lavfi -i color=red:s=64x64:d=8 -f lavfi -i color=blue:s=64x64:d=2 -filter_complex concat=n=2:v=1:a=0 -y ${path}`;
+  await Bun.$`ffmpeg -nostdin -v error -f lavfi -i color=blue:s=64x64:d=4 -f lavfi -i color=red:s=64x64:d=4 -f lavfi -i color=blue:s=64x64:d=1 -filter_complex concat=n=3:v=1:a=0 -y ${path}`;
   const video = bookmark("film", [{ type: "video", url: "https://example.com/video", path: "colors.mp4" }]);
   await semantic.index([video], ctx);
-  expect((await semantic.query("a blue square", 10, ctx)).find(h => h.id === video.id)?.at).toBe(8);
+  expect((await semantic.query("a blue square", 10, ctx)).find(h => h.id === video.id)?.moments?.toSorted((a, b) => a.start - b.start)).toEqual([{ start: 0, end: 4 }, { start: 8, end: Bun.which("ffprobe") ? 9 : 10 }]);
 }, 120_000);

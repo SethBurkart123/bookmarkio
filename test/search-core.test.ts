@@ -25,7 +25,7 @@ let gate: Promise<void> | undefined; // an index call waits on it
   async query(engine: string) {
     const answer = answers[engine]!;
     if (answer instanceof Error) throw answer;
-    return answer.map((id) => ({ id: `core:${id}`, at: engine === "core-b" && id === "y" ? 0 : undefined }));
+    return answer.map((id) => ({ id: `core:${id}`, moments: engine === "core-b" && id === "y" ? [{ start: 8, end: 12 }, { start: 0, end: 2 }] : undefined }));
   },
 };
 
@@ -126,7 +126,7 @@ test("the enabled reranker reorders the stored top matches; the rest follow in t
   answers["core-a"] = ["x", "y", "z"];
   answers["core-b"] = ["y", "w"];
   expect((await index.search("q")).map(h => h.id)).toEqual(ids("z", "x", "y", "w")); // fused y x w z; w is not stored, so the reranker never sees it
-  expect((await index.search("q")).find(h => h.id === "core:y")?.at).toBe(0);
+  expect((await index.search("q")).find(h => h.id === "core:y")?.moments).toEqual([{ start: 8, end: 12 }, { start: 0, end: 2 }]);
   expect((await index.set({ reranker: null })).reranker).toBeUndefined();
   expect((await index.search("q")).map(h => h.id)).toEqual(ids("y", "x", "w", "z"));
 });

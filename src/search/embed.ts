@@ -2,7 +2,7 @@ import "./cache";
 import { EmbeddingGemma2Processor, RawImage, RawVideo } from "@huggingface/transformers";
 import { createEmbedder, id } from "./embedding-model";
 
-export type Request = { texts: string[] } | { image: string } | { video: string; at: number; seconds: number };
+export type Request = { texts: string[] } | { image: string } | { video: string; start: number; seconds: number };
 
 async function load() {
   const processor = await EmbeddingGemma2Processor.from_pretrained(id) as EmbeddingGemma2Processor;
@@ -14,10 +14,10 @@ async function load() {
 let ready: ReturnType<typeof load> | undefined;
 
 // Read one local window at 1 fps. Fixed-size RGB frames bound memory independently of the source resolution.
-async function videoWindow(file: string, at: number, seconds: number) {
+async function videoWindow(file: string, start: number, seconds: number) {
   const side = 224;
   const size = side * side * 3;
-  const proc = Bun.spawn(["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-ss", String(at), "-i", file,
+  const proc = Bun.spawn(["ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-ss", String(start), "-i", file,
     "-t", String(seconds), "-an", "-vf", `fps=1:round=up,scale=${side}:${side}:force_original_aspect_ratio=decrease,pad=${side}:${side}:(ow-iw)/2:(oh-ih)/2`,
     "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { stdout: "pipe", stderr: "ignore" });
   const data = new Uint8Array(await new Response(proc.stdout).arrayBuffer());
@@ -40,7 +40,7 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
         if (!image) return void postMessage({ data: null });
         inputs = await processor(null, image);
       } else {
-        const video = await videoWindow(data.video, data.at, data.seconds);
+        const video = await videoWindow(data.video, data.start, data.seconds);
         if (!video) return void postMessage({ data: null });
         inputs = await processor(null, undefined, undefined, video);
       }

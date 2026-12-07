@@ -366,10 +366,10 @@ export function serve(deps: Deps, port = PORT) {
     const { q, offset, limit, ...where } = parse(BookmarksQuery, { ...c.req.query(), ...repeated });
     const hits = q ? await deps.index.search(q, 200) : undefined;
     const ids = hits?.map(h => h.id);
-    const offsets = new Map(hits?.map(h => [h.id, h.at]));
+    const moments = new Map(hits?.map(h => [h.id, h.moments]));
     c.header("X-Total-Count", String(store.count({ ids, ...where })));
     const cards = await render(store.bookmarks({ ids, ...where, offset, limit }), "card");
-    return c.json(cards.map(card => ({ ...card, at: offsets.get(card.id) })));
+    return c.json(cards.map(card => ({ ...card, moments: moments.get(card.id) })));
   });
 
   app.get("/api/creators", (c) => {
