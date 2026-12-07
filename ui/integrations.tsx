@@ -5,6 +5,7 @@ import {
   CirclePauseIcon,
   ClockIcon,
   CopyIcon,
+  GaugeIcon,
   GlobeIcon,
   HeartIcon,
   ListIcon,
@@ -21,7 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
-import type { Account, Api, AppEvent, MediaPolicy } from "../src/contracts.ts";
+import { COMPLETE_PER_RUN, type Account, type Api, type AppEvent, type MediaPolicy } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
 import { Confirm, IconButton, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -33,7 +34,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean };
+export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; full?: string[] };
 export type Update = (id: string, body: Api["PATCH /api/accounts/:id"]["in"]) => void;
 type Props = { plugin: Plugin; accounts: Api["GET /api/accounts"]["out"]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
 
@@ -190,8 +191,25 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
         ) : (
           <p className="px-4 py-3.5 text-muted-foreground text-sm">Lists appear after the first sync.</p>
         )}
-        {plugin.canFetch && (
-          <SettingRow as="label" icon={<ScrollTextIcon />} label="Load full posts">
+        {plugin.full && (
+          <SettingRow
+            as="label"
+            icon={<ScrollTextIcon />}
+            label={
+              <>
+                Load full posts
+                <span className="mt-1.5 flex flex-wrap gap-1 whitespace-normal">
+                  {plugin.full.map((what) => (
+                    <Chip key={what}>{what}</Chip>
+                  ))}
+                  <Chip className="text-muted-foreground">
+                    <GaugeIcon />
+                    {COMPLETE_PER_RUN} per sync
+                  </Chip>
+                </span>
+              </>
+            }
+          >
             <Switch checked={!!a.full} onCheckedChange={(full) => update(id, { full })} />
           </SettingRow>
         )}
@@ -214,6 +232,10 @@ export function Platform({ plugin, accounts: own, waiting, update, signIn, apply
     </Pane>
   );
 }
+
+const Chip = ({ className, children }: { className?: string; children: ReactNode }) => (
+  <span className={cn("inline-flex h-5 items-center gap-1 rounded-md bg-muted px-1.5 text-foreground/80 text-xs [&>svg]:size-3", className)}>{children}</span>
+);
 
 const STATUS: Partial<Record<Account["status"], { icon: LucideIcon; label: string; color: string }>> = {
   needs_auth: { icon: TriangleAlertIcon, label: "Signed out", color: "text-warning" },

@@ -14,7 +14,7 @@ import {
   TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Account, Facets } from "../src/contracts.ts";
 import type { Filter } from "./feed.tsx";
 import { TagMark } from "./tags.tsx";
@@ -63,7 +63,8 @@ export function combine(filters: Single[]): Filter {
     author: filters.find((f) => f.author)?.author, // a post has one author, so a second would match nothing
   };
 }
-type FiltersProps = { facets: Facets; filter: Single; onFilter(filter: Single): void; accounts?: Account[]; plugins?: Plugin[] };
+/** children: a section shown between All posts and the platforms (the Notes tree). */
+type FiltersProps = { facets: Facets; filter: Single; onFilter(filter: Single): void; accounts?: Account[]; plugins?: Plugin[]; children?: ReactNode };
 type Plugin = { id: string; name: string; loginUrl?: string };
 
 /** A platform's collections, minus a lone one holding every post of the platform: it would only repeat the platform. */
@@ -71,7 +72,7 @@ export const collectionIcon = (name: string) => COLLECTION_ICONS[name.toLowerCas
 
 export const ownCollections = (p: Facets["plugins"][number]) => (p.collections.length === 1 && p.collections[0]!.count === p.count ? [] : p.collections);
 
-export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] }: FiltersProps) {
+export function Filters({ facets, filter, onFilter, accounts = [], plugins = [], children }: FiltersProps) {
   const { setOpenMobile } = useSidebar();
   const [closed, setClosed] = useState<string[]>(() => {
     try {
@@ -110,6 +111,11 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [] 
               <Choice name="All posts" count={total} />
             </SidebarMenuButton>
           </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarGroup>
+      {children}
+      <SidebarGroup>
+        <SidebarMenu className="gap-0">
           {facets.plugins.map((p) => {
             const pressed = at({ plugin: p.id });
             const collections = ownCollections(p);

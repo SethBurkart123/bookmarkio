@@ -5,7 +5,8 @@ import type { Facets, Page, PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { typing } from "../keys.ts";
 import { Detail } from "../detail.tsx";
-import { Editor } from "./editor.tsx";
+import { Backlinks } from "./backlinks.tsx";
+import { Editor, focusEnd } from "./editor.tsx";
 import { openPage, pageTitle, usePages } from "./pages.ts";
 import { draft, flush, loaded, pending, revision } from "./save.ts";
 import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
@@ -118,7 +119,17 @@ export function PageView({ id, plugins, tags, refresh }: Props) {
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {page && (
-            <div ref={column} className="mx-auto max-w-180 px-6 pt-14 pb-32 sm:px-12 sm:pt-16">
+            <div
+              ref={column}
+              className="mx-auto min-h-full max-w-180 px-6 pt-14 pb-32 sm:px-12 sm:pt-16"
+              // The empty page below and beside the last block puts the caret at the end, as in Notion.
+              onMouseDown={(e) => {
+                const last = column.current?.querySelector(".ProseMirror")?.lastElementChild;
+                if (e.button || e.target !== e.currentTarget || !last || e.clientY < last.getBoundingClientRect().top) return;
+                e.preventDefault();
+                focusEnd(column.current);
+              }}
+            >
               <div className="group/head relative">
                 <Popover.Root>
                   <Popover.Trigger
@@ -187,6 +198,7 @@ export function PageView({ id, plugins, tags, refresh }: Props) {
                   placeholder="Write, or press / for commands"
                 />
               </div>
+              <Backlinks id={id} of="page" />
             </div>
           )}
         </div>

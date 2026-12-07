@@ -48,3 +48,10 @@ export const pageTitle = (p: { title: string }) => p.title || "Untitled";
 
 /** Shows a page in the main area; no id goes back to the library. */
 export const openPage = (id?: string) => void dispatchEvent(new CustomEvent("bookmarkest:open-page", { detail: id }));
+
+/** Creates a page or folder and opens it; a new folder's tree row starts in rename mode, since a folder has no title field of its own. */
+export async function createPage(parentId?: string, kind?: "folder") {
+  const page = await api("POST /api/pages", { body: { parentId, kind } });
+  openPage(page.id);
+  if (kind) dispatchEvent(new CustomEvent("bookmarkest:rename-page", { detail: page.id }));
+}

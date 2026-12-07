@@ -1,0 +1,165 @@
+import { ChevronRightIcon, FileTextIcon, FolderIcon, FolderPlusIcon, PlusIcon } from "lucide-react";
+import { useMemo, type ReactNode } from "react";
+import type { PageSummary } from "../../src/contracts.ts";
+import type { View } from "../topbar.tsx";
+import { createPage, openPage, pageTitle, usePages } from "./pages.ts";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
+import { DataTable, useDataTable, type ColumnDef } from "@/components/fluid/data-table";
+import { cn } from "@/lib/utils";
+
+const thisYear = new Date().getFullYear();
+const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const long = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+const date = (iso: string) => (new Date(iso).getFullYear() === thisYear ? short : long).format(new Date(iso));
+// Folders first, then as the tree orders siblings.
+const order = (a: PageSummary, b: PageSummary) =>
+  Number(!a.kind) - Number(!b.kind) || a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+// The library's row marks: the sidebar's selected surface at half on hover, a ring on keyboard focus.
+const MARK = "cursor-pointer text-start outline-none hover:bg-sidebar-accent/50 focus-visible:ring-2 focus-visible:ring-ring";
+
+function PageIcon({ p, className }: { p: PageSummary; className?: string }) {
+  if (p.icon) return <span className={cn("shrink-0 leading-none", className)}>{p.icon}</span>;
+  const Glyph = p.kind ? FolderIcon : FileTextIcon;
+  return <Glyph className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
+}
+
+/** A folder's contents (the root's without one) in the library's three views. */
+export function Browse({ folder, view }: { folder?: string; view: View }) {
+  const pages = usePages();
+  const byId = useMemo(() => new Map(pages?.map((p) => [p.id, p])), [pages]);
+  const items = useMemo(() => (pages ?? []).filter((p) => p.parentId === folder).sort(order), [pages, folder]);
+  const counts = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const p of pages ?? []) if (p.parentId) n.set(p.parentId, (n.get(p.parentId) ?? 0) + 1);
+    return n;
+  }, [pages]);
+  const chain: PageSummary[] = [];
+  for (let p = byId.get(folder!); p; p = byId.get(p.parentId!)) chain.unshift(p);
+  const path = chain.map(pageTitle).join(" / ");
+
+  const List = { feed: Rows, table: Table, grid: Tiles }[view];
+  let body: ReactNode = null;
+  if (items.length > 0) body = <List items={items} counts={counts} path={path} />;
+  else if (pages)
+    body = (
+      <Empty className="gap-4 md:py-12">
+        <EmptyHeader>
+          <EmptyMedia variant="icon" className="mb-4">
+            <FolderIcon />
+          </EmptyMedia>
+          <EmptyDescription>Nothing here yet</EmptyDescription>
+        </EmptyHeader>
+        <Button size="sm" onClick={() => createPage(folder)}>
+          <PlusIcon />
+          New page
+        </Button>
+      </Empty>
+    );
+
+  return (
+    <div className="flex h-full min-w-0 flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+        <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-0.5 text-sm">
+          {[undefined, ...chain].map((p, i) => {
+            const current = i === chain.length;
+            return (
+              <span key={p?.id ?? "notes"} className="flex min-w-0 items-center gap-0.5">
+                {i > 0 && <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/64" />}
+                <button
+                  type="button"
+                  aria-current={current ? "page" : undefined}
+                  className={cn(
+                    "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+                    current ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={() => openPage(p?.id ?? "notes")}
+                >
+                  {p && <PageIcon p={p} />}
+                  <span className="max-w-48 truncate">{p ? pageTitle(p) : "Notes"}</span>
+                </button>
+              </span>
+            );
+          })}
+        </nav>
+        <Button variant="ghost" size="sm" onClick={() => createPage(folder)}>
+          <PlusIcon />
+          New page
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => createPage(folder, "folder")}>
+          <FolderPlusIcon />
+          New folder
+        </Button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{body}</div>
+    </div>
+  );
+}
+
+type ListProps = { items: PageSummary[]; counts: Map<string, number>; path: string };
+
+/** A folder's count of direct children, as a quiet number. */
+function Count({ n }: { n: number }) {
+  return <span className="shrink-0 rounded-md bg-muted px-1.5 text-muted-foreground text-xs leading-5 tabular-nums">{n}</span>;
+}
+
+function Tiles({ items, counts }: ListProps) {
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2 p-2">
+      {items.map((p) => (
+        <button key={p.id} type="button" className={cn(MARK, "flex min-w-0 flex-col gap-2 rounded-xl p-2")} onClick={() => openPage(p.id)}>
+          {/* Where a bookmark tile has its picture: the page's start, or a folder's glyph. */}
+          <div className="flex aspect-video w-full flex-col gap-2 overflow-hidden rounded-lg bg-muted/50 p-3 outline outline-border -outline-offset-1">
+            <PageIcon p={p} className={p.icon ? "text-2xl" : "size-6"} />
+            {p.excerpt && <p className="line-clamp-3 text-muted-foreground text-xs leading-5">{p.excerpt}</p>}
+          </div>
+          <div className="flex h-5 min-w-0 items-center gap-2">
+            <span className="min-w-0 flex-1 truncate font-medium text-sm">{pageTitle(p)}</span>
+            {p.kind ? <Count n={counts.get(p.id) ?? 0} /> : <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{date(p.updatedAt)}</span>}
+          </div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Rows({ items, counts }: ListProps) {
+  return (
+    <div className="mx-auto min-h-full max-w-170 min-[800px]:border-x">
+      {items.map((p) => (
+        <button key={p.id} type="button" className={cn(MARK, "flex w-full items-center gap-3 border-b p-4 focus-visible:ring-inset")} onClick={() => openPage(p.id)}>
+          <PageIcon p={p} className={p.icon ? "text-lg" : "size-5"} />
+          <span className="grid min-w-0 flex-1 gap-0.5">
+            <span className="truncate font-medium text-sm">{pageTitle(p)}</span>
+            {p.excerpt && <span className="truncate text-muted-foreground text-sm">{p.excerpt}</span>}
+          </span>
+          {p.kind ? <Count n={counts.get(p.id) ?? 0} /> : <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{date(p.updatedAt)}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const columns: ColumnDef<PageSummary & { path: string }>[] = [
+  { id: "icon", header: "", size: 40, enableResizing: false, cell: ({ row }) => <PageIcon p={row.original} /> },
+  {
+    id: "title",
+    header: "Title",
+    accessorFn: pageTitle,
+    meta: { className: "w-full" },
+    cell: ({ getValue }) => <span className="block truncate text-foreground">{getValue() as string}</span>,
+  },
+  { id: "folder", header: "Folder", accessorKey: "path", size: 200, cell: ({ getValue }) => <span className="block truncate">{getValue() as string}</span> },
+  { id: "updated", header: "Updated", accessorFn: (p) => p.updatedAt, size: 112, meta: { className: "text-right tabular-nums" }, cell: ({ getValue }) => date(getValue() as string) },
+];
+
+function Table({ items, path }: ListProps) {
+  const data = useMemo(() => items.map((p) => ({ ...p, path })), [items, path]);
+  const table = useDataTable({ data, columns, getRowId: (p) => p.id, enableSorting: false, enableColumnFilters: false, enableColumnPinning: false, enableHiding: false });
+  return (
+    // The library table's row marks: square, on the sidebar's surfaces.
+    <div className="flex h-full min-w-0 flex-col [&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden [&_.table-row-highlight]:max-w-full [&_.table-row-highlight]:rounded-none! [&_.table-row-highlight]:bg-sidebar-accent/50">
+      <DataTable table={table} fill resizeColumns onRowClick={(row) => openPage(row.id)} />
+    </div>
+  );
+}

@@ -304,6 +304,7 @@ export default {
   feeds,
   sync,
   fetch: fetchVideo,
+  full: ["Full description", "Exact publish date", "Like count"],
   // A pasted link becomes the same bookmark a sync would store, so the two merge. The public page gives no duration or views.
   fromUrl(url, page) {
     const id = videoId(url);
@@ -354,7 +355,8 @@ export default {
     const likes = (liked || m.likeCount != null) && html`<span class="${liked && "youtube-liked"}">${thumbUp(liked ? "Liked" : "Likes")}<b>${m.likeCount ? count.format(m.likeCount) : ""}</b></span>`;
     const facts = (views || published || likes) && html`<footer class="metrics">${views}${published && html`<span>${published}</span>`}${likes}</footer>`;
     const channel = b.author ?? m.channelHandle;
-    const thumb = html`<div class="youtube-thumb">
+    // Played on YouTube: data-play="" keeps the thumbnail out of the app's image viewer (see Plugin.render).
+    const thumb = html`<div class="youtube-thumb" data-play="">
       ${image && html`<img src="${mediaSrc(image)}" alt="" width="480" height="270" loading="lazy" />`}
       ${detail && !m.unavailable && html`<span class="youtube-play">${play}</span>`}
       ${badge && html`<span class="youtube-badge">${badge}</span>`}

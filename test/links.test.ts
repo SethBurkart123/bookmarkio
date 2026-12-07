@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { NeedsAuth, type Access, type AppEvent, type Bookmark, type Facets, type Item, type RenderedBookmark, type Sync } from "../src/contracts";
-import { ADDED, merge, moveLinks } from "../src/links";
+import { ADDED, claimWait, merge, moveLinks } from "../src/links";
 import { createMedia } from "../src/media";
 import { paths } from "../src/paths";
 import { createSearchIndex } from "../src/search";
@@ -38,6 +38,14 @@ for (const id of ["clip", "reel"])
     `export default { id: "${id}", name: "${id}", loginUrl: "https://${id}.test/login",
   fromUrl: (url) => url.pathname === "/clip" ? { externalId: "c", url: url.href, text: "" } : undefined, render: () => "" };`,
   );
+// Plugins that answer /async from an API, and throw on or never answer /hang.
+await Bun.write(
+  join(paths.plugins, "api.ts"),
+  `export default { id: "api", name: "Api", render: () => "",
+  fromUrl: async (url) => url.pathname === "/async" ? { externalId: "a", url: url.href, text: "" } : undefined };`,
+);
+await Bun.write(join(paths.plugins, "broken.ts"), `export default { id: "broken", name: "Broken", render: () => "", fromUrl(url) { if (url.pathname === "/hang") throw new Error("boom"); } };`);
+await Bun.write(join(paths.plugins, "stuck.ts"), `export default { id: "stuck", name: "Stuck", render: () => "", fromUrl: (url) => url.pathname === "/hang" ? new Promise(() => {}) : undefined };`);
 
 const PNG = new Uint8Array(100).fill(7);
 const MB = 1024 * 1024;
@@ -171,6 +179,15 @@ test("a link several plugins claim goes to the first unless the caller picks ano
   expect((await json(await post("/api/bookmarks", { url: at("/clip"), plugin: claims[1] }))).body).toMatchObject({ id: `${claims[1]}:c`, plugin: claims[1] });
   expect(await json(await post("/api/bookmarks", { url: at("/clip"), plugin: "tube" }))).toEqual({ status: 400, body: { error: "tube does not take this link" } });
   expect((await json(await post("/api/bookmarks/preview", { url: at("/watch?v=xyz") }))).body.claims).toBeUndefined();
+});
+
+test("an async claimer takes its link; one that throws or never answers is passed over for web", async () => {
+  expect((await json(await post("/api/bookmarks/preview", { url: at("/async") }))).body).toMatchObject({ id: "api:a", plugin: "api" });
+  claimWait.ms = 50;
+  const { body } = await json(await post("/api/bookmarks/preview", { url: at("/hang") }));
+  claimWait.ms = 10_000;
+  expect(body).toMatchObject({ plugin: "web" });
+  expect(body.claims).toBeUndefined();
 });
 
 test("bad and unreachable links are 400s with a reason", async () => {

@@ -277,7 +277,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["add_bookmark", "cancel_sync", "capture", "connect_account", "create_page", "delete_page", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_pages", "list_plugins", "list_sources", "read_page", "read_plugin", "refresh_bookmark", "resume_account", "tag_bookmarks", "test_sync", "update_page", "write_plugin"],
+    ["add_bookmark", "cancel_sync", "capture", "connect_account", "create_page", "delete_page", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_pages", "list_plugins", "list_sources", "page_graph", "read_page", "read_plugin", "refresh_bookmark", "resume_account", "tag_bookmarks", "test_sync", "update_page", "write_plugin"],
   );
 
   const source = plugin("srvnew", "return html`new`;");

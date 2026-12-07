@@ -126,7 +126,7 @@ export function Add({ open, onOpenChange }: Props) {
 }
 
 /** Plugin HTML has no handlers, so an image that fails to load is removed here, with the wrappers it leaves empty. */
-function hideBroken(el: HTMLDivElement | null) {
+export function hideBroken(el: HTMLDivElement | null) {
   const onError = (e: Event) => {
     if (!(e.target instanceof HTMLImageElement)) return;
     let gone: Element = e.target;

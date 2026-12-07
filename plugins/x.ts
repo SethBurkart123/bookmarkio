@@ -11,15 +11,17 @@ type Media = {
   poster?: string; width?: number; height?: number; aspect?: [number, number]; durationMs?: number; alt?: string;
 };
 type Post = {
+  replies?: Post[]; // First visible answer to this reply, at most one level deep.
   quoted?: Post; // One level of quoting, with media indexed into the same attachments.
   id: string; url: string; author: Author; text: string; createdAt: string;
   counts: { replies?: number; reposts?: number; likes?: number; bookmarks?: number; views?: number };
   media: Media[]; entities: Entity[]; language?: string; replyingTo?: string;
   card?: { title?: string; description?: string; image?: string; url?: string };
 };
-type Meta = Omit<Post, "id" | "url" | "createdAt"> & {
+type Meta = Omit<Post, "id" | "url" | "createdAt" | "replies"> & {
   // text is the main post alone. Entity offsets are UTF-16 indices into each post's own text.
   parents?: Post[]; // Visible ancestors in a mixed-author conversation, root to direct parent.
+  replies?: Post[]; // Up to 20 direct replies from other authors in X's displayed order, when requested.
   thread?: Post[]; // Other posts in the author's self-reply chain, in reading order.
   threadIndex?: number; // Zero-based position of the focal post in the full chain.
   inThread?: boolean; // X marked a self-thread or identified this post as a self-reply.
@@ -186,7 +188,7 @@ async function openDetail(page: Page, url: string, id: string) {
 }
 
 // Only timeline items are replies. Nested tweet results also include quotes and reposts.
-async function readDetail(response: Pick<Response, "status" | "json">, id: string, tweets: Map<string, Raw>, ancestors?: Raw[]) {
+async function readDetail(response: Pick<Response, "status" | "json">, id: string, tweets: Map<string, Raw>, ancestors?: Raw[], replyTweets?: Map<string, Raw>) {
   const status = response.status();
   if ([401, 403].includes(status)) throw new NeedsAuth("X requires sign-in");
   if (status === 404) return { unavailable: true, cursors: new Map<string, string>() };
@@ -202,31 +204,48 @@ async function readDetail(response: Pick<Response, "status" | "json">, id: strin
     throw new Error(`X TweetDetail expected conversation instructions, got data keys [${Object.keys(json.data ?? {})}] and error codes [${errors.map(e => e.code)}]`);
   }
   let unavailable = false;
-  function group(items: Raw[]) {
+  let replyCursor: string | undefined;
+  function group(items: Raw[], conversation: boolean) {
     let previous: string | undefined;
     for (const entry of items) {
       const node = entry.item?.itemContent ?? entry.content?.itemContent;
       if (entry.entryId === "tweet-" + id && node?.itemType === "TimelineTombstone") unavailable = true;
       if (node?.cursorType && previous && node.value) cursors.set(previous, node.value);
+      if (conversation && previous === id && ["ShowMore", "ShowMoreThreads"].includes(node?.cursorType))
+        replyCursor ??= node.value;
       if (!node || node.promotedMetadata || node.itemType !== "TimelineTweet") continue;
       if (!node.tweet_results) throw new Error("X TweetDetail expected tweet_results, got " + Object.keys(node));
       const tweet = unwrap(node.tweet_results.result);
       if (tweet) {
         if (!tweets.has(tweet.rest_id)) tweets.set(tweet.rest_id, tweet);
+        if (conversation) replyTweets?.set(tweet.rest_id, tweet);
       } else if (entry.entryId === "tweet-" + id) unavailable = true;
       previous = tweet?.rest_id;
     }
   }
   for (const instruction of instructions) {
     for (const entry of instruction.entries ?? []) {
-      group(entry.content?.items ?? [entry]);
+      const content = entry.content;
+      const cursor = content?.itemContent ?? content;
+      if (["Bottom", "ShowMore", "ShowMoreThreads"].includes(cursor?.cursorType) && cursor.value)
+        replyCursor ??= cursor.value;
+      group(content?.items ?? [entry], /^(tweet|conversationthread)-/.test(entry.entryId));
       const entryId = /^tweet-(\d+)$/.exec(entry.entryId)?.[1];
       const ancestor = entryId && tweets.get(entryId);
       if (ancestor && !tweets.has(id)) ancestors?.push(ancestor);
     }
-    if (instruction.moduleItems) group(instruction.moduleItems);
+    if (instruction.moduleItems) group(instruction.moduleItems, !instruction.moduleEntryId || instruction.moduleEntryId.startsWith("conversationthread-"));
   }
-  return { unavailable, cursors };
+  return { unavailable, cursors, replyCursor };
+}
+
+async function readCursor(page: Page, response: Response, cursor: string, id: string, tweets: Map<string, Raw>, replyTweets?: Map<string, Raw>) {
+  const api = new URL(response.url());
+  const variables = JSON.parse(api.searchParams.get("variables")!);
+  api.searchParams.set("variables", JSON.stringify({ ...variables, cursor }));
+  const more = await page.request.get(api.href, { headers: response.request().headers(), maxRedirects: 0 });
+  try { return await readDetail(more, id, tweets, undefined, replyTweets); }
+  finally { await more.dispose(); }
 }
 
 function chain(focal: Raw, tweets: Map<string, Raw>) {
@@ -341,12 +360,13 @@ function media(p: Post, b: Bookmark, view: View) {
     const a = b.attachments[m.attachment];
     const [width, height] = m.width && m.height ? [m.width, m.height] : [16, 9];
     const gif = m.type === "animated_gif";
-    if (view === "detail" && a)
+    if (view === "detail" && a && (m.type === "photo" || a.path))
       return m.type === "photo"
         ? html`<a class="x-m" href="${a.url}"><img src="${mediaSrc(a)}" alt="${m.alt ?? ""}" width="${width}" height="${height}" loading="lazy" /></a>`
         : html`<div class="x-m"><video src="${mediaSrc(a)}" poster="${m.poster}" width="${width}" height="${height}" controls preload="none" ${gif && html`loop muted`}></video></div>`;
     const src = m.type === "photo" ? a && mediaSrc(a) : m.poster;
-    return html`<div class="x-m">
+    // An unsaved video is its poster: the app saves and plays it on click in the opened post (see Plugin.render).
+    return html`<div class="x-m" ${m.type !== "photo" && html`data-play="${view === "detail" && a ? m.attachment : ""}"`}>
       ${src && html`<img src="${src}" alt="${m.alt ?? ""}" width="${width}" height="${height}" loading="lazy" />`}
       ${m.type === "video" && html`<span class="x-play">${icon("play", "Video")}</span>`}
       ${(gif || m.durationMs) && html`<span class="x-badge">${gif ? "GIF" : duration(m.durationMs!)}</span>`}
@@ -388,6 +408,7 @@ export default {
   id: "x",
   name: "X",
   loginUrl: "https://x.com/home",
+  full: ["Whole threads", "The post being replied to", "Quoted posts", "Full text of long posts"],
   // The page's bootstrap state names the signed-in user; read from the script text, as page globals may be isolated.
   async whoami({ page }) {
     await page.goto("https://x.com/home", { waitUntil: "domcontentloaded" });
@@ -403,13 +424,15 @@ export default {
     const meta: Meta = { author: { name: "", handle: "", verified: false }, text: "", entities: [], media: [], counts: {} };
     return { ...link, text: "", meta };
   },
-  async fetch({ page, log }, url) {
+  async fetch({ page, log }, url, opts = {}) {
     const link = postLink(url);
     if (!link) return;
-    let response = await openDetail(page, link.url, link.externalId);
+    const initial = await openDetail(page, link.url, link.externalId);
+    let response = initial;
     const tweets = new Map<string, Raw>();
     const ancestors: Raw[] = [];
-    let detail = await readDetail(response, link.externalId, tweets, ancestors);
+    const replyTweets = opts.replies ? new Map<string, Raw>() : undefined;
+    let detail = await readDetail(response, link.externalId, tweets, ancestors, replyTweets);
     const focal = tweets.get(link.externalId);
     if (!focal) {
       if (detail.unavailable) return;
@@ -417,10 +440,14 @@ export default {
     }
     const saved = item(focal, log, "fetch");
     if (!saved) return;
+    const isDirectReply = (t: Raw) => t.legacy.in_reply_to_status_id_str === focal.rest_id && authorId(t) !== authorId(focal);
+    const replyCursor = replyTweets && detail.replyCursor && [...replyTweets.values()].filter(isDirectReply).length < 10
+      ? detail.replyCursor : undefined;
     let posts = chain(focal, tweets);
     const mixed = ancestors.some(t => authorId(t) !== authorId(focal)) || (focal.legacy.in_reply_to_user_id_str && !selfReply(focal));
     const visited = new Set([link.externalId]);
     const usedCursors = new Set<string>();
+    const pause = () => page.waitForTimeout(1200 + Math.random() * 800);
     for (let reads = 1; ; reads++) {
       const first = posts[0]!;
       const missingParent = !mixed && selfReply(first) && first.legacy.in_reply_to_status_id_str;
@@ -432,15 +459,10 @@ export default {
         log(`X thread stopped at ${posts.length} discovered posts after ${reads} detail reads`);
         break;
       }
-      await page.waitForTimeout(1200 + Math.random() * 800);
+      await pause();
       if (cursor && !usedCursors.has(cursor)) {
         usedCursors.add(cursor);
-        const api = new URL(response.url());
-        const variables = JSON.parse(api.searchParams.get("variables")!);
-        api.searchParams.set("variables", JSON.stringify({ ...variables, cursor }));
-        const more = await page.request.get(api.href, { headers: response.request().headers(), maxRedirects: 0 });
-        try { detail = await readDetail(more, link.externalId, tweets); }
-        finally { await more.dispose(); }
+        detail = await readCursor(page, response, cursor, link.externalId, tweets, cursor === replyCursor ? replyTweets : undefined);
       } else {
         visited.add(next);
         response = await openDetail(page, "https://x.com/i/status/" + next, next);
@@ -464,6 +486,19 @@ export default {
     meta.thread = posts.filter(t => t.rest_id !== focal.rest_id).map(related);
     if (mixed) meta.parents = ancestors.map(related);
     if (meta.thread.length) meta.inThread = true;
+    if (replyTweets) {
+      if (replyCursor && !usedCursors.has(replyCursor)) {
+        await pause();
+        await readCursor(page, initial, replyCursor, link.externalId, new Map(), replyTweets);
+      }
+      const candidates = [...replyTweets.values()];
+      meta.replies = candidates.filter(isDirectReply).slice(0, 20).map(t => {
+        const reply = withQuote(t, saved.attachments!, log);
+        const child = candidates.find(c => c.legacy.in_reply_to_status_id_str === t.rest_id);
+        if (child) reply.replies = [withQuote(child, saved.attachments!, log)];
+        return reply;
+      });
+    }
     return saved;
   },
   feeds: () => [
