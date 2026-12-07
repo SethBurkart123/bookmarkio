@@ -30,6 +30,9 @@ const docs = [
   bookmark("chess", "The Sicilian Najdorf is still the sharpest reply to 1.e4 at top level."),
   bookmark("kyoto", "Kyoto in November: maple leaves at Eikando, go before 8am to beat the crowds.", { title: "Japan trip notes" }),
   bookmark("css", "Container queries let a card change layout based on its own width, not the viewport."),
+  bookmark("principles", "Build from first principles: question every requirement, delete parts, then design the simplest thing."),
+  bookmark("interfaces", "Good interfaces: consistent spacing, strong contrast and a clear visual hierarchy."),
+  bookmark("easy", "Easy runs build the aerobic base, so keep most of your weekly mileage slow."),
 ];
 
 const index = createSearchIndex();
@@ -49,6 +52,22 @@ test("semantic queries rank the matching bookmark first", async () => {
   expect((await index.search("how do I keep houseplants alive"))[0]).toBe("search:ferns");
   expect(await index.search("   ")).toEqual([]);
 }, 120_000);
+
+test("a post on the topic outranks one that only shares the query's letters", async () => {
+  // "ui" is inside "build", which once made the first-principles post the top result.
+  expect((await index.search("UI design principles"))[0]).toBe("search:interfaces");
+});
+
+test("a phrase from a post ranks that post first", async () => {
+  expect((await index.search("negative splits"))[0]).toBe("search:marathon");
+});
+
+test("only relevant bookmarks come back, and none for a made-up query", async () => {
+  const results = await index.search("italian recipe");
+  expect(results).toContain("search:carbonara");
+  expect(results).not.toContain("search:tax");
+  expect(await index.search("qzxv plorth")).toEqual([]);
+});
 
 test("an exact handle ranks its bookmark first", async () => {
   expect((await index.search("zxqv_dev"))[0]).toBe("search:handle");
