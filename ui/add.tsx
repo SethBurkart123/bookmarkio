@@ -48,7 +48,7 @@ export function Add({ open, onOpenChange }: Props) {
     }
   };
 
-  // The link bar stays put (index.css anchors the dialog by its bottom); what the link would be saved as grows above it.
+  // The link bar stays put (index.css pins it to the bottom of a centred box); what the link would be saved as grows above it.
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogPopup data-add showCloseButton={false} className="max-w-2xl">
@@ -91,9 +91,14 @@ export function Add({ open, onOpenChange }: Props) {
   );
 }
 
-/** Plugin HTML has no handlers, so an image that fails to load is removed here instead of leaving an empty slab. */
+/** Plugin HTML has no handlers, so an image that fails to load is removed here, with the wrappers it leaves empty. */
 function hideBroken(el: HTMLDivElement | null) {
-  const onError = (e: Event) => e.target instanceof HTMLImageElement && e.target.remove();
+  const onError = (e: Event) => {
+    if (!(e.target instanceof HTMLImageElement)) return;
+    let gone: Element = e.target;
+    while (gone.parentElement && gone.parentElement !== el && gone.parentElement.childElementCount === 1 && !gone.parentElement.textContent?.trim()) gone = gone.parentElement;
+    gone.remove();
+  };
   el?.addEventListener("error", onError, true);
   return () => el?.removeEventListener("error", onError, true);
 }
