@@ -43,18 +43,28 @@ function exclusive<T>(profile: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Opens the profile's browser for the length of fn; it never outlives the call. */
+async function open(profile: string, headless: boolean) {
+  const user_data_dir = profileDir(profile);
+  await mkdir(user_data_dir, { recursive: true });
+  // Saved keys win over Camoufox's fresh random ones; i_know_what_im_doing silences its manual-config warnings.
+  return Camoufox({ headless, user_data_dir, os: HOST_OS, ...(await identity(profile)), i_know_what_im_doing: true });
+}
+
+const active = new Map<string, { context: Promise<BrowserContext>; tabs: Set<Promise<unknown>> }>();
+
+/** Holds the profile until its owner and any tabs sharing the browser are done. */
 function session<T>(profile: string, headless: boolean, fn: (context: BrowserContext) => Promise<T>): Promise<T> {
   return exclusive(profile, async () => {
-    const user_data_dir = profileDir(profile);
-    await mkdir(user_data_dir, { recursive: true });
-    // Saved keys win over Camoufox's fresh random ones; i_know_what_im_doing silences its manual-config warnings.
-    const context = await Camoufox({ headless, user_data_dir, os: HOST_OS, ...(await identity(profile)), i_know_what_im_doing: true });
+    const context = open(profile, headless);
+    const tabs = new Set<Promise<unknown>>();
+    if (headless) active.set(profile, { context, tabs });
     try {
-      return await fn(context);
+      return await fn(await context);
     } finally {
+      if (headless) active.delete(profile);
+      await Promise.allSettled(tabs);
       // Camoufox quits by itself when its last window closes, so the context may already be gone.
-      await context.close().catch(() => {});
+      await context.then((browser) => browser.close()).catch(() => {});
     }
   });
 }
@@ -62,8 +72,17 @@ function session<T>(profile: string, headless: boolean, fn: (context: BrowserCon
 const firstPage = async (context: BrowserContext) => context.pages()[0] ?? (await context.newPage());
 
 export function createAccess(): Access {
-  const withPage = <T>(profile: string, fn: (page: Page) => Promise<T>) =>
-    session(profile, true, async (context) => fn(await firstPage(context)));
+  const withPage: Access["withPage"] = (profile, fn, { separateTab } = {}) => {
+    const running = separateTab && active.get(profile);
+    if (!running) return session(profile, true, async (context) => fn(await firstPage(context)));
+    const run = running.context.then(async (context) => {
+      const page = await context.newPage();
+      try { return await fn(page); }
+      finally { await page.close().catch(() => {}); }
+    }).finally(() => running.tabs.delete(run));
+    running.tabs.add(run);
+    return run;
+  };
 
   return {
     withPage,

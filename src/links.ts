@@ -1,4 +1,4 @@
-import type { Access, Account, Attachment, Bookmark, Item, LinkMeta, Media, Plugin, SearchIndex } from "./contracts";
+import type { Access, Account, Attachment, Bookmark, Item, LinkMeta, Media, Plugin, SearchIndex, SyncContext } from "./contracts";
 import { fetchPublic } from "./outbound";
 import { loadPlugins } from "./plugins";
 import { store } from "./store";
@@ -105,8 +105,10 @@ export function stillOurs(account: Account) {
 
 /** One post through the account's signed-in page. Signed out marks the account needs_auth, as a sync does. */
 export async function fetchPost(access: Access, plugin: Plugin, account: Account, url: URL, opts?: { replies?: boolean }) {
+  const read = (page: SyncContext["page"]) => plugin.fetch!({ page, account, log: () => {} }, url, opts);
   try {
-    return await access.withPage(account.profile, (page) => plugin.fetch!({ page, account, log: () => {} }, url, opts));
+    if (opts?.replies) return await access.withPage(account.profile, read, { separateTab: true });
+    return await access.withPage(account.profile, read);
   } catch (e) {
     if (e instanceof Error && e.name === "NeedsAuth" && stillOurs(account)) store.updateAccount(account.id, { status: "needs_auth" });
     throw e;
