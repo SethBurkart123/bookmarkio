@@ -94,9 +94,7 @@ async function open(page: Page, path: string) {
   for (const alert of watch ? [] : data.alerts ?? []) {
     const error = alert.alertRenderer;
     if (error?.type !== "ERROR") continue;
-    if (/private|does not exist|sign in|access/i.test(label(error.text) ?? ""))
-      throw new NeedsAuth("YouTube denied access to the requested playlist");
-    expected("a playlist without an error alert", error);
+    throw new Error(`YouTube ${path}: ${label(error.text) ?? "playlist unavailable"}`);
   }
   return { data, client, player };
 }
