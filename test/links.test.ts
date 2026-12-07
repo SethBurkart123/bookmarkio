@@ -329,7 +329,7 @@ test("refresh merges the fresh read, clears partial, and keeps tags, note, colle
   expect(store.bookmark("post-acc:4")).toMatchObject({ text: "zebra walrus thread", attachments: [image] });
   expect(store.bookmark("post-acc:4")?.partial).toBeUndefined();
   expect(events).toContainEqual({ type: "bookmark", id: "post-acc:4", accountId: "post-acc" });
-  const found = (await (await fetch(server.url + "/api/bookmarks?q=zebra%20quokka")).json()) as Bookmark[];
+  const found = (await (await fetch(server.url + "/api/bookmarks?q=zebra%20walrus")).json()) as Bookmark[];
   expect(found.map((b) => b.id)).toContain("post-acc:4");
 }, 60_000);
 
