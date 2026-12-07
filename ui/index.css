@@ -168,8 +168,9 @@
 [data-add] .plugin-body .web-image img { width: auto; height: auto; max-width: 100%; max-height: calc(var(--add-box) * 0.4); }
 [data-add] .plugin-body[data-view] :is(.web-title, .web-description) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 
-/* The player never rounds itself, nor lets a post round the video inside it: whatever holds it gives the shape. */
-.media-skin { --media-border-radius: 0; }
+/* The player never rounds itself, nor lets a post round the video inside it: whatever holds it gives the shape.
+   Nor does it scale up its controls in fullscreen on a wide screen, as YouTube doesn't. */
+.media-skin { --media-border-radius: 0; --media-scale: 1; }
 .media-skin video { border-radius: 0; }
 /* Once played (player.tsx marks it), a paused video back at 0:00 keeps its bar rather than the big start button. */
 .media-skin[data-played] { --media-controls-before-start: visible; }
