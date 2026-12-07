@@ -135,7 +135,7 @@ export function Add({ open, onOpenChange }: Props) {
     }
   };
 
-  // The link bar stays put (index.css pins it to the bottom of a centred box); what the link would be saved as grows above it.
+  // The link bar stays put at the top of the box; what the link would be saved as grows below it.
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent
@@ -150,8 +150,48 @@ export function Add({ open, onOpenChange }: Props) {
         }}
       >
         <DialogTitle className="sr-only">Add a link</DialogTitle>
+        <div className="relative flex shrink-0 items-center gap-3 p-3 ps-5">
+          {progress !== undefined && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-primary transition-[width]" style={{ width: `${progress * 100}%` }} />}
+          <input
+            autoFocus
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && void save()}
+            placeholder="Paste a link to add"
+            aria-label="Link"
+            className="h-9 min-w-0 flex-1 bg-transparent font-medium text-base outline-none placeholder:text-muted-foreground/72"
+          />
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              take([...(e.target.files ?? [])]);
+              e.target.value = ""; // so choosing the same file again still fires
+            }}
+          />
+          <IconButton label="Attach files" variant="ghost" onClick={() => picker.current?.click()}>
+            <PaperclipIcon />
+          </IconButton>
+          {url && claims && picked && (
+            <Select size="compact" value={picked.id} onValueChange={(id) => setChoice({ url, plugin: id })}>
+              <SelectTrigger variant="borderless" aria-label="Save with" icon={iconOf(picked)} className="w-auto min-w-0" />
+              <SelectContent>
+                {claims.map((c, i) => (
+                  <SelectItem key={c.id} value={c.id} index={i} icon={iconOf(c)}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <Button className="rounded-full" disabled={!url && !files.length} loading={saving} shortcut="↵" onClick={() => void save()}>
+            Save
+          </Button>
+        </div>
         {(url || files.length > 0) && (
-          <ScrollArea className="flex min-h-0 flex-col">
+          <ScrollArea className="flex min-h-0 flex-col border-t">
             <div ref={hideBroken} className="p-5 pb-4">
               {files.length > 0 ? (
                 <div className="flex flex-col gap-3">
@@ -193,46 +233,6 @@ export function Add({ open, onOpenChange }: Props) {
             </div>
           </ScrollArea>
         )}
-        <div className="relative flex shrink-0 items-center gap-3 p-3 ps-5 not-first:border-t">
-          {progress !== undefined && <span className="absolute inset-x-0 -top-px h-0.5 bg-primary transition-[width]" style={{ width: `${progress * 100}%` }} />}
-          <input
-            autoFocus
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void save()}
-            placeholder="Paste a link to add"
-            aria-label="Link"
-            className="h-9 min-w-0 flex-1 bg-transparent font-medium text-base outline-none placeholder:text-muted-foreground/72"
-          />
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              take([...(e.target.files ?? [])]);
-              e.target.value = ""; // so choosing the same file again still fires
-            }}
-          />
-          <IconButton label="Attach files" variant="ghost" onClick={() => picker.current?.click()}>
-            <PaperclipIcon />
-          </IconButton>
-          {url && claims && picked && (
-            <Select size="compact" value={picked.id} onValueChange={(id) => setChoice({ url, plugin: id })}>
-              <SelectTrigger variant="borderless" aria-label="Save with" icon={iconOf(picked)} className="w-auto min-w-0" />
-              <SelectContent>
-                {claims.map((c, i) => (
-                  <SelectItem key={c.id} value={c.id} index={i} icon={iconOf(c)}>
-                    {c.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          <Button className="rounded-full" disabled={!url && !files.length} loading={saving} shortcut="↵" onClick={() => void save()}>
-            Save
-          </Button>
-        </div>
       </DialogContent>
     </Dialog>
   );
