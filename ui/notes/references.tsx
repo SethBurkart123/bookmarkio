@@ -147,7 +147,7 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
         <Icon plugin={plugin} className="size-4 shrink-0" />
         <span className="mt-1 truncate font-medium text-sm">{oneLine(b.title) || oneLine(b.author) || oneLine(b.text).split(" ").slice(0, 8).join(" ")}</span>
         <span className="line-clamp-2 text-[0.8125rem] text-muted-foreground leading-4.5">{oneLine(b.text)}</span>
-        <span className="mt-auto truncate text-muted-foreground/72 text-xs">{url ? host(b.url) + url.pathname : b.url}</span>
+        <span className="mt-auto truncate text-muted-foreground/72 text-xs">{url ? host(b.url) + url.pathname + url.search : b.url}</span>
       </div>
     </div>
   );

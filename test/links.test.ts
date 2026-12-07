@@ -343,4 +343,7 @@ test("the companion extension saves into collections beside Added; another exten
   const save = (origin: string) => fetch(server.url + "/api/bookmarks", { method: "POST", body: JSON.stringify({ url: at("/bare"), collections: ["Reading"] }), headers: { "Content-Type": "application/json", Origin: origin } });
   expect((await save("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")).status).toBe(403);
   expect((await json(await save("chrome-extension://dihoimbggeggklbfncdidllenhhdlkhj"))).body.collections).toEqual([ADDED, "Reading"]);
+  const elsewhere = (path: string) => fetch(server.url + path, { headers: { Origin: "chrome-extension://dihoimbggeggklbfncdidllenhhdlkhj" } });
+  expect((await elsewhere("/mcp")).status).toBe(403);
+  expect((await elsewhere("/api/accounts")).status).toBe(403);
 });

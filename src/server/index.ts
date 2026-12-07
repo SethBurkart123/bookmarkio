@@ -174,7 +174,9 @@ export function serve(deps: Deps, port = PORT) {
     const host = c.req.header("host");
     const origin = c.req.header("origin");
     if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) return c.json({ error: "Forbidden host" }, 403);
-    if (origin !== undefined && origin !== `http://${host}` && origin !== EXTENSION) return c.json({ error: "Forbidden origin" }, 403);
+    // The extension saves and tags bookmarks; it never needs MCP, plugins or accounts.
+    const extension = origin === EXTENSION && /^\/api\/(bookmarks|facets)(\/|$)/.test(c.req.path);
+    if (origin !== undefined && origin !== `http://${host}` && !extension) return c.json({ error: "Forbidden origin" }, 403);
     await next();
   });
 
