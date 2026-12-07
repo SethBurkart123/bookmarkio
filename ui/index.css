@@ -159,7 +159,7 @@
    a preview grows upward inside the box and scrolls once it would pass the top. */
 [data-slot="dialog-viewport"]:has(> [data-add]) { --add-box: min(70dvh, 36rem); }
 @media (min-width: 40rem) {
-  [data-slot="dialog-viewport"]:has(> [data-add]) { grid-template-rows: 1fr auto; padding-bottom: calc((100dvh - var(--add-box)) / 2); }
+  [data-slot="dialog-viewport"]:has(> [data-add]) { grid-template-rows: 1fr auto; padding-bottom: 1rem; }
   [data-add] { max-height: var(--add-box); }
 }
 /* A link card's image keeps its own shape, never more than 40% of the box; text is cut by whole lines. */
