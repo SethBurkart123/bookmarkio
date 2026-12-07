@@ -3,9 +3,10 @@ import { ChevronRightIcon, FileTextIcon, SmilePlusIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Page, PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
+import { navigate } from "../url.ts";
 import { Backlinks } from "./backlinks.tsx";
 import { Editor, focusEnd } from "./editor.tsx";
-import { openPage, pageTitle, usePages } from "./pages.ts";
+import { created, NEW, openPage, pageTitle, usePages } from "./pages.ts";
 import { draft, flush, loaded, pending, revision } from "./save.ts";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +23,7 @@ export function PageView({ id }: { id: string }) {
   const summary = pages?.find((p) => p.id === id);
   const seen = useRef<string>(undefined); // the page id once the live list has it, so a late "created" event is not a deletion
   const loads = useRef(0);
+  const typed = useRef<Record<string, string>>({}); // what was typed into a NEW page before the server made it
   const key = `page:${id}`;
 
   // fresh: this view has nothing yet, so unsaved edits are laid over the server's copy. Otherwise a copy that
@@ -42,10 +44,32 @@ export function PageView({ id }: { id: string }) {
     );
   };
 
+  // The server's page for a NEW one is blank: it takes the id and address, and what was typed meanwhile is saved to it.
+  const adopt = (p: Page) => {
+    loaded(`page:${p.id}`, { title: p.title, markdown: p.markdown });
+    if (Object.keys(typed.current).length) save(p.id, typed.current);
+    setPage({ ...p, ...pending(`page:${p.id}`) });
+    setKnown(p.updatedAt);
+    navigate({ page: p.id }, "replace");
+  };
+
   useEffect(() => {
-    setPage(undefined);
-    setKnown("");
-    void load(true);
+    // A NEW page shows blank at once, so typing lands in it while the server makes it. Once made, it keeps its view.
+    if (id === NEW) {
+      const n = ++loads.current;
+      typed.current = {};
+      setPage({ id, title: "", markdown: "", position: 0, createdAt: "", updatedAt: "" });
+      setTitle("");
+      setKnown("");
+      (created?.page ?? Promise.reject()).then(
+        (p) => n === loads.current && adopt(p),
+        () => n === loads.current && openPage(),
+      );
+    } else if (page?.id !== id) {
+      setPage(undefined);
+      setKnown("");
+      void load(true);
+    }
     // Our own save: what this view has is now that copy, and a newer edit elsewhere that waited on it is taken next.
     const saved = (e: Event) => {
       const { detail } = e as CustomEvent<{ key: string; value: Page }>;
@@ -67,7 +91,12 @@ export function PageView({ id }: { id: string }) {
     void load(false);
   }, [summary?.updatedAt, known]);
 
-  const change = (field: "title" | "markdown", value: string) => draft(key, `/api/pages/${encodeURIComponent(id)}`, { [field]: value });
+  const save = (at: string, patch: Record<string, string>) => draft(`page:${at}`, `/api/pages/${encodeURIComponent(at)}`, patch);
+  const change = (field: "title" | "markdown", value: string) => {
+    const at = id === NEW ? created?.id : id;
+    if (at) save(at, { [field]: value });
+    else typed.current[field] = value;
+  };
 
   // The title grows with its text.
   useLayoutEffect(() => {

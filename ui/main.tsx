@@ -12,7 +12,7 @@ import { AddMenu } from "./notes/add.tsx";
 import { Browse } from "./notes/browse.tsx";
 import { Graph } from "./notes/graph.tsx";
 import { PageView } from "./notes/page.tsx";
-import { usePages } from "./notes/pages.ts";
+import { created, NEW, usePages } from "./notes/pages.ts";
 import { Pane } from "./notes/pane.tsx";
 import { NotesTree } from "./notes/tree.tsx";
 import { Settings } from "./settings.tsx";
@@ -208,8 +208,8 @@ function App() {
           {browsing ? (
             <Browse folder={page === "notes" ? undefined : page} view={view} />
           ) : page ? (
-            // Keyed by the page, so the open post closes when the page changes.
-            <Pane key={page} plugins={plugins} tags={facets?.tags ?? []} refresh={bookmarksChanged}>
+            // Keyed by the page, so the open post closes when the page changes; a NEW page keeps its key once made.
+            <Pane key={page === created?.id ? NEW : page} plugins={plugins} tags={facets?.tags ?? []} refresh={bookmarksChanged}>
               {/* Wait for the pages: until then a folder's id would open as a page. */}
               {page === "graph" ? <Graph current={before} /> : pages && <PageView id={page} />}
             </Pane>
