@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, CheckIcon, LinkIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, LinkIcon, RefreshCwIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
@@ -33,6 +33,8 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
   const [b, setB] = useState<RenderedBookmark | null>(); // null: removed
   const [copied, setCopied] = useState(false);
   const [reloading, setReloading] = useState<string>(); // the id being reloaded, so switching posts doesn't spin the next one
+  const [failed, setFailed] = useState<string>(); // the id whose load failed; the previous post stays meanwhile
+  const [attempt, setAttempt] = useState(0);
   const shown = b?.id === id;
   const showing = useRef<string | undefined>(id); // the post on screen, cleared when the pane closes
   showing.current = id;
@@ -41,16 +43,20 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
   useEffect(() => {
     let current = true;
     api("GET /api/bookmarks/:id", { id }).then(
-      (next) => current && setB(next),
+      (next) => {
+        if (!current) return;
+        setB(next);
+        setFailed(undefined);
+      },
       (e: Error) => {
         if (!current) return;
-        if (!e.message.startsWith("Unknown bookmark")) throw e;
+        if (!e.message.startsWith("Unknown bookmark")) return setFailed(id);
         if (!b) return onClose(); // an address naming a post that is gone: just the list
         setB(null);
       },
     );
     return () => void (current = false);
-  }, [id, refresh]);
+  }, [id, refresh, attempt]);
 
   useEffect(() => {
     if (!reach || !shown) return;
@@ -64,6 +70,12 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
       <XIcon />
     </IconButton>
   );
+  const retry = failed === id && (
+    <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setAttempt((n) => n + 1)}>
+      <TriangleAlertIcon />
+      Retry
+    </Button>
+  );
   if (b === null)
     return (
       <>
@@ -71,7 +83,13 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
         <p className="p-6 text-muted-foreground text-sm">This post was removed with its account.</p>
       </>
     );
-  if (!b) return <Bar>{close}</Bar>;
+  if (!b)
+    return (
+      <Bar>
+        {close}
+        {retry}
+      </Bar>
+    );
 
   // A save that lands after switching posts belongs to the previous one.
   const saved = (next: Bookmark) => {
@@ -128,6 +146,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, onReached, on
           </span>
         ))}
         <span className="ms-auto flex gap-1">
+          {retry}
           {site.canFetch && (
             <IconButton label={site.full ? `Load full post: ${site.full.join(", ")}` : "Load full post"} disabled={reloading === b.id}
               onClick={() => reload().catch((e: Error) => void (showing.current === b.id && toastManager.add({ type: "error", title: e.message })))}
