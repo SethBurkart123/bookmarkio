@@ -160,7 +160,7 @@ export function serve(deps: Deps, port = PORT) {
     const { media, ...switches } = await body(c, AccountPatch);
     // A key left out stays as it is; media null removes the override (updateAccount drops undefined keys).
     const after = store.updateAccount(before.id, media === undefined ? switches : { ...switches, media: media ?? undefined });
-    if (after.enabled && !before.enabled) void deps.sync.run(before.id);
+    if (after.enabled && !before.enabled && after.status === "idle") void deps.sync.run(before.id); // paused and signed-out accounts wait for the user
     return c.json(after);
   });
 
