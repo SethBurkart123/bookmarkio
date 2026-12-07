@@ -393,6 +393,7 @@ export default {
 .youtube-info { flex: 999 1 0; min-width: 55%; }
 .youtube-info > .meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .youtube-watch { display: block; }
+.youtube-video { overflow: hidden; border-radius: 12px; }
 button.youtube-watch { width: 100%; padding: 0; border: 0; cursor: pointer; }
 .youtube-transcript time { margin-right: 8px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .youtube-thumb { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: var(--muted); }
@@ -442,7 +443,7 @@ button.youtube-watch { width: 100%; padding: 0; border: 0; cursor: pointer; }
     // The saved file plays here; an unsaved one downloads on click (data-play, through yt-dlp) and then plays.
     const at = b.attachments.findIndex((a) => a.type === "video");
     const video = b.attachments[at];
-    const player = video?.path ? html`<video src="${mediaSrc(video)}" poster="${image && mediaSrc(image)}" width="1280" height="720" controls preload="metadata"></video>`
+    const player = video?.path ? html`<div class="youtube-video"><video src="${mediaSrc(video)}" poster="${image && mediaSrc(image)}" width="1280" height="720" controls preload="metadata"></video></div>`
       : video && !m.unavailable ? html`<button type="button" class="youtube-thumb youtube-watch" data-play="${at}" aria-label="Download and play ${b.title}">${poster}<span class="youtube-play">${download}Download</span></button>`
       : html`<a class="youtube-watch" href="${b.url}" aria-label="Watch ${b.title}">${thumb}</a>`;
     return html`<article class="youtube-detail${m.unavailable ? " youtube-off" : ""}">

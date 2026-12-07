@@ -2,15 +2,15 @@ import { useContainer, useHotkey, useMediaAttach } from "@videojs/react";
 import { usePlayer, VideoPlayer, VideoSkin } from "@videojs/react/video";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Moment } from "../src/contracts.ts";
+import type { Item, Moment } from "../src/contracts.ts";
 
 let ids = 0;
 
 /**
  * Turns the post's <video controls> into players as the plugin's HTML puts them there, keeping each element so a playing
- * video carries on. The first is the one a search matches, so it gets the moments.
+ * video carries on. The first is the one a search matches and the transcript speaks, so it gets the moments and captions.
  */
-export function Players({ body, moments }: { body: HTMLElement | null; moments?: Moment[] }) {
+export function Players({ body, moments, transcript }: { body: HTMLElement | null; moments?: Moment[]; transcript?: Item["transcript"] }) {
   const [videos, setVideos] = useState<{ video: HTMLVideoElement; host: HTMLElement; id: number }[]>([]);
   useEffect(() => {
     if (!body) return;
@@ -38,7 +38,7 @@ export function Players({ body, moments }: { body: HTMLElement | null; moments?:
     createPortal(
       <VideoPlayer>
         <VideoSkin>
-          <Moments video={video} moments={i === 0 ? moments : undefined} />
+          <Moments video={video} moments={i === 0 ? moments : undefined} transcript={i === 0 ? transcript : undefined} />
         </VideoSkin>
       </VideoPlayer>,
       host,
@@ -48,7 +48,7 @@ export function Players({ body, moments }: { body: HTMLElement | null; moments?:
 }
 
 /** Puts the adopted video in the stock skin, and lays a search's moments over it: amber bands, a start at the best one, Shift+N/P between them. */
-function Moments({ video, moments = [] }: { video: HTMLVideoElement; moments?: Moment[] }) {
+function Moments({ video, moments = [], transcript = [] }: { video: HTMLVideoElement; moments?: Moment[]; transcript?: Item["transcript"] }) {
   const container = useContainer();
   const attach = useMediaAttach();
   const store = usePlayer();
@@ -74,6 +74,23 @@ function Moments({ video, moments = [] }: { video: HTMLVideoElement; moments?: M
     return () => video.removeEventListener("play", mark);
   }, [video, container]);
   useStoryboard(video, container);
+
+  // The transcript as a captions track, off until the skin's captions button turns it on. A <track> with a src, as
+  // store.addTextTrack's src-less copy errors and neither Chromium nor WebKit then shows its cues. Keyed on the length,
+  // so a re-read of the same post (a tag edit) keeps the track and whether it shows.
+  useEffect(() => {
+    if (!transcript.length) return;
+    const at = (s: number) => new Date(s * 1000).toISOString().slice(11, 23);
+    const cues = transcript.map((c, i) => `${at(c.start)} --> ${at(transcript[i + 1]?.start ?? c.start + 5)}\n` +
+      c.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replace(/\n{2,}/g, "\n")); // a blank line would end the cue
+    const vtt = URL.createObjectURL(new Blob([`WEBVTT\n\n${cues.join("\n\n")}`], { type: "text/vtt" }));
+    const track = Object.assign(document.createElement("track"), { kind: "captions", label: "Transcript", src: vtt });
+    video.append(track);
+    return () => {
+      track.remove();
+      URL.revokeObjectURL(vtt);
+    };
+  }, [video, transcript.length]);
 
   const ordered = moments.toSorted((a, b) => a.start - b.start);
   const jump = (step: 1 | -1) => {

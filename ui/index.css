@@ -171,7 +171,10 @@
 /* The player never rounds itself, nor lets a post round the video inside it: whatever holds it gives the shape.
    Nor does it scale up its controls in fullscreen on a wide screen, as YouTube doesn't. */
 .media-skin { --media-border-radius: 0; --media-scale: 1; }
-.media-skin video { border-radius: 0; }
+/* A post's video rule (height: auto, cover) outranks the skin's layered one: inline the video fits a capped box on black,
+   in fullscreen the whole screen. */
+.media-skin video { border-radius: 0; max-height: 70vh; object-fit: contain; background: #000; }
+.media-skin:fullscreen video { height: 100%; max-height: none; }
 /* Once played (player.tsx marks it), a paused video back at 0:00 keeps its bar rather than the big start button. */
 .media-skin[data-played] { --media-controls-before-start: visible; }
 @media (pointer: fine) { .media-skin[data-played] .video-controls-center-play:not(:focus-visible) { opacity: 0; pointer-events: none; } }
