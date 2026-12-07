@@ -12,6 +12,8 @@ const bookmark = (externalId: string, text: string, extra: Partial<Bookmark> = {
   savedAt: "2026-01-01T00:00:00Z",
   attachments: [],
   meta: {},
+  collections: [],
+  tags: [],
   ...extra,
 });
 

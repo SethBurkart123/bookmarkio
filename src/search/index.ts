@@ -91,7 +91,7 @@ export function createSearchIndex(): SearchIndex {
 
   return {
     async upsert(b: Bookmark) {
-      const body = [b.author, b.text].filter(Boolean).join("\n");
+      const body = [b.author, b.text, b.note, b.tags.join(" ")].filter(Boolean).join("\n");
       const prompt = `title: ${b.title || "none"} | text: ${body}`;
       const hash = Bun.hash(prompt).toString(36);
       let entry = entries.get(b.id);
