@@ -70,8 +70,8 @@ function Panes({ accounts, plugins, apply, section }: Props) {
     <Tabs value={tab} onValueChange={setTab} orientation="vertical" className="min-h-0 flex-1 gap-0">
       <nav className={cn("flex w-60 shrink-0 flex-col gap-5 overflow-y-auto border-e bg-sidebar p-3 max-sm:w-full max-sm:border-0 sm:pt-6", opened && "max-sm:hidden")}>
         <DialogTitle className="flex h-10 items-center px-2 font-semibold text-base">Settings</DialogTitle>
-        <TabsPrimitive.List activateOnFocus className="grid gap-5">
-          <div className="grid gap-0.5">
+        <TabsPrimitive.List activateOnFocus className="grid grid-cols-1 gap-5">
+          <div className="grid grid-cols-1 gap-0.5">
             <Heading>Platforms</Heading>
             {list.map((p) => {
               const own = accounts.filter((a) => a.plugin === p.id);
@@ -93,7 +93,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
             })}
             {row("add", <PlusIcon />, "Add platform")}
           </div>
-          <div className="grid gap-0.5">
+          <div className="grid grid-cols-1 gap-0.5">
             <Heading>App</Heading>
             {row("storage", <HardDriveIcon />, "Storage")}
           </div>
