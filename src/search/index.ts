@@ -41,7 +41,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
     engines = [...builtInEngines, ...found.engines];
     rerankers = [...builtInRerankers, ...found.rerankers];
   }
-  // shortcut: an active batch keeps its loaded module; restart after editing or deleting an enabled plugin.
+  // shortcut: restart to reload a running engine after edits. A deleted engine stays configured and is skipped until restored.
   let ready = refresh();
 
   const config = () => store.setting<Config>("search", { engines: ["text"] });
@@ -163,7 +163,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
         const best = await attempt(reranker, (ctx) => ranked(reranker.rerank(query, top, ctx)), deadline);
         if (best) ids = [...new Set([...best.filter(id => top.some(b => b.id === id)), ...ids])]; // its order, then the rest in theirs
       }
-      return ids.slice(0, limit);
+      return ids.filter(id => !removed.has(id)).slice(0, limit);
     },
 
     async state() {

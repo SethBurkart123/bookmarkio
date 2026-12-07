@@ -1,4 +1,5 @@
 // Runs a cross-encoder off the main thread: onnxruntime-node blocks the event loop under Bun.
+import "./cache";
 import { AutoModelForSequenceClassification, AutoTokenizer } from "@huggingface/transformers";
 
 declare const self: Worker;

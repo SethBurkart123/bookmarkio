@@ -1,0 +1,77 @@
+import { html, mediaSrc, type Item, type LinkMeta, type Plugin } from "../src/contracts";
+import { fetchPublic } from "../src/outbound";
+
+export type Meta = { kind: "video" | "photo"; name?: string; handle?: string };
+
+type OEmbed = { title?: string; author_name?: string; author_unique_id?: string; thumbnail_url?: string };
+
+const POST = /^\/@([\w.-]+)\/(video|photo)\/(\d+)/;
+const TAG = /(#[\p{L}\p{N}_]+)/u;
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const get = (url: string, method = "GET") => fetchPublic(url, { method, headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8_000) });
+
+const fromPage = (page: LinkMeta): Item => ({
+  externalId: page.url,
+  url: page.url,
+  title: page.title,
+  text: page.description ?? "",
+  attachments: page.image ? [{ type: "image", url: page.image }] : [],
+  meta: { kind: "video" } satisfies Meta,
+});
+
+const caption = (text: string) =>
+  text.split(TAG).map((s, i) => (i % 2 ? html`<a class="tiktok-tag" href="https://www.tiktok.com/tag/${encodeURIComponent(s.slice(1))}">${s}</a>` : s));
+
+/** A TikTok video or photo post from its public oEmbed: caption, author and poster. Nothing to sign in to or sync. */
+export default {
+  id: "tiktok",
+  name: "TikTok",
+  site: "https://www.tiktok.com",
+  async fromUrl(url, page) {
+    const host = url.hostname.replace(/^(www|m)\./, "");
+    const short = host === "vm.tiktok.com" || host === "vt.tiktok.com" || (host === "tiktok.com" && /^\/t\/\w+/.test(url.pathname));
+    if (!short && !(host === "tiktok.com" && POST.test(url.pathname))) return;
+    const target = short ? await get(url.href, "HEAD").then((r) => new URL(r.url), () => undefined) : url;
+    const [, user, kind, id] = target?.pathname.match(POST) ?? [];
+    if (!id) return fromPage(page);
+    const href = `https://www.tiktok.com/@${user}/${kind}/${id}`;
+    const o = await get(`https://www.tiktok.com/oembed?url=${encodeURIComponent(href)}`).then((r) => r.json() as Promise<OEmbed>).catch(() => ({}) as OEmbed);
+    const poster = o.thumbnail_url ?? page.image;
+    return {
+      externalId: id,
+      url: href,
+      text: o.title ?? page.description ?? "",
+      author: o.author_name ?? user,
+      createdAt: new Date(Number(BigInt(id) >> 32n) * 1000).toISOString(), // the id's top 32 bits are its Unix time
+      attachments: poster ? [{ type: "image", url: poster }] : [],
+      meta: { kind: kind as Meta["kind"], name: o.author_name, handle: o.author_unique_id ?? user } satisfies Meta,
+    };
+  },
+  css: `
+.tiktok > * + * { margin-top: 8px; }
+.tiktok-author { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.tiktok-author > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tiktok-author > .meta { flex: 1; }
+.plugin-body[data-view="card"] .tiktok-caption { -webkit-line-clamp: 3; }
+.plugin-body .tiktok-tag { color: var(--muted-foreground); }
+.tiktok-poster { position: relative; display: block; width: 180px; max-width: 100%; aspect-ratio: 9 / 16; overflow: hidden; border-radius: 12px; background: var(--muted); }
+.plugin-body[data-view="detail"] .tiktok-poster { width: 320px; }
+.plugin-body a.tiktok-poster img { height: 100%; max-height: none; }
+.plugin-body .tiktok-poster .tiktok-play { position: absolute; inset: 0; margin: auto; width: 44px; height: 44px; padding: 12px 10px 12px 14px; border-radius: 9999px; background: rgb(0 0 0 / 0.5); color: #fff; fill: currentColor; stroke: none; }
+`,
+  render(b, view) {
+    const m = b.meta as Meta;
+    const poster = b.attachments.find((a) => a.type === "image");
+    return html`<article class="tiktok">
+      <header class="tiktok-author">
+        ${m.name && html`<b dir="auto">${m.name}</b>`}${m.handle && html`<span class="meta">@${m.handle}</span>`}
+        ${view === "detail" && b.createdAt && html`<time class="meta" datetime="${b.createdAt}">${day.format(new Date(b.createdAt))}</time>`}
+      </header>
+      ${b.text && html`<p class="text tiktok-caption" dir="auto">${caption(b.text)}</p>`}
+      ${poster && html`<a class="tiktok-poster" href="${b.url}" aria-label="Open on TikTok">
+        <img src="${mediaSrc(poster)}" alt="" width="540" height="960" loading="lazy" />
+        ${m.kind === "video" && html`<svg class="icon tiktok-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-14 9z" /></svg>`}
+      </a>`}
+    </article>`;
+  },
+} satisfies Plugin;

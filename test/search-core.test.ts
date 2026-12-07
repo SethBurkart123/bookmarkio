@@ -17,7 +17,7 @@ let gate: Promise<void> | undefined; // an index call waits on it
 (globalThis as any).searchCoreFakes = {
   async index(engine: string, bookmarks: Bookmark[], ctx: SearchContext) {
     fed[engine]!.push({ ids: bookmarks.map((b) => b.id), ctx });
-    await gate;
+    if (engine === "core-a") await gate;
   },
   async query(engine: string) {
     const answer = answers[engine]!;

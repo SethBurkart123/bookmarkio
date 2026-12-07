@@ -1,10 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { AppEvent, Page, PageSummary } from "../src/contracts";
+import type { AppEvent, Bookmark, Page, PageGraph, PageSummary } from "../src/contracts";
 import { pages } from "../src/pages";
 import { serve, type Deps } from "../src/server";
-import { subscribe } from "../src/store";
+import { store, subscribe } from "../src/store";
 
 const server = serve({} as Deps, 0);
 afterAll(() => server.stop());
@@ -95,6 +95,107 @@ test("q finds title matches first, then text; bookmark finds pages that referenc
   clear();
 });
 
+test("folders hold children and no document, move like pages, match q by title, and delete with their subtree", async () => {
+  const folder = await create({ kind: "folder", title: "Projects" });
+  const inner = await create({ kind: "folder", title: "Inner", parentId: folder.id });
+  const page = await create({ title: "Plan", parentId: inner.id, markdown: "text" });
+  expect(folder).toMatchObject({ kind: "folder", markdown: "" });
+  expect((await call("GET", "/api/pages")).json).toEqual([
+    expect.objectContaining({ title: "Projects", kind: "folder", excerpt: "" }),
+    expect.objectContaining({ title: "Inner", kind: "folder" }),
+    expect.objectContaining({ title: "Plan", excerpt: "text" }),
+  ]);
+  expect((await call("GET", "/api/pages")).json[2]).not.toHaveProperty("kind");
+  expect((await call("POST", "/api/pages", { kind: "folder", markdown: "x" })).status).toBe(400);
+  expect((await call("POST", "/api/pages", { kind: "page" })).status).toBe(400);
+  const patch = (id: string, body: object) => call("PATCH", `/api/pages/${id}`, body);
+  expect((await patch(folder.id, { markdown: "" })).status).toBe(400);
+  expect((await patch(folder.id, { title: "P" })).json).toMatchObject({ kind: "folder", title: "P" });
+  expect((await patch(page.id, { kind: "folder" })).status).toBe(400);
+  expect((await patch(folder.id, { parentId: page.id })).status).toBe(400);
+  expect((await patch(inner.id, { parentId: null })).json).toMatchObject({ kind: "folder", position: 2 });
+  expect(await titles("?q=inn")).toEqual(["Inner"]);
+  expect((await call("DELETE", `/api/pages/${inner.id}`)).json).toEqual({ ids: [inner.id, page.id] });
+  clear();
+});
+
+test("excerpt is the plain text as the editor shows it: inline references by name, block ones dropped", async () => {
+  const bookmark = (id: string, text: string, title?: string): Bookmark => ({
+    id, accountId: "exc", plugin: "exc", externalId: id, url: "https://x/", text, title, savedAt: "2026-01-01T00:00:00Z", attachments: [], meta: {}, collections: [], tags: [],
+  });
+  store.saveBookmark(bookmark("exc:1 a", "", "Saved post"));
+  store.saveBookmark(bookmark("exc:2", "first words of a long post text here and more beyond eight"));
+  const target = await create({ title: "Plans" });
+  const untitled = await create({});
+  const excerpt = async (markdown: string) => {
+    const { id } = await create({ markdown });
+    return pages.list().find((p) => p.id === id)!.excerpt;
+  };
+  expect(await excerpt("# Title\n\n- **bold** and _em_ in snake_case\n> quote with [a link](https://x) and ![img](https://y)")).toBe(
+    "Title bold and em in snake_case quote with a link and",
+  );
+  const refs = [
+    `Cancellation gets its own page: [[page:${target.id}]]. See [[bookmark:exc:1%20a]], [[bookmark:exc:2]] and [[creator:x:Ada%20L]].`,
+    `[[page:${target.id}]]`,
+    "![[bookmark:exc:1%20a|compact]]",
+    `Gone: [[page:nope]] and [[bookmark:none]]. Blank: [[page:${untitled.id}]]`,
+  ];
+  expect(await excerpt(refs.join("\n"))).toBe(
+    "Cancellation gets its own page: Plans. See Saved post, first words of a long post text here and Ada L. Gone: and. Blank: Untitled",
+  );
+  expect(await excerpt("```ts\nconst a = 1;\n```\n- [ ] todo")).toBe("const a = 1; todo");
+  expect(await excerpt("word ".repeat(60))).toBe("word ".repeat(40).trim());
+  clear();
+});
+
+test("page finds the pages that reference it, by exact encoded id", async () => {
+  const target = await create({ title: "Target" });
+  await create({ title: "Links", markdown: `see [[page:${target.id}]]` });
+  await create({ title: "Near", markdown: `[[page:${target.id}x]] [[bookmark:${target.id}]] [[page:${target.id}` });
+  await create({ title: "Spaced", markdown: "[[page:a%20b%5D]]" });
+  expect(await titles(`?page=${target.id}`)).toEqual(["Links"]);
+  expect(await titles(`?page=${encodeURIComponent("a b]")}`)).toEqual(["Spaced"]);
+  expect(await titles("?page=a")).toEqual([]);
+  clear();
+});
+
+test("graph: pages and distinct references between existing pages; bookmarks on request", async () => {
+  const bookmark = (n: number, title?: string): Bookmark => ({
+    id: `graph:${n} x`, accountId: "graph", plugin: "graph", externalId: String(n), url: `https://x/${n}`, text: `text ${n}`, title, savedAt: "2026-01-01T00:00:00Z", attachments: [], meta: {}, collections: [], tags: [],
+  });
+  store.saveBookmark(bookmark(1, "One"));
+  store.saveBookmark(bookmark(2));
+  const folder = await create({ kind: "folder", title: "F" });
+  const a = await create({ title: "A", parentId: folder.id });
+  const b = await create({ title: "B", icon: "📁", parentId: a.id });
+  await call("PATCH", `/api/pages/${a.id}`, {
+    markdown: `[[page:${b.id}]] [[page:${b.id}]] [[page:${a.id}]] [[page:${folder.id}]] [[page:gone]] [[bookmark:graph:1%20x]] ![[bookmark:graph:2%20x|compact]] [[bookmark:graph:9]] [[bookmark:%E0]]`,
+  });
+  await call("PATCH", `/api/pages/${b.id}`, { markdown: `![[bookmark:graph:1%20x]] [[page:${a.id}]]` });
+  const graph = async (q = ""): Promise<PageGraph> => (await call("GET", `/api/pages/graph${q}`)).json;
+  expect(await graph()).toEqual({
+    nodes: [
+      { kind: "page", id: a.id, title: "A" },
+      { kind: "page", id: b.id, title: "B", icon: "📁" },
+    ],
+    edges: [
+      { from: a.id, to: b.id, kind: "page" },
+      { from: b.id, to: a.id, kind: "page" },
+    ],
+  });
+  const full = await graph("?bookmarks=true");
+  expect(full.nodes.slice(2)).toEqual([
+    { kind: "bookmark", id: "graph:1 x", title: "One", plugin: "graph" },
+    { kind: "bookmark", id: "graph:2 x", title: "text 2", plugin: "graph" },
+  ]);
+  expect(full.edges.slice(2)).toEqual([
+    { from: a.id, to: "graph:1 x", kind: "bookmark" },
+    { from: a.id, to: "graph:2 x", kind: "bookmark" },
+    { from: b.id, to: "graph:1 x", kind: "bookmark" },
+  ]);
+  clear();
+});
+
 test("MCP page tools", async () => {
   const client = new Client({ name: "test", version: "1" });
   await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
@@ -104,7 +205,10 @@ test("MCP page tools", async () => {
   expect((await tool("list_pages", { query: "mcp" })).map((p: PageSummary) => p.id)).toEqual([page.id]);
   expect(await tool("update_page", { id: child.id, parentId: null, markdown: "moved" })).toMatchObject({ title: "Child", markdown: "moved" });
   expect(await tool("read_page", { id: child.id })).not.toHaveProperty("parentId");
-  expect(await tool("delete_page", { id: page.id })).toEqual({ ids: [page.id] });
+  const folder = await tool("create_page", { kind: "folder", title: "MCP folder", parentId: page.id });
+  expect((await tool("list_pages", { query: "mcp" })).map((p: PageSummary) => p.kind)).toEqual([undefined, "folder"]);
+  expect((await tool("page_graph", {})).nodes.map((n: PageGraph["nodes"][number]) => n.id)).toEqual([page.id, child.id]);
+  expect(await tool("delete_page", { id: page.id })).toEqual({ ids: [page.id, folder.id] });
   expect((await client.callTool({ name: "read_page", arguments: { id: page.id } })).isError).toBe(true);
   pages.delete(child.id);
   await client.close();

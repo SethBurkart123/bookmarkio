@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_MEDIA_POLICY, type Attachment, type Bookmark, type MediaPolicy } from "../src/contracts";
-import { createMedia } from "../src/media";
+import { createMedia, keepUpload } from "../src/media";
 import { paths } from "../src/paths";
 import { store } from "../src/store";
 
@@ -88,6 +88,15 @@ test("videos follow their switch", async () => {
   expect(stored(on)[0]!.bytes).toBe(MP4.length);
 });
 
+test("saveOne saves a video the switches leave out, keeps it on the bookmark, and throws when it cannot", async () => {
+  const b = bookmark([["video", "/clip.mp4"], ["video", "/big.bin"]], policy({ videos: false }));
+  const a = await media.saveOne(b, 0);
+  expect(stored(b)[0]).toEqual(a);
+  expect(await Bun.file(join(paths.media, a.path!)).bytes()).toEqual(MP4);
+  expect(await media.saveOne({ ...b, attachments: stored(b) }, 0)).toEqual(a); // already saved: no second download
+  await expect(media.saveOne(b, 1)).rejects.toThrow("over the size limit");
+});
+
 test("over maxMb is skipped with and without Content-Length, leaving no partial file", async () => {
   store.setSetting("media", policy({ other: true }));
   const b = bookmark([["other", "/big.bin"], ["other", "/chunked"]]);
@@ -129,6 +138,15 @@ test("delete(accountId) removes that account's files and clears its bookmarks on
   expect(filesOf(kept.accountId)).toHaveLength(1);
   expect(stored(kept)[0]!.path).toBeDefined();
   expect((await media.usage())[gone.accountId]).toBeUndefined();
+});
+
+test("uploads are stored once by content and outlive deleting all media", async () => {
+  const first = await keepUpload(new Blob(["same"]), "../../a.PDF");
+  expect(first.path).toBe(`files/${first.sha}.pdf`);
+  expect(await keepUpload(new Blob(["same"]), "b.pdf")).toEqual(first);
+  await media.delete();
+  await media.delete("files");
+  expect(existsSync(join(paths.media, first.path))).toBe(true);
 });
 
 test("20 bookmarks at once never have more than 4 downloads in flight", async () => {

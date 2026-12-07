@@ -1,9 +1,11 @@
 import { HardDriveIcon, PowerIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Account, Api, MediaPolicy } from "../src/contracts.ts";
+import { accountName, type Account, type Api, type MediaPolicy } from "../src/contracts.ts";
 import { api, bytes } from "./api.ts";
 import { Confirm, MediaControls, Pane, Section, SettingRow } from "./controls.tsx";
-import { SiteIcon, type Plugin } from "./integrations.tsx";
+import { PlatformIcon } from "./filters.tsx";
+import type { Plugin } from "./integrations.tsx";
+import { AlertDialog, AlertDialogClose, AlertDialogFooter, AlertDialogHeader, AlertDialogPopup, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -28,7 +30,8 @@ export function Storage({ accounts, plugins }: { accounts: Account[]; plugins: P
   // An account is named by its platform unless that platform has several.
   const nameOf = (account: string) => {
     const plugin = pluginOf(account);
-    return accounts.filter((a) => a.plugin === plugin.id).length > 1 ? account : plugin.name;
+    const a = accounts.find((a) => a.id === account);
+    return a && accounts.filter((x) => x.plugin === plugin.id).length > 1 ? accountName(a, plugin.name) : plugin.name;
   };
 
   if (stopped) return <p className="m-auto text-muted-foreground text-sm">Server stopped. You can close this window.</p>;
@@ -42,7 +45,7 @@ export function Storage({ accounts, plugins }: { accounts: Account[]; plugins: P
           action={used.length > 1 && <Confirm label="Delete all" question={`Delete all ${bytes(usage.total)} of saved media?`} description={`Removes the files of every account. ${KEPT}`} onConfirm={() => deleteMedia()} />}
         >
           {used.map(([account, n]) => (
-            <SettingRow key={account} icon={<SiteIcon plugin={pluginOf(account)} />} label={<span className="font-medium">{nameOf(account)}</span>} className="pe-2">
+            <SettingRow key={account} icon={<PlatformIcon plugin={pluginOf(account)} />} label={<span className="font-medium">{nameOf(account)}</span>} className="pe-2">
               <span className="h-1.5 w-24 overflow-hidden rounded-full bg-muted max-sm:hidden">
                 <span className="block h-full rounded-full bg-brand/70" style={{ width: `${(n / usage.total) * 100}%` }} />
               </span>
@@ -53,10 +56,23 @@ export function Storage({ accounts, plugins }: { accounts: Account[]; plugins: P
         </Section>
       )}
 
-      <Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
-        <PowerIcon />
-        Stop server
-      </Button>
+      <AlertDialog>
+        <AlertDialogTrigger render={<Button variant="ghost" size="sm" className="justify-self-start text-muted-foreground" />}>
+          <PowerIcon />
+          Stop server
+        </AlertDialogTrigger>
+        <AlertDialogPopup className="sm:row-start-1 sm:row-end-4 sm:self-center">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop the server?</AlertDialogTitle>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+            <Button variant="destructive" onClick={() => api("POST /api/shutdown").then(() => setStopped(true))}>
+              Stop server
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </Pane>
   );
 }

@@ -1,31 +1,26 @@
-import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/dom";
+import { autoUpdate, computePosition, flip, offset, type Placement, type ReferenceElement, shift } from "@floating-ui/dom";
 import { Extension, type Editor as Tiptap } from "@tiptap/core";
-import { Plugin as ProseMirrorPlugin, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, Plugin as ProseMirrorPlugin, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { ReactRenderer } from "@tiptap/react";
-import { AtSign, BookmarkIcon, LinkIcon, PanelTop } from "lucide-react";
+import { BookmarkPlus, Check, ChevronDown, LinkIcon, type LucideIcon } from "lucide-react";
 import { api } from "../api.ts";
 import { Spinner } from "../components/ui/spinner.tsx";
+import { DISPLAYS, displayOf, insertRef, switchRef } from "./display.tsx";
 
-type Choice = { label: string; icon: typeof AtSign; node?: { type: "bookmarkMention" | "bookmarkEmbed"; view?: "card" | "compact" } };
-const CHOICES: Choice[] = [
-  { label: "Mention", icon: AtSign, node: { type: "bookmarkMention" } },
-  { label: "Embed", icon: PanelTop, node: { type: "bookmarkEmbed", view: "card" } },
-  { label: "Bookmark", icon: BookmarkIcon, node: { type: "bookmarkEmbed", view: "compact" } },
-  { label: "URL", icon: LinkIcon },
-];
+type Choice = { label: string; icon: LucideIcon };
+type Props = { title: string; choices: readonly Choice[]; checked?: number; active: number; busy?: number; pick(i: number): void; hover(i: number): void };
 
-type Props = { active: number; busy?: number; pick(i: number): void; hover(i: number): void };
-
-function Menu({ active, busy, pick, hover }: Props) {
+function Menu({ title, choices, checked, active, busy, pick, hover }: Props) {
   return (
     <div
       role="listbox"
-      className="w-56 rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg/5"
+      className="rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg/5"
       // Keep the caret in the editor while the menu is used with the mouse.
       onMouseDown={(e) => e.preventDefault()}
     >
-      <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">Paste as</div>
-      {CHOICES.map(({ label, icon: Icon }, i) => (
+      <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">{title}</div>
+      {choices.map(({ label, icon: Icon }, i) => (
         <div
           key={label}
           role="option"
@@ -37,37 +32,38 @@ function Menu({ active, busy, pick, hover }: Props) {
         >
           <span className="flex shrink-0 text-muted-foreground [&_svg]:size-4.5">{busy === i ? <Spinner /> : <Icon />}</span>
           <span className="flex-1 truncate">{label}</span>
+          {i === checked && <Check className="size-4 shrink-0 text-muted-foreground" />}
         </div>
       ))}
     </div>
   );
 }
 
-/** After a lone link is pasted, offers to turn it into a bookmark reference. Any other key, click or caret move dismisses it. */
-function open(editor: Tiptap, url: string, start: number) {
-  let from = start;
-  let to = start + url.length;
-  const lookup = api("GET /api/bookmarks", { query: { url, limit: 1 } }).then(([b]) => (b?.url === url ? b.id : undefined));
-  lookup.catch(() => {});
-  let props: Props = { active: 0, pick: (i) => void pick(i), hover: (i) => set({ active: i }) };
+type Popup = { close(): void; key(event: KeyboardEvent): boolean };
+// One menu at a time across every editor on the page.
+let active: Popup | undefined;
+
+/** Opens Menu at anchor. ↑↓ move, Enter picks, Esc closes; any other key, a blur, or a transaction stay() refuses closes it. */
+function popup(
+  editor: Tiptap,
+  anchor: ReferenceElement,
+  placement: Placement,
+  menu: Pick<Props, "title" | "choices" | "checked" | "pick"> & { stay(transaction: Transaction): boolean },
+) {
+  active?.close();
+  let props: Props = { ...menu, active: menu.checked ?? 0, hover: (i) => set({ active: i }) };
   const set = (next: Partial<Props>) => renderer.updateProps((props = { ...props, ...next }));
-  const renderer = new ReactRenderer(Menu, { editor, props, className: "fixed top-0 left-0 z-50" });
+  // Sized before React renders into it, so the first placement is already right.
+  const renderer = new ReactRenderer(Menu, { editor, props, className: "fixed top-0 left-0 z-50 w-56" });
   const el = renderer.element as HTMLElement;
   document.body.append(el);
-  const anchor = { contextElement: editor.view.dom, getBoundingClientRect: () => rect(editor, to) };
   const stop = autoUpdate(anchor, el, () =>
-    void computePosition(anchor, el, {
-      strategy: "fixed",
-      placement: "bottom-start",
-      middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
-    }).then(({ x, y }) => Object.assign(el.style, { left: `${x}px`, top: `${y}px` })),
+    void computePosition(anchor, el, { strategy: "fixed", placement, middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })] }).then(({ x, y }) =>
+      Object.assign(el.style, { left: `${x}px`, top: `${y}px` }),
+    ),
   );
 
-  const track = ({ transaction }: { transaction: Transaction }) => {
-    from = transaction.mapping.map(from, -1);
-    to = transaction.mapping.map(to);
-    if (editor.state.selection.from !== to || !editor.state.selection.empty) close();
-  };
+  const track = ({ transaction }: { transaction: Transaction }) => menu.stay(transaction) || close();
   const close = () => {
     if (active !== handle) return;
     active = undefined;
@@ -76,48 +72,20 @@ function open(editor: Tiptap, url: string, start: number) {
     renderer.destroy();
     el.remove();
   };
-
-  async function pick(i: number) {
-    const node = CHOICES[i]!.node;
-    if (!node) return close();
-    if (props.busy !== undefined) return;
-    set({ busy: i });
-    const id = await lookup
-      .catch(() => undefined)
-      .then((found) => found ?? api("POST /api/bookmarks", { body: { url } }).then((b) => b.id))
-      .catch((e: unknown) => {
-        close();
-        throw e;
-      });
-    // Dismissed while it saved: the link stays a link.
-    if (active !== handle) return;
-    close();
-    const { doc, schema, tr } = editor.state;
-    if (editor.isDestroyed || to > doc.content.size || doc.textBetween(from, to) !== url) return;
-    const ref = schema.nodes[node.type]!.create({ id, view: node.view });
-    if (node.type === "bookmarkMention") tr.replaceWith(from, to, ref);
-    else {
-      // A card takes the link's line when the link was all of it, else goes in below; the caret lands on a new line under it.
-      tr.delete(from, to);
-      const $at = tr.doc.resolve(from);
-      const at = $at.parent.content.size ? $at.after() : $at.before();
-      tr.replaceWith(at, $at.parent.content.size ? at : $at.after(), [ref, schema.nodes.paragraph!.create()]);
-      tr.setSelection(TextSelection.create(tr.doc, at + ref.nodeSize + 1));
-    }
-    editor.view.dispatch(tr.scrollIntoView());
-  }
-
   const handle = {
     close,
+    set,
+    busy: () => props.busy,
     key(event: KeyboardEvent) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const step = event.key === "ArrowDown" ? 1 : -1;
-        set({ active: (props.active + step + CHOICES.length) % CHOICES.length });
+        set({ active: (props.active + step + props.choices.length) % props.choices.length });
       }
-      else if (event.key === "Enter") void pick(props.active);
+      else if (event.key === "Enter") props.pick(props.active);
       else {
         close();
-        // Esc only dismisses; any other key goes on into the document.
+        // Esc only dismisses, and not the sheet around the editor too; any other key goes on into the document.
+        if (event.key === "Escape") event.stopPropagation();
         return event.key === "Escape";
       }
       return true;
@@ -125,15 +93,54 @@ function open(editor: Tiptap, url: string, start: number) {
   };
   active = handle;
   editor.on("transaction", track).on("blur", close).on("destroy", close);
+  return handle;
+}
+
+// URL leads, so Enter keeps the paste as it is; only "Save as bookmark" adds to the library.
+const PASTE_AS: Choice[] = [{ label: "URL", icon: LinkIcon }, ...DISPLAYS, { label: "Save as bookmark", icon: BookmarkPlus }];
+
+/** After a lone link is pasted, offers to turn it into a bookmark reference. Any other key, click or caret move dismisses it. */
+function open(editor: Tiptap, url: string, start: number) {
+  let from = start;
+  let to = start + url.length;
+  const lookup = api("GET /api/bookmarks", { query: { url, limit: 1 } }).then(([b]) => (b?.url === url ? b.id : undefined));
+  lookup.catch(() => {});
+  const anchor = { contextElement: editor.view.dom, getBoundingClientRect: () => rect(editor, to) };
+  const menu = popup(editor, anchor, "bottom-start", {
+    title: "Paste as",
+    choices: PASTE_AS,
+    pick: (i) => void pick(i),
+    stay: ({ mapping, selection }) => {
+      from = mapping.map(from, -1);
+      to = mapping.map(to);
+      return selection.from === to && selection.empty;
+    },
+  });
+
+  async function pick(i: number) {
+    if (!i) return menu.close();
+    if (menu.busy() !== undefined) return;
+    menu.set({ busy: i });
+    const save = i > DISPLAYS.length;
+    const id = await lookup
+      .catch(() => undefined)
+      .then((found) => found ?? (save ? api("POST /api/bookmarks", { body: { url } }).then((b) => b.id) : undefined))
+      .catch((e: unknown) => {
+        menu.close();
+        throw e;
+      });
+    // Dismissed while it saved: the link stays a link.
+    if (active !== menu) return;
+    menu.close();
+    // Not in the library: the link stays a link.
+    if (id && !editor.isDestroyed && to <= editor.state.doc.content.size && editor.state.doc.textBetween(from, to) === url) insertRef(editor, { from, to }, id, save ? 0 : i - 1);
+  }
 }
 
 const rect = (editor: Tiptap, pos: number) => {
   const { left, top, bottom } = editor.view.coordsAtPos(pos);
   return new DOMRect(left, top, 0, bottom - top);
 };
-
-// One menu at a time across every editor on the page.
-let active: { close(): void; key(event: KeyboardEvent): boolean } | undefined;
 
 export const pasteAs = Extension.create({
   name: "pasteAs",
@@ -155,6 +162,127 @@ export const pasteAs = Extension.create({
             return false;
           },
           handleKeyDown: (_view, event) => active?.key(event) ?? false,
+        },
+      }),
+    ];
+  },
+});
+
+function Trigger({ open }: { open(): void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Show as"
+      className="grid size-5 cursor-pointer place-items-center rounded-md border bg-popover text-muted-foreground shadow-xs/5 hover:text-foreground [&_svg]:size-3.5"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={open}
+    >
+      <ChevronDown />
+    </button>
+  );
+}
+
+/** The bookmark reference node view whose DOM holds el, by position. */
+function refAt(view: EditorView, el: Element) {
+  const pos = view.posAtDOM(el, 0);
+  return displayOf(view.state.doc.nodeAt(pos)) >= 0 ? pos : undefined;
+}
+
+/** A button on the hovered or selected bookmark reference, or Alt+Enter on a selected one, opens "Show as" to switch its display in place. It floats over the reference, so nothing reflows. */
+export const switchDisplay = Extension.create({
+  name: "switchDisplay",
+  addProseMirrorPlugins() {
+    const editor = this.editor;
+    let hovered: Element | undefined;
+    let shown: { anchor: Element; stop(): void } | undefined;
+    let trigger: ReactRenderer | undefined;
+    let menu: Popup | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    function openMenu(view: EditorView, pos: number) {
+      editor.chain().focus().setNodeSelection(pos).run();
+      const display = displayOf(view.state.doc.nodeAt(pos));
+      menu = popup(editor, trigger!.element, "bottom-end", {
+        title: "Show as",
+        choices: DISPLAYS,
+        checked: display,
+        pick: (i) => {
+          menu?.close();
+          if (i !== display) switchRef(editor, pos, i);
+        },
+        stay: (tr) => !tr.docChanged && !tr.selectionSet,
+      });
+    }
+
+    // The trigger sits on the hovered reference, else on the selected one; while its menu is open, on that one.
+    function render(view: EditorView) {
+      if (!hovered?.isConnected) hovered = undefined;
+      const { selection } = view.state;
+      const selected = view.hasFocus() && selection instanceof NodeSelection && displayOf(selection.node) >= 0 ? (view.nodeDOM(selection.from) as Element | null) : null;
+      const anchor = (!(menu && active === menu) && hovered) || selected?.querySelector("[data-ref]");
+      if (anchor === shown?.anchor) return;
+      shown?.stop();
+      shown = undefined;
+      if (!trigger) {
+        trigger = new ReactRenderer(Trigger, { editor, props: { open: () => shown && openMenu(view, refAt(view, shown.anchor)!) }, className: "fixed top-0 left-0 z-40" });
+        trigger.element.addEventListener("mouseenter", () => clearTimeout(timer));
+        trigger.element.addEventListener("mouseleave", () => hover(view, undefined));
+      }
+      const el = trigger.element as HTMLElement;
+      if (!anchor || refAt(view, anchor) === undefined) return el.remove();
+      document.body.append(el);
+      const inline = view.state.doc.nodeAt(refAt(view, anchor)!)!.isInline;
+      // A mention's trigger follows its first line, which the hover card opens under, so the card never covers it; a card's sits in its top right corner.
+      const place = () => {
+        const r = inline ? anchor.getClientRects()[0]! : anchor.getBoundingClientRect();
+        Object.assign(el.style, inline ? { left: `${r.right + 2}px`, top: `${r.top + (r.height - el.offsetHeight) / 2}px` } : { left: `${r.right - el.offsetWidth - 8}px`, top: `${r.top + 8}px` });
+      };
+      shown = { anchor, stop: autoUpdate(anchor, el, place) };
+    }
+
+    const hover = (view: EditorView, el: Element | undefined) => {
+      clearTimeout(timer);
+      if (el) return void ((hovered = el), render(view));
+      // A moment's grace lets the pointer travel from the reference to its trigger.
+      timer = setTimeout(() => {
+        hovered = undefined;
+        render(view);
+      }, 300);
+    };
+
+    return [
+      new ProseMirrorPlugin({
+        view(view) {
+          // Plain listeners: ProseMirror does not hand on events from inside a node view.
+          const over = (e: Event) => {
+            const el = (e.target as Element).closest?.("[data-ref]");
+            hover(view, el && refAt(view, el) !== undefined ? el : undefined);
+          };
+          const out = () => hover(view, undefined);
+          const update = () => render(view);
+          view.dom.addEventListener("mouseover", over);
+          view.dom.addEventListener("mouseleave", out);
+          editor.on("focus", update).on("blur", update);
+          return {
+            update,
+            destroy() {
+              clearTimeout(timer);
+              view.dom.removeEventListener("mouseover", over);
+              view.dom.removeEventListener("mouseleave", out);
+              editor.off("focus", update).off("blur", update);
+              shown?.stop();
+              trigger?.destroy();
+              trigger?.element.remove();
+            },
+          };
+        },
+        props: {
+          handleKeyDown(view, event) {
+            const { selection } = view.state;
+            if (event.key !== "Enter" || !event.altKey || !(selection instanceof NodeSelection) || displayOf(selection.node) < 0) return false;
+            openMenu(view, selection.from);
+            return true;
+          },
         },
       }),
     ];

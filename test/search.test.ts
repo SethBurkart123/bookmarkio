@@ -38,7 +38,7 @@ const docs = [
   bookmark("segment", "A neural network that cuts out every object in a photograph, pixel by pixel."),
 ];
 
-const index = createSearchIndex();
+const index = createSearchIndex([]); // similarity floors depend on the corpus
 const timed = async <T>(fn: () => Promise<T>) => {
   const t = performance.now();
   const value = await fn();

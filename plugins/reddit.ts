@@ -320,35 +320,38 @@ function head(b: Bookmark, m: Meta, view: View) {
 }
 
 /** One image or video: its own shape, reserved by width/height before it loads. */
-function still(a: Attachment, d: Media, view: View) {
+function still(a: Attachment, index: number, d: Media, view: View) {
   const [width, height] = d.width && d.height ? [d.width, d.height] : [16, 9];
-  if (a.type === "video")
+  if (a.type === "video" && a.path)
     return html`<video src="${mediaSrc(a)}" width="${width}" height="${height}" muted loop playsinline preload="metadata" ${view === "detail" && html`controls`}></video>`;
+  if (a.type === "video") return poster(index, d, view);
   const img = html`<img src="${mediaSrc(a)}" alt="${d.caption ?? ""}" width="${width}" height="${height}" loading="lazy" />`;
   return view === "detail" ? html`<a class="reddit-open" href="${a.url}">${img}</a>` : img;
 }
 
-function hosted(b: Bookmark, a: Attachment, d: Media, view: View) {
-  // Without a saved copy the attachment is the post page (for yt-dlp), which a <video> cannot play.
-  const playable = a.path || !a.url.startsWith(origin);
-  if (view === "detail" && playable)
+function hosted(a: Attachment, index: number, d: Media, view: View) {
+  if (view === "detail" && a.path)
     return html`<video src="${mediaSrc(a)}" poster="${d.poster}" width="${d.width ?? 16}" height="${d.height ?? 9}" controls preload="none"></video>`;
-  const poster = html`<div class="reddit-video">
+  return poster(index, d, view);
+}
+
+/** An unsaved video: the app saves and plays it on click in the opened post (see Plugin.render). */
+function poster(index: number, d: Media, view: View) {
+  return html`<div class="reddit-video" data-play="${view === "detail" ? index : ""}">
     ${d.poster ? html`<img src="${d.poster}" alt="" width="${d.width ?? 16}" height="${d.height ?? 9}" loading="lazy" />` : html`<span class="reddit-blank"></span>`}
     <span class="reddit-play">${icon("play", "Video")}</span>
     ${d.duration != null && html`<span class="reddit-badge">${duration(d.duration)}</span>`}
   </div>`;
-  return view === "detail" ? html`<a class="reddit-open" href="${b.url}">${poster}</a>` : poster;
 }
 
 /** A gallery: a 16:9 grid of up to four in the timeline ("+N" on the last), every item with its caption when opened. */
 function gallery(b: Bookmark, m: Meta, view: View) {
-  const items = m.media.flatMap((d, i) => (b.attachments[i] ? [{ d, a: b.attachments[i] }] : []));
+  const items = m.media.flatMap((d, i) => (b.attachments[i] ? [{ d, a: b.attachments[i], i }] : []));
   if (view === "detail")
-    return html`<div class="reddit-gallery">${items.map(({ a, d }) => html`<figure>${still(a, d, view)}${d.caption && html`<figcaption class="meta">${d.caption}</figcaption>`}</figure>`)}</div>`;
+    return html`<div class="reddit-gallery">${items.map(({ a, d, i }) => html`<figure>${still(a, i, d, view)}${d.caption && html`<figcaption class="meta">${d.caption}</figcaption>`}</figure>`)}</div>`;
   const shown = items.slice(0, 4);
-  return html`<div class="media reddit-grid reddit-n${shown.length}">${shown.map(({ a, d }, i) => html`<div class="reddit-cell">
-    ${still(a, d, view)}${i === 3 && items.length > 4 && html`<span class="reddit-more">+${items.length - 4}</span>`}
+  return html`<div class="media reddit-grid reddit-n${shown.length}">${shown.map(({ a, d, i: index }, i) => html`<div class="reddit-cell">
+    ${still(a, index, d, view)}${i === 3 && items.length > 4 && html`<span class="reddit-more">+${items.length - 4}</span>`}
   </div>`)}</div>`;
 }
 
@@ -370,7 +373,7 @@ function media(b: Bookmark, m: Meta, view: View) {
   if (m.link) content = preview(m.link.url, view, m.link.domain, a, d);
   else if (m.embedUrl) content = preview(m.embedUrl, view);
   else if (a && d && m.media.length > 1) content = gallery(b, m, view);
-  else if (a && d) content = a.type === "video" && (d.poster || d.duration != null) ? hosted(b, a, d, view) : still(a, d, view);
+  else if (a && d) content = a.type === "video" && (d.poster || d.duration != null) ? hosted(a, 0, d, view) : still(a, 0, d, view);
   if (!content || m.link || m.embedUrl || !(m.nsfw || m.spoiler)) return content;
   return html`<div class="reddit-veiled">
     <details class="reddit-veil"><summary>${icon("hidden", m.nsfw ? "Show NSFW media" : "Show spoiler")}</summary></details>

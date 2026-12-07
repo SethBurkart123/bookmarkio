@@ -1,4 +1,4 @@
-import { ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, GlobeIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
+import { ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { Account, Api, Bookmark, RenderedBookmark } from "../src/contracts.ts";
 import { api, totals } from "./api.ts";
@@ -8,6 +8,7 @@ import { PlatformIcon } from "./filters.tsx";
 import { BookmarkGrid } from "./grid.tsx";
 import { BookmarkTable } from "./table.tsx";
 import type { View } from "./topbar.tsx";
+import { leave, navigate, useNav } from "./url.ts";
 import { TagPicker, TagPill, type Tag } from "./tags.tsx";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
@@ -31,7 +32,7 @@ export type Filter = { scope?: string | string[]; tag?: string | string[]; autho
 type Query = Omit<Api["GET /api/bookmarks"]["query"], "offset" | "limit">;
 /** Unset is the server's order: newest saved first, or best match first while searching. */
 export type Sort = Pick<Query, "sort" | "dir">;
-export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean };
+export type Plugin = { id: string; name: string; loginUrl?: string; site?: string; canFetch?: boolean; full?: string[] };
 type Props = {
   plugins: Plugin[];
   accounts: Account[];
@@ -44,45 +45,42 @@ type Props = {
 /** What the reading pane should reach for once the post is open: the note. Tags are edited where they are asked for. */
 export type Reach = "note";
 
-const row = (id?: string) => (id ? document.querySelector<HTMLElement>(`article[data-id="${CSS.escape(id)}"]`) : null);
+const row = (id?: string) => (id ? document.querySelector<HTMLElement>(`article[data-id="${CSS.escape(id)}"], tr[data-row-id="${CSS.escape(id)}"]`) : null);
 
 /** The library: a centred column of posts that slides left to make room for the opened one (a sheet on narrow windows). */
 export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view }: Props) {
-  const [q, setQ] = useState("");
-  const [selected, setSelected] = useState<string>();
-  const [sheet, setSheet] = useState(false);
+  // The search, the open post and the sort live in the address; a new filter or search closes the post there.
+  const { q, post: selected, sort } = useNav();
+  const [sheet, setSheet] = useState(!!selected);
   const [reach, setReach] = useState<Reach>();
   const [edits, setEdits] = useState<Record<string, Bookmark>>({});
   const wide = useMediaQuery("(min-width: 1100px)");
   const pane = useRef<HTMLElement>(null);
   const focusPane = useRef(false);
   // Removing an account removes its posts, so the list starts over.
-  const [sort, setSort] = useState<Sort>({});
   const t = useTimeline({ q, ...filter, ...sort }, accounts.map((a) => a.id).join(), refresh);
   const marks = useMemo(() => Object.fromEntries(tags.map((t) => [t.name, t])), [tags]);
 
   const click = (id: string, to?: Reach) => {
-    setSelected(id);
+    navigate({ post: id });
     setReach(to);
     if (!wide) setSheet(true);
   };
-  const close = () => (wide ? setSelected(undefined) : setSheet(false));
-  // A new filter or search starts over: the open post closes, as the list returns to its top.
-  useEffect(() => setSelected(undefined), [q, JSON.stringify(filter)]);
+  const close = () => {
+    if (wide) leave({ post: undefined });
+    else setSheet(false);
+    // The table's pane covers the rows, so closing it hands focus back to the row it showed.
+    if (view === "table") row(selected)?.focus({ preventScroll: true });
+  };
   // Saves from a row or the pane, so both show the post's latest tags and note.
   const saved = (b: Bookmark) => setEdits((all) => ({ ...all, [b.id]: b }));
   const retag = useCallback((id: string, tags: string[]) => void api("PATCH /api/bookmarks/:id", { id, body: { tags } }).then(saved), []);
 
-  // The top bar searches and opens posts here, since this view owns that state, and shows the count it reports back.
+  // The top bar opens posts here, since this view owns that state, and shows the count it reports back.
   useEffect(() => {
     const open = (e: Event) => click((e as CustomEvent<string>).detail);
-    const find = (e: Event) => setQ((e as CustomEvent<string>).detail.trim());
     addEventListener("bookmarkest:open-post", open);
-    addEventListener("bookmarkest:search", find);
-    return () => {
-      removeEventListener("bookmarkest:open-post", open);
-      removeEventListener("bookmarkest:search", find);
-    };
+    return () => removeEventListener("bookmarkest:open-post", open);
   }, [wide]);
   useEffect(() => {
     dispatchEvent(new CustomEvent("bookmarkest:results", { detail: { query: q, count: t.total ?? t.items.length, loading: t.loading } }));
@@ -95,11 +93,11 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
       if (typing(e)) return e.key === "Escape" && !e.defaultPrevented && el.blur(); // an editor menu that took the Escape keeps the caret
       if (e.key === "Escape") {
         if (pane.current?.contains(el)) row(selected)?.focus() ?? el.blur();
-        else setSelected(undefined);
+        else leave({ post: undefined });
       } else if (e.key === "Enter") {
         const id = el === document.body ? selected : el.closest<HTMLElement>("article[data-id]")?.dataset.id;
         if (!id) return;
-        setSelected(id);
+        navigate({ post: id });
         // The post already open takes focus now; another one once its pane mounts.
         if (!wide) setSheet(true);
         else if (id === selected) pane.current?.focus();
@@ -186,12 +184,13 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
             wide && "mx-0 w-(--col) max-w-none",
             wide && !open && "translate-x-[calc((100cqw-var(--col))/2)]",
           )}
-          onSelect={setSelected}
-          onClick={click}
+          onSelect={(id) => navigate({ post: id }, "replace")}
+          // A table row clicked again closes its post, since the pane covers the table rather than sitting beside it.
+          onClick={(id, to) => (view === "table" && id === selected ? close() : click(id, to))}
           onTags={retag}
           onTag={(tag) => onFilter({ ...filter, tag })}
           sort={sort}
-          onSort={setSort}
+          onSort={(next) => navigate({ sort: next }, "replace")}
         >
           {end}
         </List>
@@ -200,7 +199,11 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
             ref={pane}
             tabIndex={-1}
             aria-label="Post"
-            className="absolute inset-y-0 start-(--col) end-0 flex flex-col overflow-y-auto overscroll-contain bg-background outline-none [scrollbar-gutter:stable]"
+            className={cn(
+              "absolute inset-y-0 start-(--col) end-0 flex flex-col overflow-y-auto overscroll-contain bg-background outline-none [scrollbar-gutter:stable]",
+              // Over the table, which keeps its width: a surface of its own that slides in.
+              view === "table" && "z-20 border-s bg-popover shadow-[-12px_0_32px_-16px_rgb(0_0_0/0.35)] motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out motion-safe:starting:[translate:100%_0]",
+            )}
           >
             {detail}
           </aside>
@@ -223,11 +226,6 @@ export function Feed({ plugins, accounts, filter, onFilter, tags, refresh, view 
       )}
     </div>
   );
-}
-
-/** A platform's site icon; links added by hand have none, so they get a globe. */
-export function Icon({ plugin, className }: { plugin: Plugin; className?: string }) {
-  return plugin.loginUrl ? <PlatformIcon plugin={plugin} className={className} /> : <GlobeIcon className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
 }
 
 function Notice({ icon, text, children }: { icon: ReactNode; text: string; children?: ReactNode }) {
@@ -493,7 +491,7 @@ const Row = memo(function Row({ b, position, selected, marks, platform, observer
           </IconButton>
           <IconButton label="Open original" size="icon-sm" className={ACTION} render={<a href={b.url} target="_blank" rel="noreferrer" />}>
             {/* With several platforms in the list, the link wears the platform's icon, so every row shows whose it is in the same spot. */}
-            {platform ? <Icon plugin={platform} className="size-3.5 opacity-70 group-hover/row:opacity-100" /> : <ArrowUpRightIcon />}
+            {platform ? <PlatformIcon plugin={platform} className="size-3.5 opacity-70 group-hover/row:opacity-100" /> : <ArrowUpRightIcon />}
           </IconButton>
         </div>
       </div>

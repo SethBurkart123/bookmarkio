@@ -51,7 +51,7 @@ const site = Bun.serve({
     );
   },
 });
-const BASE = `http://127.0.0.1:${site.port}`;
+const BASE = site.url.origin;
 
 // ---- fixture plugin: in-page fetch, NeedsAuth on 401, distinct card and detail views ----
 
@@ -174,7 +174,7 @@ test("1-2. creating an account signs in and syncs every post once, rendered, wit
 
 test("2b. an account of another plugin joins profile default and syncs on the login already there", async () => {
   const from = events.length;
-  expect(await send("POST", "/api/accounts", { plugin: ID2 })).toMatchObject({ id: ID2, profile: "default", status: "needs_auth" });
+  expect(await send("POST", "/api/accounts", { plugin: ID2, profile: "default" })).toMatchObject({ id: ID2, profile: "default", status: "needs_auth" });
   expect(await until("the second account's first sync", () => runEnded(from, ID2))).toMatchObject({ status: "idle" });
   expect(await getJson<RenderedBookmark[]>(`/api/bookmarks?plugin=${ID2}`)).toHaveLength(5);
 });

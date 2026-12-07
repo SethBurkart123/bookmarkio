@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_MEDIA_POLICY, type Attachment, type Bookmark, type Media } from "../contracts";
 import { fetchPublic } from "../outbound";
@@ -54,7 +54,9 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
     throw new Error(`refused ${contentType}`);
   }
   const file = `${name}.${extension(a.url, contentType)}`;
-  const writer = Bun.file(join(dir, file)).writer();
+  // Another bookmark may already own this file, so a failed download must never touch it.
+  const part = join(dir, `${file}.${crypto.randomUUID()}.part`);
+  const writer = Bun.file(part).writer();
   let bytes = 0;
   try {
     for await (const chunk of res.body) {
@@ -63,10 +65,11 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
       writer.write(chunk);
     }
     await writer.end();
+    await rename(part, join(dir, file));
     return file;
   } catch (err) {
     await writer.end();
-    await rm(join(dir, file), { force: true });
+    await rm(part, { force: true });
     throw err;
   }
 }
@@ -84,11 +87,36 @@ async function ytdlp(url: string, dir: string, name: string, maxBytes: number): 
   throw new Error("yt-dlp saved nothing (too big or unsupported)");
 }
 
+/** Puts saved files on the stored bookmark. Re-reads it: sync may have updated it meanwhile, or its account may be gone. */
+async function keep(id: string, saved: Map<string, Attachment>) {
+  const current = store.bookmarks({ ids: [id] })[0];
+  if (!current) {
+    for (const a of saved.values()) await rm(join(paths.media, a.path!), { force: true });
+    return;
+  }
+  current.attachments = current.attachments.map((a) => (a.path ? a : (saved.get(a.url) ?? a)));
+  store.saveBookmark(current);
+}
+
+/** The files plugin's account id and media folder. Its files are the bookmarks themselves, so deleting saved media leaves them. */
+export const FILES = "files";
+
+/** Stores an upload under its SHA-256, so the same bytes land once and the client's name never reaches the path; the name gives only the extension. */
+export async function keepUpload(file: Blob, name: string): Promise<{ sha: string; path: string }> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const path = `${FILES}/${sha}.${name.match(/\.([a-z0-9]{1,5})$/i)?.[1]?.toLowerCase() ?? "bin"}`;
+  if (!(await Bun.file(join(paths.media, path)).exists())) await Bun.write(join(paths.media, path), bytes); // creates the folder
+  return { sha, path };
+}
+
+const policyOf = (b: Bookmark) => store.account(b.accountId)?.media ?? store.setting("media", DEFAULT_MEDIA_POLICY);
+
 export function createMedia(): Media {
   return {
     async save(bookmark: Bookmark) {
       try {
-        const policy = store.account(bookmark.accountId)?.media ?? store.setting("media", DEFAULT_MEDIA_POLICY);
+        const policy = policyOf(bookmark);
         if (!policy.enabled) return;
         const dir = accountDir(bookmark.accountId);
         const todo = bookmark.attachments.filter((a) => !a.path && policy[SWITCH[a.type]]);
@@ -106,19 +134,20 @@ export function createMedia(): Media {
             }),
           ),
         );
-        if (!saved.size) return;
-
-        // Re-read: sync may have updated the bookmark meanwhile, or its account may be gone.
-        const current = store.bookmarks({ ids: [bookmark.id] })[0];
-        if (!current) {
-          for (const a of saved.values()) await rm(join(paths.media, a.path!), { force: true });
-          return;
-        }
-        current.attachments = current.attachments.map((a) => (a.path ? a : (saved.get(a.url) ?? a)));
-        store.saveBookmark(current);
+        if (saved.size) await keep(bookmark.id, saved);
       } catch (err) {
         console.warn(`media: save ${bookmark.id} failed: ${err instanceof Error ? err.message : err}`);
       }
+    },
+
+    async saveOne(bookmark: Bookmark, index: number) {
+      const a = bookmark.attachments[index];
+      if (!a) throw new Error("no such attachment");
+      if (a.path) return a;
+      const file = await limited(() => download(a, accountDir(bookmark.accountId), policyOf(bookmark).maxMb * 1024 * 1024));
+      const saved = { ...a, path: `${bookmark.accountId}/${file}`, bytes: Bun.file(join(accountDir(bookmark.accountId), file)).size };
+      await keep(bookmark.id, new Map([[a.url, saved]]));
+      return saved;
     },
 
     async usage() {
@@ -132,9 +161,12 @@ export function createMedia(): Media {
     },
 
     async delete(accountId?: string) {
-      await rm(accountId === undefined ? paths.media : accountDir(accountId), { recursive: true, force: true });
+      if (accountId === FILES) return;
+      await mkdir(paths.media, { recursive: true });
+      for (const dir of accountId === undefined ? await readdir(paths.media) : [accountId])
+        if (dir !== FILES) await rm(accountDir(dir), { recursive: true, force: true });
       for (const b of store.bookmarks(accountId === undefined ? {} : { accountId })) {
-        if (!b.attachments.some((a) => a.path)) continue;
+        if (b.accountId === FILES || !b.attachments.some((a) => a.path)) continue;
         b.attachments = b.attachments.map(({ path, bytes, ...a }) => a);
         store.saveBookmark(b);
       }

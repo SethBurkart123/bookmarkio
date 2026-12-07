@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { AppEvent, PageSummary } from "../../src/contracts.ts";
+import type { AppEvent, Page, PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 
 let pages: PageSummary[] | undefined;
@@ -48,3 +48,25 @@ export const pageTitle = (p: { title: string }) => p.title || "Untitled";
 
 /** Shows a page in the main area; no id goes back to the library. */
 export const openPage = (id?: string) => void dispatchEvent(new CustomEvent("bookmarkest:open-page", { detail: id }));
+
+/** The address of a page the server is still creating. */
+export const NEW = "new";
+/** The page last opened as NEW: the server's answer, and its id once that is in. */
+export let created: { page: Promise<Page>; id?: string } | undefined;
+let creating = false;
+
+/** Creates a page or folder and opens it; a new folder's tree row starts in rename mode, since a folder has no title field of its own.
+ * A page opens blank at once, so what is typed before the server answers lands in it. */
+export async function createPage(parentId?: string, kind?: "folder") {
+  if (creating) return; // a second press while one is on its way would make a second page
+  creating = true;
+  const page = api("POST /api/pages", { body: { parentId, kind } }).finally(() => (creating = false));
+  if (!kind) {
+    const made: NonNullable<typeof created> = (created = { page });
+    void page.then((p) => (made.id = p.id));
+    return openPage(NEW);
+  }
+  const { id } = await page;
+  openPage(id);
+  dispatchEvent(new CustomEvent("bookmarkest:rename-page", { detail: id }));
+}

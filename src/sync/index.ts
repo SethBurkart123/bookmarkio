@@ -1,4 +1,4 @@
-import type { Access, Account, Bookmark, Feed, Identity, Item, Media, SearchIndex, Sync } from "../contracts";
+import { COMPLETE_PER_RUN, type Access, type Account, type Bookmark, type Feed, type Identity, type Item, type Media, type SearchIndex, type Sync } from "../contracts";
 import { reload } from "../links";
 import { loadPlugin, settingsOf } from "../plugins";
 import { store } from "../store";
@@ -8,7 +8,6 @@ const FAILURES_BEFORE_PAUSE = 3;
 const TICK_MS = 60_000;
 const EVERY_MS = 30 * 60_000;
 // Completing posts reads the user's real account one page at a time, so a run does a few, slowly.
-const COMPLETE_PER_RUN = 40;
 const COMPLETE_PAUSE_MS = 3_000;
 const PROGRESS_MS = 1_000;
 
@@ -58,7 +57,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
   async function pull(
     account: Account,
     log: (m: string) => void,
-    listed: (feeds: Feed[], identity?: Identity) => void,
+    found: (patch: { feeds?: Feed[]; identity?: Identity }) => void,
     startFeed: (feed: Feed) => ((item: Item) => boolean) | undefined,
     walked?: (feed: Feed) => void,
   ) {
@@ -66,9 +65,11 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     if (!plugin.feeds || !plugin.sync) throw new Error(`${plugin.name} has nothing to sync`);
     await deps.access.withPage(account.profile, async (page) => {
       const ctx = { page, account, log, settings: settingsOf(plugin) };
+      // Stored before feeds, so a sign-in shows who it is after one page load, even if the sync then fails.
       const identity = await plugin.whoami?.(ctx).catch(() => undefined);
+      if (identity) found({ identity });
       const feeds = await plugin.feeds!(ctx);
-      listed(feeds, identity);
+      found({ feeds });
       for (const feed of feeds) {
         const onItem = startFeed(feed);
         if (!onItem) continue;
@@ -98,21 +99,24 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
       const account = update({ status: "syncing" });
       log(`started ${account.plugin} sync`);
       // Stored before any item, so the UI shows a switch per feed while a first sync is still running.
-      const listed = (feeds: Feed[], identity?: Identity) => void update({ feeds, identity: identity ?? account.identity });
+      const found = (patch: { feeds?: Feed[]; identity?: Identity }) => void update(patch);
       // Stopping on known items is only safe in a feed walked to its end before: an interrupted first walk resumes past them.
       const walked = (feed: Feed) => {
         const done = ours().feedsDone ?? [];
         if (!done.includes(feed.id)) update({ feedsDone: [...done, feed.id] });
       };
-      await pull(account, log, listed, (feed) => {
+      await pull(account, log, found, (feed) => {
         // Read per feed, so switching one off mid-run applies to the feeds not started yet.
-        const { feedsOff, feedsDone } = ours();
+        const { feedsOff, feedsDone = [] } = ours();
         report({ feed: feed.name, fresh });
         if (feedsOff?.includes(feed.id)) {
           log(`feed ${feed.name}: off, skipped`);
           return;
         }
         log(`feed ${feed.name}`);
+        // Unmarked until this walk ends: an interrupted run's saved items must not stop the next run before older unsaved ones.
+        const wasDone = feedsDone.includes(feed.id);
+        if (wasDone) update({ feedsDone: feedsDone.filter((id) => id !== feed.id) });
         let known = 0;
         return (item) => {
           // Deleting an account in a shared profile does not wait for its run, so the run stops itself.
@@ -121,7 +125,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
           const id = `${accountId}:${item.externalId}`;
           const stored = store.bookmark(id);
           if (stored?.collections.includes(feed.name)) {
-            if (feed.unordered || !feedsDone?.includes(feed.id) || ++known < KNOWN_IN_A_ROW) return false;
+            if (feed.unordered || !wasDone || ++known < KNOWN_IN_A_ROW) return false;
             log(`${feed.name}: stopped after ${KNOWN_IN_A_ROW} known in a row`);
             return true;
           }

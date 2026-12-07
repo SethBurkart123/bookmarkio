@@ -1,13 +1,14 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { activeFiles, loadPlugin, pluginFile } from "../plugins";
+import { activeFiles, loadPlugin, loadPlugins, pluginFile } from "../plugins";
+import { accountName } from "../contracts";
 import { install, sources } from "../sources";
 import { tools } from "../pages";
 import { validateSelection } from "../search";
 import { store } from "../store";
-import { add, connect, edit, refreshBookmark, resume, saveSettingsOf, SettingValues, type Deps } from "./index";
+import { add, addFile, connect, edit, refreshBookmark, resume, saveSettingsOf, SettingValues, type Deps } from "./index";
 
 const CONTRACTS = join(import.meta.dir, "../contracts.ts");
 
@@ -51,7 +52,7 @@ B. Add a new platform
 Tagging: list_bookmarks with untagged: true (page with offset) -> tag_bookmarks in bulk, reusing the user's existing tags.
 
 Notes: pages are the user's own notes, nested to any depth; each document is markdown. References: [[bookmark:<id>]] mentions
-a bookmark inline, ![[bookmark:<id>]] on its own line embeds it as a card, [[page:<id>]] on its own line links a page.
+a bookmark inline, ![[bookmark:<id>]] on its own line embeds it as a card, [[page:<id>]] mentions a page inline, or alone on its line shows it as a row.
 Ids come from list_bookmarks and list_pages.`;
 
 export const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
@@ -133,21 +134,33 @@ function server(deps: Deps) {
   );
 
   mcp.registerTool(
+    "add_file",
+    {
+      description: "Save a file as a bookmark (a PDF, an image, any file), read from this path on the machine the bookmarkest server runs on, not the caller's. The same bytes return the stored bookmark. Returns the bookmark.",
+      inputSchema: { path: z.string() },
+    },
+    async ({ path }) => json(await addFile(deps, Bun.file(path), basename(path))),
+  );
+
+  mcp.registerTool(
     "refresh_bookmark",
     {
-      description: "Re-read one bookmark's post in full (a thread, latest numbers) through its account's signed-in browser, keeping its tags, note and collections. Takes several seconds. Returns the bookmark.",
-      inputSchema: { id: z.string() },
+      description: "Re-read one bookmark's post in full (a thread, latest numbers) through its account's signed-in browser, keeping its tags, note and collections. replies: also read other people's top replies (slower). Takes several seconds. Returns the bookmark.",
+      inputSchema: { id: z.string(), replies: z.boolean().optional() },
     },
-    async ({ id }) => {
-      const { html, ...b } = await refreshBookmark(deps, id);
+    async ({ id, replies }) => {
+      const { html, ...b } = await refreshBookmark(deps, id, { replies });
       return json(b);
     },
   );
 
   mcp.registerTool(
     "list_accounts",
-    { description: "List accounts (one per signed-in platform profile) with status (idle | syncing | paused | needs_auth), lastError, the signed-in identity and count of saved bookmarks. A paused account has a broken plugin to repair." },
-    async () => json(store.listAccounts()),
+    { description: "List accounts (one per signed-in platform profile) with status (idle | syncing | paused | needs_auth), lastError, the signed-in identity, the display name, its sign-in (profile, shared by accounts of different plugins) and count of saved bookmarks. A paused account has a broken plugin to repair." },
+    async () => {
+      const platforms = new Map((await loadPlugins()).map((p) => [p.id, p.name]));
+      return json(store.listAccounts().map((a) => ({ ...a, name: accountName(a, platforms.get(a.plugin) ?? a.plugin) })));
+    },
   );
 
   mcp.registerTool(
@@ -214,10 +227,10 @@ function server(deps: Deps) {
     "connect_account",
     {
       description:
-        "Create an account for a plugin in the user's shared browser profile and open its sign-in window on the user's screen. Returns the account at once, status needs_auth. Ask the human to log in in that window and then close it; poll list_accounts until this account's status leaves needs_auth before continuing.",
-      inputSchema: { plugin: z.string() },
+        "Create an account for a plugin and open its sign-in window on the user's screen. Returns the account at once, status needs_auth. Ask the human to log in in that window and then close it; poll list_accounts until this account's status leaves needs_auth before continuing. Pass profile (from list_accounts) to reuse an existing sign-in, so a shared login (Google) needs one click; without it the sign-in is new.",
+      inputSchema: { plugin: z.string(), profile: z.string().optional() },
     },
-    async ({ plugin }) => json(await connect(deps, plugin)),
+    async ({ plugin, profile }) => json(await connect(deps, plugin, profile)),
   );
 
   mcp.registerTool(

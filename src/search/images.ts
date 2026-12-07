@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Bookmark, SearchHit, SearchContext, SearchEngine } from "../contracts";
 import type { ImageRequest } from "./images-worker";
@@ -23,10 +24,12 @@ const LARGE_LIBRARY = 100; // images; fewer say too little about a query to hold
 type Entry = { hash: string; vecs: Float32Array }; // vecs: dims numbers per readable image, one after another
 
 /** One model's index: per bookmark the hash of its image files and their vectors, in its file; its worker. */
+const fileOf = (id: string, dir: string) => join(dir, `${id.replace(/[^\w.-]/g, "_")}.db`);
+
 function open(id: string, dir: string) {
   const model = MODELS[id];
   if (!model) throw new Error(`unknown model ${id}`);
-  const db = new Database(join(dir, `${id.replace(/[^\w.-]/g, "_")}.db`), { create: true });
+  const db = new Database(fileOf(id, dir), { create: true });
   db.run("CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, hash TEXT NOT NULL, vecs BLOB NOT NULL)");
   const insert = db.prepare("INSERT OR REPLACE INTO docs (id, hash, vecs) VALUES (?, ?, ?)");
   const drop = db.prepare("DELETE FROM docs WHERE id = ?");
@@ -131,6 +134,18 @@ export const images: SearchEngine = {
     { key: "model", label: "Model", type: "select", reindex: true, default: CLIP, options: Object.entries(MODELS).map(([value, { label }]) => ({ value, label })) },
   ],
   index: (bookmarks, ctx) => use(ctx).index(bookmarks, ctx),
-  remove: (ids, ctx) => use(ctx).remove(ids),
+  async remove(ids, ctx) {
+    for (const model of Object.keys(MODELS)) {
+      if (model === current?.model) await current.remove(ids);
+      else if (existsSync(fileOf(model, ctx.dir))) {
+        const db = new Database(fileOf(model, ctx.dir));
+        try {
+          db.run("DELETE FROM docs WHERE id IN (SELECT value FROM json_each(?))", [JSON.stringify(ids)]);
+        } finally {
+          db.close();
+        }
+      }
+    }
+  },
   query: (text, limit, ctx) => use(ctx).query(text, limit),
 };

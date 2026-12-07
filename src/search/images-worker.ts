@@ -1,4 +1,5 @@
 // Runs the Images engine's text–image model off the main thread: onnxruntime-node blocks the event loop under Bun.
+import "./cache";
 import {
   AutoProcessor, AutoTokenizer, CLIPTextModelWithProjection, CLIPVisionModelWithProjection, RawImage, SiglipTextModel, SiglipVisionModel,
   type Tensor,

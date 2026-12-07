@@ -15,3 +15,7 @@ void index.reindex(); // every engine skips what it has, so only a new, swapped 
 sync.start();
 const server = serve({ access, media, index, sync });
 console.log(`bookmarkest listening on ${server.url}`);
+
+// Playwright's own SIGTERM handler closes its browsers but leaves the process running.
+const stop = () => access.close().finally(() => process.exit(0));
+process.on("SIGTERM", stop).on("SIGINT", stop);

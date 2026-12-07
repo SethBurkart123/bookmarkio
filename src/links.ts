@@ -1,4 +1,4 @@
-import type { Access, Account, Attachment, Bookmark, Item, LinkMeta, Media, Plugin, SearchIndex } from "./contracts";
+import type { Access, Account, Attachment, Bookmark, Item, LinkMeta, Media, Plugin, SearchIndex, SyncContext } from "./contracts";
 import { fetchPublic } from "./outbound";
 import { loadPlugins, settingsOf } from "./plugins";
 import { store } from "./store";
@@ -97,12 +97,20 @@ async function readMeta(url: URL): Promise<LinkMeta> {
 /** The collection of everything added by link, under whichever plugin owns it. */
 export const ADDED = "Added";
 
+/** The stored account if it is still this one: ids are reused after a delete, so signed-in work rechecks before it writes. */
+export function stillOurs(account: Account) {
+  const now = store.account(account.id);
+  return now?.uid === account.uid ? now : undefined;
+}
+
 /** One post through the account's signed-in page. Signed out marks the account needs_auth, as a sync does. */
-export async function fetchPost(access: Access, plugin: Plugin, account: Account, url: URL) {
+export async function fetchPost(access: Access, plugin: Plugin, account: Account, url: URL, opts?: { replies?: boolean }) {
+  const read = (page: SyncContext["page"]) => plugin.fetch!({ page, account, log: () => {}, settings: settingsOf(plugin) }, url, opts);
   try {
-    return await access.withPage(account.profile, (page) => plugin.fetch!({ page, account, log: () => {}, settings: settingsOf(plugin) }, url));
+    if (opts?.replies) return await access.withPage(account.profile, read, { separateTab: true });
+    return await access.withPage(account.profile, read);
   } catch (e) {
-    if (e instanceof Error && e.name === "NeedsAuth") store.updateAccount(account.id, { status: "needs_auth" });
+    if (e instanceof Error && e.name === "NeedsAuth" && stillOurs(account)) store.updateAccount(account.id, { status: "needs_auth" });
     throw e;
   }
 }
@@ -129,10 +137,10 @@ export function merge(stored: Bookmark, item: Item): Bookmark {
 }
 
 /** Re-reads a stored post through its plugin's fetch and stores the merge; undefined when the post is gone, which drops its partial mark. */
-export async function reload(deps: { access: Access; media: Media; index: SearchIndex }, plugin: Plugin, account: Account, stored: Bookmark) {
-  const item = await fetchPost(deps.access, plugin, account, new URL(stored.url));
+export async function reload(deps: { access: Access; media: Media; index: SearchIndex }, plugin: Plugin, account: Account, stored: Bookmark, opts?: { replies?: boolean }) {
+  const item = await fetchPost(deps.access, plugin, account, new URL(stored.url), opts);
   const current = store.bookmark(stored.id); // re-read: the fetch may have waited behind a sync that changed it
-  if (!current) return;
+  if (!current || !stillOurs(account)) return;
   if (!item) {
     if (current.partial) store.saveBookmark({ ...current, partial: undefined });
     return;
@@ -154,36 +162,72 @@ function added(item: Item, plugin: string, accountId: string, fetched: boolean):
   return b.collections.includes(ADDED) ? b : { ...b, collections: [...b.collections, ADDED] };
 }
 
+/** Tests shorten this; the app never does. */
+export const claimWait = { ms: 10_000 };
+
+/** The plugin's Item for the link; undefined when it passes, throws or gives no answer within claimWait, so one plugin never fails or hangs a save. */
+async function claim(plugin: Plugin, url: URL, page: LinkMeta): Promise<Item | undefined> {
+  let timer: Timer | undefined;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(reject, claimWait.ms, new Error(`no answer in ${claimWait.ms} ms`))));
+  try {
+    return await Promise.race([plugin.fromUrl?.(url, page), late]);
+  } catch (e) {
+    console.warn(`${plugin.id} could not claim ${url}: ${e}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Signed-in reads of pasted links for two minutes, by plugin and link, so the save after a preview does not load the page again.
+const reads = new Map<string, Item>();
+
 /**
  * What a pasted link would be stored as, and every platform plugin that claims it; stores nothing. The chosen claimant
  * (the first by default) reads it. Throws a readable error; a local-network link is only an error for a preview, a save keeps it unread.
+ * quick skips the signed-in read (using a recent one if there is one); unread then says that read is still to be done.
  */
-export async function resolveLink(href: string, access: Access, preview = false, choice?: string): Promise<{ bookmark: Bookmark; claims: Plugin[] }> {
+export async function resolveLink(href: string, access: Access, preview = false, choice?: string, quick = false): Promise<{ bookmark: Bookmark; claims: Plugin[]; unread?: boolean }> {
   const url = httpUrl(href);
   if (!url) throw new Error(`Not an http(s) link: ${href}`);
   // web takes every link, so the others are asked first.
   const plugins = (await loadPlugins()).sort((a, b) => Number(a.id === "web") - Number(b.id === "web"));
 
   const bare: LinkMeta = { url: normalise(url), title: url.hostname, siteName: url.hostname };
-  const claims = plugins.filter((p) => p.id !== "web" && p.fromUrl?.(url, bare));
+  const readPage = () =>
+    readMeta(url).catch((e) => {
+      if (preview || e.name !== "LocalNetwork") throw e;
+      return bare;
+    });
+  const reader = (p: Plugin) => (p.fetch ? store.accounts().find((a) => a.plugin === p.id && a.status !== "needs_auth") : undefined);
+  const key = (p: Plugin) => `${p.id} ${url.href}`;
+  // Each plugin is asked once (a claim may call its public API): with the page's metadata, unless a signed-in read may make the page unneeded.
+  const pageFirst = !plugins.some((p) => reader(p) && (!quick || reads.has(key(p))));
+  const first = pageFirst ? await readPage() : bare;
+  const claimed = await Promise.all(plugins.map((p) => (p.id === "web" ? undefined : claim(p, url, first))));
+  const claims = plugins.filter((_, i) => claimed[i]);
   const chosen = choice === undefined ? claims[0] : claims.find((p) => p.id === choice);
   if (choice !== undefined && !chosen) throw new Error(`${choice} does not take this link`);
-  const account = chosen && store.accounts().find((a) => a.plugin === chosen.id && a.status !== "needs_auth");
-  if (chosen?.fetch && account) {
-    const item = await fetchPost(access, chosen, account, url).catch((e) => void console.warn(`${chosen.id} could not read ${url}: ${e}`));
+  const account = chosen && reader(chosen);
+  if (chosen && account) {
+    let item = reads.get(key(chosen));
+    if (!item && !quick) {
+      item = await fetchPost(access, chosen, account, url).catch((e) => void console.warn(`${chosen.id} could not read ${url}: ${e}`));
+      if (item) {
+        reads.set(key(chosen), item);
+        setTimeout(() => reads.delete(key(chosen)), 120_000).unref();
+      }
+    }
     if (item) return { bookmark: added(item, chosen.id, account.id, true), claims };
   }
 
-  const page = await readMeta(url).catch((e) => {
-    if (preview || e.name !== "LocalNetwork") throw e;
-    return bare;
-  });
-  for (const plugin of chosen ? [chosen, ...plugins] : plugins) {
-    const item = plugin.fromUrl?.(url, page);
+  const page = pageFirst ? first : await readPage();
+  for (const plugin of [chosen, plugins.find((p) => p.id === "web")]) {
+    if (!plugin) continue;
+    const item = pageFirst && plugin === chosen ? claimed[plugins.indexOf(plugin)] : await claim(plugin, url, page);
     if (!item) continue;
     // Under the plugin's account when there is one, so the link merges with its synced copy.
     const accountId = store.accounts().find((a) => a.plugin === plugin.id)?.id ?? plugin.id;
-    return { bookmark: added(item, plugin.id, accountId, false), claims };
+    return { bookmark: added(item, plugin.id, accountId, false), claims, unread: quick && !!account };
   }
   throw new Error("No plugin takes links: plugins/web.ts is missing");
 }

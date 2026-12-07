@@ -169,6 +169,7 @@ export function install(url: string, id: string) {
   const from = filesIn(dir).get(id); // only valid ids are listed, so id cannot carry a path
   if (!from || !inside(dir, from)) fail(404, `${nameOf(url)} has no plugin ${id}`);
   const source = readFileSync(from);
+  if (existsSync(mine(id)) && installed()[id] !== url) fail(409, `Your plugins already has ${id}, not installed from ${nameOf(url)}: rename or delete yours first`);
   const changed = !existsSync(mine(id)) || !readFileSync(mine(id)).equals(source);
   writeFileSync(mine(id), source);
   store.setSetting("installed", { ...installed(), [id]: url });

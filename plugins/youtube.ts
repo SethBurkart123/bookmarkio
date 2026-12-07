@@ -46,19 +46,35 @@ function label(value?: Row): string | undefined {
 }
 
 function check(status: number, url: string) {
-  if ([401, 403].includes(status) || new URL(url).hostname === "accounts.google.com")
+  if ([401, 403].includes(status) || ["accounts.google.com", "consent.youtube.com"].includes(new URL(url).hostname))
     throw new NeedsAuth("Sign in to YouTube");
   if (status === 429) throw new Error("YouTube rate limited the request (429), stopping");
   if (status !== 200) throw new Error(`YouTube expected HTTP 200, received ${status}`);
 }
 
+/** work, or an error naming what was still awaited at the deadline: a page that never finishes must not hold the profile. */
+function by<T>(deadline: number, what: string, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`YouTube gave no ${what} in time`)), deadline - Date.now());
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 async function open(page: Page, path: string) {
+  const deadline = Date.now() + 15_000;
   await page.waitForTimeout(1000 + Math.random() * 1000);
-  const response = await page.goto(origin + path, { waitUntil: "domcontentloaded" });
+  const response = await by(deadline, "response", page.goto(origin + path, { waitUntil: "commit" }));
   check(response?.status() ?? 0, page.url());
+  // ytcfg near the top of the document says whether the session is signed in; a signed-out page's rest can take half a minute.
+  const signedIn = await by(Math.min(deadline, Date.now() + 3000), "sign-in state", page.waitForFunction(() =>
+    Array.from(document.scripts, s => s.textContent?.match(/"LOGGED_IN":(true|false)/)?.[1]).find(Boolean)).then(h => h.jsonValue()))
+    .catch(e => { check(200, page.url()); throw e; }); // a script redirect to sign-in or consent
+  if (signedIn === "false") throw new NeedsAuth("YouTube reports that the account is signed out");
+  await by(deadline, "complete page", page.waitForLoadState("domcontentloaded"));
   // Camoufox isolates page globals. Read the same bootstrap JSON from its script elements.
   const watch = path.startsWith("/watch?");
-  const { data, player, loggedIn, client } = await page.evaluate(watch => {
+  const { data, player, loggedIn, client } = await by(deadline, "page data", page.evaluate(watch => {
     const scripts = Array.from(document.scripts, script => script.textContent ?? "");
     const bootstrap = scripts.find(s => s.includes("var ytInitialData = "))?.match(/var ytInitialData = (\{.*\});\s*$/s);
     const player = watch && scripts.find(s => s.includes("var ytInitialPlayerResponse = "))
@@ -69,7 +85,7 @@ async function open(page: Page, path: string) {
     return { data: bootstrap ? JSON.parse(bootstrap[1]!) as Row : undefined, player: player ? JSON.parse(player[1]!) as Row : undefined, loggedIn: cfg.LOGGED_IN,
       client: { context: cfg.INNERTUBE_CONTEXT, key: cfg.INNERTUBE_API_KEY,
         name: cfg.INNERTUBE_CONTEXT_CLIENT_NAME, session: cfg.SESSION_INDEX } as Client };
-  }, watch);
+  }, watch));
   if (loggedIn === false) throw new NeedsAuth("YouTube reports that the account is signed out");
   if (!data || loggedIn !== true) expected("signed-in ytcfg and ytInitialData", data);
   for (const alert of watch ? [] : data.alerts ?? []) {
@@ -304,6 +320,7 @@ export default {
   feeds,
   sync,
   fetch: fetchVideo,
+  full: ["Full description", "Exact publish date", "Like count"],
   // A pasted link becomes the same bookmark a sync would store, so the two merge. The public page gives no duration or views.
   fromUrl(url, page) {
     const id = videoId(url);
@@ -354,7 +371,8 @@ export default {
     const likes = (liked || m.likeCount != null) && html`<span class="${liked && "youtube-liked"}">${thumbUp(liked ? "Liked" : "Likes")}<b>${m.likeCount ? count.format(m.likeCount) : ""}</b></span>`;
     const facts = (views || published || likes) && html`<footer class="metrics">${views}${published && html`<span>${published}</span>`}${likes}</footer>`;
     const channel = b.author ?? m.channelHandle;
-    const thumb = html`<div class="youtube-thumb">
+    // Played on YouTube: data-play="" keeps the thumbnail out of the app's image viewer (see Plugin.render).
+    const thumb = html`<div class="youtube-thumb" data-play="">
       ${image && html`<img src="${mediaSrc(image)}" alt="" width="480" height="270" loading="lazy" />`}
       ${detail && !m.unavailable && html`<span class="youtube-play">${play}</span>`}
       ${badge && html`<span class="youtube-badge">${badge}</span>`}

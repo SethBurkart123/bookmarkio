@@ -25,7 +25,7 @@ export async function api<R extends Route>(
     body: JSON.stringify(body),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(errorMessage(text) || `${route} failed (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error(errorMessage(text) || `${route} failed (${res.status})`), { status: res.status });
   if (!text) return undefined as Output<R>;
   const out = JSON.parse(text);
   const total = res.headers.get("x-total-count");

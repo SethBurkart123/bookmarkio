@@ -5,7 +5,8 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
 import { DEFAULT_MEDIA_POLICY, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
-import { reload, resolveLink } from "../links";
+import { ADDED, reload, resolveLink, stillOurs } from "../links";
+import { FILES, keepUpload } from "../media";
 import { PORT, paths } from "../paths";
 import { loadPlugin, loadPlugins, saveSettings, settingsOf } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
@@ -16,7 +17,7 @@ import { mcp } from "./mcp";
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
 
 const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
-const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional() });
+const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional(), label: z.string().max(80).optional() });
 const Location = z.object({ location: z.string() });
 export const SettingValues = z.record(z.string(), z.union([z.boolean(), z.number(), z.string()]));
 const TagPatch = z.object({ color: z.enum(TAG_COLORS).nullable().optional(), icon: z.string().regex(/^[a-z0-9-]{1,40}$/).nullable().optional() });
@@ -34,8 +35,11 @@ const BookmarksQuery = z.object({
   limit: z.coerce.number().int().min(1).default(50).transform((n) => Math.min(n, 200)),
 });
 
-// What the UI and plugins show from saved media; SVG can run script, so it is not here.
-const PASSIVE = /^(image\/(jpeg|png|gif|webp|avif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm))(;|$)/;
+// What the UI and plugins show from saved media; SVG can run script, so it is not here. PDFs open in the browser's own viewer.
+const PASSIVE = /^(image\/(jpeg|png|gif|webp|avif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm)|application\/pdf|text\/plain)(;|$)/;
+
+const MAX_FILE = 200 * 1024 * 1024;
+const MAX_TEXT = 200_000; // characters of an uploaded file's text kept for search
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -72,13 +76,15 @@ async function loginUrl(plugin: string) {
 
 /** Signs in, then syncs. Never rejects: a failure becomes the account's lastError. */
 export async function signIn(deps: Deps, id: string) {
+  const started = store.account(id);
+  if (!started) return;
   try {
-    const { plugin, profile } = account(id);
-    await deps.access.signIn(profile, await loginUrl(plugin));
+    await deps.access.signIn(started.profile, await loginUrl(started.plugin));
+    if (!stillOurs(started)) return; // deleted or replaced while the window was open
     store.updateAccount(id, { status: "idle" });
     await deps.sync.run(id);
   } catch (e) {
-    if (store.account(id)) store.updateAccount(id, { lastError: message(e) });
+    if (stillOurs(started)) store.updateAccount(id, { lastError: message(e) });
   }
 }
 
@@ -91,7 +97,11 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; add
   const b = bookmark(id);
   const known = [...store.facets().tags.map((t) => t.name), ...Object.keys(store.setting<Record<string, TagStyle>>("tags", {}))];
   const spelling = new Map(known.map((t) => [t.toLowerCase(), t]));
-  const spell = (t: string) => spelling.get(t.trim().toLowerCase()) ?? t.trim();
+  const spell = (t: string) => {
+    const key = t.trim().toLowerCase();
+    if (!spelling.has(key)) spelling.set(key, t.trim()); // a new tag keeps the spelling it first arrives with
+    return spelling.get(key)!;
+  };
   const drop = new Set(patch.removeTags?.map((t) => spell(t)));
   const tags = [...(patch.tags ?? b.tags), ...(patch.addTags ?? [])].map(spell);
   b.tags = [...new Set(tags)].filter((t) => t && !drop.has(t));
@@ -103,29 +113,54 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; add
 }
 
 /** A pasted link's bookmark; a bad or unreachable link is the caller's error. */
-const link = (deps: Deps, url: string, preview = false, plugin?: string) => resolveLink(url, deps.access, preview, plugin).catch(badRequest);
+const link = (deps: Deps, url: string, preview = false, plugin?: string, quick?: boolean) => resolveLink(url, deps.access, preview, plugin, quick).catch(badRequest);
 
-/** Saves a pasted link (REST and MCP) like a synced item; an already saved link gains the tags (and note) and the Added collection. */
+/**
+ * Saves a pasted link (REST and MCP) like a synced item; an already saved link gains the tags (and note) and the Added collection.
+ * Never waits on a signed-in read: without a recent one from a preview, the public page is saved and the read completes it in the background.
+ */
 export async function add(deps: Deps, input: { url: string; plugin?: string; tags?: string[]; note?: string; collections?: string[] }) {
-  const { bookmark: b } = await link(deps, input.url, false, input.plugin);
+  const { bookmark: b, unread } = await link(deps, input.url, false, input.plugin, true);
   b.collections = [...new Set([...b.collections, ...(input.collections ?? [])])];
   store.saveBookmark(b);
   void deps.media.save(b);
-  return edit(deps, b.id, { addTags: input.tags, note: input.note });
+  const saved = await edit(deps, b.id, { addTags: input.tags, note: input.note });
+  if (unread) void refreshBookmark(deps, b.id).catch((e) => console.warn(`${b.plugin} could not read ${b.url}: ${message(e)}`));
+  return saved;
+}
+
+/** Saves an uploaded file as a bookmark in Added (REST and MCP); the same bytes come back as the stored bookmark. */
+export async function addFile(deps: Deps, file: Blob, name: string) {
+  if (file.size > MAX_FILE) throw new HTTPException(413, { message: `${name} is over ${MAX_FILE / 1024 / 1024} MB` });
+  const { sha, path } = await keepUpload(file, name);
+  const stored = store.bookmark(`${FILES}:${sha}`);
+  if (stored) return stored;
+  // shortcut: PDFs are found by their name only; extract their text once a PDF reader is worth a dependency.
+  const text = file.type.startsWith("text/") || /\.(md|markdown|txt)$/i.test(name) ? (await file.text()).slice(0, MAX_TEXT) : "";
+  const kind = PASSIVE.test(file.type) ? file.type.split("/")[0] : undefined; // an SVG is a download, not an image
+  const type = kind === "image" || kind === "video" ? kind : "other";
+  const b: Bookmark = {
+    id: `${FILES}:${sha}`, accountId: FILES, plugin: FILES, externalId: sha, url: `/media/${path}`, title: name, text,
+    savedAt: new Date().toISOString(), attachments: [{ type, url: `/media/${path}`, path, bytes: file.size }],
+    meta: { name, type: file.type, bytes: file.size }, collections: [ADDED], tags: [],
+  };
+  store.saveBookmark(b);
+  await deps.index.upsert(b);
+  return b;
 }
 
 /** Re-reads a stored post through its plugin's fetch and merges it in (REST and MCP); returns the detail view. */
-export async function refreshBookmark(deps: Deps, id: string) {
+export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?: boolean }) {
   const stored = bookmark(id);
   const plugin = await loadPlugin(stored.plugin);
   const owner = store.account(stored.accountId);
   if (!plugin.fetch || !owner) throw new HTTPException(400, { message: `${plugin.name} cannot reload single posts` });
   const signedOut = new HTTPException(409, { message: `${plugin.name} is signed out` });
   if (owner.status === "needs_auth") throw signedOut;
-  const b = await reload(deps, plugin, owner, stored).catch((e) => {
+  const b = await reload(deps, plugin, owner, stored, opts).catch((e) => {
     throw e instanceof Error && e.name === "NeedsAuth" ? signedOut : e;
   });
-  if (!b) throw new HTTPException(404, { message: "The post is no longer available" });
+  if (!b) throw new HTTPException(404, { message: "This post is no longer available" });
   return (await render([b], "detail"))[0]!;
 }
 
@@ -147,17 +182,23 @@ export async function saveSettingsOf(deps: Deps, id: string, values: Settings) {
   return after;
 }
 
-/** Creates an account for the plugin and opens its sign-in window; returns before the user has signed in. */
-export async function connect(deps: Deps, plugin: string) {
+/**
+ * Creates an account for the plugin and opens its sign-in window; returns before the user has signed in.
+ * With profile, the account joins that existing sign-in (one Google login covers YouTube and the rest); without, it gets a new one.
+ */
+export async function connect(deps: Deps, plugin: string, profile?: string) {
   await loginUrl(plugin).catch((e) => {
     throw new HTTPException(400, { message: `Cannot connect ${plugin}: ${message(e)}` });
   });
   let id = plugin;
   for (let n = 2; store.account(id); n++) id = `${plugin}-${n}`;
-  // Accounts of one plugin would overwrite each other's cookies, so each takes the first profile its plugin is not in yet.
-  const taken = new Set(store.accounts().filter((a) => a.plugin === plugin).map((a) => a.profile));
-  let profile = "default";
-  for (let n = 2; taken.has(profile); n++) profile = `default-${n}`;
+  const used = store.accounts();
+  if (profile === undefined) {
+    profile = "default";
+    for (let n = 2; used.some((a) => a.profile === profile); n++) profile = `default-${n}`;
+  } else if (!used.some((a) => a.profile === profile)) throw new HTTPException(400, { message: `No sign-in named ${profile}` });
+  // Two accounts of one plugin in one profile would share one platform login.
+  else if (used.some((a) => a.plugin === plugin && a.profile === profile)) throw new HTTPException(400, { message: `${plugin} already uses that sign-in` });
   const created: Account = { id, plugin, profile, status: "needs_auth", enabled: true, uid: crypto.randomUUID() };
   store.saveAccount(created);
   void signIn(deps, id);
@@ -195,7 +236,9 @@ export function serve(deps: Deps, port = PORT) {
     const host = c.req.header("host");
     const origin = c.req.header("origin");
     if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) return c.json({ error: "Forbidden host" }, 403);
-    if (origin !== undefined && origin !== `http://${host}` && origin !== EXTENSION) return c.json({ error: "Forbidden origin" }, 403);
+    // The extension saves and tags bookmarks; it never needs MCP, plugins or accounts.
+    const extension = origin === EXTENSION && /^\/api\/(bookmarks|facets)(\/|$)/.test(c.req.path);
+    if (origin !== undefined && origin !== `http://${host}` && !extension) return c.json({ error: "Forbidden origin" }, 403);
     await next();
   });
 
@@ -231,7 +274,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/plugins", async (c) =>
-    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, canFetch: !!p.fetch, settings: p.settings, values: p.settings && settingsOf(p) }))),
+    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, settings: p.settings, values: p.settings && settingsOf(p) }))),
   );
   app.put("/api/plugins/:id/settings", async (c) => c.json(await saveSettingsOf(deps, c.req.param("id"), await body(c, SettingValues))));
 
@@ -269,15 +312,19 @@ export function serve(deps: Deps, port = PORT) {
   app.get("/api/accounts", (c) => c.json(store.listAccounts()));
 
   app.post("/api/accounts", async (c) => {
-    const { plugin } = await body(c, z.object({ plugin: z.string() }));
-    return c.json(await connect(deps, plugin));
+    const { plugin, profile } = await body(c, z.object({ plugin: z.string(), profile: z.string().optional() }));
+    return c.json(await connect(deps, plugin, profile));
   });
 
   app.patch("/api/accounts/:id", async (c) => {
     const before = account(c.req.param("id"));
-    const { media, ...switches } = await body(c, AccountPatch);
-    // A key left out stays as it is; media null removes the override (updateAccount drops undefined keys).
-    const after = store.updateAccount(before.id, media === undefined ? switches : { ...switches, media: media ?? undefined });
+    const { media, label, ...switches } = await body(c, AccountPatch);
+    // A key left out stays as it is; media null and label "" remove theirs (updateAccount drops undefined keys).
+    const after = store.updateAccount(before.id, {
+      ...switches,
+      ...(media !== undefined && { media: media ?? undefined }),
+      ...(label !== undefined && { label: label.trim() || undefined }),
+    });
     if (after.enabled && !before.enabled && after.status === "idle") void deps.sync.run(before.id); // paused and signed-out accounts wait for the user
     return c.json(after);
   });
@@ -337,16 +384,41 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.post("/api/bookmarks/preview", async (c) => {
-    const { url, plugin } = await body(c, z.object({ url: z.string(), plugin: z.string().optional() }));
-    const { bookmark, claims } = await link(deps, url, true, plugin);
+    const { url, plugin, quick } = await body(c, z.object({ url: z.string(), plugin: z.string().optional(), quick: z.boolean().optional() }));
+    const { bookmark, claims } = await link(deps, url, true, plugin, quick);
     const [rendered] = await render([bookmark], "detail");
-    return c.json(claims.length > 1 ? { ...rendered, claims: claims.map(({ id, name, loginUrl }) => ({ id, name, loginUrl })) } : rendered);
+    return c.json(claims.length > 1 ? { ...rendered, claims: claims.map(({ id, name, loginUrl, site }) => ({ id, name, loginUrl, site })) } : rendered);
   });
 
-  app.post("/api/bookmarks/:id/refresh", async (c) => c.json(await refreshBookmark(deps, c.req.param("id"))));
+  app.post("/api/bookmarks/:id/media", async (c) => {
+    const id = c.req.param("id");
+    const { index } = await body(c, z.object({ index: z.number().int().min(0) }));
+    const one = () => deps.media.saveOne(bookmark(id), index);
+    // A video URL can expire (X): read the post again once when the plugin can, then retry.
+    const saved = await one().catch((first) =>
+      refreshBookmark(deps, id).then(one).catch(() => {
+        throw new HTTPException(502, { message: `Can't load this video: ${message(first)}` });
+      }),
+    );
+    return c.json(saved);
+  });
+
+  app.post("/api/bookmarks/:id/refresh", async (c) => {
+    const opts = await body(c, z.object({ replies: z.boolean().optional() }).optional());
+    return c.json(await refreshBookmark(deps, c.req.param("id"), opts));
+  });
 
   app.post("/api/bookmarks", async (c) => {
     return c.json(await add(deps, await body(c, z.object({ url: z.string(), plugin: z.string().optional(), tags: z.array(z.string()).optional(), note: z.string().optional(), collections: z.array(z.string()).optional() }))));
+  });
+
+  app.post("/api/files", async (c) => {
+    const files = (await c.req.parseBody({ all: true })).file;
+    const list = (Array.isArray(files) ? files : [files]).filter((f) => f instanceof File);
+    if (!list.length) throw new HTTPException(400, { message: "No file" });
+    const saved = [];
+    for (const f of list) saved.push(await addFile(deps, f, f.name));
+    return c.json(saved);
   });
 
   app.get("/api/facets", async (c) => {
@@ -363,10 +435,11 @@ export function serve(deps: Deps, port = PORT) {
 
   /** Removes a tag from every post and forgets its style. */
   app.delete("/api/tags/:name", async (c) => {
-    const name = c.req.param("name");
-    const { [name]: _, ...styles } = store.setting<Record<string, TagStyle>>("tags", {});
-    store.setSetting("tags", styles);
-    for (const b of store.bookmarks({ tag: name })) await edit(deps, b.id, { removeTags: [name] });
+    const key = c.req.param("name").toLowerCase();
+    const styles = store.setting<Record<string, TagStyle>>("tags", {});
+    store.setSetting("tags", Object.fromEntries(Object.entries(styles).filter(([name]) => name.toLowerCase() !== key)));
+    for (const { name } of store.facets().tags.filter((t) => t.name.toLowerCase() === key))
+      for (const b of store.bookmarks({ tag: name })) await edit(deps, b.id, { removeTags: [name] });
     return c.json({});
   });
 
@@ -399,7 +472,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.post("/api/shutdown", (c) => {
-    setTimeout(() => process.exit(0), 100); // lets the response flush first
+    setTimeout(() => process.kill(process.pid, "SIGTERM"), 100); // lets the response flush first; main.ts closes the browsers
     return c.json({});
   });
 
@@ -420,6 +493,6 @@ export function serve(deps: Deps, port = PORT) {
     page.headers.set("X-Frame-Options", "DENY");
     return page;
   };
-  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: false, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
+  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: false, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
   return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
