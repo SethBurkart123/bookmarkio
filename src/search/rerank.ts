@@ -8,7 +8,7 @@ let loaded: string | undefined;
 
 export const reranker: Reranker = {
   id: "cross-encoder",
-  name: "Cross-encoder",
+  name: "Reranker",
   settings: [
     {
       key: "model",
