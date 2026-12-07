@@ -38,10 +38,10 @@ import {
 } from "@/hooks/use-merge-split";
 import { usePopupShape } from "@/lib/shape-context";
 import { SizeProvider, useSize, typeClass, type SizeVariant } from "@/lib/size-context";
-import { Elevated } from "@/lib/elevated";
 import {
   PopupShield,
   popupMotionClass,
+  popupSurfaceClass,
   popupScrollAreaClass,
   popupViewportClass,
   isDisabledRow,
@@ -127,9 +127,7 @@ const Dropdown = forwardRef<HTMLDivElement, DropdownProps>(
     );
     const panel = (
       <DropdownContext.Provider value={panelCtx}>
-        <Elevated
-          offset={2}
-          shadowLevel={3}
+        <div
           ref={(node) => {
             (containerRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
             if (typeof ref === "function") ref(node);
@@ -182,6 +180,8 @@ const Dropdown = forwardRef<HTMLDivElement, DropdownProps>(
           role="group"
           className={cn(
             `relative flex flex-col gap-0.5 w-72 max-w-full ${shape.container} p-1 select-none`,
+            // bookmarkest: coss skin — coss popup surface instead of Fluid's Elevated surface ladder
+            popupSurfaceClass,
             className
           )}
           {...props}
@@ -214,7 +214,8 @@ const Dropdown = forwardRef<HTMLDivElement, DropdownProps>(
           {/* Hover background */}
           <FluidHoverHighlight
             hover={hover}
-            className={shape.bg}
+            // bookmarkest: coss skin — coss row highlight colour
+            className={`${shape.bg} bg-accent`}
           />
 
           {/* Focus ring */}
@@ -239,7 +240,7 @@ const Dropdown = forwardRef<HTMLDivElement, DropdownProps>(
           </AnimatePresence>
 
           {children}
-        </Elevated>
+        </div>
       </DropdownContext.Provider>
     );
 
@@ -658,11 +659,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
             <DropdownSearchHostContext.Provider value={searchHost}>
               <Menu.Popup
                 render={
-                  <Elevated
-                    offset={2}
-                    shadowLevel={3}
-                    ref={ref}
-                  />
+                  <div ref={ref} />
                 }
                 // The handlers below skip events from an open submenu: it
                 // renders through a portal, so its events bubble here
@@ -738,6 +735,8 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
                   // --anchor-width var. A submenu's anchor is a row, so it
                   // keeps its own narrower width instead.
                   `flex flex-col ${sub ? "w-56" : "w-72 min-w-[var(--anchor-width)]"} max-w-full max-h-[min(480px,var(--available-height))] overflow-hidden ${shape.container} select-none outline-none`,
+                  // bookmarkest: coss skin — coss popup surface instead of Fluid's Elevated surface ladder
+                  popupSurfaceClass,
                   className
                 )}
               >
@@ -776,7 +775,8 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
                 {/* Hover background */}
                 <FluidHoverHighlight
                   hover={hover}
-                  className={shape.bg}
+                  // bookmarkest: coss skin — coss row highlight colour
+                  className={`${shape.bg} bg-accent`}
                 />
 
                 {/* display: contents keeps items direct flex children of the
@@ -935,7 +935,8 @@ const DropdownLabel = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>
     <div
       ref={ref}
       className={cn(
-        "px-2 py-1.5 shrink-0 text-muted-foreground",
+        // bookmarkest: coss skin — coss group label: medium weight, muted
+        "px-2 py-1.5 shrink-0 font-medium text-muted-foreground",
         typeClass("caption", compact ? "compact" : "default"),
         className
       )}
@@ -958,7 +959,8 @@ const DropdownSeparator = forwardRef<
   <div
     ref={ref}
     role="separator"
-    className={cn("my-1 -mx-1 h-px shrink-0 bg-border/60", className)}
+    // bookmarkest: coss skin — coss separator: inset, full border colour
+    className={cn("mx-2 my-1 h-px shrink-0 bg-border", className)}
     {...props}
   />
 ));

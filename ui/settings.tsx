@@ -1,8 +1,9 @@
 import { ChevronLeftIcon, HardDriveIcon, PlusIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import type { Account, AppEvent } from "../src/contracts.ts";
+import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
-import { AddPlatform, cue, Platform, SiteIcon, type Plugin, type Update } from "./integrations.tsx";
+import { cue, Platform, SiteIcon, type Plugin, type Update } from "./integrations.tsx";
+import { AddPlatform } from "./store.tsx";
 import { Storage } from "./storage.tsx";
 import { Button } from "@/components/fluid/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/fluid/dialog";
@@ -10,13 +11,22 @@ import { Switch } from "@/components/fluid/switch";
 import { Tabs, TabsPanel, TabsPrimitive } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
-type Props = { accounts: Account[]; plugins: Plugin[]; apply(e: AppEvent): void; section?: string };
+type Props = { accounts: Api["GET /api/accounts"]["out"]; plugins: Plugin[]; apply(e: AppEvent): void; section?: string };
+
+// WebKit does not focus a clicked button, so the dialog cannot tell what opened it: note the last control pressed outside a dialog and give focus back to it on close.
+let opener: HTMLElement | null = null;
+const note = (e: Event) => {
+  const control = (e.target as Element).closest?.<HTMLElement>("button, a, input");
+  if (control && !control.closest("[role=dialog], [role=alertdialog]")) opener = control;
+};
+addEventListener("pointerdown", note, true);
+addEventListener("keydown", note, true);
 
 /** Platforms and storage in one dialog; `section` (a plugin id, "storage" or "add") picks the pane it opens on. */
 export function Settings({ open, onOpenChange, ...props }: Props & { open: boolean; onOpenChange(open: boolean): void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" className="flex h-[min(640px,calc(100dvh-2rem))] overflow-hidden p-0 max-sm:h-[calc(100dvh-3rem)]">
+      <DialogContent size="xl" className="flex h-[min(640px,calc(100dvh-2rem))] overflow-hidden p-0 max-sm:h-[calc(100dvh-3rem)]" finalFocus={() => (opener?.isConnected ? opener : true)}>
         <Panes {...props} />
       </DialogContent>
     </Dialog>
@@ -99,7 +109,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
           </TabsPanel>
         ))}
         <TabsPanel value="add" className={PANEL}>
-          <AddPlatform onInstalled={setTab} />
+          <AddPlatform plugins={list} accounts={accounts} open={setTab} signIn={signIn} />
         </TabsPanel>
         <TabsPanel value="storage" className={PANEL}>
           <Storage accounts={accounts} plugins={plugins} />

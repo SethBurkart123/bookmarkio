@@ -1,4 +1,5 @@
-import type { Access, Account, Bookmark, Item, LinkMeta, Plugin } from "./contracts";
+import type { Access, Account, Attachment, Bookmark, Item, LinkMeta, Media, Plugin, SearchIndex } from "./contracts";
+import { fetchPublic } from "./outbound";
 import { loadPlugins } from "./plugins";
 import { store } from "./store";
 
@@ -29,7 +30,7 @@ function httpUrl(href: string, base?: string): URL | undefined {
 /** The start of the page's HTML (empty for an error status or non-HTML) and the URL it ended up at. */
 async function fetchPage(url: URL): Promise<{ source: string; finalUrl: string }> {
   try {
-    const res = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,*/*" }, signal: AbortSignal.timeout(10_000) });
+    const res = await fetchPublic(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,*/*" }, signal: AbortSignal.timeout(10_000) });
     let source = "";
     if (res.ok && res.headers.get("content-type")?.includes("html")) {
       const decoder = new TextDecoder();
@@ -40,6 +41,7 @@ async function fetchPage(url: URL): Promise<{ source: string; finalUrl: string }
     } else await res.body?.cancel();
     return { source, finalUrl: res.url };
   } catch (e) {
+    if (e instanceof Error && e.name === "LocalNetwork") throw e;
     throw new Error(`Could not reach ${url.hostname}: ${e instanceof Error ? e.message : e}`);
   }
 }
@@ -107,15 +109,39 @@ export async function fetchPost(access: Access, plugin: Plugin, account: Account
 
 /** A stored bookmark with a fresh read's content; the user's tags and note, its collections, savedAt and saved media stay. */
 export function merge(stored: Bookmark, item: Item): Bookmark {
-  const saved = new Map(stored.attachments.map((a) => [a.url, a]));
+  // CDN hosts and signed queries rotate, so saved files match by URL path; one the fresh read leaves out stays, after the fresh ones.
+  const key = (a: Attachment) => URL.parse(a.url)?.pathname ?? a.url;
+  const saved = new Map(stored.attachments.filter((a) => a.path).map((a) => [key(a), a]));
+  const attachments = (item.attachments ?? []).map((a) => {
+    const s = saved.get(key(a));
+    saved.delete(key(a));
+    return s ? { ...a, path: s.path, bytes: s.bytes } : a;
+  });
   return {
     ...stored,
     ...item,
     externalId: stored.externalId,
     savedAt: stored.savedAt,
-    attachments: (item.attachments ?? []).map((a) => saved.get(a.url) ?? a),
+    attachments: [...attachments, ...saved.values()],
     meta: item.meta ?? {},
+    partial: item.partial,
   };
+}
+
+/** Re-reads a stored post through its plugin's fetch and stores the merge; undefined when the post is gone, which drops its partial mark. */
+export async function reload(deps: { access: Access; media: Media; index: SearchIndex }, plugin: Plugin, account: Account, stored: Bookmark) {
+  const item = await fetchPost(deps.access, plugin, account, new URL(stored.url));
+  const current = store.bookmark(stored.id); // re-read: the fetch may have waited behind a sync that changed it
+  if (!current) return;
+  if (!item) {
+    if (current.partial) store.saveBookmark({ ...current, partial: undefined });
+    return;
+  }
+  const b = merge(current, item);
+  store.saveBookmark(b);
+  void deps.media.save(b);
+  await deps.index.upsert(b);
+  return b;
 }
 
 /** The item as a bookmark in ADDED: the stored one if it is saved already, with the item's content if it was fetched. */
@@ -128,8 +154,8 @@ function added(item: Item, plugin: string, accountId: string, fetched: boolean):
   return b.collections.includes(ADDED) ? b : { ...b, collections: [...b.collections, ADDED] };
 }
 
-/** What a pasted link would be stored as; stores nothing. Throws a readable error. */
-export async function resolveLink(href: string, access: Access): Promise<Bookmark> {
+/** What a pasted link would be stored as; stores nothing. Throws a readable error; a local-network link is only an error for a preview, a save keeps it unread. */
+export async function resolveLink(href: string, access: Access, preview = false): Promise<Bookmark> {
   const url = httpUrl(href);
   if (!url) throw new Error(`Not an http(s) link: ${href}`);
   // web takes every link, so the others are asked first.
@@ -143,7 +169,10 @@ export async function resolveLink(href: string, access: Access): Promise<Bookmar
     if (item) return added(item, plugin.id, account.id, true);
   }
 
-  const page = await readMeta(url);
+  const page = await readMeta(url).catch((e) => {
+    if (preview || e.name !== "LocalNetwork") throw e;
+    return bare;
+  });
   for (const plugin of plugins) {
     const item = plugin.fromUrl?.(url, page);
     if (!item) continue;
@@ -152,4 +181,18 @@ export async function resolveLink(href: string, access: Access): Promise<Bookmar
     return added(item, plugin.id, accountId, false);
   }
   throw new Error("No plugin takes links: plugins/web.ts is missing");
+}
+
+/**
+ * Once: links added before the rename to ADDED sat in "Links". Moves only the unambiguous ones, web links and posts whose
+ * only collection is "Links" on an account with no feed of that name, so a real playlist called "Links" stays.
+ */
+export function moveLinks() {
+  if (store.setting("linksMoved", false)) return;
+  for (const b of store.bookmarks({ collection: "Links" })) {
+    const feed = store.account(b.accountId)?.feeds?.some((f) => f.name === "Links");
+    if (b.plugin !== "web" && (feed || b.collections.length > 1)) continue;
+    store.saveBookmark({ ...b, collections: [...new Set(b.collections.map((c) => (c === "Links" ? ADDED : c)))] });
+  }
+  store.setSetting("linksMoved", true);
 }

@@ -98,7 +98,6 @@ export function IconButton({ label, children, ...props }: { label: string; child
 export function Confirm({ label, question, description, onConfirm }: { label: string; question: string; description?: string; onConfirm(): void | Promise<unknown> }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const level = Math.min(useSurface() + 4, 8); // as Fluid's DialogContent: four steps above what it opens over
   const confirm = () => {
     setBusy(true);
     return Promise.resolve(onConfirm()).finally(() => {
@@ -114,19 +113,29 @@ export function Confirm({ label, question, description, onConfirm }: { label: st
           <Trash2Icon />
         </AlertDialogTrigger>
       </Tooltip>
-      <AlertDialogPopup bottomStickOnMobile={false} className={cn("max-w-[400px] rounded-xl border-0 p-6 before:hidden", surfaceClasses(level))}>
-        <AlertDialogHeader className="gap-1.5 p-0 text-left max-sm:pb-0">
-          <AlertDialogTitle className="font-semibold font-sans text-base leading-6">{question}</AlertDialogTitle>
-          {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
-        </AlertDialogHeader>
-        <AlertDialogFooter variant="bare" className="mt-6 flex-row justify-end p-0">
-          <AlertDialogClose render={<Button variant="ghost" disabled={busy} />}>Cancel</AlertDialogClose>
-          <Button variant="destructive" loading={busy} onClick={confirm}>
-            {label}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogPopup>
+      <ConfirmPopup question={question} description={description} busy={busy}>
+        <Button variant="destructive" loading={busy} onClick={confirm}>
+          {label}
+        </Button>
+      </ConfirmPopup>
     </AlertDialog>
+  );
+}
+
+/** An AlertDialog's popup drawn as a small Fluid dialog, centred: the question, a line under it, then Cancel and the given action. */
+export function ConfirmPopup({ question, description, busy, children }: { question: string; description?: string; busy?: boolean; children: ReactNode }) {
+  const level = Math.min(useSurface() + 4, 8); // as Fluid's DialogContent: four steps above what it opens over
+  return (
+    <AlertDialogPopup bottomStickOnMobile={false} className={cn("row-start-1 row-end-4 max-w-[400px] self-center rounded-xl border-0 p-6 before:hidden", surfaceClasses(level))}>
+      <AlertDialogHeader className="gap-1.5 p-0 text-left max-sm:pb-0">
+        <AlertDialogTitle className="font-semibold font-sans text-base leading-6">{question}</AlertDialogTitle>
+        {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
+      </AlertDialogHeader>
+      <AlertDialogFooter variant="bare" className="mt-6 flex-row justify-end p-0">
+        <AlertDialogClose render={<Button variant="ghost" disabled={busy} />}>Cancel</AlertDialogClose>
+        {children}
+      </AlertDialogFooter>
+    </AlertDialogPopup>
   );
 }
 

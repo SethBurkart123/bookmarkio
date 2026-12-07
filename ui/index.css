@@ -155,14 +155,14 @@
 .base-ui-disable-scrollbar { scrollbar-width: none; }
 .base-ui-disable-scrollbar::-webkit-scrollbar { display: none; }
 
-/* The Add dialog owns one centred box. Its link bar sits on the box's bottom edge, so Save never moves;
-   a preview grows upward inside the box and scrolls once it would pass the top. */
-/* Fluid's popup is fixed; position="top" drops its centring translate, so the box is held by its bottom edge. */
-[data-add] { --add-box: min(70dvh, 36rem); top: auto; bottom: calc((100dvh - var(--add-box)) / 2); max-height: var(--add-box); }
+/* The Add dialog's link bar sits 16px above the window's bottom edge, so Save never moves;
+   a preview grows upward to the box's height and scrolls beyond it.
+   Fluid's popup is fixed; position="top" drops its centring translate, so the box is held by its bottom edge. */
+[data-add] { top: auto; bottom: 1rem; max-height: min(70dvh, 36rem); }
 /* The box has only a max-height, so the scroll viewport's height:100% never resolves; it shrinks as a flex item instead. */
 [data-add] [data-slot="scroll-area-viewport"] { height: auto; min-height: 0; }
 /* A link card's image keeps its own shape, never more than 40% of the box; text is cut by whole lines. */
 [data-add] .plugin-body img { background: var(--muted); }
 [data-add] .plugin-body .web-image { aspect-ratio: auto; width: fit-content; }
 [data-add] .plugin-body .web-image img { width: auto; height: auto; max-width: 100%; max-height: calc(var(--add-box) * 0.4); }
-[data-add] .web-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+[data-add] .plugin-body[data-view] :is(.web-title, .web-description) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

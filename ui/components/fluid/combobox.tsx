@@ -36,10 +36,10 @@ import {
 } from "@/hooks/use-merge-split";
 import { useShape, usePopupShape } from "@/lib/shape-context";
 import { SizeProvider, useSize, typeClass, type SizeVariant } from "@/lib/size-context";
-import { Elevated } from "@/lib/elevated";
 import {
   PopupShield,
   popupMotionClass,
+  popupSurfaceClass,
   popupScrollAreaClass,
   popupViewportClass,
   isDisabledRow,
@@ -862,11 +862,13 @@ const ComboboxContent = forwardRef<HTMLDivElement, ComboboxContentProps>(
             }}
           >
             <ComboboxPrimitive.Popup
-              render={<Elevated offset={2} shadowLevel={3} ref={ref} />}
+              render={<div ref={ref} />}
               className={cn(
                 // min-w tracks the field via the Positioner's --anchor-width
                 // var; the list inside owns padding and scrolling.
                 `flex flex-col min-w-[var(--anchor-width)] max-h-[min(300px,var(--available-height))] overflow-hidden ${shape.container} select-none outline-none`,
+                // bookmarkest: coss skin — coss popup surface instead of Fluid's Elevated surface ladder
+                popupSurfaceClass,
                 className
               )}
             >
@@ -1137,7 +1139,8 @@ const ComboboxList = forwardRef<HTMLDivElement, ComboboxListProps>(
           {open && (
             <FluidHoverHighlight
               hover={hover}
-              className={shape.bg}
+              // bookmarkest: coss skin — coss row highlight colour
+              className={`${shape.bg} bg-accent`}
               transition={reflowSnap ? false : undefined}
             />
           )}

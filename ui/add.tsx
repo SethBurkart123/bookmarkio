@@ -10,6 +10,12 @@ type Props = { open: boolean; onOpenChange(open: boolean): void };
 type Preview = { url: string; post?: RenderedBookmark; error?: string };
 
 const link = (text: string) => (/^https?:\/\/\S+$/.test(text) ? text : undefined);
+const VIDEO = /^https?:\/\/([^/]+\.)?(youtube\.com|youtu\.be|vimeo\.com|tiktok\.com)\//;
+// The server words what it refuses ("That address is on your local network"); a failed fetch is only a code.
+const plain = (e: Error) =>
+  e instanceof TypeError || /\bE[A-Z]{4,}\b/.test(e.message) || /could not reach|unable to connect|fetch failed|timed? ?out/i.test(e.message)
+    ? "Couldn't reach that page"
+    : e.message;
 
 /** Paste a link, see what it would be saved as, save it. Tags and note are set afterwards in the reading pane, where the post opens. */
 export function Add({ open, onOpenChange }: Props) {
@@ -25,7 +31,7 @@ export function Add({ open, onOpenChange }: Props) {
     let live = true; // only the newest link's answer is shown
     api("POST /api/bookmarks/preview", { body: { url } }).then(
       (post) => live && setPreview({ url, post }),
-      (e: Error) => live && setPreview({ url, error: e.message }),
+      (e: Error) => live && setPreview({ url, error: plain(e) }),
     );
     return () => void (live = false);
   }, [url]);
@@ -43,6 +49,8 @@ export function Add({ open, onOpenChange }: Props) {
       const saved = await api("POST /api/bookmarks", { body: { url } });
       close(false);
       dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: saved.id }));
+    } catch (e) {
+      setPreview({ url, error: plain(e as Error) });
     } finally {
       setSaving(false);
     }
@@ -61,11 +69,14 @@ export function Add({ open, onOpenChange }: Props) {
               ) : post ? (
                 <div data-view="detail" className="plugin-body" dangerouslySetInnerHTML={{ __html: post.html }} />
               ) : (
-                <div className="flex flex-col gap-3" aria-busy>
-                  <Skeleton className="h-4 w-40" />
-                  <Skeleton className="aspect-video w-full rounded-xl" />
-                  <Skeleton className="h-4 w-3/4" />
-                  <Skeleton className="h-4 w-1/2" />
+                // Shaped like a link card (site, title, description); only a video host gets the big media block.
+                <div className="flex flex-col gap-2.5" aria-busy>
+                  <Skeleton className="h-3.5 w-32" />
+                  {VIDEO.test(url) && <Skeleton className="aspect-video w-full rounded-xl" />}
+                  <Skeleton className="h-5 w-11/12" />
+                  <Skeleton className="h-5 w-2/3" />
+                  <Skeleton className="mt-1 h-4 w-full" />
+                  <Skeleton className="h-4 w-4/5" />
                 </div>
               )}
             </div>

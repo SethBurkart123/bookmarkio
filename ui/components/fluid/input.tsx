@@ -16,15 +16,17 @@ import { useSize, type SizeVariant } from "@/lib/size-context";
 // ---------------------------------------------------------------------------
 
 const inputClasses = [
-  "w-full min-w-0 border border-border bg-transparent text-foreground outline-none",
-  "transition-[background-color,border-color] duration-80",
-  "placeholder:text-muted-foreground",
-  "hover:bg-hover",
-  "aria-invalid:border-destructive/50",
-  // Focus wins over the error tint while the value is fixed. Tailwind sorts
-  // aria-* after focus, so the invalid case needs its own stacked variant.
-  "focus:border-foreground/40 aria-invalid:focus:border-foreground/40 focus:hover:bg-transparent",
-  "disabled:opacity-50 disabled:pointer-events-none",
+  "w-full min-w-0 text-foreground outline-none",
+  // bookmarkest: coss skin — border input, background fill, shadow-xs/5 plus coss's before: edge
+  // shade as inset shadows (an <input> has no ::before; one shadow, so a call site's shadow-none
+  // clears it), and coss's focus ring and invalid tints.
+  "border border-input bg-background not-dark:bg-clip-padding ring-ring/24 dark:bg-input/32",
+  "shadow-[0_1px_2px_rgb(0_0_0/5%),inset_0_-1px_light-dark(rgb(0_0_0/4%),transparent),inset_0_1px_light-dark(transparent,rgb(255_255_255/6%))]",
+  "transition-[background-color,border-color,box-shadow] duration-80",
+  "placeholder:text-muted-foreground/72",
+  "aria-invalid:border-destructive/36 dark:aria-invalid:ring-destructive/24 focus:border-ring focus:ring-[3px] aria-invalid:focus:border-destructive/64 aria-invalid:focus:ring-destructive/16",
+  "focus:shadow-none aria-invalid:shadow-none disabled:shadow-none",
+  "disabled:opacity-64 disabled:pointer-events-none",
   "file:mr-2 file:cursor-pointer file:border-0 file:bg-transparent file:p-0 file:font-[inherit] file:text-[length:inherit] file:text-foreground",
 ];
 

@@ -147,15 +147,16 @@ const InputField = forwardRef<HTMLDivElement, InputFieldProps>(
       setIsFocused(false);
     };
 
-    // The ring never moves at rest, like the Select trigger's border. Focus
-    // darkens it to a neutral 40% and wins over the error tint while the
-    // value is being fixed; hover only adds the fill.
+    // bookmarkest: coss skin — border input, background, soft shadow and a before: edge shade at
+    // rest; coss's focus ring (ring/24 + border ring) and invalid tints otherwise.
     const ringClass = isFocused && !disabled
-      ? "ring-foreground/40"
+      ? error
+        ? "border-destructive/64 ring-[3px] ring-destructive/16 dark:ring-destructive/24"
+        : "border-ring ring-[3px] ring-ring/24"
       : error
-        ? "ring-destructive/50"
-        : "ring-border";
-    const bgClass = isActive && !isFocused && !disabled ? "bg-hover" : "bg-transparent";
+        ? "border-destructive/36"
+        : "border-input shadow-xs/5 before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]";
+    const bgClass = "bg-background not-dark:bg-clip-padding dark:bg-input/32";
 
     return (
       // Base UI Field wires the accessibility plumbing: Field.Label's htmlFor
@@ -218,7 +219,7 @@ const InputField = forwardRef<HTMLDivElement, InputFieldProps>(
           className={cn(
             // Fixed height (was py-2 around the line box) so the field sits
             // exactly on the ladder's control height.
-            `flex items-center ${sizeClasses.gap} ${shape.input} ${sizeClasses.px} ${sizeClasses.control} ring-1 ring-inset transition-[color,background-color,border-radius,box-shadow] duration-80`,
+            `flex items-center ${sizeClasses.gap} ${shape.input} ${sizeClasses.px} ${sizeClasses.control} relative border before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] transition-[color,background-color,border-radius,box-shadow] duration-80`,
             bgClass,
             ringClass
           )}

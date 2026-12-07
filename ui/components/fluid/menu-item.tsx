@@ -202,7 +202,8 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
       // text-box trim on the label doesn't shrink the row. shrink-0 because
       // menu popups are max-height flex columns — without it a long list
       // compresses rows to fit instead of scrolling.
-      `relative z-10 flex ${sizeClasses.control} shrink-0 items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.itemPx} cursor-pointer outline-none`,
+      // bookmarkest: coss skin — coss's 28px desktop row (sm:min-h-7) in place of Fluid's control height
+      `relative z-10 flex h-7 shrink-0 items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.itemPx} cursor-pointer outline-none`,
       disabled && "opacity-50 pointer-events-none",
       className
     );
@@ -255,13 +256,8 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
           <span
             className={cn(
               "col-start-1 row-start-1 truncate pt-[0.25em] -mt-[0.25em] pb-[0.25em] -mb-[0.25em] transition-[color,font-variation-settings] duration-80 [text-box:trim-both_cap_alphabetic]",
-              destructive
-                ? isActive
-                  ? "text-destructive"
-                  : "text-destructive/80"
-                : isActive || checked
-                  ? "text-foreground"
-                  : "text-muted-foreground"
+              // bookmarkest: coss skin — coss rows read in the foreground colour, lit or not
+              destructive ? (isActive ? "text-destructive" : "text-destructive/80") : "text-foreground"
             )}
             style={{
               fontVariationSettings: checked

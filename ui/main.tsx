@@ -1,13 +1,16 @@
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { PlusIcon, SettingsIcon, TriangleAlertIcon, WifiOffIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { Account, Api, AppEvent, Facets } from "../src/contracts.ts";
+import type { Api, AppEvent, Facets } from "../src/contracts.ts";
 import { Add } from "./add.tsx";
 import { api } from "./api.ts";
 import { Feed, type Filter } from "./feed.tsx";
-import { Filters } from "./filters.tsx";
+import { combine, Filters, type Single } from "./filters.tsx";
+import { PageView } from "./notes/page.tsx";
+import { NotesTree } from "./notes/tree.tsx";
 import { Settings } from "./settings.tsx";
+import { Syncing } from "./syncing.tsx";
 import { TopBar, type View } from "./topbar.tsx";
 import { Button } from "@/components/fluid/button";
 import {
@@ -29,27 +32,70 @@ const VIEW = "bookmarkest.view";
 
 function App() {
   const [plugins, setPlugins] = useState<Api["GET /api/plugins"]["out"]>([]);
-  const [accounts, setAccounts] = useState<Account[]>();
+  const [accounts, setAccounts] = useState<Api["GET /api/accounts"]["out"]>();
   const [facets, setFacets] = useState<Facets>();
-  const [filter, setFilter] = useState<Filter>({});
+  // The selection, in the order it was made: one sidebar row, or what the search combined.
+  const [filters, setFilters] = useState<Single[]>([]);
+  const filter = useMemo(() => combine(filters), [filters]);
   const [bookmarksChanged, setBookmarksChanged] = useState(0);
   const [online, setOnline] = useState(true);
   // null while closed; otherwise the section Settings opens on ("" for its default).
   const [settings, setSettings] = useState<string | null>(null);
   const [view, setView] = useState<View>(() => {
     try {
-      return localStorage.getItem(VIEW) === "table" ? "table" : "feed";
+      const saved = localStorage.getItem(VIEW);
+      return saved === "table" || saved === "grid" ? saved : "feed";
     } catch {
       return "feed";
     }
   });
   const [adding, setAdding] = useState(false);
+  const [page, setPage] = useState<string>();
+  const research = useRef<string>(undefined); // a search typed while a page was open, for the Feed once it is back
   const { setOpenMobile } = useSidebar();
+  const pickFilters = (next: Single[]) => {
+    setFilters(next);
+    setPage(undefined);
+  };
+  // A sidebar row replaces the whole selection.
+  const pickFilter = (next: Single) => pickFilters(Object.values(next).some(Boolean) ? [next] : []);
+  // The timeline asks for everything ({}) or adds the tag clicked on a post ({ ...filter, tag }).
+  const fromFeed = (next: Filter) => setFilters(typeof next.tag === "string" ? [...filters.filter((f) => f.tag !== next.tag), { tag: next.tag }] : []);
+
+  useEffect(() => {
+    const onPage = (e: Event) => {
+      setPage((e as CustomEvent<string | undefined>).detail);
+      setOpenMobile(false);
+    };
+    const onCreator = (e: Event) => pickFilter((e as CustomEvent<Single>).detail);
+    addEventListener("bookmarkest:open-page", onPage);
+    addEventListener("bookmarkest:creator", onCreator);
+    return () => {
+      removeEventListener("bookmarkest:open-page", onPage);
+      removeEventListener("bookmarkest:creator", onCreator);
+    };
+  }, []);
+  // Searching leaves the page for the library; the Feed mounts first (child effects run before this one), then hears it again.
+  useEffect(() => {
+    if (!page) {
+      if (research.current !== undefined) dispatchEvent(new CustomEvent("bookmarkest:search", { detail: research.current }));
+      research.current = undefined;
+      return;
+    }
+    const onSearch = (e: Event) => {
+      const q = (e as CustomEvent<string>).detail;
+      if (!q.trim()) return;
+      research.current = q;
+      setPage(undefined);
+    };
+    addEventListener("bookmarkest:search", onSearch);
+    return () => removeEventListener("bookmarkest:search", onSearch);
+  }, [page]);
 
   function apply(e: AppEvent) {
     if (e.type === "account") {
       const a = e.account;
-      setAccounts((list = []) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? a : x)) : [...list, a]));
+      setAccounts((list = []) => (list.some((x) => x.id === a.id) ? list.map((x) => (x.id === a.id ? { ...a, count: x.count } : x)) : [...list, { ...a, count: 0 }]));
     } else if (e.type === "account.deleted") {
       setAccounts((list = []) => list.filter((x) => x.id !== e.id));
       setBookmarksChanged((n) => n + 1);
@@ -62,7 +108,10 @@ function App() {
   };
 
   const loadFacets = () => api("GET /api/facets").then(setFacets);
-  useEffect(() => void loadFacets(), [bookmarksChanged]);
+  useEffect(() => {
+    loadFacets();
+    if (bookmarksChanged) api("GET /api/accounts").then(setAccounts); // their saved counts moved
+  }, [bookmarksChanged]);
   const pickView = (next: View) => {
     setView(next);
     try {
@@ -123,15 +172,20 @@ function App() {
       <link rel="stylesheet" href="/plugins.css" precedence="plugins" />
       <Add open={adding} onOpenChange={setAdding} />
       {accounts && <Settings open={settings !== null} onOpenChange={() => setSettings(null)} accounts={accounts} plugins={plugins} apply={apply} section={settings || undefined} />}
-      <Sidebar variant="inset">
+      <Sidebar variant="inset" rail={false}>
         {/* In the desktop window the strip above the button is the title bar: it drags and clears the traffic lights. */}
         <SidebarHeader data-drag-region className="in-data-desktop:pt-10">
-          <Button className="w-full" leadingIcon={PlusIcon} shortcut="C" onClick={() => setAdding(true)}>
+          <Button className="w-full" leadingIcon={PlusIcon} shortcut="A" onClick={() => setAdding(true)}>
             Add link
           </Button>
         </SidebarHeader>
-        <SidebarContent>{facets && <Filters facets={facets} accounts={accounts} plugins={plugins} filter={filter} onFilter={setFilter} />}</SidebarContent>
+        <SidebarContent>
+          {/* While a page is open, or the search combined several, no library row is the selection. */}
+          {facets && <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter} />}
+        </SidebarContent>
+        <NotesTree selected={page} />
         <SidebarFooter>
+          <Syncing accounts={accounts} plugins={plugins} onOpen={openSettings} />
           <SidebarMenu>
             {!online && (
               <SidebarMenuItem className="flex h-8 items-center gap-2 px-2 text-sm text-warning-foreground" role="status">
@@ -154,16 +208,18 @@ function App() {
           facets={facets}
           accounts={accounts ?? []}
           plugins={plugins}
-          filter={filter}
-          onFilter={setFilter}
+          filters={filters}
+          onFilters={pickFilters}
           onAdd={() => setAdding(true)}
           onSettings={openSettings}
           view={view}
           onView={pickView}
         />
         <div className="min-h-0 flex-1">
-          {accounts && (
-            <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={setFilter} tags={facets?.tags ?? []} refresh={bookmarksChanged} view={view} />
+          {page ? (
+            <PageView id={page} plugins={plugins} tags={facets?.tags ?? []} refresh={bookmarksChanged} />
+          ) : accounts && (
+            <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} tags={facets?.tags ?? []} refresh={bookmarksChanged} view={view} />
           )}
         </div>
       </SidebarInset>
@@ -176,7 +232,7 @@ createRoot(document.getElementById("root")!).render(
   <CSPProvider disableStyleElements>
     <FluidProvider>
       <ToastProvider>
-        <SidebarProvider width="15rem">
+        <SidebarProvider width="15rem" shortcut={null}>
           <App />
         </SidebarProvider>
       </ToastProvider>

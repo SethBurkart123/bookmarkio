@@ -34,7 +34,7 @@ const call = async (route: string, body?: unknown) => {
 };
 const list = (): Promise<Source[]> => call("GET /api/sources");
 const source = async (location: string) => (await list()).find((s) => s.location === location);
-const plugins = async (): Promise<{ id: string; name: string }[]> => call("GET /api/plugins");
+const plugins = async (): Promise<{ id: string; name: string }[]> => (await call("GET /api/plugins")).map(({ id, name }: { id: string; name: string }) => ({ id, name }));
 const write = (file: string, text: string) => {
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, text);
@@ -62,7 +62,11 @@ function commit(dir: string, message: string) {
 test("a folder outside the repo is a live location: its plugins import bookmarkest, load, render and hot-reload", async () => {
   const ext = join(tmp, "dev");
   write(join(ext, "extp.ts"), plugin("extp", "Ext"));
-  expect(await call("POST /api/sources", { location: ext })).toMatchObject({ kind: "folder", removable: true, plugins: [{ id: "extp", name: "Ext", state: "active" }] });
+  write(join(ext, "plugins.json"), JSON.stringify([{ id: "extp", name: "Ext", description: "Saved exts" }]));
+  expect(await call("POST /api/sources", { location: ext })).toMatchObject({ kind: "folder", removable: true, plugins: [{ id: "extp", name: "Ext", description: "Saved exts", state: "active" }] });
+  write(join(ext, "plugins.json"), " ".repeat(256 * 1024 + 1));
+  expect((await source(ext))?.error).toBe("plugins.json is larger than 256 KB");
+  write(join(ext, "plugins.json"), JSON.stringify([{ id: "extp", name: "Ext", description: "Saved exts" }]));
   expect(await plugins()).toContainEqual({ id: "extp", name: "Ext" });
 
   store.saveBookmark(bookmark("extp"));
@@ -188,7 +192,7 @@ test("Git sources: catalogue without running code, install, update, uninstall, r
 test("Git sources: plugins at the root without plugins.json, failures and install_plugin over MCP", async () => {
   const url = `file://${gitRepo("loose-repo", { "gamma.ts": plugin("gamma", "Gamma"), "plugins.json": "{ not json" })}`;
   mine.push(join(paths.personal, "gamma.ts"));
-  expect((await call("POST /api/sources", { location: url })).plugins).toEqual([{ id: "gamma", name: "gamma", state: "available" }]);
+  expect(await call("POST /api/sources", { location: url })).toMatchObject({ error: "plugins.json is not valid JSON", plugins: [{ id: "gamma", name: "gamma", state: "available" }] });
 
   const failed = await call("POST /api/sources", { location: `file://${join(tmp, "no-repo")}` });
   expect(failed.status).toBe(400);

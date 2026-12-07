@@ -17,9 +17,11 @@ const PHRASE_BONUS = 0.1; // the query's words in order: an entity or a remember
 type Entry = { hash: string; vec?: Float32Array; embedded?: Promise<void> };
 type Job = { id: string; entry: Entry; prompt: string; done: PromiseWithResolvers<void> };
 
-export function createSearchIndex(): SearchIndex {
+/** library: every bookmark id; entries for any other id are dropped (a write that raced its account's delete). */
+export function createSearchIndex(library?: string[]): SearchIndex {
   const db = new Database(paths.searchDb, { create: true });
   db.run("CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, hash TEXT NOT NULL, text TEXT NOT NULL, vec BLOB)");
+  if (library) db.run("DELETE FROM docs WHERE id NOT IN (SELECT value FROM json_each(?))", [JSON.stringify(library)]);
   const insert = db.prepare("INSERT OR REPLACE INTO docs (id, hash, text, vec) VALUES (?, ?, ?, NULL)");
   const saveVec = db.prepare("UPDATE docs SET vec = ? WHERE id = ?");
   // Word index rebuilt from docs.text on every start (~0.2s), so search.db needs no migration.
@@ -58,6 +60,7 @@ export function createSearchIndex(): SearchIndex {
 
   const queue: Job[] = [];
   let draining = false;
+  let failing = false; // logs a model failure once, not once per batch
 
   // Batch by padded size, since every text in a batch is padded to the longest one.
   function takeBatch(): Job[] {
@@ -78,6 +81,7 @@ export function createSearchIndex(): SearchIndex {
       const batch = takeBatch();
       try {
         const vecs = await embed(batch.map((job) => job.prompt));
+        failing = false;
         batch.forEach((job, i) => {
           // Skip bookmarks removed or changed while this batch was embedding.
           if (entries.get(job.id) === job.entry) {
@@ -87,9 +91,11 @@ export function createSearchIndex(): SearchIndex {
           job.done.resolve();
         });
       } catch (e) {
+        if (!failing) console.error(`search: embedding failed, bookmarks stay found by their words until the next upsert retries: ${e}`);
+        failing = true;
         batch.forEach((job) => {
           job.entry.embedded = undefined; // the next upsert retries
-          job.done.reject(e);
+          job.done.resolve();
         });
       }
     }

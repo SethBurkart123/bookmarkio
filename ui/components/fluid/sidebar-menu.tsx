@@ -875,14 +875,15 @@ SidebarMenuSubItem.displayName = "SidebarMenuSubItem";
  *  icons) render as flex siblings after it — outside the text-box-trimmed
  *  span, which would clip an inline SVG, and where `ml-auto` can push a
  *  trailing control to the row's end. */
+// The app's rows: full-contrast at rest, medium (not semibold) when selected.
+const MEDIUM = "'wght' 500, 'opsz' 16";
+
 function MenuRowLabel({
   content,
-  lit,
   emphasized,
   textClass,
 }: {
   content: ReactNode;
-  lit: boolean;
   emphasized: boolean;
   textClass: string;
 }) {
@@ -900,10 +901,10 @@ function MenuRowLabel({
     return (
       <span
         className={cn(
-          "flex min-w-0 flex-1 items-center gap-2 transition-colors duration-80",
-          lit ? "text-foreground" : "text-muted-foreground",
+          "flex min-w-0 flex-1 items-center gap-2 text-foreground transition-[font-variation-settings] duration-80",
           textClass
         )}
+        style={{ fontVariationSettings: emphasized ? MEDIUM : fontWeights.normal }}
       >
         {content}
       </span>
@@ -921,7 +922,7 @@ function MenuRowLabel({
             and the negative margins cancel it out of the row's height. */}
         <span
           className="col-start-1 row-start-1 invisible truncate pt-[0.25em] -mt-[0.25em] pb-[0.25em] -mb-[0.25em] [text-box:trim-both_cap_alphabetic]"
-          style={{ fontVariationSettings: fontWeights.semibold }}
+          style={{ fontVariationSettings: MEDIUM }}
           aria-hidden="true"
         >
           {label}
@@ -929,11 +930,10 @@ function MenuRowLabel({
         {/* Visible: animates between weights in the same cell */}
         <span
           className={cn(
-            "col-start-1 row-start-1 truncate pt-[0.25em] -mt-[0.25em] pb-[0.25em] -mb-[0.25em] transition-[color,font-variation-settings] duration-80 [text-box:trim-both_cap_alphabetic]",
-            lit ? "text-foreground" : "text-muted-foreground"
+            "col-start-1 row-start-1 truncate pt-[0.25em] -mt-[0.25em] pb-[0.25em] -mb-[0.25em] text-foreground transition-[font-variation-settings] duration-80 [text-box:trim-both_cap_alphabetic]"
           )}
           style={{
-            fontVariationSettings: emphasized ? fontWeights.semibold : fontWeights.normal,
+            fontVariationSettings: emphasized ? MEDIUM : fontWeights.normal,
           }}
         >
           {label}
@@ -1092,7 +1092,7 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
             />
           </span>
         )}
-        <MenuRowLabel content={content} lit={lit} emphasized={effectiveActive} textClass={textClass} />
+        <MenuRowLabel content={content} emphasized={effectiveActive} textClass={textClass} />
         {status === "unread" && <span className="sr-only">, unread</span>}
       </>
     );
@@ -1542,7 +1542,6 @@ const SidebarMenuSubButton = forwardRef<HTMLAnchorElement, SidebarMenuSubButtonP
               steps down. */}
           <MenuRowLabel
             content={content}
-            lit={lit}
             emphasized={isActive}
             textClass={size === "sm" ? typeClass("body", "compact") : sizeClasses.text}
           />

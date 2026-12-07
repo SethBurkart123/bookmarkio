@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { NeedsAuth, type Access, type AppEvent, type Bookmark, type Facets, type Item, type RenderedBookmark, type Sync } from "../src/contracts";
+import { ADDED, merge, moveLinks } from "../src/links";
 import { createMedia } from "../src/media";
 import { paths } from "../src/paths";
 import { createSearchIndex } from "../src/search";
@@ -171,7 +172,7 @@ test("a 100 MB page is read only up to the cap", async () => {
 
 test("web needs no account: plugins, connect, accounts, facets and sync", async () => {
   const plugins = await (await fetch(server.url + "/api/plugins")).json();
-  expect(plugins).toContainEqual({ id: "web", name: "Links" });
+  expect(plugins).toContainEqual({ id: "web", name: "Links", canFetch: false });
   expect(await json(await post("/api/accounts", { plugin: "web" }))).toEqual({ status: 400, body: { error: "Cannot connect web: web has nothing to sign in to" } });
   expect(store.accounts().some((a) => a.plugin === "web")).toBe(false);
   const facets: Facets = await (await fetch(server.url + "/api/facets")).json();
@@ -249,10 +250,10 @@ test("without a usable account a pasted link falls back to the public page, stil
   expect(requested).toContain("/post/3");
 }, 60_000);
 
-test("refresh merges the fresh read and keeps tags, note, collections, savedAt and saved media", async () => {
+test("refresh merges the fresh read, clears partial, and keeps tags, note, collections, savedAt and saved media", async () => {
   postAccount();
   const image = { type: "image" as const, url: at("/img.png"), path: "post-acc/kept.png", bytes: 100 };
-  store.saveBookmark(synced("4", { note: "mine", attachments: [image] }));
+  store.saveBookmark(synced("4", { note: "mine", attachments: [image], partial: true }));
   posts["4"] = { externalId: "4", url: at("/post/4"), title: "Thread", text: "zebra walrus thread", attachments: [{ type: "image", url: at("/img.png") }], savedAt: "2030-01-01T00:00:00.000Z" };
   const events: AppEvent[] = [];
   const unsubscribe = subscribe((e) => events.push(e));
@@ -263,10 +264,35 @@ test("refresh merges the fresh read and keeps tags, note, collections, savedAt a
   expect(body).toMatchObject({ id: "post-acc:4", title: "Thread", text: "zebra walrus thread", note: "mine", tags: ["keep"], collections: ["Likes"], savedAt: "2026-01-01T00:00:00.000Z", attachments: [image] });
   expect(body.html).toBe('<p class="post">zebra walrus thread</p>');
   expect(store.bookmark("post-acc:4")).toMatchObject({ text: "zebra walrus thread", attachments: [image] });
+  expect(store.bookmark("post-acc:4")?.partial).toBeUndefined();
   expect(events).toContainEqual({ type: "bookmark", id: "post-acc:4", accountId: "post-acc" });
   const found = (await (await fetch(server.url + "/api/bookmarks?q=zebra%20quokka")).json()) as Bookmark[];
   expect(found.map((b) => b.id)).toContain("post-acc:4");
 }, 60_000);
+
+test("a refresh keeps every saved file: matched by URL path across rotated hosts and queries, kept when left out", async () => {
+  const saved = (url: string, path: string) => ({ type: "image" as const, url, path });
+  const stored = { ...synced("m"), attachments: [saved("https://a.cdn/x.jpg?sig=1", "m/x.jpg"), saved("https://a.cdn/gone.jpg", "m/gone.jpg"), { type: "image" as const, url: "https://a.cdn/unsaved.jpg" }] };
+  const fresh = [{ type: "image" as const, url: "https://b.cdn/new.jpg" }, { type: "image" as const, url: "https://b.cdn/x.jpg?sig=2" }];
+  expect(merge(stored, { ...stored, attachments: fresh }).attachments).toEqual([fresh[0]!, saved("https://b.cdn/x.jpg?sig=2", "m/x.jpg"), saved("https://a.cdn/gone.jpg", "m/gone.jpg")]);
+  expect(merge(stored, { ...stored, attachments: [] }).attachments).toEqual([saved("https://a.cdn/x.jpg?sig=1", "m/x.jpg"), saved("https://a.cdn/gone.jpg", "m/gone.jpg")]);
+});
+
+test("links from before the Added rename move once; a real collection called Links stays", () => {
+  store.setSetting("linksMoved", false);
+  store.saveAccount({ id: "mv-tube", plugin: "tube", profile: "mv", status: "idle", enabled: true, feeds: [{ id: "pl", name: "Links" }] });
+  const row = (id: string, plugin: string, accountId: string, collections: string[]) =>
+    store.saveBookmark({ id, plugin, accountId, externalId: id, url: "u", text: "", savedAt: "2026", attachments: [], meta: {}, collections, tags: [] });
+  row("mv:web", "web", "web", ["Links", ADDED]);
+  row("mv:pasted", "post", "mv-post", ["Links"]);
+  row("mv:playlist", "tube", "mv-tube", ["Links"]);
+  row("mv:both", "post", "mv-post", ["Links", "Likes"]);
+  moveLinks();
+  row("mv:later", "web", "web", ["Links"]);
+  moveLinks();
+  const collections = (id: string) => store.bookmark(id)?.collections;
+  expect(["mv:web", "mv:pasted", "mv:playlist", "mv:both", "mv:later"].map(collections)).toEqual([[ADDED], [ADDED], ["Links"], ["Links", "Likes"], ["Links"]]);
+});
 
 test("refresh refuses a plugin without fetch (400), a signed-out account (409) and a vanished post (404)", async () => {
   expect(await json(await refresh(`web:${at("/article")}`))).toEqual({ status: 400, body: { error: "Links cannot reload single posts" } });

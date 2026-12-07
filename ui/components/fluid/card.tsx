@@ -332,8 +332,13 @@ const Card = forwardRef<HTMLDivElement, CardProps>(
     // it draws a visible frame; a borderless separated tile has no surface to
     // hug, so it stays unclipped and its media reads as a plain square, and a
     // card in a continuous block leans on the shared group frame for both.
+    // bookmarkest: coss skin — a standalone card's frame: border, card fill, soft shadow and a
+    // before: edge shade, drawn inset because overflow-hidden would clip coss's outer one.
     const tileShape = !group
-      ? cn(shape.container, "overflow-hidden")
+      ? cn(
+          shape.container,
+          "overflow-hidden border bg-card not-dark:bg-clip-padding text-card-foreground shadow-xs/5 before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:shadow-[inset_0_-1px_--theme(--color-black/4%)] dark:before:shadow-[inset_0_1px_--theme(--color-white/6%)]"
+        )
       : separated && outlined
         ? cn(shape.container, "overflow-hidden border border-border/60")
         : "";

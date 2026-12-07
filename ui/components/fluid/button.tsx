@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { omit } from "@/lib/omit";
 import { useShape } from "@/lib/shape-context";
 import { useSizeVariant } from "@/lib/size-context";
-import { KeyCaps, ariaKeyShortcuts } from "@/lib/key-cap";
+import { ariaKeyShortcuts } from "@/lib/key-cap";
 
 const buttonVariants = cva(
   [
@@ -26,21 +26,22 @@ const buttonVariants = cva(
     "transition-colors duration-80",
     // A loading button is disabled too, but stays at full strength: aria-busy
     // marks it as working, not unavailable.
-    "disabled:not-aria-busy:opacity-50 disabled:pointer-events-none",
-    "focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)]",
+    "disabled:not-aria-busy:opacity-64 disabled:pointer-events-none",
+    // bookmarkest: coss skin — focus ring, quieter svg
+    "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background [&_svg:not([class*='opacity-'])]:opacity-80",
   ],
   {
     variants: {
       variant: {
-        primary: "text-background",
-        secondary: "text-foreground",
+        // bookmarkest: coss skin — label colours
+        primary: "text-primary-foreground",
+        secondary: "text-secondary-foreground",
         tertiary: "text-foreground",
-        ghost: "text-muted-foreground hover:text-foreground",
+        ghost: "text-foreground",
         // Tailwind reds, with their values as fallbacks for projects that
         // haven't emitted them. A red-500 wash in both themes under a
         // red-700 label (light) or a red-400 label (dark).
-        destructive:
-          "[--btn-red:var(--color-red-500,oklch(63.7%_0.237_25.331))] text-[color:light-dark(var(--color-red-700,oklch(50.5%_0.213_27.518)),var(--color-red-400,oklch(70.4%_0.191_22.216)))]",
+        destructive: "text-white",
       },
       // The two-step size ladder shared by every control — see /docs/sizes.
       // default = 36px control height, compact = 28px for dense surfaces.
@@ -118,34 +119,19 @@ interface ButtonProps
   active?: boolean;
 }
 
-/* Press effect: the surface layer sits 1px inside the button and a
-   same-color box-shadow spread fills it back out to the full bounds.
-   Pressing collapses the spread, shrinking the surface by exactly 1px per
-   side at any width — a scale would warp (2% of a 400px button is 8px
-   sideways but under 1px vertically). Primary's fills are opaque
-   color-mix()es. Secondary's are see-through (--tint), so it takes on the
-   surface or tinted banner under it; its fill and spread ring still never
-   double up, since an outer shadow renders only outside the surface box. */
+/* bookmarkest: coss skin — each variant's border, fill, shadow and before:
+   edge, on the surface layer. Pressing still shrinks the surface 1px per side
+   (inset-0 → inset-px), Fluid's press. */
+const highlight =
+  "group-enabled:inset-shadow-[0_1px_--theme(--color-white/16%)] group-active:inset-shadow-[0_1px_--theme(--color-black/8%)] shadow-xs group-active:shadow-none group-disabled:shadow-none";
+const edge =
+  "border-input bg-popover not-dark:bg-clip-padding shadow-xs/5 group-active:shadow-none group-disabled:shadow-none before:shadow-[0_1px_--theme(--color-black/4%)] group-active:before:shadow-none group-disabled:before:shadow-none dark:bg-input/32 dark:before:shadow-[0_-1px_--theme(--color-white/6%)] dark:group-active:before:shadow-[0_-1px_--theme(--color-white/2%)] dark:group-disabled:before:shadow-[0_-1px_--theme(--color-white/2%)]";
 const bgVariants: Record<string, string> = {
-  primary:
-    "[--btn-bg:var(--foreground)] group-hover:[--btn-bg:color-mix(in_oklab,var(--foreground)_90%,var(--background))] group-active:[--btn-bg:color-mix(in_oklab,var(--foreground)_80%,var(--background))] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]",
-  secondary:
-    "[--btn-bg:var(--tint)] group-hover:[--btn-bg:var(--tint-hover)] group-active:[--btn-bg:var(--tint)] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]",
-  // The border ring is an outer 1px shadow at rest that hands off to an
-  // inset 1px shadow when pressed, so the ring moves inward with the
-  // surface. The translucent fill only ever reaches the ring's inner edge
-  // (exactly the surface box), so it needs no spread of its own.
-  tertiary:
-    "bg-transparent shadow-[0_0_0_1px_var(--border),inset_0_0_0_0px_var(--border)] group-hover:bg-hover group-active:bg-active group-active:shadow-[0_0_0_0px_var(--border),inset_0_0_0_1px_var(--border)]",
-  // Translucent fill + same-color spread never double up: outer shadows
-  // render only outside the surface box.
-  ghost:
-    "bg-transparent shadow-[0_0_0_1px_transparent] group-hover:bg-hover group-hover:shadow-[0_0_0_1px_var(--hover)] group-active:bg-active group-active:shadow-[0_0_0_0px_var(--active)]",
-  // shadcn's destructive, a red wash under red text, a step stronger:
-  // 15% at rest and 25% on hover, 20/30 in dark mode. Pressing returns
-  // to the rest wash, as secondary does.
-  destructive:
-    "[--btn-bg:light-dark(color-mix(in_oklab,var(--btn-red)_15%,transparent),color-mix(in_oklab,var(--btn-red)_20%,transparent))] group-hover:[--btn-bg:light-dark(color-mix(in_oklab,var(--btn-red)_25%,transparent),color-mix(in_oklab,var(--btn-red)_30%,transparent))] group-active:[--btn-bg:light-dark(color-mix(in_oklab,var(--btn-red)_15%,transparent),color-mix(in_oklab,var(--btn-red)_20%,transparent))] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]",
+  primary: `border-primary bg-primary shadow-primary/24 group-hover:bg-primary/90 ${highlight}`,
+  secondary: "border-transparent bg-secondary group-hover:bg-secondary/90 group-active:bg-secondary/80",
+  tertiary: `${edge} group-hover:bg-accent/50 dark:group-hover:bg-input/64`,
+  ghost: "border-transparent group-hover:bg-accent group-active:bg-accent",
+  destructive: `border-destructive bg-destructive shadow-destructive/24 group-hover:bg-destructive/90 ${highlight}`,
 };
 
 /* A loading button's fill: each variant above minus its group-hover: and
@@ -156,24 +142,18 @@ const loadingBgVariants: Record<string, string> = Object.fromEntries(
     variant,
     classes
       .split(" ")
-      .filter((c) => !c.startsWith("group-hover:") && !c.startsWith("group-active:"))
+      .filter((c) => !c.includes("group-hover:") && !c.includes("group-active:"))
       .join(" "),
   ])
 );
 
-/* Forced-active (`active` prop): pressed colors at full size; the
-   geometric press-collapse still reacts on top. */
+/* Forced-active (`active` prop): the hover/pressed fill held at full size. */
 const activeBgVariants: Record<string, string> = {
-  primary:
-    "[--btn-bg:color-mix(in_oklab,var(--foreground)_80%,var(--background))] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]",
-  secondary:
-    "[--btn-bg:var(--tint)] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]",
-  tertiary:
-    "bg-active shadow-[0_0_0_1px_var(--border),inset_0_0_0_0px_var(--border)] group-active:shadow-[0_0_0_0px_var(--border),inset_0_0_0_1px_var(--border)]",
-  ghost:
-    "bg-active shadow-[0_0_0_1px_var(--active)] group-active:shadow-[0_0_0_0px_var(--active)]",
-  destructive:
-    "[--btn-bg:light-dark(color-mix(in_oklab,var(--btn-red)_25%,transparent),color-mix(in_oklab,var(--btn-red)_30%,transparent))] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]",
+  primary: `${bgVariants.primary} bg-primary/90`,
+  secondary: `${bgVariants.secondary} bg-secondary/90`,
+  tertiary: `${bgVariants.tertiary} bg-accent/50 dark:bg-input/64`,
+  ghost: `${bgVariants.ghost} bg-accent`,
+  destructive: `${bgVariants.destructive} bg-destructive/90`,
 };
 
 const Button = forwardRef<HTMLButtonElement, ButtonProps>(
@@ -236,12 +216,10 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       resolvedSize === "compact" || resolvedSize === "icon-compact";
     const iconSize = isCompact ? 14 : 16;
     const hasShortcut = !isIconOnly && shortcut != null && shortcut.length > 0;
-    // The caps sit on the button's own fill: light on a primary button,
-    // the usual tint on the others.
+    // bookmarkest: coss skin — a quiet key hint; ms-auto sends it to the end of a stretched button.
+    // Hidden from assistive tech: the shortcut reaches it as aria-keyshortcuts.
     const shortcutCaps = hasShortcut ? (
-      // Hidden from assistive tech, so the button's name stays its label:
-      // the shortcut reaches it as aria-keyshortcuts instead.
-      <KeyCaps aria-hidden keys={shortcut} tone={(variant ?? "primary") === "primary" ? "inverted" : "default"} />
+      <kbd aria-hidden className="ms-auto font-sans text-xs opacity-64">{[shortcut].flat().join("")}</kbd>
     ) : null;
     const shape = useShape();
     // The trigger of an open popup holds the pressed look: the pointer has
@@ -263,11 +241,13 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         <span
           aria-hidden
           className={cn(
-            "absolute inset-px rounded-[inherit] transition-[box-shadow,background-color] [transition-duration:180ms,80ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1),ease] group-active:[transition-duration:80ms,80ms]",
+            // bookmarkest: coss skin — bordered surface with a before: edge layer
+            "absolute inset-0 group-active:inset-px rounded-[inherit] border before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] transition-[inset,box-shadow,background-color] [transition-duration:180ms,180ms,80ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1),cubic-bezier(0.23,1,0.32,1),ease] group-active:[transition-duration:80ms,80ms,80ms]",
             bgClass
           )}
         />
-        <span className="relative inline-flex items-center justify-center gap-[inherit]">
+        {/* bookmarkest: stretches with the button and takes its justify, so `w-full justify-start` puts the label left and the key hint right */}
+        <span className="relative inline-flex flex-1 items-center justify-[inherit] gap-[inherit]">
           {loading ? (
             <>
               <span className="flex items-center justify-center gap-[inherit] opacity-0">

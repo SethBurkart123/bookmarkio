@@ -470,20 +470,31 @@
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
 }
-/* bookmarkest: Fluid's variables mapped onto the app's tokens, once, here. One blue accent; in dark, Fluid's surface ladder
-   starts on our three steps and climbs as gently above them, so a dialog (level 5) sits just over a popover. */
+/* bookmarkest: Fluid's variables mapped onto the app's coss tokens, once, here. The coss tokens switch with the OS
+   scheme themselves, and this block comes after Fluid's dark block, so one :root covers light and dark.
+   Ladder: page and content panel (levels 1-2) are coss --background; every raised surface — menus (3), dialog (5),
+   menus inside a dialog (7) — is coss --popover, as every coss popup and dialog was. Shadows are coss's recipes with
+   no ring or highlight: the 1px border and the before: highlight come from the coss classes on each surface. */
 /* color-scheme: Fluid's destructive button uses light-dark(), which only resolves where a colour scheme is declared. */
-:root { --fluid-accent: var(--brand); --focus-ring: var(--ring); color-scheme: light dark; }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --surface-1: var(--background); --surface-2: var(--card); --surface-3: var(--popover);
-    --surface-4: color-mix(in srgb, var(--color-neutral-950) 90%, var(--color-white));
-    --surface-5: color-mix(in srgb, var(--color-neutral-950) 89%, var(--color-white));
-    --surface-6: color-mix(in srgb, var(--color-neutral-950) 88%, var(--color-white));
-    --surface-7: color-mix(in srgb, var(--color-neutral-950) 87%, var(--color-white));
-    --surface-8: color-mix(in srgb, var(--color-neutral-950) 86%, var(--color-white));
-  }
+:root {
+  color-scheme: light dark;
+  --fluid-accent: var(--brand); --focus-ring: var(--ring);
+  --surface-1: var(--background); --surface-2: var(--background);
+  --surface-3: var(--popover); --surface-4: var(--popover); --surface-5: var(--popover);
+  --surface-6: var(--popover); --surface-7: var(--popover); --surface-8: var(--popover);
+  --shadow-1: 0 0 #0000;
+  --shadow-2: 0 1px 3px 0 rgb(0 0 0 / 5%), 0 1px 2px -1px rgb(0 0 0 / 5%); /* shadow-sm/5 */
+  --shadow-3: 0 10px 15px -3px rgb(0 0 0 / 5%), 0 4px 6px -4px rgb(0 0 0 / 5%); /* shadow-lg/5 */
+  --shadow-4: var(--shadow-3); --shadow-5: var(--shadow-3); --shadow-6: var(--shadow-3);
+  --shadow-7: var(--shadow-3); --shadow-8: var(--shadow-3);
+  --hover: var(--accent); --active: var(--accent);
+  --tint: var(--secondary); --tint-hover: color-mix(in srgb, var(--secondary) 90%, transparent);
 }
+/* coss's sidebar: the window is --sidebar, rows hover and select on --sidebar-accent, text is --sidebar-foreground
+   until the row is hovered or current. */
+[data-slot="sidebar-wrapper"]:has([data-variant="inset"]) { background-color: var(--sidebar); }
+[data-sidebar="sidebar"] { --hover: var(--sidebar-accent); --active: var(--sidebar-accent); --foreground: var(--sidebar-foreground); }
+[data-sidebar="sidebar"] :is(button, a):is(:hover, [aria-current="page"]) { --foreground: var(--sidebar-accent-foreground); }
 /* Fluid animates font weight on hover and selection, which needs a variable font with a wght axis. */
 @font-face { font-family: "Inter"; src: url("./fonts/InterVariable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @theme { --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif; }

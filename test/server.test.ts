@@ -27,6 +27,7 @@ const index = { upsert: mock(), remove: mock(async (_id: string) => {}), search:
 const sync = {
   start: mock(),
   run: mock(async (_id: string) => {}),
+  cancel: mock((_id: string) => {}),
   test: mock(async () => ({ feeds: [], log: ["fake test"] })),
   log: mock(() => ["line 1"]),
 } as unknown as Sync;
@@ -64,11 +65,20 @@ test("creating an account signs in, then goes idle and syncs", async () => {
   expect((await post("/api/accounts", { plugin: "nope" })).status).toBe(400);
 });
 
-test("plugins list their login URL", async () => {
-  expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srv", name: "SRV", loginUrl: "https://srv.test/login" });
+test("plugins list their login URL and whether they read single posts", async () => {
+  expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srv", name: "SRV", loginUrl: "https://srv.test/login", canFetch: false });
 });
 
-test("PATCH sets media, enabled and feedsOff independently; switching an account back on syncs it", async () => {
+test("the accounts list carries each account's identity and saved count", async () => {
+  store.saveAccount({ id: "cnt", plugin: "srv", profile: "cnt", status: "idle", enabled: true, identity: { name: "Ann", handle: "@ann" } });
+  store.saveAccount({ id: "cnt-2", plugin: "srv", profile: "cnt-2", status: "idle", enabled: true });
+  for (const n of [1, 2]) store.saveBookmark(bookmark("cnt", "srv", n, "x"));
+  const list = (await (await api("/api/accounts")).json()) as (Account & { count: number })[];
+  expect(list.filter((a) => a.id.startsWith("cnt"))).toMatchObject([{ id: "cnt", count: 2, identity: { name: "Ann", handle: "@ann" } }, { id: "cnt-2", count: 0 }]);
+  for (const id of ["cnt", "cnt-2"]) store.deleteAccount(id);
+});
+
+test("PATCH sets media, enabled, feedsOff and full independently; switching an account back on syncs it", async () => {
   store.saveAccount({ id: "sw", plugin: "srv", profile: "sw", status: "idle", enabled: true });
   const patch = async (body: unknown) => {
     const res = await api("/api/accounts/sw", { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
@@ -77,6 +87,7 @@ test("PATCH sets media, enabled and feedsOff independently; switching an account
   const media = { ...DEFAULT_MEDIA_POLICY, videos: true };
   expect(await patch({ media })).toMatchObject({ media, enabled: true });
   expect(await patch({ feedsOff: ["likes", "gone-feed"] })).toMatchObject({ media, enabled: true, feedsOff: ["likes", "gone-feed"] });
+  expect(await patch({ full: true })).toMatchObject({ media, enabled: true, feedsOff: ["likes", "gone-feed"], full: true });
   (sync.run as any).mockClear();
   expect(await patch({ enabled: false })).toMatchObject({ media, enabled: false, feedsOff: ["likes", "gone-feed"] });
   expect(sync.run).not.toHaveBeenCalled();
@@ -88,6 +99,9 @@ test("PATCH sets media, enabled and feedsOff independently; switching an account
   expect(await patch({ feedsOff: "likes" })).toBe(400);
   expect(await patch({ media: { enabled: true } })).toBe(400);
   expect(store.account("sw")).toEqual(cleared);
+  expect((await post("/api/accounts/sw/cancel", {})).status).toBe(200);
+  expect(sync.cancel).toHaveBeenCalledWith("sw");
+  expect((await post("/api/accounts/nope/cancel", {})).status).toBe(404);
 });
 
 test("bookmarks render through plugins, escape, fall back, and follow search order", async () => {
@@ -117,6 +131,58 @@ test("collection and tag filters, with and without q", async () => {
   expect(await ids("/api/bookmarks?q=x&tag=flt-ui&limit=1&offset=1")).toEqual(["flt:3"]);
 });
 
+test("each sort both ways with ties by id; X-Total-Count counts every match; offset pages see each row once", async () => {
+  const row = (n: number, savedAt: string, createdAt: string | undefined, title: string | undefined, author: string | undefined, collections: string[], tags: string[]) =>
+    store.saveBookmark({ ...bookmark("srt", "srt", n, title ? "text" : "Alpha", collections, tags), savedAt, createdAt, title, author });
+  row(1, "2026-01-02", "2025-03", "beta", "ann", ["SrtA"], ["srt-t"]);
+  row(2, "2026-01-02", "2025-03", undefined, "Ann", ["SrtA"], []); // shows its text, "Alpha"
+  row(3, "2026-01-03", "2025-01", "Beta", "cy", ["SrtB"], ["srt-t"]);
+  row(4, "2026-01-01", undefined, "gamma", undefined, ["SrtA", "SrtB"], []);
+  row(5, "2026-01-03", "2025-02", "alpha", "Bo", [], ["srt-t"]);
+  const desc = { saved: [5, 3, 2, 1, 4], created: [2, 1, 5, 3, 4], title: [4, 3, 1, 5, 2], author: [3, 5, 2, 1, 4] };
+  for (const [sort, order] of Object.entries(desc)) {
+    const expected = order.map((n) => `srt:${n}`);
+    expect(await ids(`/api/bookmarks?plugin=srt&sort=${sort}`)).toEqual(expected);
+    expect(await ids(`/api/bookmarks?plugin=srt&sort=${sort}&dir=asc`)).toEqual(expected.toReversed());
+    for (const dir of ["asc", "desc"]) {
+      const pages = await Promise.all([0, 2, 4].map((offset) => ids(`/api/bookmarks?plugin=srt&sort=${sort}&dir=${dir}&limit=2&offset=${offset}`)));
+      expect(pages.flat()).toEqual(dir === "desc" ? expected : expected.toReversed());
+    }
+  }
+
+  const total = async (query: string) => (await api(`/api/bookmarks?plugin=srt&limit=1&${query}`)).headers.get("X-Total-Count");
+  expect(await total("")).toBe("5");
+  expect(await total("collection=SrtA")).toBe("3");
+  expect(await total("tag=srt-t&collection=SrtB")).toBe("1");
+  searchIds = ["srt:1", "flt:1", "srt:4", "srt:5"];
+  expect(await total("q=x&collection=SrtA")).toBe("2");
+  expect(await ids("/api/bookmarks?q=x&plugin=srt")).toEqual(["srt:1", "srt:4", "srt:5"]);
+  expect(await ids("/api/bookmarks?q=x&plugin=srt&sort=saved&dir=asc")).toEqual(["srt:4", "srt:1", "srt:5"]);
+  expect((await api("/api/bookmarks?sort=views")).status).toBe(400);
+});
+
+test("scope: any of several platforms or platform/collection pairs, with every tag on top; the total follows", async () => {
+  store.saveBookmark(bookmark("sx", "scx", 1, "a", ["Bookmarks"], ["sc-a", "sc-b"]));
+  store.saveBookmark(bookmark("sx", "scx", 2, "b", ["Likes"], ["sc-a"]));
+  store.saveBookmark(bookmark("sy", "scy", 3, "c", ["Liked videos"], ["sc-a", "sc-b"]));
+  store.saveBookmark(bookmark("sy", "scy", 4, "d", ["Watch later"], []));
+  store.saveBookmark(bookmark("sy", "scy", 5, "e", ["AC/DC & co"], ["sc-b"]));
+  store.saveBookmark(bookmark("sy", "scy", 6, "f", ["Likes"], [])); // the same name as an scx collection
+  const both = async (query: string) => {
+    const res = await api(`/api/bookmarks?${query}`);
+    return [((await res.json()) as Bookmark[]).map((b) => b.id), res.headers.get("X-Total-Count")];
+  };
+  const scope = (...values: string[]) => values.map((v) => `scope=${encodeURIComponent(v)}`).join("&");
+  expect(await both(scope("scx", "scy/Liked videos"))).toEqual([["sy:3", "sx:2", "sx:1"], "3"]);
+  expect(await both(scope("scy/Liked videos", "scy/Watch later"))).toEqual([["sy:4", "sy:3"], "2"]);
+  expect(await both(scope("scx/Likes"))).toEqual([["sx:2"], "1"]);
+  expect(await both(scope("scy/AC/DC & co"))).toEqual([["sy:5"], "1"]);
+  expect(await both(`${scope("scx", "scy")}&tag=sc-a&tag=sc-b`)).toEqual([["sy:3", "sx:1"], "2"]);
+  expect(await both(`${scope("scx", "scy")}&plugin=scy&limit=1`)).toEqual([["sy:6"], "4"]);
+  searchIds = ["sy:5", "sx:1", "sy:3", "sx:2"];
+  expect(await both(`q=x&${scope("scx", "scy/AC/DC & co")}&tag=sc-b`)).toEqual([["sy:5", "sx:1"], "2"]);
+});
+
 test("one bookmark renders its detail view; PATCH normalises tags, removes notes, re-indexes", async () => {
   store.saveBookmark({ ...bookmark("one", "srv", 1, "hello"), note: "old" });
   expect((await (await api("/api/bookmarks/one:1")).json()).html).toBe("<p class=detail>hello</p>");
@@ -131,6 +197,13 @@ test("one bookmark renders its detail view; PATCH normalises tags, removes notes
   expect(await (await api("/api/bookmarks/one:1")).json()).toMatchObject({ tags: ["ui", "apps"], note: "new" });
   expect((await patch({ tags: "ui" })).status).toBe(400);
   expect((await api("/api/bookmarks/one:404", { method: "PATCH", body: "{}" })).status).toBe(404);
+});
+
+test("PATCH addTags and removeTags change the stored tags, so a stale view keeps another writer's tag", async () => {
+  store.saveBookmark(bookmark("stale", "srv", 1, "t", [], ["old"]));
+  const patch = (body: unknown) => api("/api/bookmarks/stale:1", { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+  await patch({ addTags: ["agent"] }); // written after the UI read ["old"]
+  expect(await (await patch({ addTags: [" ui "], removeTags: ["old"] })).json()).toMatchObject({ tags: ["agent", "ui"] });
 });
 
 test("facets count collections and tags, with plugin names", async () => {
@@ -152,18 +225,30 @@ test("events stream store changes", async () => {
   controller.abort();
 });
 
-test("media: traversal refused, ranges served", async () => {
+test("media: traversal refused, ranges served, only passive types inline and never as a page", async () => {
   mkdirSync(join(paths.media, "acc"), { recursive: true });
-  await Bun.write(join(paths.media, "acc/clip.bin"), "0123456789");
+  await Bun.write(join(paths.media, "acc/clip.mp4"), "0123456789");
   await Bun.write(join(paths.media, "../secret.txt"), "secret");
   // %2e%2e is normalised away before routing (404); encoded slashes reach the handler (403).
   for (const path of ["/media/..%2fsecret.txt", "/media/acc/..%2f..%2fsecret.txt", "/media/%2e%2e/secret.txt"])
     expect([403, 404]).toContain((await api(path)).status);
-  expect(await (await api("/media/acc/clip.bin")).text()).toBe("0123456789");
-  const ranged = await api("/media/acc/clip.bin", { headers: { Range: "bytes=2-5" } });
-  expect(ranged.status).toBe(206);
+  expect(await (await api("/media/acc/clip.mp4")).text()).toBe("0123456789");
+  const ranged = await api("/media/acc/clip.mp4", { headers: { Range: "bytes=2-5" } });
+  expect([ranged.status, ranged.headers.get("content-type")]).toEqual([206, "video/mp4"]);
   expect(await ranged.text()).toBe("2345");
+
+  for (const [name, type, disposition] of [["page.html", "application/octet-stream", "attachment"], ["logo.svg", "application/octet-stream", "attachment"], ["pic.png", "image/png", null]] as const) {
+    await Bun.write(join(paths.media, "acc", name), "<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>");
+    const { headers } = await api(`/media/acc/${name}`);
+    expect(["content-type", "content-disposition", "content-security-policy", "x-content-type-options"].map((h) => headers.get(h))).toEqual([type, disposition, "sandbox; default-src 'none'", "nosniff"]);
+  }
 });
+
+test("the UI cannot be framed", async () => {
+  const res = await api("/");
+  expect([res.status, res.headers.get("content-security-policy"), res.headers.get("x-frame-options")]).toEqual([200, "frame-ancestors 'none'", "DENY"]);
+  expect(await res.text()).toContain('<div id="root"');
+}, 60_000);
 
 test("deleting an account removes everything; its profile goes with the last account in it", async () => {
   store.saveAccount({ id: "gone", plugin: "srv", profile: "shared", status: "idle", enabled: true });
@@ -192,7 +277,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["add_bookmark", "capture", "connect_account", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_plugins", "list_sources", "read_plugin", "refresh_bookmark", "resume_account", "tag_bookmarks", "test_sync", "write_plugin"],
+    ["add_bookmark", "cancel_sync", "capture", "connect_account", "create_page", "delete_page", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_pages", "list_plugins", "list_sources", "read_page", "read_plugin", "refresh_bookmark", "resume_account", "tag_bookmarks", "test_sync", "update_page", "write_plugin"],
   );
 
   const source = plugin("srvnew", "return html`new`;");
@@ -218,6 +303,7 @@ test("MCP tools over HTTP", async () => {
   expect(text(await tag({ ids: ["mcp:1"], remove: ["kept", "ai"] }))).toEqual([{ id: "mcp:1", tags: ["ui"] }]);
   expect(index.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ id: "mcp:1", tags: ["ui"] }));
   expect((await list({ untagged: true })).map((r: any) => r.id)).toEqual(["mcp:3"]);
+  expect((await list({ tag: ["ui", "ai"], scope: ["mcp"], sort: "saved", dir: "asc" })).map((r: any) => r.id)).toEqual(["mcp:2"]);
   expect((await tag({ ids: ["mcp:3", "mcp:nope"], add: ["x"] })).isError).toBe(true);
   expect(store.bookmark("mcp:3")!.tags).toEqual([]);
   await client.close();
@@ -237,7 +323,7 @@ test("MCP: an agent adds a new platform end to end", async () => {
   expect(await call("write_plugin", { id: "srvadd", source: plugin("srvadd", "return html`a`;") })).toMatchObject({ file: join(paths.personal, "srvadd.ts") });
   expect(await listed("srvadd")).toMatchObject({ name: "SRVADD", loginUrl: "https://srvadd.test/login", loads: true });
 
-  expect(await call("connect_account", { plugin: "srvadd" })).toEqual({ id: "srvadd", plugin: "srvadd", profile: "default", status: "needs_auth", enabled: true });
+  expect(await call("connect_account", { plugin: "srvadd" })).toEqual({ id: "srvadd", plugin: "srvadd", profile: "default", status: "needs_auth", enabled: true, uid: expect.any(String) });
   expect(access.signIn).toHaveBeenLastCalledWith("default", "https://srvadd.test/login");
   finishSignIn();
   await Bun.sleep(20);

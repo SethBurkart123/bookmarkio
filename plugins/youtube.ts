@@ -97,29 +97,43 @@ async function* pages(page: Page, rows: unknown, client: Client) {
     if (seen.has(token)) throw new Error("YouTube repeated a playlist continuation");
     seen.add(token);
     await page.waitForTimeout(1000 + Math.random() * 1000);
-    // Firefox isolates WebCrypto's typed arrays across the page boundary.
-    const cookie = await page.evaluate(() => document.cookie.match(/(?:^|; )SAPISID=([^;]+)/)?.[1]);
-    const now = Math.floor(Date.now() / 1000);
-    const authorization = cookie && `SAPISIDHASH ${now}_${createHash("sha1").update(`${now} ${cookie} ${origin}`).digest("hex")}`;
-    const next = await page.evaluate(async ({ path, token, client, authorization }) => {
-      const { context, key } = client;
-      const url = new URL(path, location.origin);
-      if (key) url.searchParams.set("key", key);
-      const headers: Record<string, string> = { "Content-Type": "application/json",
-        "X-Youtube-Client-Name": String(client.name),
-        "X-Youtube-Client-Version": context.client.clientVersion,
-        "X-Goog-AuthUser": String(client.session ?? 0) };
-      if (authorization) headers.Authorization = authorization;
-      const response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ context, continuation: token }) });
-      return { status: response.status, url: response.url, data: response.ok && response.headers.get("content-type")?.includes("json")
-        ? await response.json() : undefined };
-    }, { path, token, client, authorization });
-    check(next.status, next.url);
-    if (next.data?.responseContext?.mainAppWebResponseContext?.loggedOut)
+    const next = await post(page, path, { continuation: token }, client);
+    if (next?.responseContext?.mainAppWebResponseContext?.loggedOut)
       throw new NeedsAuth("YouTube signed out during pagination");
-    rows = field(next.data?.onResponseReceivedActions, "appendContinuationItemsAction")?.continuationItems;
-    if (!Array.isArray(rows)) expected("appendContinuationItemsAction.continuationItems", next.data);
+    rows = field(next?.onResponseReceivedActions, "appendContinuationItemsAction")?.continuationItems;
+    if (!Array.isArray(rows)) expected("appendContinuationItemsAction.continuationItems", next);
   }
+}
+
+/** An InnerTube call as the signed-in page makes it. */
+async function post(page: Page, path: string, body: Row, client: Client): Promise<Row | undefined> {
+  // Firefox isolates WebCrypto's typed arrays across the page boundary.
+  const cookie = await page.evaluate(() => document.cookie.match(/(?:^|; )SAPISID=([^;]+)/)?.[1]);
+  const now = Math.floor(Date.now() / 1000);
+  const authorization = cookie && `SAPISIDHASH ${now}_${createHash("sha1").update(`${now} ${cookie} ${origin}`).digest("hex")}`;
+  const next = await page.evaluate(async ({ path, body, client, authorization }) => {
+    const { context, key } = client;
+    const url = new URL(path, location.origin);
+    if (key) url.searchParams.set("key", key);
+    const headers: Record<string, string> = { "Content-Type": "application/json",
+      "X-Youtube-Client-Name": String(client.name),
+      "X-Youtube-Client-Version": context.client.clientVersion,
+      "X-Goog-AuthUser": String(client.session ?? 0) };
+    if (authorization) headers.Authorization = authorization;
+    const response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ context, ...body }) });
+    return { status: response.status, url: response.url, data: response.ok && response.headers.get("content-type")?.includes("json")
+      ? await response.json() : undefined };
+  }, { path, body, client, authorization });
+  check(next.status, next.url);
+  return next.data;
+}
+
+/** The account menu's header names the signed-in channel. */
+async function whoami({ page }: SyncContext) {
+  const { client } = await open(page, "/");
+  const header = field(await post(page, "/youtubei/v1/account/account_menu", {}, client), "activeAccountHeaderRenderer");
+  const name = label(header?.accountName);
+  return name ? { name, handle: label(header.channelHandle), avatar: largest(header.accountPhoto?.thumbnails) } : undefined;
 }
 
 async function feeds({ page }: SyncContext): Promise<Feed[]> {
@@ -188,7 +202,9 @@ function video(row: Row, position: number, liked: boolean): Item {
   const thumbnailUrl = image && /^https:\/\/i\.ytimg\.com\/vi(?:_webp)?\//.test(image) ? image.split("?")[0] : image;
   return { externalId: id, url: origin + "/watch?v=" + encodeURIComponent(id),
     title, author: byline?.text ?? author?.content ?? (bylineParts.map(p => p.text?.content).filter(Boolean).join(", ") || undefined), text: label(v.descriptionSnippet) ?? "",
-    attachments: thumbnailUrl ? [{ type: "image", url: thumbnailUrl }] : [], meta };
+    attachments: thumbnailUrl ? [{ type: "image", url: thumbnailUrl }] : [], meta,
+    // Playlist rows carry no description or exact publish date; fetch has nothing to read for an unplayable one.
+    partial: meta.unavailable ? undefined : true };
 }
 
 async function* sync({ page, log }: SyncContext, feed: Feed) {
@@ -284,6 +300,7 @@ export default {
   id: "youtube",
   name: "YouTube",
   loginUrl: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
+  whoami,
   feeds,
   sync,
   fetch: fetchVideo,
@@ -305,7 +322,8 @@ export default {
 .youtube-info > .meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .youtube-watch { display: block; }
 .youtube-thumb { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: var(--muted); }
-.plugin-body .youtube-thumb img { height: 100%; }
+/* Outranks the shared img rule's height: auto; cover crops the bars baked into 4:3 hqdefault. */
+.plugin-body .youtube-thumb img:not(.avatar) { position: absolute; inset: 0; height: 100%; }
 .youtube-badge, .youtube-play { position: absolute; color: #fff; background: rgb(0 0 0 / 0.65); }
 .youtube-badge { right: 6px; bottom: 6px; padding: 0 4px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums; }
 .youtube-play { inset: 0; display: grid; place-items: center; width: 48px; height: 48px; margin: auto; border-radius: 9999px; }

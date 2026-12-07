@@ -5,27 +5,36 @@ import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
 import { DEFAULT_MEDIA_POLICY, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type Sync, type TagStyle } from "../contracts";
-import { fetchPost, merge, resolveLink } from "../links";
+import { reload, resolveLink } from "../links";
 import { PORT, paths } from "../paths";
 import { loadPlugin, loadPlugins } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
+import { routes } from "../pages";
 import { store, subscribe } from "../store";
 import { mcp } from "./mcp";
 
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
 
 const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
-const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional() });
+const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional() });
 const Location = z.object({ location: z.string() });
 const TagPatch = z.object({ color: z.enum(TAG_COLORS).nullable().optional(), icon: z.string().regex(/^[a-z0-9-]{1,40}$/).nullable().optional() });
 const BookmarksQuery = z.object({
   q: z.string().optional(),
   plugin: z.string().optional(),
   collection: z.string().optional(),
-  tag: z.string().optional(),
+  tag: z.array(z.string()).optional(),
+  scope: z.array(z.string()).optional(),
+  url: z.string().optional(),
+  author: z.string().optional(),
+  sort: z.enum(["saved", "created", "title", "author"]).optional(),
+  dir: z.enum(["asc", "desc"]).optional(),
   offset: z.coerce.number().int().min(0).default(0),
   limit: z.coerce.number().int().min(1).default(50).transform((n) => Math.min(n, 200)),
 });
+
+// What the UI and plugins show from saved media; SVG can run script, so it is not here.
+const PASSIVE = /^(image\/(jpeg|png|gif|webp|avif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm))(;|$)/;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -41,13 +50,13 @@ function bookmark(id: string) {
   return b;
 }
 
-function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) throw new HTTPException(400, { message: z.prettifyError(result.error) });
   return result.data;
 }
 
-const body = <T>(c: Context, schema: z.ZodType<T>) => c.req.json().then((v) => parse(schema, v), () => parse(schema, undefined));
+export const body = <T>(c: Context, schema: z.ZodType<T>) => c.req.json().then((v) => parse(schema, v), () => parse(schema, undefined));
 
 /** Throws for an unknown plugin or one with nothing to sign in to. */
 async function loginUrl(plugin: string) {
@@ -68,10 +77,19 @@ export async function signIn(deps: Deps, id: string) {
   }
 }
 
-/** The one write path for tags and notes (REST and MCP): tags trimmed, de-duplicated, empties dropped; note "" removes it. */
-export async function edit(deps: Deps, id: string, patch: { tags?: string[]; note?: string }) {
+/**
+ * The one write path for tags and notes (REST and MCP): tags trimmed, de-duplicated, empties dropped; note "" removes it.
+ * Tags match without regard to case, and take the spelling the tag already has.
+ * addTags and removeTags apply to the stored tags, so a stale view never drops another writer's tag.
+ */
+export async function edit(deps: Deps, id: string, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string }) {
   const b = bookmark(id);
-  if (patch.tags) b.tags = [...new Set(patch.tags.map((t) => t.trim()).filter(Boolean))];
+  const known = [...store.facets().tags.map((t) => t.name), ...Object.keys(store.setting<Record<string, TagStyle>>("tags", {}))];
+  const spelling = new Map(known.map((t) => [t.toLowerCase(), t]));
+  const spell = (t: string) => spelling.get(t.trim().toLowerCase()) ?? t.trim();
+  const drop = new Set(patch.removeTags?.map((t) => spell(t)));
+  const tags = [...(patch.tags ?? b.tags), ...(patch.addTags ?? [])].map(spell);
+  b.tags = [...new Set(tags)].filter((t) => t && !drop.has(t));
   if (patch.note === "") delete b.note;
   else if (patch.note !== undefined) b.note = patch.note;
   store.saveBookmark(b);
@@ -80,7 +98,7 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; not
 }
 
 /** A pasted link's bookmark; a bad or unreachable link is the caller's error. */
-const link = (deps: Deps, url: string) => resolveLink(url, deps.access).catch((e) => {
+const link = (deps: Deps, url: string, preview = false) => resolveLink(url, deps.access, preview).catch((e) => {
   throw new HTTPException(400, { message: message(e) });
 });
 
@@ -89,7 +107,7 @@ export async function add(deps: Deps, input: { url: string; tags?: string[]; not
   const b = await link(deps, input.url);
   store.saveBookmark(b);
   void deps.media.save(b);
-  return edit(deps, b.id, { tags: [...b.tags, ...(input.tags ?? [])], note: input.note });
+  return edit(deps, b.id, { addTags: input.tags, note: input.note });
 }
 
 /** Re-reads a stored post through its plugin's fetch and merges it in (REST and MCP); returns the detail view. */
@@ -100,14 +118,10 @@ export async function refreshBookmark(deps: Deps, id: string) {
   if (!plugin.fetch || !owner) throw new HTTPException(400, { message: `${plugin.name} cannot reload single posts` });
   const signedOut = new HTTPException(409, { message: `${plugin.name} is signed out` });
   if (owner.status === "needs_auth") throw signedOut;
-  const item = await fetchPost(deps.access, plugin, owner, new URL(stored.url)).catch((e) => {
+  const b = await reload(deps, plugin, owner, stored).catch((e) => {
     throw e instanceof Error && e.name === "NeedsAuth" ? signedOut : e;
   });
-  if (!item) throw new HTTPException(404, { message: "The post is no longer available" });
-  const b = merge(bookmark(id), item); // re-read: the fetch may have waited behind a sync that changed it
-  store.saveBookmark(b);
-  void deps.media.save(b);
-  await deps.index.upsert(b);
+  if (!b) throw new HTTPException(404, { message: "The post is no longer available" });
   return (await render([b], "detail"))[0]!;
 }
 
@@ -122,7 +136,7 @@ export async function connect(deps: Deps, plugin: string) {
   const taken = new Set(store.accounts().filter((a) => a.plugin === plugin).map((a) => a.profile));
   let profile = "default";
   for (let n = 2; taken.has(profile); n++) profile = `default-${n}`;
-  const created: Account = { id, plugin, profile, status: "needs_auth", enabled: true };
+  const created: Account = { id, plugin, profile, status: "needs_auth", enabled: true, uid: crypto.randomUUID() };
   store.saveAccount(created);
   void signIn(deps, id);
   return created;
@@ -186,10 +200,13 @@ export function serve(deps: Deps, port = PORT) {
     if (!file.startsWith(root + sep)) return c.json({ error: "Forbidden path" }, 403);
     const blob = Bun.file(file);
     if (!(await blob.exists())) return c.json({ error: "Not found" }, 404);
-    return new Response(blob); // Bun answers Range requests for file bodies itself
+    // A saved page chose this file, so it must never run as a page on our origin: passive media inline, anything else a download.
+    const headers = { "Content-Security-Policy": "sandbox; default-src 'none'", "X-Content-Type-Options": "nosniff" };
+    if (!PASSIVE.test(blob.type)) Object.assign(headers, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment" });
+    return new Response(blob, { headers }); // Bun answers Range requests for file bodies itself
   });
 
-  app.get("/api/plugins", async (c) => c.json((await loadPlugins()).map(({ id, name, loginUrl }) => ({ id, name, loginUrl }))));
+  app.get("/api/plugins", async (c) => c.json((await loadPlugins()).map(({ id, name, loginUrl, fetch }) => ({ id, name, loginUrl, canFetch: !!fetch }))));
 
   app.get("/api/sources", async (c) => c.json(await sources()));
   app.post("/api/sources", async (c) => c.json(await addSource((await body(c, Location)).location)));
@@ -208,7 +225,7 @@ export function serve(deps: Deps, port = PORT) {
     return c.json({});
   });
 
-  app.get("/api/accounts", (c) => c.json(store.accounts()));
+  app.get("/api/accounts", (c) => c.json(store.listAccounts()));
 
   app.post("/api/accounts", async (c) => {
     const { plugin } = await body(c, z.object({ plugin: z.string() }));
@@ -245,29 +262,42 @@ export function serve(deps: Deps, port = PORT) {
     return c.json({});
   });
 
+  app.post("/api/accounts/:id/cancel", (c) => {
+    deps.sync.cancel(account(c.req.param("id")).id);
+    return c.json({});
+  });
+
   app.post("/api/accounts/:id/resume", (c) => {
     resume(deps, account(c.req.param("id")).id);
     return c.json({});
   });
 
   app.get("/api/bookmarks", async (c) => {
-    const { q, ...where } = parse(BookmarksQuery, c.req.query());
+    const repeated = { tag: c.req.queries("tag"), scope: c.req.queries("scope") };
+    const { q, offset, limit, ...where } = parse(BookmarksQuery, { ...c.req.query(), ...repeated });
     const ids = q ? await deps.index.search(q, 200) : undefined;
-    return c.json(await render(store.bookmarks({ ids, ...where }), "card"));
+    c.header("X-Total-Count", String(store.count({ ids, ...where })));
+    return c.json(await render(store.bookmarks({ ids, ...where, offset, limit }), "card"));
+  });
+
+  app.get("/api/creators", (c) => {
+    const { q, limit } = parse(z.object({ q: z.string().default(""), limit: z.coerce.number().int().min(1).max(50).default(8) }), c.req.query());
+    return c.json(store.creators(q, limit));
   });
 
   app.get("/api/bookmarks/:id", async (c) => {
-    return c.json((await render([bookmark(c.req.param("id"))], "detail"))[0]);
+    return c.json((await render([bookmark(c.req.param("id"))], c.req.query("view") === "card" ? "card" : "detail"))[0]);
   });
 
   app.patch("/api/bookmarks/:id", async (c) => {
-    const patch = await body(c, z.object({ tags: z.array(z.string()).optional(), note: z.string().optional() }));
+    const tags = z.array(z.string()).optional();
+    const patch = await body(c, z.object({ tags, addTags: tags, removeTags: tags, note: z.string().optional() }));
     return c.json(await edit(deps, c.req.param("id"), patch));
   });
 
   app.post("/api/bookmarks/preview", async (c) => {
     const { url } = await body(c, z.object({ url: z.string() }));
-    return c.json((await render([await link(deps, url)], "detail"))[0]);
+    return c.json((await render([await link(deps, url, true)], "detail"))[0]);
   });
 
   app.post("/api/bookmarks/:id/refresh", async (c) => c.json(await refreshBookmark(deps, c.req.param("id"))));
@@ -280,7 +310,21 @@ export function serve(deps: Deps, port = PORT) {
     const names = new Map((await loadPlugins()).map((p) => [p.id, p.name]));
     const styles = store.setting<Record<string, TagStyle>>("tags", {});
     const { plugins, tags } = store.facets();
-    return c.json({ plugins: plugins.map((p) => ({ ...p, name: names.get(p.id) ?? p.id })), tags: tags.map((t) => ({ ...t, ...styles[t.name] })) });
+    // A styled tag outlives its last post (count 0), so the picker can still reach it.
+    const unused = Object.entries(styles).filter(([name, s]) => (s.color || s.icon) && !tags.some((t) => t.name === name));
+    return c.json({
+      plugins: plugins.map((p) => ({ ...p, name: names.get(p.id) ?? p.id })),
+      tags: [...tags.map((t) => ({ ...t, ...styles[t.name] })), ...unused.map(([name, s]) => ({ name, count: 0, ...s }))],
+    });
+  });
+
+  /** Removes a tag from every post and forgets its style. */
+  app.delete("/api/tags/:name", async (c) => {
+    const name = c.req.param("name");
+    const { [name]: _, ...styles } = store.setting<Record<string, TagStyle>>("tags", {});
+    store.setSetting("tags", styles);
+    for (const b of store.bookmarks({ tag: name })) await edit(deps, b.id, { removeTags: [name] });
+    return c.json({});
   });
 
   app.put("/api/tags/:name", async (c) => {
@@ -316,12 +360,23 @@ export function serve(deps: Deps, port = PORT) {
     return c.json({});
   });
 
+  routes(app);
+
   app.post("/mcp", (c) => mcp(deps, c.req.raw));
   // Stateless: no standalone SSE stream (GET) and no sessions to end (DELETE).
   app.on(["GET", "DELETE"], "/mcp", (c) => c.json({ error: "Method not allowed" }, 405));
 
   // idleTimeout 0: SSE streams and long MCP calls (capture, test_sync) stay open.
   // development false: dev mode injects an inline HMR script that the UI's CSP blocks.
-  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: false, routes: { "/": ui }, fetch: app.fetch });
+  // Bun's HTML route takes no headers, so "/" fetches it from a path no other page can guess and adds the anti-framing ones.
+  const shell = `/${crypto.randomUUID()}`;
+  const index = async (): Promise<Response> => {
+    const res = await fetch(new URL(shell, server.url));
+    const page = new Response(res.body, res);
+    page.headers.set("Content-Security-Policy", "frame-ancestors 'none'");
+    page.headers.set("X-Frame-Options", "DENY");
+    return page;
+  };
+  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: false, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
   return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }

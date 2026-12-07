@@ -1,6 +1,6 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
-import type { Account, AppEvent, Bookmark } from "./contracts";
+import type { Account, AppEvent, Bookmark, BookmarkSort } from "./contracts";
 import { HOME, paths } from "./paths";
 
 const listeners = new Set<(e: AppEvent) => void>();
@@ -22,12 +22,11 @@ export function subscribe(listener: (e: AppEvent) => void): () => void {
 }
 
 mkdirSync(HOME, { recursive: true });
-const db = new Database(paths.db, { create: true });
+export const db = new Database(paths.db, { create: true });
 db.run("PRAGMA journal_mode = WAL");
 db.run("CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, doc TEXT NOT NULL)");
 db.run(`CREATE TABLE IF NOT EXISTS bookmarks (
   id TEXT PRIMARY KEY, account_id TEXT NOT NULL, plugin TEXT NOT NULL, saved_at TEXT NOT NULL, doc TEXT NOT NULL)`);
-db.run("CREATE INDEX IF NOT EXISTS bookmarks_saved_at ON bookmarks (saved_at DESC)");
 db.run("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 
 type Doc = { doc: string };
@@ -41,10 +40,79 @@ const toAccount = (r: Doc): Account => {
 };
 const toBookmark = (r: Doc): Bookmark => ({ collections: [], tags: [], ...JSON.parse(r.doc) });
 const hasValue = (field: string) => `EXISTS (SELECT 1 FROM json_each(b.doc, '$.${field}') WHERE value = ?)`;
+/** Takes a JSON array of [plugin, collection or null] pairs. */
+const inScope = `EXISTS (SELECT 1 FROM json_each(?) s WHERE b.plugin = json_extract(s.value, '$[0]')
+  AND (json_extract(s.value, '$[1]') IS NULL OR EXISTS (SELECT 1 FROM json_each(b.doc, '$.collections') c WHERE c.value = json_extract(s.value, '$[1]'))))`;
+
+type BookmarkQuery = {
+  accountId?: string; plugin?: string; collection?: string; tag?: string | string[]; url?: string; author?: string; ids?: string[]; sort?: BookmarkSort; dir?: "asc" | "desc"; partial?: boolean;
+  /** "<plugin>" or "<plugin>/<collection>": a bookmark in any of them. */
+  scope?: string[];
+};
+
+/** Each has an index ending in id, so a page in either direction reads only its rows. title is what a row shows: the title, else the text. */
+const SORTS: Record<BookmarkSort, string> = {
+  saved: "b.saved_at",
+  created: "json_extract(b.doc, '$.createdAt')",
+  title: "coalesce(json_extract(b.doc, '$.title'), json_extract(b.doc, '$.text')) COLLATE NOCASE",
+  author: "json_extract(b.doc, '$.author') COLLATE NOCASE",
+};
+db.run("DROP INDEX IF EXISTS bookmarks_saved_at"); // replaced by bookmarks_by_saved
+for (const [sort, expr] of Object.entries(SORTS)) db.run(`CREATE INDEX IF NOT EXISTS bookmarks_by_${sort} ON bookmarks (${expr.replaceAll("b.", "")}, id)`);
+
+/** The FROM and WHERE clauses for a query, with their parameters. */
+function filter(q: BookmarkQuery) {
+  const where: string[] = [];
+  const params: SQLQueryBindings[] = [];
+  if (q.ids) params.push(JSON.stringify(q.ids));
+  if (q.accountId) {
+    where.push("b.account_id = ?");
+    params.push(q.accountId);
+  }
+  if (q.plugin) {
+    where.push("b.plugin = ?");
+    params.push(q.plugin);
+  }
+  if (q.collection) {
+    where.push(hasValue("collections"));
+    params.push(q.collection);
+  }
+  if (q.scope?.length) {
+    where.push(inScope);
+    const pairs = q.scope.map((s) => {
+      const [plugin, ...collection] = s.split("/"); // plugin ids have no "/"; collection names may
+      return [plugin, collection.length ? collection.join("/") : null];
+    });
+    params.push(JSON.stringify(pairs));
+  }
+  for (const tag of [q.tag ?? []].flat().filter(Boolean)) { // every tag
+    where.push(hasValue("tags"));
+    params.push(tag);
+  }
+  if (q.url) {
+    where.push("json_extract(b.doc, '$.url') = ?");
+    params.push(q.url);
+  }
+  if (q.author) {
+    where.push("json_extract(b.doc, '$.author') = ?");
+    params.push(q.author);
+  }
+  if (q.partial) where.push("json_extract(b.doc, '$.partial')");
+  const from = `FROM ${q.ids ? "json_each(?) j JOIN bookmarks b ON b.id = j.value" : "bookmarks b"} ${where.length ? `WHERE ${where.join(" AND ")}` : ""}`;
+  return { from, params };
+}
 
 export const store = {
   accounts(): Account[] {
     return db.query<Doc, []>("SELECT doc FROM accounts ORDER BY id").all().map(toAccount);
+  },
+
+  /** Every account with how many bookmarks it has saved. */
+  listAccounts(): (Account & { count: number })[] {
+    return db
+      .query<Doc & { count: number }, []>("SELECT a.doc, count(b.id) AS count FROM accounts a LEFT JOIN bookmarks b ON b.account_id = a.id GROUP BY a.id ORDER BY a.id")
+      .all()
+      .map((r) => ({ ...toAccount(r), count: r.count }));
   },
 
   account(id: string): Account | undefined {
@@ -89,34 +157,27 @@ export const store = {
     emit({ type: "bookmark", id: b.id, accountId: b.accountId });
   },
 
-  /** Newest savedAt first. With ids: exactly those, in the given order. */
-  bookmarks(
-    q: { accountId?: string; plugin?: string; collection?: string; tag?: string; ids?: string[]; limit?: number; offset?: number } = {},
-  ): Bookmark[] {
-    const where: string[] = [];
-    const params: SQLQueryBindings[] = [];
-    if (q.ids) params.push(JSON.stringify(q.ids));
-    if (q.accountId) {
-      where.push("b.account_id = ?");
-      params.push(q.accountId);
-    }
-    if (q.plugin) {
-      where.push("b.plugin = ?");
-      params.push(q.plugin);
-    }
-    if (q.collection) {
-      where.push(hasValue("collections"));
-      params.push(q.collection);
-    }
-    if (q.tag) {
-      where.push(hasValue("tags"));
-      params.push(q.tag);
-    }
-    params.push(q.limit ?? -1, q.offset ?? 0); // LIMIT -1 means no limit
-    const sql = `SELECT b.doc FROM ${q.ids ? "json_each(?) j JOIN bookmarks b ON b.id = j.value" : "bookmarks b"}
-      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-      ORDER BY ${q.ids ? "j.key" : "b.saved_at DESC, b.id"} LIMIT ? OFFSET ?`;
-    return db.query<Doc, SQLQueryBindings[]>(sql).all(...params).map(toBookmark);
+  /** Newest savedAt first, or by sort with ties by id. With ids: exactly those, in the given order unless sort is set. */
+  bookmarks(q: BookmarkQuery & { limit?: number; offset?: number } = {}): Bookmark[] {
+    const { from, params } = filter(q);
+    const dir = q.dir === "asc" ? "ASC" : "DESC";
+    const order = q.ids && !q.sort ? "j.key" : `${SORTS[q.sort ?? "saved"]} ${dir}, b.id ${dir}`;
+    const sql = `SELECT b.doc ${from} ORDER BY ${order} LIMIT ? OFFSET ?`;
+    return db.query<Doc, SQLQueryBindings[]>(sql).all(...params, q.limit ?? -1, q.offset ?? 0).map(toBookmark); // LIMIT -1 means no limit
+  },
+
+  /** Distinct (plugin, author) pairs whose author contains q, most saved first. */
+  creators(q = "", limit = 8): { plugin: string; author: string; count: number }[] {
+    return db
+      .query<{ plugin: string; author: string; count: number }, [string, number]>(`SELECT plugin, json_extract(doc, '$.author') AS author, count(*) AS count
+        FROM bookmarks WHERE author <> '' AND author LIKE ? ESCAPE '\\' GROUP BY plugin, author ORDER BY count DESC, author LIMIT ?`)
+      .all(`%${q.replace(/[\\%_]/g, "\\$&")}%`, limit);
+  },
+
+  /** How many bookmarks() would return without limit and offset. */
+  count(q: BookmarkQuery = {}): number {
+    const { from, params } = filter(q);
+    return db.query<{ n: number }, SQLQueryBindings[]>(`SELECT count(*) AS n ${from}`).get(...params)!.n;
   },
 
   /** Counts for the sidebar. Plugin names are filled in by the server. */

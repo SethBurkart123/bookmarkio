@@ -938,19 +938,6 @@ function DataTable<TData>({
         return row ? [row] : [];
       })
     : liveRows;
-  // bookmarkest: only the rows in view, plus overscan, are in the DOM, so a
-  // list of any length scrolls at a steady frame time. Rows have one fixed
-  // height; the rest of the body is two spacers.
-  const virtual = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => wrapRef.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]") ?? null,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 12,
-  });
-  const windowed = virtual.getVirtualItems();
-  const drawn = windowed.map((v) => rows[v.index]);
-  const padTop = windowed[0]?.start ?? 0;
-  const padBottom = virtual.getTotalSize() - (windowed.at(-1)?.end ?? 0);
   const visible = table.getVisibleLeafColumns();
   const columnCount = visible.length;
   const filterCount = table.getState().columnFilters.length;
@@ -3209,15 +3196,12 @@ function DataTable<TData>({
             </TableRow>
           ))
         ) : rows.length > 0 ? (
-          <>
-          {padTop > 0 && (
-            <tr aria-hidden data-row-spacer>
-              <td colSpan={columnCount} style={{ height: padTop, padding: 0 }} />
-            </tr>
-          )}
-          {drawn.map((row, at) => {
-            // Its place among all the rows, drawn or not.
-            const i = windowed[at].index;
+          <VirtualRows
+            count={rows.length}
+            columnCount={columnCount}
+            scrollBox={() => wrapRef.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]") ?? null}
+            renderRow={(i) => {
+            const row = rows[i];
             return (
             <DataTableBodyRow
               // Keyed by record, so state in a cell (an open row menu, a
@@ -3247,13 +3231,8 @@ function DataTable<TData>({
               shapeVariant={shape.variant}
             />
             );
-          })}
-          {padBottom > 0 && (
-            <tr aria-hidden data-row-spacer>
-              <td colSpan={columnCount} style={{ height: padBottom, padding: 0 }} />
-            </tr>
-          )}
-          </>
+            }}
+          />
         ) : (
           <TableEmpty
             columns={columnCount}
@@ -3307,7 +3286,9 @@ function DataTable<TData>({
         // fade.
         style={{ "--pin-l": `${pinWidths.l}px`, "--pin-r": `${pinWidths.r}px` } as CSSProperties}
         viewportClassName={cn(
-          "scroll-fade-x",
+          // bookmarkest: no "scroll-fade-x". A mask on the scroll box makes
+          // WebKit repaint all of it on every frame of a vertical scroll
+          // (25 ms frames instead of 17).
           // No rubber-banding sideways: past either end the browser slides
           // the whole content, frozen columns included, while what is
           // drawn over them from the box (the hover and selection fills,
@@ -4556,6 +4537,34 @@ const MENU_ROW = {
  *  screenful. The rest of a longer page follows in batches of the same. */
 // A body row on the default size step: 36px plus its 1px rule.
 const ROW_HEIGHT = 37;
+
+/** bookmarkest: only the rows in view, plus overscan, are in the DOM, so a
+ *  list of any length scrolls at a steady frame time; the rest of the body is
+ *  two spacers. Its own component, so a scroll re-renders the rows' window
+ *  and not the whole table. */
+function VirtualRows({ count, columnCount, scrollBox, renderRow }: {
+  count: number;
+  columnCount: number;
+  scrollBox: () => HTMLElement | null;
+  renderRow: (index: number) => ReactNode;
+}) {
+  const virtual = useVirtualizer({ count, getScrollElement: scrollBox, estimateSize: () => ROW_HEIGHT, overscan: 12 });
+  const items = virtual.getVirtualItems();
+  const spacer = (height: number) => (
+    <tr aria-hidden data-row-spacer>
+      <td colSpan={columnCount} style={{ height, padding: 0 }} />
+    </tr>
+  );
+  const top = items[0]?.start ?? 0;
+  const bottom = virtual.getTotalSize() - (items.at(-1)?.end ?? 0);
+  return (
+    <>
+      {top > 0 && spacer(top)}
+      {items.map((v) => renderRow(v.index))}
+      {bottom > 0 && spacer(bottom)}
+    </>
+  );
+}
 
 interface PinInfo {
   side: "left" | "right";
