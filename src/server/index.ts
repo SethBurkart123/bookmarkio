@@ -483,7 +483,7 @@ export function serve(deps: Deps, port = PORT) {
   app.on(["GET", "DELETE"], "/mcp", (c) => c.json({ error: "Method not allowed" }, 405));
 
   // idleTimeout 0: SSE streams and long MCP calls (capture, test_sync) stay open.
-  // development false: dev mode injects an inline HMR script that the UI's CSP blocks.
+  // Dev mode re-bundles the UI from source on reload; hmr off because its inline script is blocked by the UI's CSP.
   // Bun's HTML route takes no headers, so "/" fetches it from a path no other page can guess and adds the anti-framing ones.
   const shell = `/${crypto.randomUUID()}`;
   const index = async (): Promise<Response> => {
@@ -493,6 +493,6 @@ export function serve(deps: Deps, port = PORT) {
     page.headers.set("X-Frame-Options", "DENY");
     return page;
   };
-  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: false, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
+  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: process.env.NODE_ENV !== "production" && { hmr: false }, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
   return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
