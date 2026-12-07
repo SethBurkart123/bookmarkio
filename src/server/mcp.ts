@@ -6,7 +6,7 @@ import { z } from "zod";
 import { paths } from "../paths";
 import { loadPlugin, pluginFile } from "../plugins";
 import { store } from "../store";
-import { connect, edit, resume, type Deps } from "./index";
+import { add, connect, edit, resume, type Deps } from "./index";
 
 const CONTRACTS = join(import.meta.dir, "../contracts.ts");
 
@@ -108,6 +108,16 @@ function server(deps: Deps) {
       }
       return json(results);
     },
+  );
+
+  mcp.registerTool(
+    "add_bookmark",
+    {
+      description:
+        "Save a link (http/https) as a bookmark: its page is fetched for title, description and preview image. A link already saved comes back with the tags added (and the note replaced, if given). Returns the bookmark.",
+      inputSchema: { url: z.string(), tags: z.array(z.string()).optional(), note: z.string().optional() },
+    },
+    async (input) => json(await add(deps, input)),
   );
 
   mcp.registerTool(

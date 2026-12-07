@@ -41,14 +41,15 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     startFeed: (feed: Feed) => ((item: Item) => boolean) | undefined,
   ) {
     const plugin = await loadPlugin(account.plugin);
+    if (!plugin.feeds || !plugin.sync) throw new Error(`${plugin.name} has nothing to sync`);
     await deps.access.withPage(account.profile, async (page) => {
       const ctx = { page, account, log };
-      const feeds = await plugin.feeds(ctx);
+      const feeds = await plugin.feeds!(ctx);
       listed(feeds);
       for (const feed of feeds) {
         const onItem = startFeed(feed);
         if (!onItem) continue;
-        for await (const item of plugin.sync(ctx, feed)) if (onItem(item)) break;
+        for await (const item of plugin.sync!(ctx, feed)) if (onItem(item)) break;
       }
     });
   }

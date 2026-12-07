@@ -75,20 +75,38 @@ export interface SyncContext {
   log(message: string): void;
 }
 
+/** What a link's page says about itself (Open Graph, Twitter card and standard tags). URLs are absolute. */
+export interface LinkMeta {
+  url: string; // canonical, without fragment or tracking parameters
+  title: string; // the page's, else its hostname
+  siteName: string; // else the hostname
+  description?: string;
+  image?: string;
+  favicon?: string;
+  author?: string;
+  publishedAt?: string;
+}
+
+/** A plugin without loginUrl, feeds and sync (the built-in web plugin) has nothing to sign in to or sync: it gets no accounts. */
 export interface Plugin {
   id: string;
   name: string;
-  loginUrl: string;
+  loginUrl?: string;
   /**
    * The account's saved lists. May look them up on the page (playlists).
    * The runner syncs each one; a post found in several feeds is one bookmark listing every feed name in `collections`.
    */
-  feeds(ctx: SyncContext): Feed[] | Promise<Feed[]>;
+  feeds?(ctx: SyncContext): Feed[] | Promise<Feed[]>;
   /**
    * Yield one feed's items newest-saved first. Throw NeedsAuth when logged out; any other error counts as breakage.
    * The runner stops pulling a feed after 20 items in a row it already has from that feed, so a first sync may scroll to the end.
    */
-  sync(ctx: SyncContext, feed: Feed): AsyncIterable<Item>;
+  sync?(ctx: SyncContext, feed: Feed): AsyncIterable<Item>;
+  /**
+   * A pasted link this plugin owns, as an Item, or undefined to pass. url is the link as pasted, page its fetched metadata.
+   * Plugins are asked before web, which takes every link; the same externalId as sync merges a pasted link with its synced copy.
+   */
+  fromUrl?(url: URL, page: LinkMeta): Item | undefined;
   /**
    * "card" is the entry in the timeline; "detail" is the opened post with everything saved about it.
    * Build with html`` so text is escaped. No scripts: use <details>, <video controls> and links for interaction.
@@ -190,14 +208,20 @@ export type AppEvent =
 
 export type RenderedBookmark = Bookmark & { html: string };
 
+export const TAG_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"] as const;
+export type TagColor = (typeof TAG_COLORS)[number];
+/** icon is a lucide icon name in kebab-case. */
+export type TagStyle = { color?: TagColor; icon?: string };
+
 export interface Facets {
   plugins: { id: string; name: string; count: number; collections: { name: string; count: number }[] }[];
-  tags: { name: string; count: number }[];
+  tags: ({ name: string; count: number } & TagStyle)[];
 }
 
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp. */
 export interface Api {
-  "GET /api/plugins": { out: { id: string; name: string; loginUrl: string }[] };
+  /** loginUrl is absent for a plugin with nothing to sign in to (web). */
+  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string }[] };
   "GET /api/accounts": { out: Account[] };
   /** Creates the account and opens its sign-in window. */
   "POST /api/accounts": { in: { plugin: string }; out: Account };
@@ -216,7 +240,13 @@ export interface Api {
   "GET /api/bookmarks/:id": { out: RenderedBookmark };
   /** note "" removes it. */
   "PATCH /api/bookmarks/:id": { in: { tags?: string[]; note?: string }; out: Bookmark };
+  /** What the link would be saved as; html is the detail view. Stores nothing. */
+  "POST /api/bookmarks/preview": { in: { url: string }; out: RenderedBookmark };
+  /** Saves a link (http/https). An already saved link comes back with the new tags merged in. */
+  "POST /api/bookmarks": { in: { url: string; tags?: string[]; note?: string }; out: Bookmark };
   "GET /api/facets": { out: Facets };
+  /** A key left out stays as it is; null clears it. The tag need not be on any bookmark yet. */
+  "PUT /api/tags/:name": { in: { color?: TagColor | null; icon?: string | null }; out: {} };
   "GET /api/media/policy": { out: MediaPolicy };
   "PUT /api/media/policy": { in: MediaPolicy; out: MediaPolicy };
   "GET /api/media/usage": { out: { total: number; accounts: Record<string, number> } };

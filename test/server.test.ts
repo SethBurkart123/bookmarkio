@@ -51,6 +51,7 @@ test("host and origin checks", async () => {
 test("creating an account signs in, then goes idle and syncs", async () => {
   const res = await post("/api/accounts", { plugin: "srv" });
   expect(await res.json()).toMatchObject({ id: "srv", profile: "default", status: "needs_auth", enabled: true });
+  await Bun.sleep(20); // the window opens once signIn has loaded the plugin, which can finish after the response
   expect(access.signIn).toHaveBeenCalledWith("default", "https://srv.test/login");
   finishSignIn();
   await Bun.sleep(20);
@@ -191,7 +192,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["capture", "connect_account", "inspect_account", "list_accounts", "list_bookmarks", "list_plugins", "read_plugin", "resume_account", "tag_bookmarks", "test_sync", "write_plugin"],
+    ["add_bookmark", "capture", "connect_account", "inspect_account", "list_accounts", "list_bookmarks", "list_plugins", "read_plugin", "resume_account", "tag_bookmarks", "test_sync", "write_plugin"],
   );
 
   const source = plugin("srvnew", "return html`new`;");

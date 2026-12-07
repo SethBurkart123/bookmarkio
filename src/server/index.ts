@@ -4,7 +4,8 @@ import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
-import { DEFAULT_MEDIA_POLICY, html, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type Sync } from "../contracts";
+import { DEFAULT_MEDIA_POLICY, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type Sync, type TagStyle } from "../contracts";
+import { resolveLink } from "../links";
 import { PORT, paths } from "../paths";
 import { loadPlugin, loadPlugins } from "../plugins";
 import { store, subscribe } from "../store";
@@ -14,6 +15,7 @@ export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Syn
 
 const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
 const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional() });
+const TagPatch = z.object({ color: z.enum(TAG_COLORS).nullable().optional(), icon: z.string().regex(/^[a-z0-9-]{1,40}$/).nullable().optional() });
 const BookmarksQuery = z.object({
   q: z.string().optional(),
   plugin: z.string().optional(),
@@ -45,11 +47,18 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 
 const body = <T>(c: Context, schema: z.ZodType<T>) => c.req.json().then((v) => parse(schema, v), () => parse(schema, undefined));
 
+/** Throws for an unknown plugin or one with nothing to sign in to. */
+async function loginUrl(plugin: string) {
+  const { loginUrl } = await loadPlugin(plugin);
+  if (!loginUrl) throw new Error(`${plugin} has nothing to sign in to`);
+  return loginUrl;
+}
+
 /** Signs in, then syncs. Never rejects: a failure becomes the account's lastError. */
 export async function signIn(deps: Deps, id: string) {
   try {
     const { plugin, profile } = account(id);
-    await deps.access.signIn(profile, (await loadPlugin(plugin)).loginUrl);
+    await deps.access.signIn(profile, await loginUrl(plugin));
     store.updateAccount(id, { status: "idle" });
     await deps.sync.run(id);
   } catch (e) {
@@ -68,10 +77,25 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; not
   return b;
 }
 
+/** A pasted link's bookmark; a bad or unreachable link is the caller's error. */
+const link = (url: string) => resolveLink(url).catch((e) => {
+  throw new HTTPException(400, { message: message(e) });
+});
+
+/** Saves a pasted link (REST and MCP) like a synced item; an already saved link only gains the tags (and note). */
+export async function add(deps: Deps, input: { url: string; tags?: string[]; note?: string }) {
+  const b = await link(input.url);
+  if (!store.has(b.id)) {
+    store.saveBookmark(b);
+    void deps.media.save(b);
+  }
+  return edit(deps, b.id, { tags: [...b.tags, ...(input.tags ?? [])], note: input.note });
+}
+
 /** Creates an account for the plugin and opens its sign-in window; returns before the user has signed in. */
 export async function connect(deps: Deps, plugin: string) {
-  await loadPlugin(plugin).catch((e) => {
-    throw new HTTPException(400, { message: `Unknown plugin ${plugin}: ${message(e)}` });
+  await loginUrl(plugin).catch((e) => {
+    throw new HTTPException(400, { message: `Cannot connect ${plugin}: ${message(e)}` });
   });
   let id = plugin;
   for (let n = 2; store.account(id); n++) id = `${plugin}-${n}`;
@@ -205,10 +229,29 @@ export function serve(deps: Deps, port = PORT) {
     return c.json(await edit(deps, c.req.param("id"), patch));
   });
 
+  app.post("/api/bookmarks/preview", async (c) => {
+    const { url } = await body(c, z.object({ url: z.string() }));
+    return c.json((await render([await link(url)], "detail"))[0]);
+  });
+
+  app.post("/api/bookmarks", async (c) => {
+    return c.json(await add(deps, await body(c, z.object({ url: z.string(), tags: z.array(z.string()).optional(), note: z.string().optional() }))));
+  });
+
   app.get("/api/facets", async (c) => {
     const names = new Map((await loadPlugins()).map((p) => [p.id, p.name]));
+    const styles = store.setting<Record<string, TagStyle>>("tags", {});
     const { plugins, tags } = store.facets();
-    return c.json({ plugins: plugins.map((p) => ({ ...p, name: names.get(p.id) ?? p.id })), tags });
+    return c.json({ plugins: plugins.map((p) => ({ ...p, name: names.get(p.id) ?? p.id })), tags: tags.map((t) => ({ ...t, ...styles[t.name] })) });
+  });
+
+  app.put("/api/tags/:name", async (c) => {
+    const name = c.req.param("name");
+    const styles = store.setting<Record<string, TagStyle>>("tags", {});
+    const style: Record<string, unknown> = { ...styles[name], ...(await body(c, TagPatch)) };
+    for (const key in style) if (style[key] === null) delete style[key];
+    store.setSetting("tags", { ...styles, [name]: style });
+    return c.json({});
   });
 
   app.get("/api/media/policy", (c) => c.json(store.setting("media", DEFAULT_MEDIA_POLICY)));

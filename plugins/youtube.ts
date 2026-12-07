@@ -218,6 +218,17 @@ export default {
   loginUrl: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
   feeds,
   sync,
+  // A pasted link becomes the same bookmark a sync would store, so the two merge. The public page gives no duration or views.
+  fromUrl(url, page) {
+    const id = url.hostname === "youtu.be" ? url.pathname.slice(1)
+      : /(^|\.)youtube\.com$/.test(url.hostname) ? url.searchParams.get("v") ?? url.pathname.match(/^\/shorts\/([\w-]+)/)?.[1] : undefined;
+    if (!id) return;
+    return {
+      externalId: id, url: origin + "/watch?v=" + encodeURIComponent(id), title: page.title, author: page.author, text: page.description ?? "",
+      attachments: page.image ? [{ type: "image", url: page.image }] : [],
+      meta: { isShort: url.pathname.startsWith("/shorts/") },
+    };
+  },
   // Card: thumbnail beside the text, stacked once the text would get narrower than 55%. Detail: everything at full width.
   css: `
 .youtube-card { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
