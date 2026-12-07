@@ -1,0 +1,201 @@
+import { resolve, sep } from "node:path";
+import { Hono, type Context } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { streamSSE } from "hono/streaming";
+import { z } from "zod";
+import ui from "../../ui/index.html";
+import { DEFAULT_MEDIA_POLICY, html, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type Sync } from "../contracts";
+import { PORT, paths } from "../paths";
+import { loadPlugin, loadPlugins } from "../plugins";
+import { store, subscribe } from "../store";
+import { mcp } from "./mcp";
+
+export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
+
+const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
+const BookmarksQuery = z.object({
+  q: z.string().optional(),
+  plugin: z.string().optional(),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).default(50).transform((n) => Math.min(n, 200)),
+});
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function account(id: string) {
+  const a = store.account(id);
+  if (!a) throw new HTTPException(404, { message: `Unknown account: ${id}` });
+  return a;
+}
+
+function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new HTTPException(400, { message: z.prettifyError(result.error) });
+  return result.data;
+}
+
+const body = <T>(c: Context, schema: z.ZodType<T>) => c.req.json().then((v) => parse(schema, v), () => parse(schema, undefined));
+
+/** Signs in, then syncs. Never rejects: a failure becomes the account's lastError. */
+export async function signIn(deps: Deps, id: string) {
+  try {
+    const plugin = await loadPlugin(account(id).plugin);
+    await deps.access.signIn(id, plugin.loginUrl);
+    store.updateAccount(id, { status: "idle" });
+    await deps.sync.run(id);
+  } catch (e) {
+    if (store.account(id)) store.updateAccount(id, { lastError: message(e) });
+  }
+}
+
+export function resume(deps: Deps, id: string) {
+  store.updateAccount(id, { status: "idle", lastError: undefined });
+  void deps.sync.run(id);
+}
+
+/** One bad plugin must not break the feed, so a missing plugin or a throwing render falls back to escaped text. */
+async function render(bookmarks: Bookmark[]) {
+  const plugins = new Map<string, Plugin | undefined>();
+  for (const b of bookmarks)
+    if (!plugins.has(b.plugin)) plugins.set(b.plugin, await loadPlugin(b.plugin).catch(() => undefined));
+  return bookmarks.map((b) => {
+    let body: string;
+    try {
+      body = String(plugins.get(b.plugin)!.render(b));
+    } catch {
+      body = String(html`${b.title && html`<h3>${b.title}</h3>`}<p>${b.text}</p>`);
+    }
+    return { ...b, html: body };
+  });
+}
+
+export function serve(deps: Deps, port = PORT) {
+  const app = new Hono();
+
+  // write_plugin over MCP is code execution, so only same-machine, same-origin callers get in (blocks DNS rebinding and cross-site requests).
+  app.use(async (c, next) => {
+    const host = c.req.header("host");
+    const origin = c.req.header("origin");
+    if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) return c.json({ error: "Forbidden host" }, 403);
+    if (origin !== undefined && origin !== `http://${host}`) return c.json({ error: "Forbidden origin" }, 403);
+    await next();
+  });
+
+  app.onError((e, c) => c.json({ error: message(e) }, e instanceof HTTPException ? e.status : 500));
+  app.notFound((c) => c.json({ error: "Not found" }, 404));
+
+  app.get("/api/health", (c) => c.json({ ok: true }));
+
+  app.get("/api/events", (c) =>
+    streamSSE(c, async (stream) => {
+      await stream.write(": connected\n\n"); // sends the headers now, so clients see the stream open
+      const unsubscribe = subscribe((e) => void stream.writeSSE({ data: JSON.stringify(e) }));
+      await new Promise<void>((done) => stream.onAbort(done));
+      unsubscribe();
+    }),
+  );
+
+  app.get("/plugins.css", async (c) => {
+    const css = (await loadPlugins()).map((p) => p.css ?? "").join("\n");
+    return c.body(css, 200, { "Content-Type": "text/css; charset=utf-8" });
+  });
+
+  app.get("/media/*", async (c) => {
+    const root = resolve(paths.media);
+    const file = resolve(root, decodeURIComponent(new URL(c.req.url).pathname.slice("/media/".length)));
+    if (!file.startsWith(root + sep)) return c.json({ error: "Forbidden path" }, 403);
+    const blob = Bun.file(file);
+    if (!(await blob.exists())) return c.json({ error: "Not found" }, 404);
+    return new Response(blob); // Bun answers Range requests for file bodies itself
+  });
+
+  app.get("/api/plugins", async (c) => c.json((await loadPlugins()).map(({ id, name }) => ({ id, name }))));
+
+  app.get("/api/accounts", (c) => c.json(store.accounts()));
+
+  app.post("/api/accounts", async (c) => {
+    const { plugin } = await body(c, z.object({ plugin: z.string() }));
+    await loadPlugin(plugin).catch((e) => {
+      throw new HTTPException(400, { message: `Unknown plugin ${plugin}: ${message(e)}` });
+    });
+    let id = plugin;
+    for (let n = 2; store.account(id); n++) id = `${plugin}-${n}`;
+    const created: Account = { id, plugin, status: "needs_auth" };
+    store.saveAccount(created);
+    void signIn(deps, id);
+    return c.json(created);
+  });
+
+  app.patch("/api/accounts/:id", async (c) => {
+    const id = account(c.req.param("id")).id;
+    const { media } = await body(c, z.object({ media: Policy.nullable() }));
+    return c.json(store.updateAccount(id, { media: media ?? undefined }));
+  });
+
+  app.delete("/api/accounts/:id", async (c) => {
+    const id = account(c.req.param("id")).id;
+    await Promise.all(store.bookmarks({ accountId: id }).map((b) => deps.index.remove(b.id)));
+    await deps.media.delete(id);
+    await deps.access.deleteProfile(id);
+    store.deleteAccount(id);
+    return c.json({});
+  });
+
+  app.post("/api/accounts/:id/signin", (c) => {
+    void signIn(deps, account(c.req.param("id")).id);
+    return c.json({});
+  });
+
+  app.post("/api/accounts/:id/sync", (c) => {
+    void deps.sync.run(account(c.req.param("id")).id);
+    return c.json({});
+  });
+
+  app.post("/api/accounts/:id/resume", (c) => {
+    resume(deps, account(c.req.param("id")).id);
+    return c.json({});
+  });
+
+  app.get("/api/bookmarks", async (c) => {
+    const { q, plugin, offset, limit } = parse(BookmarksQuery, c.req.query());
+    const bookmarks = q
+      ? store
+          .bookmarks({ ids: await deps.index.search(q, 200) })
+          .filter((b) => !plugin || b.plugin === plugin)
+          .slice(offset, offset + limit)
+      : store.bookmarks({ plugin, offset, limit });
+    return c.json(await render(bookmarks));
+  });
+
+  app.get("/api/media/policy", (c) => c.json(store.setting("media", DEFAULT_MEDIA_POLICY)));
+
+  app.put("/api/media/policy", async (c) => {
+    const policy = await body(c, Policy);
+    store.setSetting("media", policy);
+    return c.json(policy);
+  });
+
+  app.get("/api/media/usage", async (c) => {
+    const accounts = await deps.media.usage();
+    const total = Object.values(accounts).reduce((sum, n) => sum + n, 0);
+    return c.json({ total, accounts });
+  });
+
+  app.delete("/api/media", async (c) => {
+    await deps.media.delete(c.req.query("account") || undefined);
+    return c.json({});
+  });
+
+  app.post("/api/shutdown", (c) => {
+    setTimeout(() => process.exit(0), 100); // lets the response flush first
+    return c.json({});
+  });
+
+  app.post("/mcp", (c) => mcp(deps, c.req.raw));
+  // Stateless: no standalone SSE stream (GET) and no sessions to end (DELETE).
+  app.on(["GET", "DELETE"], "/mcp", (c) => c.json({ error: "Method not allowed" }, 405));
+
+  // idleTimeout 0: SSE streams and long MCP calls (capture, test_sync) stay open.
+  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, routes: { "/": ui }, fetch: app.fetch });
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+}
