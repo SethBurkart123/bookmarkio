@@ -683,6 +683,12 @@ impl Media {
             let cap = c.captions.clone();
             bar = bar.child(
                 tool(images, "video-captions", "Transcript captions", "Captions")
+                    .checked(cap.get())
+                    .fill(if cap.get() {
+                        color("#ffffff").alpha(0.18)
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
                     .on_press(move |_: &mut S| cap.set(!cap.get())),
             );
         }
