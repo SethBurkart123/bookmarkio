@@ -1,10 +1,13 @@
 mod filters;
+mod keyboard;
 use super::*;
 pub use filters::{filter_button, filters};
+pub use keyboard::keyboard;
 use rune::prefs::Prefs;
 use rune::{Align, PopupItem, PopupMenu, SurfaceFit, TextStyle};
 use rune_kit::{ControlSize, Kit, Slider};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
 const GAP: f32 = 8.;
@@ -22,12 +25,20 @@ const COLUMNS: [(&str, &str, f32, f32); 5] = [
 struct Layout {
     step: usize,
     hidden: HashSet<String>,
+    order: Vec<String>,
+    widths: HashMap<String, f32>,
+    lines: HashMap<String, usize>,
 }
 impl Default for Layout {
     fn default() -> Self {
         Self {
             step: 1,
             hidden: HashSet::from(["saved".into()]),
+            order: ["title", "author", "collections", "tags", "posted", "saved"]
+                .map(String::from)
+                .into(),
+            widths: HashMap::new(),
+            lines: HashMap::new(),
         }
     }
 }
@@ -282,7 +293,7 @@ fn tile(s: &State, v: &Value, card: &Summary<'_>, width: f32) -> El {
     if v["tags"].as_array().is_some_and(|a| !a.is_empty()) {
         tile = tile.child(tags(v));
     }
-    openable(s, tile, v)
+    openable(s, tile, v).test_id("bookmark-tile")
 }
 pub fn grid(s: &State, width: f32) -> El {
     let size = SIZES[s.library.layout.step.min(SIZES.len() - 1)];
@@ -361,13 +372,43 @@ fn columns(s: &State, width: f32) -> Vec<(&'static str, &'static str, f32)> {
     if s.scope.is_empty() {
         fields.push(("platform", "", 36.));
     }
-    let visible = COLUMNS
+    let layout = &s.library.layout;
+    let mut visible = COLUMNS
         .iter()
-        .filter(|(id, _, _, below)| width >= *below && !s.library.layout.hidden.contains(*id));
-    let fixed: f32 = visible.clone().map(|c| c.2).sum();
-    let title = (width - if fields.is_empty() { 0. } else { 36. } - fixed - 72.).max(64.);
-    fields.push(("title", "Title", title));
-    fields.extend(visible.map(|(key, label, w, _)| (*key, *label, *w)));
+        .filter(|(id, _, _, below)| width >= *below && !layout.hidden.contains(*id))
+        .map(|&(key, name, default, _)| {
+            (
+                key,
+                name,
+                layout.widths.get(key).copied().unwrap_or(default),
+            )
+        })
+        .collect::<Vec<_>>();
+    let available = (width - if fields.is_empty() { 0. } else { 36. } - 72.).max(64.);
+    let fixed: f32 = visible.iter().map(|c| c.2).sum();
+    if fixed > available - 64. {
+        let scale = ((available - 64.) / fixed).clamp(0., 1.);
+        for c in &mut visible {
+            c.2 *= scale;
+        }
+    }
+    fields.push((
+        "title",
+        "Title",
+        (available - visible.iter().map(|c| c.2).sum::<f32>()).max(64.),
+    ));
+    fields.extend(visible);
+    fields.sort_by_key(|(key, _, _)| {
+        if *key == "platform" {
+            0
+        } else {
+            1 + layout
+                .order
+                .iter()
+                .position(|k| k == key)
+                .unwrap_or(layout.order.len())
+        }
+    });
     fields
 }
 pub fn table_header(s: &State, width: f32) -> El {
@@ -405,6 +446,86 @@ pub fn table_header(s: &State, width: f32) -> El {
                     s.load(0);
                 });
         }
+        if key != "platform" {
+            let anchor = format!("column-{key}");
+            cell = cell
+                .key(anchor.clone())
+                .on_secondary_press(move |s: &mut State, _, tx| {
+                    let layout = &s.library.layout;
+                    let position = layout.order.iter().position(|k| k == key).unwrap_or(0);
+                    let mut menu = PopupMenu::new()
+                        .item(PopupItem::new("left", "Move left").enabled(position > 0))
+                        .item(
+                            PopupItem::new("right", "Move right")
+                                .enabled(position + 1 < layout.order.len()),
+                        );
+                    if matches!(key, "title" | "author" | "collections") {
+                        let lines = layout.lines.get(key).copied().unwrap_or(1);
+                        menu = menu.submenu(
+                            "Text wrapping",
+                            PopupMenu::new().items(
+                                [(1, "One line"), (2, "Two lines"), (0, "Wrap")].map(|(n, t)| {
+                                    PopupItem::new(format!("lines-{n}"), t).checked(n == lines)
+                                }),
+                            ),
+                        );
+                    }
+                    if key != "title" {
+                        menu = menu
+                            .item(PopupItem::new("width", "Reset width"))
+                            .item(PopupItem::new("hide", "Hide column"));
+                    }
+                    tx.popup_menu(menu, anchor.clone(), move |s: &mut State, id, _| {
+                        let layout = &mut s.library.layout;
+                        match id {
+                            Some("left" | "right") => {
+                                let i = layout.order.iter().position(|k| k == key).unwrap_or(0);
+                                let to = if id == Some("left") {
+                                    i.saturating_sub(1)
+                                } else {
+                                    (i + 1).min(layout.order.len() - 1)
+                                };
+                                layout.order.swap(i, to);
+                            }
+                            Some("hide") => {
+                                layout.hidden.insert(key.into());
+                            }
+                            Some("width") => {
+                                layout.widths.remove(key);
+                            }
+                            Some(value) if value.starts_with("lines-") => {
+                                if let Ok(n) = value[6..].parse() {
+                                    layout.lines.insert(key.into(), n);
+                                }
+                            }
+                            _ => return,
+                        }
+                        s.library.save();
+                    });
+                });
+        }
+        if key != "platform" && key != "title" {
+            cell = cell.child(
+                el().key(format!("resize-{key}"))
+                    .pin(None, Some(0.), Some(0.), Some(0.))
+                    .w(7.)
+                    .cursor(rune::Cursor::ResizeColumn)
+                    .on_drag(move |s: &mut State, d: &mut rune::Drag, _| {
+                        if d.phase == rune::Phase::Down {
+                            d.data = w;
+                        }
+                        let n = if d.cancelled() {
+                            d.data
+                        } else {
+                            (d.data + d.dx).clamp(48., width * 0.65)
+                        };
+                        s.library.layout.widths.insert(key.into(), n);
+                        if d.phase == rune::Phase::Up {
+                            s.library.save();
+                        }
+                    }),
+            );
+        }
         header = header.child(cell);
     }
     header.child(
@@ -430,11 +551,22 @@ pub fn table_header(s: &State, width: f32) -> El {
             }),
     )
 }
+fn table_text(s: &State, key: &str, value: &str, muted: bool) -> El {
+    let n = s.library.layout.lines.get(key).copied().unwrap_or(1);
+    let t = label(value, 14., 400., muted).min_w(0.).grow(1.);
+    match n {
+        1 => t.truncate(),
+        0 => t.wrap(),
+        _ => t.wrap().max_lines(n),
+    }
+}
+
 pub fn table_row(s: &State, v: &Value, width: f32) -> El {
     let summary = Summary::of(v);
     let mut line = row()
         .w(width)
-        .h(38.)
+        .min_h(38.)
+        .py(6.)
         .items_center()
         .border_sides([0., 0., 1., 0.], rune::color::hex("#202020").unwrap());
     for (key, _, w) in columns(s, width) {
@@ -445,40 +577,35 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
                 if let Some(src) = summary.image {
                     cell = cell.child(picture(s, src, 32., 20., 3.));
                 }
-                cell.child(
-                    label(title(v).lines().next().unwrap_or(""), 14., 400., false)
-                        .min_w(0.)
-                        .grow(1.)
-                        .truncate(),
-                )
+                cell.child(table_text(
+                    s,
+                    key,
+                    if s.library.layout.lines.get(key).copied().unwrap_or(1) == 1 {
+                        title(v).lines().next().unwrap_or("")
+                    } else {
+                        title(v)
+                    },
+                    false,
+                ))
             }
             "author" => {
                 if let Some(src) = summary.avatar {
                     cell = cell.child(picture(s, src, 16., 16., 8.));
                 }
-                cell.child(
-                    label(field(v, "author"), 14., 400., false)
-                        .min_w(0.)
-                        .grow(1.)
-                        .truncate(),
-                )
+                cell.child(table_text(s, key, field(v, "author"), false))
             }
-            "collections" => cell.child(
-                label(
-                    v["collections"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    14.,
-                    400.,
-                    true,
-                )
-                .grow(1.)
-                .truncate(),
-            ),
+            "collections" => cell.child(table_text(
+                s,
+                key,
+                &v["collections"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                true,
+            )),
             "tags" => cell.child(tags(v)),
             _ => cell.child(
                 label(

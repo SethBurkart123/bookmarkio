@@ -14,6 +14,9 @@ struct Editor {
 }
 
 impl Filters {
+    pub(super) fn dismiss(&mut self) -> bool {
+        self.edit.take().is_some()
+    }
     fn contains(&self, key: &str, value: &str) -> bool {
         self.values.iter().any(|(k, v)| k == key && v == value)
     }
@@ -28,6 +31,12 @@ impl Filters {
 }
 
 impl Options {
+    pub fn filter_creator(&mut self, author: &str) {
+        self.filters
+            .values
+            .retain(|(key, _)| !matches!(key.as_str(), "author" | "authorHas"));
+        self.filters.values.push(("author".into(), author.into()));
+    }
     pub fn apply_filters(&self, url: &mut Url) {
         for (key, value) in &self.filters.values {
             url.query_pairs_mut().append_pair(key, value);
