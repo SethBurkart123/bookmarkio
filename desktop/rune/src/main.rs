@@ -585,6 +585,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .px(4.)
         .pt(8.)
         .scroll(scroll)
+        .instant_changes()
         .child(scope_button(
             s,
             "All posts",
@@ -809,13 +810,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .items_center()
         .scroll(scroll)
         .on_scroll_tail_gap_if(600., |s: &mut State, far| {
-            if !far
-                && !s.note_nav.active()
-                && s.more
-                && !s.busy
-                && s.note_id.is_none()
-                && s.detail.is_none()
-            {
+            if !far && !s.note_nav.active() && s.more && !s.busy && s.note_id.is_none() {
                 s.load(s.items.len());
                 return true;
             }
