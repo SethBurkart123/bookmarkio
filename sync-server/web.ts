@@ -1,8 +1,18 @@
-import { assets } from "./assets.js";
+import { assets, shell } from "./assets.js";
 
 const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 export function webAsset(path: string) {
+  const entry = path === "/" || path === "/save";
+  const resource = entry ? shell.get("index.html") : path === "/plugins.css" ? shell.get("plugins.css") : path.startsWith("/assets/") ? shell.get(path.slice(8)) : undefined;
+  if (resource) {
+    return new Response(resource, { headers: {
+      "Content-Type": Bun.file(resource.name).type,
+      "Cache-Control": entry || path === "/plugins.css" ? "no-cache" : "public, max-age=31536000, immutable",
+      "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "script-src 'self'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'",
+    } });
+  }
   if (!Object.hasOwn(assets, path)) return;
   const [file, type] = assets[path]!;
   return new Response(Bun.file(file), { headers: {

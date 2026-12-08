@@ -18,15 +18,20 @@ export async function api<R extends Route>(
   const [method, path] = route.split(" ") as [string, string];
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) for (const v of [value].flat()) if (v != null && v !== "") params.append(key, String(v));
-  const url = path.replace(":id", encodeURIComponent(id)) + (params.size ? `?${params}` : "");
+  return send(method, path.replace(":id", encodeURIComponent(id)) + (params.size ? `?${params}` : ""), body);
+}
+
+/** One JSON request. Every write carries a JSON body, {} if nothing else, since the hosted server only accepts writes as JSON. */
+export async function send(method: string, url: string, body?: unknown) {
+  const write = method !== "GET";
   const res = await fetch(url, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
-    body: JSON.stringify(body),
+    headers: write ? { "content-type": "application/json" } : undefined,
+    body: write ? JSON.stringify(body ?? {}) : undefined,
   });
   const text = await res.text();
-  if (!res.ok) throw Object.assign(new Error(errorMessage(text) || `${route} failed (${res.status})`), { status: res.status });
-  if (!text) return undefined as Output<R>;
+  if (!res.ok) throw Object.assign(new Error(errorMessage(text) || `${method} ${url} failed (${res.status})`), { status: res.status });
+  if (!text) return undefined;
   const out = JSON.parse(text);
   const total = res.headers.get("x-total-count");
   if (total) totals.set(out, Number(total));

@@ -1,5 +1,5 @@
 import { takeClipTime } from "./clip-time";
-import { FilePlusIcon, FileTextIcon, NotebookPenIcon, QuoteIcon, ScissorsIcon } from "lucide-react";
+import { ChevronRightIcon, FilePlusIcon, FileTextIcon, NotebookPenIcon, QuoteIcon, ScissorsIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Api, Bookmark, Item } from "../src/contracts.ts";
@@ -137,7 +137,10 @@ export function Transcript({ b, transcript, body, onSaved }: { b: Bookmark; tran
   }, [b.id, body]);
   return (
     <details className="group rounded-lg border">
-      <summary className="cursor-pointer px-3 py-2 font-medium text-sm">{b.meta.autoCaptions ? "Transcript (auto-generated)" : "Transcript"}</summary>
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 font-medium text-sm [&::-webkit-details-marker]:hidden">
+        <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
+        {b.meta.autoCaptions ? "Transcript (auto-generated)" : "Transcript"}
+      </summary>
       <ol className="grid max-h-120 overflow-y-auto border-t px-1 py-1 text-sm">
         {transcript.map((c, i) => (
           <li key={i} data-cue-start={c.start} className="group/line flex items-start gap-2 rounded-md px-2 py-1 hover:bg-muted">

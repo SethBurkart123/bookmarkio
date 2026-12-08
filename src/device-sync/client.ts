@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Attachment, CollectionShare, DeviceSyncState, SearchIndex } from "../contracts";
+import type { Attachment, CollectionShare, DeviceSyncProgress, DeviceSyncState, SearchIndex } from "../contracts";
 import { notifyPage } from "../pages";
 import { db, emit, store, subscribe } from "../store";
 import { downloadAttachments, uploadAttachments } from "./blobs";
@@ -14,7 +14,7 @@ const share = z.object({
   title: z.string().default(""), description: z.string().default(""), slug: z.string().default(""), includeNotes: z.boolean().default(false),
 });
 const incomingAttachments = z.array(z.object({
-  type: z.enum(["image", "video", "other"]), url: z.string(), path: z.string().optional(), sha256: z.string().optional()
+  type: z.enum(["image", "video", "other"]), url: z.string(), path: z.string().optional(), bytes: z.number().int().nonnegative().optional(), sha256: z.string().optional()
 }));
 const archiveFields = {
   article: z.object({
@@ -62,6 +62,7 @@ export class DeviceSync {
   private session = store.setting<Session | null>("deviceSync.session", null);
   private lastSync = store.setting<number | null>("deviceSync.lastSync", null);
   private replica?: Replica;
+  private progress: DeviceSyncProgress | null = null;
   private error: string | null = null;
   private controller = new AbortController();
   private due = Infinity;
@@ -81,7 +82,7 @@ export class DeviceSync {
   state(): DeviceSyncState {
     return { remote: this.session?.remote ?? null, email: this.session?.email ?? null,
       status: !this.session ? "disconnected" : this.run ? "syncing" : this.error ? "error" : "idle",
-      lastSync: this.lastSync, error: this.error };
+      lastSync: this.lastSync, error: this.error, progress: this.progress && { ...this.progress } };
   }
 
   private local() {
@@ -166,7 +167,8 @@ export class DeviceSync {
     this.due = Infinity;
     this.error = null;
     const signal = this.controller.signal;
-    this.run = this.exchange(signal).then(() => {
+    this.progress = { phase: "preparing", changesDone: 0, changesTotal: 0, filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0 };
+    this.run = this.exchange(signal, this.progress).then(() => {
       this.failures = 0;
       const now = Date.now();
       if (!this.lastSync || now - store.setting("deviceSync.lastSync", 0) >= 60_000) store.setSetting("deviceSync.lastSync", now);
@@ -175,42 +177,55 @@ export class DeviceSync {
       if (!signal.aborted) { this.error = e instanceof Error ? e.message : String(e); this.failures++; }
       throw e;
     }).finally(() => {
+      this.progress = null;
       this.run = undefined;
       if (this.session && !signal.aborted) this.schedule(Math.min(300_000, normalPoll * 2 ** Math.min(5, this.failures)));
     });
     return this.run;
   }
 
-  private async exchange(signal: AbortSignal) {
+  private async exchange(signal: AbortSignal, progress: DeviceSyncProgress) {
     const replica = this.local();
+    while (replica.captureBatch()) {
+      signal.throwIfAborted();
+      await Bun.sleep(0);
+    }
     for (;;) {
       signal.throwIfAborted();
       const sent: Change[] = [];
       const wire: Change[] = [];
       let size = 0;
-      for (const c of replica.outbound()) {
+      const batch = replica.outbound();
+      progress.changesTotal = progress.changesDone + replica.pendingFields();
+      progress.phase = "uploading_media";
+      for (const c of batch) {
         const item = c.entity === "bookmark" && c.field === "attachments" && Array.isArray(c.value)
-          ? { ...c, value: await uploadAttachments(c.value as Attachment[], this.fetch) } : c;
+          ? { ...c, value: await uploadAttachments(c.value as Attachment[], this.fetch, progress) } : c;
         const bytes = Buffer.byteLength(JSON.stringify(item)) + 1;
         if (sent.length && size + bytes > maxPushBytes) break;
         size += bytes;
         wire.push(item);
         sent.push(c);
       }
+      progress.phase = wire.length ? "uploading_changes" : "downloading_changes";
       const page = result.parse(await (await this.fetch("/v1/exchange", post({ cursor: replica.cursor, changes: wire }))).json());
       if (page.cursor < replica.cursor || (page.more && page.cursor === replica.cursor)) throw new Error("Sync server returned an invalid cursor");
       const received: Change[] = [];
-      for (const c of page.changes) {
-        if (sent.some(local => local.entity === c.entity && local.id === c.id && local.field === c.field && local.stamp === c.stamp)) continue;
+      const incoming = page.changes.filter(c => !sent.some(local => local.entity === c.entity && local.id === c.id && local.field === c.field && local.stamp === c.stamp));
+      progress.changesTotal += incoming.length;
+      progress.phase = "downloading_media";
+      for (const c of incoming) {
         if (c.entity === "bookmark" && (c.field === "article" || c.field === "pdf") && c.value !== null) {
           received.push({ ...c, value: archiveFields[c.field].parse(c.value) });
           continue;
         }
         received.push(c.entity === "bookmark" && c.field === "attachments" && Array.isArray(c.value)
-          ? { ...c, value: await downloadAttachments(incomingAttachments.parse(c.value), this.fetch) } : c);
+          ? { ...c, value: await downloadAttachments(incomingAttachments.parse(c.value), this.fetch, progress) } : c);
       }
       signal.throwIfAborted();
+      progress.phase = "downloading_changes";
       replica.apply(sent, received, page.cursor);
+      progress.changesDone += sent.length + received.length;
       if (!page.more && !replica.pending()) return;
       await Bun.sleep(0);
     }

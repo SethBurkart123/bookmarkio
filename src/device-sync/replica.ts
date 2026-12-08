@@ -223,7 +223,7 @@ export class Replica {
           )
           .all(JSON.stringify(keys.map(({ entity, id }) => [entity, entity === "tag" ? "" : id])))
       : this.db.query<Dirty, []>("SELECT * FROM replica_dirty LIMIT 64").all();
-    if (!dirty.length) return;
+    if (!dirty.length) return 0;
     const { device, clock } = this.db.query<{ device: string; clock: number }, []>("SELECT device,clock FROM replica_state").get()!;
     const time = Math.max(Date.now(), clock + 1);
     const write = this.db.query("INSERT OR REPLACE INTO replica_fields VALUES (?,?,?,?,?,1)");
@@ -259,6 +259,11 @@ export class Replica {
       this.db.query("DELETE FROM replica_dirty WHERE entity=? AND id=?").run(entity, id);
     }
     this.db.query("UPDATE replica_state SET clock=?").run(time);
+    return dirty.length;
+  }
+
+  captureBatch() {
+    return this.db.transaction(() => this.capture()).immediate();
   }
 
   outbound(limit = 200): Change[] {
@@ -273,6 +278,10 @@ export class Replica {
           .map((c) => ({ ...c, value: JSON.parse(c.value) }));
       })
       .immediate();
+  }
+
+  pendingFields() {
+    return this.db.query<{ n: number }, []>("SELECT count(*) n FROM replica_fields WHERE pending=1").get()!.n;
   }
 
   pending() {

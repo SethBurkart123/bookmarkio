@@ -81,7 +81,10 @@ test("desktop and web libraries sync edits and open archived content after its o
       id: "youtube:lecture0001", accountId: "youtube", plugin: "youtube", externalId: "lecture0001",
       url: "https://www.youtube.com/watch?v=lecture0001", title: "Lecture", text: "", savedAt: new Date().toISOString(),
       transcript: [{ start: 83, end: 91, text: "The bathymetric survey starts here." }],
-      attachments: [], collections: [], tags: [], meta: {},
+      attachments: [
+        { type: "image", url: "/media/web/missing.jpg", path: "web/missing.jpg" },
+        { type: "image", url: "https://example.org/lecture.jpg", path: "web/missing-preview.jpg" },
+      ], collections: [], tags: [], meta: {},
     };
     const seed = Bun.spawnSync([Bun.which("bun")!, "-e",
       'import { store } from "./src/store"; store.saveBookmark(JSON.parse(process.argv[1]));', JSON.stringify(video)],
@@ -146,6 +149,7 @@ test("desktop and web libraries sync edits and open archived content after its o
         ),
       ).toContain(id);
     }
+    expect((await detail(second, video.id)).attachments).toEqual([{ type: "image", url: "https://example.org/lecture.jpg" }]);
     expect(await json(second + "/api/views")).toContainEqual(view);
     const saved = await detail(second, article.id);
     expect(saved.article).toEqual(article.article);

@@ -12,7 +12,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/f
 import type { IconComponent } from "@/lib/icon-context";
 import { Skeleton } from "@/components/ui/skeleton";
 
-type Props = { open: boolean; onOpenChange(open: boolean): void };
+/** initial: a link to start with, one shared to the web app. */
+type Props = { open: boolean; onOpenChange(open: boolean): void; initial?: string };
 type Preview = { url: string; post?: RenderedBookmark & { claims?: Claim[] }; error?: string };
 type Claim = { id: string; name: string; loginUrl?: string };
 
@@ -45,8 +46,8 @@ function upload(files: File[], onProgress: (done: number) => void) {
 }
 
 /** Paste a link, see what it would be saved as, save it; or drop, paste or attach files. Tags and note are set afterwards in the reading pane, where the post opens. */
-export function Add({ open, onOpenChange }: Props) {
-  const [text, setText] = useState("");
+export function Add({ open, onOpenChange, initial = "" }: Props) {
+  const [text, setText] = useState(initial);
   const [preview, setPreview] = useState<Preview>();
   const [saving, setSaving] = useState(false);
   const [choice, setChoice] = useState<{ url: string; plugin: string }>(); // the claimant picked for this link
@@ -87,7 +88,7 @@ export function Add({ open, onOpenChange }: Props) {
     };
   }, [onOpenChange]);
 
-  const pasted = useRef(false); // a paste jumps by more than a keystroke and is not worth waiting for; typing waits until it pauses
+  const pasted = useRef(!!initial); // a paste jumps by more than a keystroke and is not worth waiting for; typing waits until it pauses
   useEffect(() => {
     if (!url) return;
     let live = true; // only the newest link's answers are shown

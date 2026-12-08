@@ -12,6 +12,12 @@ export class WriteError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+export function relayStamp(latest?: string | null) {
+  const clock = Math.max(Date.now(), Number(latest?.slice(0, 16) ?? 0) + 1);
+  if (!Number.isSafeInteger(clock)) throw new WriteError(409, "Entity clock is out of range");
+  return String(clock).padStart(16, "0") + "-" + relay;
+}
+
 function string(value: unknown, name: string, max = 8192) {
   if (typeof value !== "string" || value.length > max || value.includes("\0"))
     throw new WriteError(400, "Invalid " + name);
@@ -35,14 +41,14 @@ function parseUrl(value: unknown) {
   return url;
 }
 
-function setText(fields: Fields, changes: Fields, name: string, value: unknown, base: unknown, creating: boolean) {
+function setText(fields: Fields, changes: Fields, name: string, value: unknown, base: unknown, creating: boolean, checked = false) {
   const next = string(value, name, 1_000_000);
   const doc = textDocument(fields, name);
   try {
     const hasUpdates = Object.keys(fields).some(key => key.startsWith(name + ":"));
     const current = hasUpdates ? doc.getText("body").toString() : String(fields[name] ?? "");
     if (current === next && (hasUpdates || fields[name] !== undefined)) return;
-    if ((!creating || current) && current !== base)
+    if (!checked && (!creating || current) && current !== base)
       throw new WriteError(409, "The " + name + " changed. Reload it before applying your edit.");
     changes[name + ":" + relay] = editText(doc, next);
   } finally {
@@ -51,8 +57,8 @@ function setText(fields: Fields, changes: Fields, name: string, value: unknown, 
 }
 
 export function createWriter(db: Database, validate: (c: Change) => void, writeChange: (owner: number, c: Change) => void) {
-  const rows = db.query<{ field: string; value: string; stamp: string }, [number, string, string]>(
-    "SELECT field,value,stamp FROM changes WHERE owner=? AND entity=? AND id=?",
+  const rows = db.query<{ field: string; value: string; stamp: string; seq: number }, [number, string, string]>(
+    "SELECT field,value,stamp,seq FROM changes WHERE owner=? AND entity=? AND id=?",
   );
   const live = db.query("SELECT 1 FROM changes WHERE owner=? AND entity=? AND id=? AND field='$alive' AND value='true'");
   const lastPosition = db.query<{ n: number }, [number, string | null]>(`
@@ -118,28 +124,53 @@ export function createWriter(db: Database, validate: (c: Change) => void, writeC
       for (const collection of names(data.removeCollections, "collections")) changes["custom:" + collection] = null;
       if (data.note !== undefined) setText(fields, changes, "note", data.note, data.baseNote, creating);
     } else {
+      if (data.revision !== undefined && data.revision !== existing.reduce((seq, r) => Math.max(seq, r.seq), 0))
+        throw new WriteError(409, "The page changed. Reload it before applying your edit.");
       if (creating) {
-        const parent = data.parentId === undefined ? null : string(data.parentId, "parent");
-        if (parent !== null && !live.get(owner, "page", parent)) throw new WriteError(400, "Unknown parent page");
         if (data.kind !== undefined && data.kind !== "folder") throw new WriteError(400, "Invalid page kind");
-        Object.assign(changes, { $alive: true, createdAt: now, title: "", position: lastPosition.get(owner, parent)!.n + 1 });
-        if (parent) changes.parentId = parent;
+        Object.assign(changes, { $alive: true, createdAt: now, title: "" });
         if (data.kind) changes.kind = data.kind;
+      }
+      if (creating || data.parentId !== undefined) {
+        const parent = data.parentId == null ? null : string(data.parentId, "parent");
+        if (parent !== null && !live.get(owner, "page", parent)) throw new WriteError(400, "Unknown parent page");
+        const seen = new Set([id]);
+        let ancestor = parent;
+        while (ancestor !== null) {
+          if (seen.has(ancestor)) throw new WriteError(400, "A page cannot move under itself");
+          seen.add(ancestor);
+          const row = db.query<{ parent: string | null }, [number, string]>(
+            "SELECT value->>'$' AS parent FROM changes WHERE owner=? AND entity='page' AND id=? AND field='parentId'"
+          ).get(owner, ancestor);
+          ancestor = row?.parent ?? null;
+        }
+        if (creating || parent !== (fields.parentId ?? null)) {
+          changes.parentId = parent;
+          changes.position = lastPosition.get(owner, parent)!.n + 1;
+        }
+      }
+      if (data.position !== undefined) {
+        if (typeof data.position !== "number" || !Number.isFinite(data.position) || Math.abs(data.position) > 1e9)
+          throw new WriteError(400, "Invalid page position");
+        changes.position = data.position;
+      }
+      if (data.icon !== undefined) changes.icon = data.icon === null ? null : string(data.icon, "icon", 32);
+      if (data.private !== undefined) {
+        if (typeof data.private !== "boolean") throw new WriteError(400, "Invalid page privacy flag");
+        changes.private = data.private || null;
       }
       if (data.title !== undefined) {
         if (data.baseTitle !== undefined && data.baseTitle !== fields.title && data.title !== fields.title)
           throw new WriteError(409, "The page title changed.");
-        changes.title = string(data.title, "title");
+        changes.title = string(data.title, "title", 500);
       }
       if (creating || data.markdown !== undefined) {
         if ((changes.kind ?? fields.kind) === "folder" && data.markdown) throw new WriteError(400, "A folder has no document");
-        setText(fields, changes, "markdown", creating ? data.markdown ?? "" : data.markdown, data.baseMarkdown, creating);
+        setText(fields, changes, "markdown", creating ? data.markdown ?? "" : data.markdown, data.baseMarkdown, creating, data.revision !== undefined);
       }
       if (Object.entries(changes).some(([k,v]) => fields[k] !== v)) changes.updatedAt = now;
     }
-    const clock = existing.reduce((max,r) => Math.max(max, Number(r.stamp.slice(0,16)) + 1), Date.now());
-    if (!Number.isSafeInteger(clock)) throw new WriteError(409, "Entity clock is out of range");
-    const stamp = String(clock).padStart(16,"0") + "-" + relay;
+    const stamp = relayStamp(existing.reduce((max, r) => r.stamp > max ? r.stamp : max, ""));
     for (const [field,value] of Object.entries(changes)) {
       if (JSON.stringify(fields[field] ?? null) === JSON.stringify(value)) continue;
       const c = { entity, id, field, stamp, value };

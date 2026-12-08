@@ -26,12 +26,12 @@ export const targetOf = (s: CollectionShare): ShareInput => (s.kind === "source"
 export function ShareDialog({ request, onClose }: { request?: ShareRequest; onClose(): void }) {
   return (
     <Dialog open={!!request} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent size="lg">{request && <ShareForm {...request} />}</DialogContent>
+      <DialogContent size="lg">{request && <ShareForm {...request} onClose={onClose} />}</DialogContent>
     </Dialog>
   );
 }
 
-function ShareForm({ target, name, count }: ShareRequest) {
+function ShareForm({ target, name, count, onClose }: ShareRequest & { onClose(): void }) {
   const [share, setShare] = useState<CollectionShare | null>(); // undefined while loading, null when not shared
   const [form, setForm] = useState(BLANK);
   const [error, setError] = useState<string>();
@@ -51,6 +51,26 @@ function ShareForm({ target, name, count }: ShareRequest) {
   const dirty = share && (Object.keys(BLANK) as (keyof ShareOptions)[]).some((k) => form[k] !== share[k]);
   const set = <K extends keyof ShareOptions>(key: K, value: Required<ShareOptions>[K]) => setForm({ ...form, [key]: value });
 
+  const header = (
+    <DialogHeader>
+      <DialogTitle>Share “{name}”</DialogTitle>
+      <DialogDescription>Anyone with the link can see it, without signing in.</DialogDescription>
+    </DialogHeader>
+  );
+  // The shares could not be read (no sync server yet): nothing below would work, so say why and where to fix it.
+  if (share === undefined && error)
+    return (
+      <>
+        {header}
+        <Alert variant="info">
+          <AlertTitle>{error}</AlertTitle>
+        </Alert>
+        <DialogFooter>
+          <Button size="compact" onClick={() => (onClose(), dispatchEvent(new CustomEvent("bookmarkest:settings", { detail: "devices" })))}>Open Devices</Button>
+        </DialogFooter>
+      </>
+    );
+
   const page = target.kind === "page";
   const what = page ? "This page and the bookmarks it embeds" : `${count ?? "All"} ${count === 1 ? "bookmark" : "bookmarks"}, with titles, links, previews and excerpts`;
   return (
@@ -60,10 +80,7 @@ function ShareForm({ target, name, count }: ShareRequest) {
         if (share) run(api("PATCH /api/device-sync/shares/:id", { id: share.id, body: form }));
       }}
     >
-      <DialogHeader>
-        <DialogTitle>Share “{name}”</DialogTitle>
-        <DialogDescription>Anyone with the link can see it, without signing in.</DialogDescription>
-      </DialogHeader>
+      {header}
       <div className="grid gap-4">
         <Card className="divide-y overflow-hidden rounded-xl border pb-0">
           <SwitchRow icon={<GlobeIcon />} label="Public link" checked={!!share} disabled={share === undefined || busy} onToggle={toggle} />

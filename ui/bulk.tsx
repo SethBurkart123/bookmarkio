@@ -165,17 +165,17 @@ function Menu({ ids, posts, from, tags, sub, first = 0, onArchive, onDelete }: M
     <>
       {lists.map(([icon, label, items, toggles]) => (
         <DropdownMenu key={label}>
-          <DropdownTrigger render={<Button variant="ghost" size="compact" leadingIcon={icon} className="rounded-full" />}>{label}</DropdownTrigger>
+          <DropdownTrigger render={<Button variant="ghost" size="compact" leadingIcon={icon} className="rounded-full" />}><span className="max-sm:sr-only">{label}</span></DropdownTrigger>
           <DropdownContent side="top" className="w-60" checkedIndices={toggles}>
             {items}
           </DropdownContent>
         </DropdownMenu>
       ))}
       <Button variant="ghost" size="compact" leadingIcon={ArchiveGlyph} className="rounded-full" onClick={onArchive}>
-        {archiveLabel}
+        <span className="max-sm:sr-only">{archiveLabel}</span>
       </Button>
       <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="rounded-full hover:text-destructive-foreground" onClick={onDelete}>
-        Delete
+        <span className="max-sm:sr-only">Delete</span>
       </Button>
     </>
   );

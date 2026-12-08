@@ -10,8 +10,11 @@ import { shareStore, shareTarget } from "./shares";
 import { projectShare } from "./public-data";
 import { renderShowcase } from "./showcase";
 import { collectionFeed } from "./rss";
+import { hostedEvents } from "./events";
+import { hostedPages } from "./hosted-pages";
+import { hostedLibrary } from "./hosted-library";
 import { createLibrary } from "./library";
-import { createWriter, WriteError } from "./writes";
+import { createWriter, relayStamp, WriteError } from "./writes";
 import { webAsset, browserOrigin, sessionCookie } from "./web";
 
 const db = new Database(process.env.SYNC_DATABASE || "bookmarkio.sqlite", { create: true });
@@ -238,7 +241,18 @@ async function body(req: Request) {
   return bad("Expected JSON object");
 }
 const library = createLibrary(db);
+const events = hostedEvents(db, library);
 const mutate = createWriter(db, validate, (owner, c) => write.run(owner, c.entity, c.id, c.field, JSON.stringify(c.value), c.stamp));
+const hosted = hostedLibrary(db, library, mutate, (owner, change) => {
+  validate(change);
+  write.run(owner, change.entity, change.id, change.field, JSON.stringify(change.value), change.stamp);
+}, body);
+const pages = hostedPages(db, library, mutate, (owner, id) => {
+  const { stamp } = db.query<{ stamp: string }, [number, string]>(
+    "SELECT max(stamp) AS stamp FROM changes WHERE owner=? AND entity='page' AND id=?"
+  ).get(owner, id)!;
+  write.run(owner, "page", id, "$alive", "false", relayStamp(stamp));
+}, body);
 const findSession = db.query<{ owner: number; email: string }, [string, number]>(
   "SELECT owner,email FROM sessions JOIN users ON users.id=sessions.owner WHERE digest=? AND expires>?",
 );
@@ -259,7 +273,8 @@ const server = Bun.serve({
   async fetch(req, server) {
     try {
       const url = new URL(req.url);
-      const path = url.pathname;
+      const accountAlias = url.pathname.match(/^\/api\/device-sync\/(account|password|billing\/(?:checkout|portal))$/);
+      const path = accountAlias ? "/v1/" + accountAlias[1] : url.pathname;
       const safe = req.method === "GET" || req.method === "HEAD";
       if (req.method === "GET") {
         const asset = webAsset(path);
@@ -273,12 +288,12 @@ const server = Bun.serve({
       const accountRoute = ["/v1/account","/v1/password","/v1/billing/checkout","/v1/billing/portal"].includes(path);
       const resetRoute = ["/v1/password-reset/request","/v1/password-reset/confirm"].includes(path);
       const bearer = req.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
-      const browser = accountRoute || resetRoute || path === "/v1/views" || path.startsWith("/web/") || path.startsWith("/media/") || path.startsWith("/v1/library/") || path === "/v1/shares" || path.startsWith("/v1/shares/");
+      const browser = path.startsWith("/api/") || accountRoute || resetRoute || path === "/v1/views" || path.startsWith("/web/") || path.startsWith("/media/") || path.startsWith("/v1/library/") || path === "/v1/shares" || path.startsWith("/v1/shares/");
       if (browser && !safe && (!bearer || path.startsWith("/web/"))) {
         const nativeReset = resetRoute && !["origin","cookie","sec-fetch-site"].some(name => req.headers.has(name));
         if (!nativeReset && (req.headers.get("origin") !== browserOrigin(req) || req.headers.get("sec-fetch-site") === "cross-site"))
           throw new Failure(403, "Request must come from this app");
-        if (req.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
+        if ((!path.startsWith("/api/") || req.body !== null) && req.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
           throw new Failure(415, "Expected application/json");
       }
       if (resetRoute && req.method === "POST") {
@@ -297,10 +312,22 @@ const server = Bun.serve({
       const cookie = browser && req.headers.get("cookie")?.match(/(?:^|;\s*)bookmarkio_session=([\w-]{43})(?:;|$)/)?.[1];
       const token = bearer || cookie;
       const session = token ? findSession.get(digest(token), Date.now()) : undefined;
+      if (req.method === "GET" && path === "/api/runtime") return json({ hosted: true, authenticated: !!session, email: session?.email ?? null, registrationOpen: process.env.SYNC_REGISTRATION !== "closed", passwordResetEnabled: Boolean(process.env.SYNC_MAIL_WEBHOOK) });
       if (req.method === "GET" && path === "/web/session") return json({ email: session?.email ?? null, registrationOpen: process.env.SYNC_REGISTRATION !== "closed", passwordResetEnabled: Boolean(process.env.SYNC_MAIL_WEBHOOK) });
       if (!session || !token) throw new Failure(401, "Sign in required");
+      const expectedAccount = req.headers.get("x-bookmarkio-account");
+      if (expectedAccount && expectedAccount !== encodeURIComponent(session.email)) throw new Failure(401, "Account changed");
       const { owner } = session;
+      if (req.method === "GET" && path === "/api/events") {
+        server.timeout(req, 0);
+        const key = digest(token);
+        return events(owner, req, () => findSession.get(key, Date.now())?.owner === owner);
+      }
       const directory = blobDirectory(owner);
+      if (path.startsWith("/api/")) {
+        const res = await pages(owner, req, url) ?? await hosted(owner, req, url);
+        if (res) return res;
+      }
       if (accountRoute) {
         if (req.method === "GET" && path === "/v1/account") return json({...accounts.info(owner),...billing.status(owner)});
         if (req.method === "POST" && path === "/v1/billing/checkout") return await billing.session(owner,"checkout",(await body(req)).plan);
@@ -348,12 +375,15 @@ const server = Bun.serve({
         for (const c of changes) validate(c);
         return json(exchange.immediate(owner, cursor, changes));
       }
-      if (path === "/v1/shares") {
-        if (req.method === "GET") return json({ shares: shares.list(owner) });
-        if (req.method === "POST") return json(shares.create(owner, await body(req)));
+      const appShare = path === "/api/device-sync/shares" || path.startsWith("/api/device-sync/shares/");
+      const sharePath = appShare ? path.replace("/api/device-sync/", "/v1/") : path;
+      const shareDto = (s: ReturnType<typeof shares.create>) => appShare ? { ...s, url: new URL(s.url, browserOrigin(req)).href } : s;
+      if (sharePath === "/v1/shares") {
+        if (req.method === "GET") return json(appShare ? shares.list(owner).map(shareDto) : { shares: shares.list(owner) });
+        if (req.method === "POST") return json(shareDto(shares.create(owner, await body(req))));
       }
-      const shareId = path.match(/^\/v1\/shares\/([\w-]+)$/)?.[1];
-      if (shareId && req.method === "PATCH") return json(shares.update(owner, shareId, await body(req)));
+      const shareId = sharePath.match(/^\/v1\/shares\/([\w-]+)$/)?.[1];
+      if (shareId && req.method === "PATCH") return json(shareDto(shares.update(owner, shareId, await body(req))));
       if (shareId && req.method === "DELETE") {
         shares.revoke(owner, shareId);
         projections.delete(shareId);

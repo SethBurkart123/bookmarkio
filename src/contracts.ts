@@ -391,7 +391,7 @@ export type AppEvent =
 
 export type RenderedBookmark = Bookmark & { html: string; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
 export type SmartView = { id: string; name: string; query: string; count: number };
-export type Rediscovered = Pick<Bookmark, "id" | "url" | "title" | "plugin">;
+export type Rediscovered = Pick<Bookmark, "id" | "url" | "title" | "text" | "plugin" | "savedAt">;
 export type CustomCollection = { id: string; name: string; count: number };
 export type BulkEdit = { ids: string[]; addCollection?: string; removeCollection?: string; archived?: boolean; addTags?: string[]; removeTags?: string[]; delete?: boolean };
 export type BookmarkSort = "posted" | "saved" | "title" | "author";
@@ -460,7 +460,14 @@ export interface Source {
   plugins: { id: string; name: string; kind?: "search"; description?: string; site?: string; state: "active" | "shadowed" | "available" | "installed" | "update" }[];
 }
 
+export type DeviceSyncProgress = {
+  phase: "preparing" | "uploading_changes" | "uploading_media" | "downloading_changes" | "downloading_media";
+  changesDone: number; changesTotal: number;
+  filesDone: number; filesTotal: number;
+  bytesDone: number; bytesTotal: number;
+};
 export type DeviceSyncState = {
+  progress?: DeviceSyncProgress | null;
   remote: string | null; email: string | null; status: "disconnected" | "idle" | "syncing" | "error";
   lastSync: number | null; error: string | null;
 };
@@ -480,7 +487,11 @@ export type CollectionShare = Required<ShareOptions> & {
 };
 
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp (Bearer key of a Connection). */
+/** Where the app runs: this computer's library, or the hosted web app of a sync server and who is signed in to it. */
+export type Runtime = { hosted: false } | { hosted: true; authenticated: boolean; email: string | null; registrationOpen: boolean; passwordResetEnabled: boolean };
+
 export interface Api {
+  "GET /api/runtime": { out: Runtime };
   "GET /api/device-sync": { out: DeviceSyncState };
   "POST /api/device-sync/connect": { in: { remote: string; email: string; password: string; register: boolean }; out: DeviceSyncState };
   "POST /api/device-sync/disconnect": {};

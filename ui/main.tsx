@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import type { Api, AppEvent, Facets } from "../src/contracts.ts";
 import { Add } from "./add.tsx";
+import { Auth } from "./auth.tsx";
 import { api } from "./api.ts";
 import { BrandMark, Wordmark } from "./brand.tsx";
 import { loadCollections, useCollections } from "./collections.tsx";
@@ -20,10 +21,12 @@ import { created, NEW, usePages } from "./notes/pages.ts";
 import { Pane } from "./notes/pane.tsx";
 import { NotesTree } from "./notes/tree.tsx";
 import { Settings } from "./settings.tsx";
-import { RediscoverGroup } from "./rediscover.tsx";
+import { Rediscover, REDISCOVER, RediscoverItem } from "./rediscover.tsx";
 import { Syncing } from "./syncing.tsx";
+import { useDeviceSync } from "./devices.tsx";
 import { TopBar } from "./topbar.tsx";
-import { leave, navigate, useNav } from "./url.ts";
+import { runtime } from "./runtime.ts";
+import { leave, navigate, shared, useNav } from "./url.ts";
 import { loadViews, ViewsGroup } from "./views.tsx";
 import { DataTableFilterChips } from "@/components/fluid/data-table";
 import {
@@ -56,15 +59,15 @@ function App() {
   const [online, setOnline] = useState(true);
   const view = nav.view ?? "feed";
   const pages = usePages();
-  // The open page value is a page, or a folder or "notes" to browse, or "graph", which marks the page open before it.
+  // The open page value is a page, or a folder or "notes" to browse, or "graph", which marks the page open before it, or Rediscover.
   const browsing = page === "notes" || pages?.find((p) => p.id === page)?.kind === "folder";
   const [before, setBefore] = useState<string>();
-  if (page && page !== "graph" && !browsing && pages && page !== before) setBefore(page);
+  if (page && page !== "graph" && page !== REDISCOVER && !browsing && pages && page !== before) setBefore(page);
   const collections = useCollections();
   const label = (f: Single) => f.collection ?? f.tag ?? f.author ?? collections.find((c) => c.id === f.customCollection)?.name ?? (f.status && STATUS[f.status]) ?? plugins.find((p) => p.id === f.plugin)?.name;
-  const name = page ? pages?.find((p) => p.id === page)?.title : filters.map(label).filter(Boolean).join(", ");
+  const name = page === REDISCOVER ? "Rediscover" : page ? pages?.find((p) => p.id === page)?.title : filters.map(label).filter(Boolean).join(", ");
   useEffect(() => void (document.title = name || "Bookmarkio"), [name]);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(!!shared);
   const { setOpenMobile } = useSidebar();
   // A new selection starts over: the page and the open post close.
   const pickFilters = (next: Single[]) => navigate({ filters: next, page: undefined, post: undefined });
@@ -150,6 +153,7 @@ function App() {
 
     // Every failed action lands here, so no call site needs its own error UI.
     const onRejection = ({ reason }: PromiseRejectionEvent) => {
+      if (runtime.hosted && reason?.status === 401) return location.reload(); // signed out elsewhere: back to sign-in
       // fetch rejects with a TypeError whose text differs per engine ("Load failed", "Failed to fetch").
       const unreachable = reason instanceof TypeError && /load failed|fetch/i.test(reason.message);
       toastManager.add({ type: "error", title: unreachable ? "Can't reach the server." : reason instanceof Error ? reason.message : String(reason) });
@@ -170,12 +174,13 @@ function App() {
     };
   }, []);
 
+  const device = useDeviceSync().sync?.progress;
   const stuck = accounts?.find((a) => a.status === "paused" || a.status === "needs_auth");
   return (
     <>
       {/* Served by the API, not bundled; React 19 hoists it into <head>. */}
       <link rel="stylesheet" href="/plugins.css" precedence="plugins" />
-      <Add open={adding} onOpenChange={setAdding} />
+      <Add open={adding} onOpenChange={setAdding} initial={shared} />
       <MediaViewer />
       {accounts && <Settings open={settings !== undefined} onOpenChange={() => leave({ settings: undefined })} accounts={accounts} plugins={plugins} apply={apply} section={settings || undefined} />}
       <Sidebar variant="inset" rail={false}>
@@ -190,15 +195,14 @@ function App() {
         <SidebarContent>
           {/* While notes are open, or the search combined several, no library row is the selection. */}
           {facets && (
-            <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter}>
+            <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter} nav={facets.plugins.length > 0 && <RediscoverItem selected={page === REDISCOVER} />}>
               <ViewsGroup />
               <NotesTree selected={page} />
-              {facets?.plugins.length ? <RediscoverGroup plugins={plugins} /> : null}
             </Filters>
           )}
         </SidebarContent>
         <SidebarFooter>
-          <Syncing accounts={accounts} plugins={plugins} onOpen={openSettings} />
+          <Syncing accounts={accounts} device={device} plugins={plugins} onOpen={openSettings} />
           <SidebarMenu>
             {!online && (
               <SidebarMenuItem className="flex h-8 items-center gap-2 px-2 text-sm text-warning-foreground" role="status">
@@ -228,7 +232,7 @@ function App() {
           bar={page ? undefined : bar}
           view={!page || browsing ? view : undefined}
           onView={(view) => navigate({ view })}
-          leading={page && page !== "graph" && <Breadcrumb pages={pages ?? []} id={page} />}
+          leading={page && page !== "graph" && page !== REDISCOVER && <Breadcrumb pages={pages ?? []} id={page} />}
           trailing={browsing && <Create folder={page === "notes" ? undefined : page} />}
         />
         {!page && <DataTableFilterChips table={bar} size="compact" className="px-3 py-2" />}
@@ -239,7 +243,7 @@ function App() {
             // Keyed by the page, so the open post closes when the page changes; a NEW page keeps its key once made.
             <Pane key={page === created?.id ? NEW : page} plugins={plugins} tags={facets?.tags ?? []} refresh={bookmarksChanged}>
               {/* Wait for the pages: until then a folder's id would open as a page. */}
-              {page === "graph" ? <Graph current={before} /> : pages && <PageView id={page} />}
+              {page === "graph" ? <Graph current={before} /> : page === REDISCOVER ? <Rediscover plugins={plugins} /> : pages && <PageView id={page} />}
             </Pane>
           ) : accounts && (
             <FilterBar.Provider value={bar}>
@@ -257,10 +261,14 @@ createRoot(document.getElementById("root")!).render(
   <CSPProvider disableStyleElements>
     <FluidProvider>
       <ToastProvider>
-        <SidebarProvider width="15rem" shortcut={null}>
-          <App />
-          <Held />
-        </SidebarProvider>
+        {runtime.hosted && (!runtime.authenticated || location.hash.startsWith("#/reset/")) ? (
+          <Auth runtime={runtime} />
+        ) : (
+          <SidebarProvider width="15rem" shortcut={null}>
+            <App />
+            <Held />
+          </SidebarProvider>
+        )}
       </ToastProvider>
     </FluidProvider>
   </CSPProvider>,

@@ -1,7 +1,8 @@
-import { XIcon } from "lucide-react";
+import { MonitorSmartphoneIcon, XIcon } from "lucide-react";
 import { useState } from "react";
-import { accountName, type Account, type Api } from "../src/contracts.ts";
+import { accountName, type Account, type Api, type DeviceSyncProgress } from "../src/contracts.ts";
 import { api } from "./api.ts";
+import { syncPhase } from "./devices.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/fluid/sidebar";
 import { Spinner } from "@/components/ui/spinner";
@@ -11,17 +12,32 @@ import { cn } from "@/lib/utils";
 type Plugin = Api["GET /api/plugins"]["out"][number];
 const number = new Intl.NumberFormat();
 
-/** The accounts syncing right now, above Settings; absent when none are. */
-export function Syncing({ accounts = [], plugins, onOpen }: { accounts?: Account[]; plugins: Plugin[]; onOpen(plugin: string): void }) {
+/** The accounts and the device sync running right now, above Settings; absent when none are. */
+export function Syncing({ accounts = [], device, plugins, onOpen }: { accounts?: Account[]; device?: DeviceSyncProgress | null; plugins: Plugin[]; onOpen(section: string): void }) {
   const syncing = accounts.filter((a) => a.status === "syncing");
-  if (!syncing.length) return null;
+  if (!syncing.length && !device) return null;
   return (
     // Full-bleed hairline; past three rows it scrolls, with half a row peeking, so the lists above keep their room.
     <SidebarMenu className="-mx-2 w-auto max-h-[7.5rem] gap-0 overflow-y-auto border-t px-2 pt-2">
+      {device && <DeviceRow progress={device} onOpen={() => onOpen("devices")} />}
       {syncing.map((a) => (
         <Row key={a.id} account={a} plugin={plugins.find((p) => p.id === a.plugin) ?? { id: a.plugin, name: a.plugin, canFetch: false }} onOpen={onOpen} />
       ))}
     </SidebarMenu>
+  );
+}
+
+function DeviceRow({ progress, onOpen }: { progress: DeviceSyncProgress; onOpen(): void }) {
+  const { label, fraction } = syncPhase(progress);
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton onClick={onOpen}>
+        <MonitorSmartphoneIcon className="size-4 shrink-0 animate-pulse" />
+        <span className="sr-only">Device sync</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {fraction !== undefined && <span className="text-muted-foreground text-xs tabular-nums">{Math.round(fraction * 100)}%</span>}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 }
 

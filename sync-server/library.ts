@@ -1,3 +1,5 @@
+import { decode, excerpt, refs } from "./page-model";
+import type { Page, PageSummary } from "../src/contracts";
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { viewParams } from "./view-query";
 import { textDocument } from "./text";
@@ -67,11 +69,16 @@ export function createLibrary(db: Database) {
     const revision = rows.reduce((seq, r) => Math.max(seq, r.seq), 0);
     if (entity === "page") {
       const markdown = string(f.markdown);
-      const summary = {
+      const summary: PageSummary = {
         id,
         revision,
         title: string(f.title),
-        ...selected(f, ["kind", "icon", "position", "parentId", "updatedAt", "createdAt", "private"]),
+        kind: f.kind === "folder" ? "folder" : undefined,
+        icon: string(f.icon) || undefined,
+        parentId: string(f.parentId) || undefined,
+        private: f.private === true || undefined,
+        position: typeof f.position === "number" && Number.isFinite(f.position) ? f.position : 0,
+        createdAt: string(f.createdAt), updatedAt: string(f.updatedAt),
         excerpt: markdown.slice(0, 220),
       };
       return {
@@ -207,7 +214,7 @@ export function createLibrary(db: Database) {
         where.push("summary->>'$.archived'=?");
         args.push(Number(status === "archive"));
       }
-      for (const field of ["plugin", "author", "url"]) {
+      for (const field of ["author", "url"]) {
         if (p.get(field)) {
           where.push(`summary->>'$.${field}'=?`);
           args.push(p.get(field));
@@ -228,7 +235,13 @@ export function createLibrary(db: Database) {
         where.push(`${key === "notScope" ? "NOT " : ""}EXISTS(SELECT 1 FROM json_each(summary,'$.${field}') WHERE value IN (SELECT value FROM json_each(?)))`);
         args.push(JSON.stringify(p.getAll(key)));
       }
-      if (p.get("collection")) {
+      const plugin = p.get("plugin"), collection = p.get("collection");
+      if (plugin) {
+        where.push("EXISTS(SELECT 1 FROM json_each(summary,'$.scopes') WHERE value=?)");
+        args.push(collection ? plugin + "/" + collection : plugin);
+      } else if (collection === "Downloaded") {
+        where.push("EXISTS(SELECT 1 FROM json_each(summary,'$.scopes') WHERE value=(summary->>'$.plugin')||'/Downloaded')");
+      } else if (collection) {
         where.push("? IN (SELECT value FROM json_each(summary,'$.collections') UNION ALL SELECT value FROM json_each(summary,'$.customCollections'))");
         args.push(p.get("collection"));
       }
@@ -332,5 +345,15 @@ export function createLibrary(db: Database) {
       collections.set(id, { id, name, custom: true });
     return json({ plugins, tags, collections: [...collections.values()].sort((a, b) => a.name.localeCompare(b.name)) });
   }
-  return { handle };
+  function pageSummary(owner: number, { markdown, ...page }: Page, names = new Map<string, string>()) {
+    const head = markdown.slice(0, 2000);
+    for (const ref of refs(head)) {
+      if (names.has(ref) || ref.startsWith("creator:")) continue;
+      const [kind, token] = [ref.slice(0, ref.indexOf(":")), ref.slice(ref.indexOf(":") + 1)];
+      const item = document(owner, kind, decode(token))?.detail;
+      names.set(ref, item ? item.title || ("text" in item ? item.text.split(/\s+/).slice(0, 8).join(" ") : "Untitled") : "");
+    }
+    return { ...page, excerpt: excerpt(head, names) };
+  }
+  return { handle, document, pageSummary, refresh, list };
 }

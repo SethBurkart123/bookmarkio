@@ -1,3 +1,5 @@
+import { runtime } from "../runtime.ts";
+
 // Autosave for pages and bookmark notes. A draft lives here, outside React, until the server acknowledges it:
 // one PATCH at a time per key, the latest value per field wins, a refused save retries with backoff, and what is
 // unacknowledged when the window hides is kept in localStorage and offered again on the next start. A draft the server
@@ -17,7 +19,9 @@ type Draft = {
   held?: Held; // while set, nothing is sent; "checking" is a stored draft not yet compared with the server
 };
 
-const STORE = "bookmarkest:drafts";
+const account = runtime.hosted ? runtime.email : null;
+const STORE = runtime.hosted ? `bookmarkio:drafts:${account ?? "signed-out"}` : "bookmarkest:drafts";
+const accountHeaders: Record<string, string> = account ? { "x-bookmarkio-account": encodeURIComponent(account) } : {};
 const written = new Map<string, string>(); // Only acknowledge the version this window recovered or wrote.
 const drafts = new Map<string, Draft>();
 const server: Record<string, Body> = {}; // the last value the server is known to have, per key and field
@@ -101,7 +105,7 @@ async function send(key: string, d: Draft, keepalive: boolean) {
   if (!Object.keys(body).length || d.held) return;
   const json = JSON.stringify({ ...body, expectedNote: body.note !== undefined ? d.base.note : undefined, revision: d.pageRevision });
   // Browsers refuse keepalive bodies over 64 KB; a bigger one goes as an ordinary request and localStorage covers it.
-  const res = await fetch(d.url, { method: "PATCH", headers: { "content-type": "application/json" }, body: json, keepalive: keepalive && json.length < 60_000 });
+  const res = await fetch(d.url, { method: "PATCH", headers: { ...accountHeaders, "content-type": "application/json" }, body: json, keepalive: keepalive && json.length < 60_000 });
   const value = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(value.error || `Saving failed (${res.status})`), { status: res.status });
   // A title save can return markdown this editor has never seen. Its next edit still needs the older revision.
@@ -149,7 +153,7 @@ addEventListener("online", () => drafts.forEach((_, key) => void flush(key).catc
 // longer what it was typed on, the draft stays held for the user. An unreachable server is asked again, never a reason to drop it.
 async function replay(key: string, d: Draft, wait = 2000) {
   if (drafts.get(key) !== d || d.held !== "checking") return;
-  const res = await fetch(d.url).catch(() => undefined);
+  const res = await fetch(d.url, { headers: accountHeaders }).catch(() => undefined);
   const now: (Body & { revision?: number }) | undefined = res?.ok ? await res.json().catch(() => undefined) : undefined;
   if (drafts.get(key) !== d) return; // discarded meanwhile
   if (!res || (!now && res.status !== 404)) return void setTimeout(() => void replay(key, d, Math.min(wait * 2, 30_000)), wait);

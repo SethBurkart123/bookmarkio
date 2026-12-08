@@ -197,7 +197,7 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
   };
 
   return (
-    <header data-drag-region className="grid shrink-0 grid-cols-[1fr_minmax(0,32rem)_1fr] items-start gap-x-3 border-b px-3 py-2">
+    <header data-drag-region className="grid shrink-0 grid-cols-[1fr_minmax(0,32rem)_1fr] items-start max-sm:grid-cols-[minmax(0,max-content)_minmax(8rem,1fr)_auto] gap-x-3 border-b px-3 py-2">
       <div className="flex h-8 min-w-0 items-center gap-1 has-[[data-sidebar=trigger]]:min-w-7">
         {/* The sidebar is always there on desktop; only a narrow window folds it into a sheet. */}
         {isMobile && <SidebarTrigger size="icon-compact" />}
@@ -261,8 +261,9 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
       </div>
       <div className="flex items-center gap-3 justify-self-end">
         {bar && <DataTableFilters table={bar} size="compact" />}
-        {trailing}
-        {view === "grid" && <TileSize />}
+        {/* A phone has no room for these; the sidebar and the Add menu make pages too. */}
+        {trailing && <div className="flex items-center gap-3 max-sm:hidden">{trailing}</div>}
+        {view === "grid" && !isMobile && <TileSize />}
         {view && (
           <SegmentedControl size="sm" role="group" aria-label="View">
             <TooltipGroup>

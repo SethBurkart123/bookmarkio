@@ -50,8 +50,11 @@ const read = () => {
   } catch {}
   return { search: serialize(nav), nav };
 };
+/** A link shared to the installed web app (its manifest's share target) at /save?url=&text=; a phone's share sheet often puts it in the text. */
+const save = location.pathname === "/save" ? new URLSearchParams(location.search) : undefined;
+export const shared = save && (save.get("url") || save.get("text")?.match(/https?:\/\/\S+/)?.[0] || undefined);
 let current = read();
-history.replaceState(history.state, "", location.pathname + current.search); // so every entry carries its view
+history.replaceState(history.state, "", (save ? "/" : location.pathname) + current.search); // so every entry carries its view
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((listener) => listener());
 addEventListener("popstate", () => {

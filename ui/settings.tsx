@@ -3,11 +3,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Connections } from "./connections.tsx";
-import { Devices } from "./devices.tsx";
+import { Devices, HostedAccount } from "./devices.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
 import { EngineIcon, EnginePane, engineCue, SearchPane, useSearch } from "./search.tsx";
 import { AddPlatform } from "./store.tsx";
+import { runtime } from "./runtime.ts";
 import { Storage } from "./storage.tsx";
 import { Button } from "@/components/fluid/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/fluid/dialog";
@@ -31,7 +32,8 @@ export function Settings({ open, onOpenChange, ...props }: Props & { open: boole
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="xl" className="flex h-[min(640px,calc(100dvh-2rem))] overflow-hidden p-0 max-sm:h-[calc(100dvh-3rem)]" finalFocus={() => (opener?.isConnected ? opener : true)} closeClassName="end-5 top-7 rounded-full">
-        <Panes {...props} />
+        {/* Hosted, the server holds no platforms, search models or disk of its own: the account is all there is to set. */}
+        {runtime.hosted ? <HostedAccount plugins={props.plugins} email={runtime.email} /> : <Panes {...props} />}
       </DialogContent>
     </Dialog>
   );

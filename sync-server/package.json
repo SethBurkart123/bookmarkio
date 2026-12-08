@@ -2,6 +2,7 @@
   "name": "bookmarkio-sync-server",
   "private": true,
   "scripts": {
+    "build:ui": "bun build-ui.ts",
     "start": "bun index.ts"
   },
   "dependencies": {

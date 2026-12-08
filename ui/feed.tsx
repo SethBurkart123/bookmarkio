@@ -9,6 +9,7 @@ import { Detail, IconButton } from "./detail.tsx";
 import { importBookmarks } from "./integrations.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { BookmarkGrid } from "./grid.tsx";
+import { runtime } from "./runtime.ts";
 import { BookmarkTable } from "./table.tsx";
 import type { View } from "./topbar.tsx";
 import { leave, navigate, useNav } from "./url.ts";
@@ -346,35 +347,40 @@ function Welcome({ plugins, onAdd }: { plugins: Plugin[]; onAdd(): void }) {
   return (
     <Notice icon={<PlugIcon />} text="Bring in what you’ve saved">
       <Card className="w-full max-w-sm divide-y overflow-hidden rounded-xl border pb-0">
-        {/* The browsers found on this computer, then any browser's exported HTML file; with none found, straight to the file. */}
-        <input ref={file} type="file" accept=".html,.htm" hidden onChange={(e) => {
-            upload(e.target.files?.[0]);
-            e.target.value = ""; // so choosing the same file again still fires
-          }}
-        />
-        {browsers.length ? (
-          <DropdownMenu>
-            <DropdownTrigger render={<button type="button" className={ROW} disabled={!!busy} />}>
-              {row(<AppWindowIcon />, "Import browser bookmarks", (busy === "file" || browsers.some((b) => b.id === busy)) && <Spinner />)}
-            </DropdownTrigger>
-            <DropdownContent align="end" className="w-56">
-              {browsers.map((b, i) => (
-                <MenuItem key={b.id} index={i} leading={<PlatformIcon plugin={b} />} label={b.name} onSelect={() => connect(b.id)} />
-              ))}
-              <DropdownSeparator />
-              <MenuItem index={browsers.length} icon={FileUpIcon} label="Bookmarks file…" onSelect={() => file.current?.click()} />
-            </DropdownContent>
-          </DropdownMenu>
-        ) : (
-          <button type="button" className={ROW} disabled={!!busy} onClick={() => file.current?.click()}>
-            {row(<AppWindowIcon />, "Import browser bookmarks", busy === "file" && <Spinner />)}
-          </button>
+        {/* Hosted, there is no computer to read browsers from and platforms sync from the desktop app. */}
+        {!runtime.hosted && (
+          <>
+            {/* The browsers found on this computer, then any browser's exported HTML file; with none found, straight to the file. */}
+            <input ref={file} type="file" accept=".html,.htm" hidden onChange={(e) => {
+                upload(e.target.files?.[0]);
+                e.target.value = ""; // so choosing the same file again still fires
+              }}
+            />
+            {browsers.length ? (
+              <DropdownMenu>
+                <DropdownTrigger render={<button type="button" className={ROW} disabled={!!busy} />}>
+                  {row(<AppWindowIcon />, "Import browser bookmarks", (busy === "file" || browsers.some((b) => b.id === busy)) && <Spinner />)}
+                </DropdownTrigger>
+                <DropdownContent align="end" className="w-56">
+                  {browsers.map((b, i) => (
+                    <MenuItem key={b.id} index={i} leading={<PlatformIcon plugin={b} />} label={b.name} onSelect={() => connect(b.id)} />
+                  ))}
+                  <DropdownSeparator />
+                  <MenuItem index={browsers.length} icon={FileUpIcon} label="Bookmarks file…" onSelect={() => file.current?.click()} />
+                </DropdownContent>
+              </DropdownMenu>
+            ) : (
+              <button type="button" className={ROW} disabled={!!busy} onClick={() => file.current?.click()}>
+                {row(<AppWindowIcon />, "Import browser bookmarks", busy === "file" && <Spinner />)}
+              </button>
+            )}
+            {STARTERS.flatMap((id) => plugins.find((p) => p.id === id) ?? []).map((p) => (
+              <button key={p.id} type="button" className={ROW} disabled={!!busy} onClick={() => connect(p.id)}>
+                {row(<PlatformIcon plugin={p} />, `Connect ${p.name}`, busy === p.id && <Spinner />)}
+              </button>
+            ))}
+          </>
         )}
-        {STARTERS.flatMap((id) => plugins.find((p) => p.id === id) ?? []).map((p) => (
-          <button key={p.id} type="button" className={ROW} disabled={!!busy} onClick={() => connect(p.id)}>
-            {row(<PlatformIcon plugin={p} />, `Connect ${p.name}`, busy === p.id && <Spinner />)}
-          </button>
-        ))}
         <button type="button" className={ROW} onClick={onAdd}>
           {row(<LinkIcon />, "Add a link", <KeyCap>A</KeyCap>)}
         </button>

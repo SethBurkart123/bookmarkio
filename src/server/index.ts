@@ -1,3 +1,4 @@
+import { tagSpelling } from "../../sync-server/tag-suggestions";
 import { viewParams } from "../../sync-server/view-query";
 import type { SmartView } from "../contracts";
 import { rediscover, suggestions, visit } from "../retention";
@@ -113,12 +114,7 @@ export async function signIn(deps: Deps, id: string) {
 
 function tagEditor() {
   const known = [...store.facets().tags.map((t) => t.name), ...Object.keys(store.setting<Record<string, TagStyle>>("tags", {}))];
-  const spelling = new Map(known.map((t) => [t.toLowerCase(), t]));
-  const spell = (t: string) => {
-    const key = t.trim().toLowerCase();
-    if (!spelling.has(key)) spelling.set(key, t.trim()); // a new tag keeps the spelling it first arrives with
-    return spelling.get(key)!;
-  };
+  const spell = tagSpelling(known);
   return (b: Bookmark, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[] }) => {
     const drop = new Set(patch.removeTags?.map(spell));
     const tags = [...(patch.tags ?? b.tags), ...(patch.addTags ?? [])].map(spell);
@@ -304,6 +300,7 @@ export function serve(deps: Deps, port = PORT) {
   app.notFound((c) => c.json({ error: "Not found" }, 404));
 
   app.get("/api/export", () => exportLibrary());
+  app.get("/api/runtime", c => c.json({ hosted: false }));
   app.get("/api/health", (c) => c.json({ ok: true }));
 
   app.get("/api/events", (c) =>

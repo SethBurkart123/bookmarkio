@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdir, realpath, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { Attachment } from "../contracts";
+import type { Attachment, DeviceSyncProgress } from "../contracts";
 import { paths } from "../paths";
 
 export type BlobRequest = (path: string, init?: RequestInit) => Promise<Response>;
@@ -37,7 +37,24 @@ async function localFile(path: string, createDirectory: boolean) {
 
 const transfer: RequestInit = { credentials: "omit", redirect: "error" };
 
-export async function uploadAttachments(attachments: Attachment[], request: BlobRequest): Promise<SyncedAttachment[]> {
+function track(stream: ReadableStream<Uint8Array>, size: number, progress: DeviceSyncProgress) {
+  progress.filesTotal++;
+  progress.bytesTotal += size;
+  let remaining = size;
+  return stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      progress.bytesDone += chunk.byteLength;
+      remaining -= chunk.byteLength;
+      if (remaining < 0) { progress.bytesTotal -= remaining; remaining = 0; }
+      controller.enqueue(chunk);
+    },
+    flush() { progress.bytesTotal -= remaining; },
+  }));
+}
+
+const syncedPath = /^(?:files|sync)\/([a-f0-9]{64})\.[a-z0-9]{1,10}$/;
+
+export async function uploadAttachments(attachments: SyncedAttachment[], request: BlobRequest, progress: DeviceSyncProgress): Promise<SyncedAttachment[]> {
   const result: SyncedAttachment[] = [];
   for (const a of attachments) {
     if (!a.path) { result.push(metadata(a)); continue; }
@@ -48,8 +65,16 @@ export async function uploadAttachments(attachments: Attachment[], request: Blob
       sha256 = await hash(file);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      if (a.url === "/media/" + a.path) throw new Error("Missing local attachment: " + a.path);
-      result.push(metadata(a));
+      const digest = a.path.match(syncedPath)?.[1];
+      if (digest && (!a.sha256 || a.sha256 === digest)) {
+        const remote = await request("/v1/blobs/" + digest, { ...transfer, method: "HEAD" });
+        if (remote.ok) {
+          result.push({ ...metadata(a, a.path), path: a.path, sha256: digest, bytes: a.bytes });
+          continue;
+        }
+        if (remote.status !== 404) throw new Error("Media lookup HTTP " + remote.status);
+      }
+      if (a.url !== "/media/" + a.path) result.push(metadata(a));
       continue;
     }
     const ext = a.path.match(/\.([a-z0-9]{1,10})$/i)?.[1]?.toLowerCase() ?? "bin";
@@ -57,18 +82,22 @@ export async function uploadAttachments(attachments: Attachment[], request: Blob
     const clean = metadata(a, path);
     const endpoint = "/v1/blobs/" + sha256;
     let response = await request(endpoint, { ...transfer, method: "HEAD" });
-    if (response.status === 404) response = await request(endpoint, { ...transfer, method: "PUT", body: file });
+    if (response.status === 404) {
+      response = await request(endpoint, { ...transfer, method: "PUT", headers: { "content-length": String(file.size) },
+        body: track(file.stream(), file.size, progress) });
+      if (response.ok) progress.filesDone++;
+    }
     if (!response.ok) throw new Error("Media upload HTTP " + response.status);
     result.push({ ...clean, path, bytes: file.size, sha256 });
   }
   return result;
 }
 
-export async function downloadAttachments(attachments: SyncedAttachment[], request: BlobRequest): Promise<SyncedAttachment[]> {
+export async function downloadAttachments(attachments: SyncedAttachment[], request: BlobRequest, progress: DeviceSyncProgress): Promise<SyncedAttachment[]> {
   const result: SyncedAttachment[] = [];
   for (const a of attachments) {
     if (a.sha256 === undefined && a.path === undefined) { result.push(metadata(a)); continue; }
-    const match = a.path?.match(/^(?:files|sync)\/([a-f0-9]{64})\.[a-z0-9]{1,10}$/);
+    const match = a.path?.match(syncedPath);
     if (!match || match[0] !== a.path || match[1] !== a.sha256) throw new Error("Invalid synced media reference");
     const path = match[0];
     const clean = metadata(a, path);
@@ -78,9 +107,12 @@ export async function downloadAttachments(attachments: SyncedAttachment[], reque
       if (!response.ok) throw new Error("Media download HTTP " + response.status);
       const part = join(dirname(file.name!), crypto.randomUUID() + ".part");
       try {
-        await Bun.write(part, response);
+        if (!response.body) throw new Error("Empty media response");
+        const size = Number(response.headers.get("content-length") ?? a.bytes ?? 0);
+        await Bun.write(part, new Response(track(response.body, Number.isSafeInteger(size) && size >= 0 ? size : 0, progress)));
         if (await hash(Bun.file(part)) !== a.sha256) throw new Error("Media download checksum mismatch");
         await rename(part, file.name!);
+        progress.filesDone++;
       } finally { await rm(part, { force: true }); }
     }
     result.push({ ...clean, path, bytes: Bun.file(file.name!).size, sha256: a.sha256 });

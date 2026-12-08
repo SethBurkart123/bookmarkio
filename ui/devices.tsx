@@ -1,44 +1,26 @@
-import { CreditCardIcon, ExternalLinkIcon, FileTextIcon, GlobeIcon, HardDriveIcon, KeyRoundIcon, LibraryIcon, Link2Icon, MonitorSmartphoneIcon, RefreshCwIcon, TriangleAlertIcon, UserXIcon } from "lucide-react";
-import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
-import type { CollectionShare, DeviceSyncState, SyncAccount } from "../src/contracts.ts";
-import { ago, api } from "./api.ts";
+import { CreditCardIcon, ExternalLinkIcon, FileTextIcon, GlobeIcon, HardDriveIcon, KeyRoundIcon, LibraryIcon, Link2Icon, LogOutIcon, MonitorSmartphoneIcon, RefreshCwIcon, TriangleAlertIcon, UserIcon, UserXIcon } from "lucide-react";
+import { Fragment, useEffect, useState, type FormEvent, type MouseEvent } from "react";
+import type { CollectionShare, DeviceSyncProgress, DeviceSyncState, SyncAccount } from "../src/contracts.ts";
+import { ago, api, send } from "./api.ts";
 import { useCollections } from "./collections.tsx";
 import { Confirm, Pane, Section, SettingRow } from "./controls.tsx";
 import { collectionIcon } from "./filters.tsx";
 import { CopyButton, type Plugin } from "./integrations.tsx";
 import { pageTitle, usePages } from "./notes/pages.ts";
+import { runtime } from "./runtime.ts";
 import { ShareDialog, targetOf, type ShareRequest } from "./share.tsx";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/fluid/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/fluid/dialog";
 import { Input } from "@/components/fluid/input";
 import { toastManager } from "@/components/ui/toast";
+import { cn } from "@/lib/utils";
 
 const fail = (e: Error) => void toastManager.add({ type: "error", title: e.message });
 
 /** Sign in to a sync server, then sync and manage what is shared as public links. */
 export function Devices({ plugins }: { plugins: Plugin[] }) {
-  const [sync, setSync] = useState<DeviceSyncState>();
-  const [loadError, setLoadError] = useState<string>();
-  const [shares, setShares] = useState<CollectionShare[]>([]);
-  const [sharing, setSharing] = useState<ShareRequest>();
-  const collections = useCollections();
-  const pages = usePages() ?? [];
-  const load = () => api("GET /api/device-sync").then(state => { setLoadError(undefined); setSync(state); }, (e: Error) => setLoadError(e.message));
-  const loadShares = () => api("GET /api/device-sync/shares").then(setShares, fail);
-  useEffect(() => void load(), []);
-  useEffect(() => {
-    let current = true;
-    setShares([]);
-    if (sync?.remote) void api("GET /api/device-sync/shares").then(rows => { if (current) setShares(rows); }, fail);
-    return () => { current = false; };
-  }, [sync?.remote, sync?.email]);
-  // Background runs can start while the pane is open.
-  useEffect(() => {
-    if (!sync?.remote) return;
-    const timer = setInterval(load, 2000);
-    return () => clearInterval(timer);
-  }, [sync?.remote]);
+  const { sync, setSync, loadError, load } = useDeviceSync();
 
   if (!sync || loadError) return (
     <Pane icon={<MonitorSmartphoneIcon />} title="Devices">
@@ -52,28 +34,35 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
     catch (error) { fail(error as Error); }
     await load();
   };
-  const nameOf = (id: string) => plugins.find((p) => p.id === id)?.name ?? id;
   const { remote } = sync;
+  const syncing = sync.status === "syncing";
   return (
     <Pane
       icon={<MonitorSmartphoneIcon />}
       title="Devices"
-      meta={<span className="truncate text-muted-foreground text-sm">{sync.email} on {sync.remote && new URL(sync.remote).host}</span>}
+      meta={
+        <span className="grid w-full text-muted-foreground text-sm *:truncate">
+          <span>{sync.email} on {sync.remote && new URL(sync.remote).host}</span>
+          {sync.status !== "error" && <span>{sync.lastSync ? `Synced ${ago(new Date(sync.lastSync).toISOString())}` : "Not synced yet"}</span>}
+        </span>
+      }
       actions={
         <>
           <Button size="compact" variant="ghost" onClick={() => api("POST /api/device-sync/disconnect").then(load, fail)}>Sign out</Button>
-          <Button size="compact" variant="tertiary" leadingIcon={RefreshCwIcon} loading={sync.status === "syncing"} onClick={syncNow}>Sync now</Button>
+          {/* Disabled but busy keeps full strength; the label says what is happening instead of a bare spinner. */}
+          <Button size="compact" variant="tertiary" leadingIcon={RefreshCwIcon} disabled={syncing} aria-busy={syncing} className={syncing ? "[&_svg]:animate-spin" : undefined} onClick={syncNow}>
+            {syncing ? "Syncing" : "Sync now"}
+          </Button>
         </>
       }
     >
-      {sync.status === "error" ? (
+      {sync.status === "error" && (
         <Alert variant="error">
           <TriangleAlertIcon />
           <AlertTitle>{sync.error}</AlertTitle>
         </Alert>
-      ) : (
-        <span className="-mt-6 ps-1 text-muted-foreground text-sm">{sync.lastSync ? `Synced ${ago(new Date(sync.lastSync).toISOString())}` : "Not synced yet"}</span>
       )}
+      {sync.progress && <SyncProgress progress={sync.progress} className="rounded-xl border px-4 py-3" />}
       {remote && (
         <Section title="Web">
           <SettingRow icon={<GlobeIcon />} label="Web and mobile app">
@@ -82,6 +71,39 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
           </SettingRow>
         </Section>
       )}
+      <Fragment key={`${remote} ${sync.email}`}>
+        <Shared plugins={plugins} />
+        <Account onDeleted={load} />
+      </Fragment>
+    </Pane>
+  );
+}
+
+/** The hosted web app's account: who is signed in, their public links, plan and password. */
+export function HostedAccount({ plugins, email }: { plugins: Plugin[]; email: string | null }) {
+  return (
+    <Pane
+      icon={<UserIcon />}
+      title="Account"
+      meta={<span className="truncate text-muted-foreground text-sm">{email}</span>}
+    >
+      <Shared plugins={plugins} />
+      <Account onDeleted={() => location.reload()} />
+    </Pane>
+  );
+}
+
+/** What this account shares as public links, each with its link, its share dialog and a way to stop. */
+function Shared({ plugins }: { plugins: Plugin[] }) {
+  const [shares, setShares] = useState<CollectionShare[]>([]);
+  const [sharing, setSharing] = useState<ShareRequest>();
+  const collections = useCollections();
+  const pages = usePages() ?? [];
+  const loadShares = () => api("GET /api/device-sync/shares").then(setShares, fail);
+  useEffect(() => void loadShares(), []);
+  const nameOf = (id: string) => plugins.find((p) => p.id === id)?.name ?? id;
+  return (
+    <>
       {shares.length > 0 && (
         <Section title="Shared">
           {shares.map((s) => {
@@ -99,9 +121,55 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
           })}
         </Section>
       )}
-      <Account key={`${sync.remote} ${sync.email}`} onDeleted={load} />
       <ShareDialog request={sharing} onClose={() => (setSharing(undefined), void loadShares())} />
-    </Pane>
+    </>
+  );
+}
+
+/** This device's sync state, polled fast while a run is going so its progress moves. */
+export function useDeviceSync() {
+  const [sync, setSync] = useState<DeviceSyncState>();
+  const [loadError, setLoadError] = useState<string>();
+  const load = () => api("GET /api/device-sync").then(state => { setLoadError(undefined); setSync(state); }, (e: Error) => setLoadError(e.message));
+  const syncing = sync?.status === "syncing";
+  // Also while idle: background runs start on their own. The hosted app has no device of its own to sync.
+  useEffect(() => {
+    if (runtime.hosted) return;
+    void load();
+    const timer = setInterval(load, syncing ? 500 : 2000);
+    return () => clearInterval(timer);
+  }, [syncing]);
+  return { sync, setSync, loadError, load };
+}
+
+const PHASES: Record<DeviceSyncProgress["phase"], string> = {
+  preparing: "Preparing", uploading_changes: "Sending changes", downloading_changes: "Receiving changes",
+  uploading_media: "Uploading files", downloading_media: "Downloading files",
+};
+const number = new Intl.NumberFormat();
+
+/** The phase, its own count, and how far through it (undefined while the total is unknown). The bar follows the number shown beside it. */
+export function syncPhase(p: DeviceSyncProgress) {
+  const media = p.phase.endsWith("media");
+  const [done, total] = !media ? [p.changesDone, p.changesTotal] : p.bytesTotal ? [p.bytesDone, p.bytesTotal] : [p.filesDone, p.filesTotal];
+  const count = !total ? "" : media && p.bytesTotal ? usage(size(done), size(total)) : usage(number.format(done), number.format(total));
+  return { label: PHASES[p.phase], count, files: media && p.filesTotal ? usage(p.filesDone, p.filesTotal) : "", fraction: total ? Math.min(1, done / total) : undefined };
+}
+
+/** A sync run's phase and bar; also used by the hosted app. */
+export function SyncProgress({ progress, className }: { progress: DeviceSyncProgress; className?: string }) {
+  const { label, count, files, fraction } = syncPhase(progress);
+  return (
+    <div className={cn("grid gap-2", className)} role="status">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+        <span>{label} {files && <span className="text-muted-foreground tabular-nums">{files}</span>}</span>
+        <span className="text-muted-foreground tabular-nums">{count}</span>
+      </div>
+      <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={fraction === undefined ? undefined : Math.round(fraction * 100)} className="h-1.5 overflow-hidden rounded-full bg-muted">
+        {/* An unknown total pulses at full width rather than faking a position. */}
+        <div className={cn("h-full rounded-full bg-primary transition-[width] duration-500 ease-out", fraction === undefined && "w-full animate-pulse opacity-40")} style={fraction === undefined ? undefined : { width: `${fraction * 100}%` }} />
+      </div>
+    </div>
   );
 }
 
@@ -147,6 +215,12 @@ function Account({ onDeleted }: { onDeleted(): void }) {
         <SettingRow icon={<KeyRoundIcon />} label="Password">
           <Button size="compact" variant="ghost" onClick={() => setDialog("password")}>Change</Button>
         </SettingRow>
+        {/* Here, not in the header, where a phone puts the dialog's close button. */}
+        {runtime.hosted && (
+          <SettingRow icon={<LogOutIcon />} label="Sign out">
+            <Button size="compact" variant="ghost" onClick={() => send("POST", "/web/logout").then(() => location.reload(), fail)}>Sign out</Button>
+          </SettingRow>
+        )}
         <SettingRow icon={<UserXIcon />} label="Delete account">
           <Button size="compact" variant="ghost" className="hover:text-destructive-foreground" onClick={() => setDialog("delete")}>Delete</Button>
         </SettingRow>
@@ -154,10 +228,10 @@ function Account({ onDeleted }: { onDeleted(): void }) {
       <Dialog open={!!dialog} onOpenChange={(open) => !open && setDialog(undefined)}>
         <DialogContent>
           {dialog === "password" ? (
-            <PasswordForm title="Change password" action="Change password" fresh onSubmit={(body) => api("POST /api/device-sync/password", { body }).then(() => toastManager.add({ type: "success", title: "Password changed" }))} onDone={() => setDialog(undefined)} />
+            <PasswordForm title="Change password" action="Change password" fresh onSubmit={(body) => api("POST /api/device-sync/password", { body }).then(() => toastManager.add({ type: "success", title: "Password changed" }))} onDone={() => (runtime.hosted ? location.reload() : setDialog(undefined))} />
           ) : (
             dialog === "delete" && (
-              <PasswordForm title={`Delete ${account.email}?`} description="Everything on the sync server goes now: synced bookmarks, notes, files and public links. This device keeps its library." action="Delete account" destructive onSubmit={(body) => api("DELETE /api/device-sync/account", { body })} onDone={onDeleted} />
+              <PasswordForm title={`Delete ${account.email}?`} description={`Everything on the sync server goes now: synced bookmarks, notes, files and public links.${runtime.hosted ? "" : " This device keeps its library."}`} action="Delete account" destructive onSubmit={(body) => api("DELETE /api/device-sync/account", { body })} onDone={onDeleted} />
             )
           )}
         </DialogContent>
