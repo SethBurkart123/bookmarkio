@@ -78,6 +78,7 @@ struct State {
     plugins: Value,
     platform_icons: std::collections::HashMap<String, (String, String)>,
     listing: Latest<(usize, Result<Vec<Value>, String>)>,
+    refreshing_list: bool,
     facets_request: Latest<Result<Value, String>>,
     pages_request: Latest<Result<Value, String>>,
     plugins_request: Latest<Result<Value, String>>,
@@ -126,6 +127,7 @@ impl State {
         }
     }
     fn load(&mut self, offset: usize) {
+        self.refreshing_list = false;
         let mut url = self.base.join("api/bookmarks").unwrap();
         url.query_pairs_mut()
             .append_pair("limit", &PAGE.to_string())
@@ -1221,6 +1223,7 @@ fn main() -> Result<(), String> {
             plugins: Value::Null,
             platform_icons: Default::default(),
             listing: Latest::default(),
+            refreshing_list: false,
             facets_request: Latest::default(),
             pages_request: Latest::default(),
             plugins_request: Latest::default(),
@@ -1316,6 +1319,7 @@ fn main() -> Result<(), String> {
                 s.reload_navigation(flags);
                 if flags & events::BOOKMARKS != 0 && !s.busy && s.failed_offset.is_none() {
                     s.load(0);
+                    s.refreshing_list = true;
                 }
                 if flags & events::SETTINGS != 0 && s.settings.visible {
                     s.settings.open(&s.base);
@@ -1455,7 +1459,9 @@ fn main() -> Result<(), String> {
         if let Some((offset, result)) = s.listing.take() {
             dirty = true;
             s.busy = false;
+            let refreshing = std::mem::take(&mut s.refreshing_list);
             match result {
+                Ok(items) if refreshing && items.len() == PAGE && s.items.starts_with(&items) => {}
                 Ok(items) => {
                     if offset == 0 {
                         s.items.clear();
