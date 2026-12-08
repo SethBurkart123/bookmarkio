@@ -295,8 +295,19 @@ export function serve(deps: Deps, port = PORT) {
     const blob = Bun.file(file);
     if (!(await blob.exists())) return c.json({ error: "Not found" }, 404);
     // A saved page chose this file, so it must never run as a page on our origin: passive media inline, anything else a download.
-    const headers = { "Content-Security-Policy": "sandbox; default-src 'none'", "X-Content-Type-Options": "nosniff" };
-    if (!PASSIVE.test(blob.type)) Object.assign(headers, { "Content-Type": "application/octet-stream", "Content-Disposition": "attachment" });
+    const headers = new Headers({ "Content-Security-Policy": "sandbox; default-src 'none'", "X-Content-Type-Options": "nosniff" });
+    if (blob.type.startsWith("image/") && PASSIVE.test(blob.type)) {
+      const version = `"${blob.size.toString(16)}-${blob.lastModified.toString(16)}"`;
+      headers.set("ETag", `W/${version}`);
+      headers.set("Last-Modified", new Date(blob.lastModified).toUTCString());
+      headers.set("Cache-Control", "private, no-cache");
+      const matches = c.req.header("If-None-Match")?.split(",").some((tag) => tag.trim() === "*" || tag.trim().replace(/^W\//, "") === version);
+      if (matches) return new Response(null, { status: 304, headers });
+    }
+    if (!PASSIVE.test(blob.type)) {
+      headers.set("Content-Type", "application/octet-stream");
+      headers.set("Content-Disposition", "attachment");
+    }
     return new Response(blob, { headers }); // Bun answers Range requests for file bodies itself
   });
 
