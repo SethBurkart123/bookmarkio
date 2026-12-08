@@ -783,10 +783,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let actions_min = if s.note_id.is_some() || s.note_nav.browsing_graph() {
         0.
     } else if browsing_folder {
-        if compact { 150. } else { 300. }
+        (if icon_only_create { 150. } else { 300. }) + if s.mode == Mode::Grid { 100. } else { 0. }
     } else if s.mode == Mode::Grid {
         216.
     } else {
+    let icon_only_create = cx.window_size().0 < 480.;
         132.
     };
     let columns = (toolbar_width - 48.).max(0.);
@@ -848,11 +849,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(el().grow(1.));
     if s.note_id.is_none() && !s.note_nav.browsing_graph() {
         if browsing_folder {
-            actions = actions.child(notes::navigation::create_actions(s, compact));
+            actions = actions.child(notes::navigation::create_actions(s, icon_only_create));
         } else {
             actions = actions.child(library::filter_button(s));
         }
-        if s.mode == Mode::Grid && !browsing_folder {
+        if s.mode == Mode::Grid {
             actions = actions.child(library::view_options(s));
         }
         let mut modes = row().gap(2.).padding(3.).radius(8.).fill(rune::color::hex("#1f1f1f").unwrap());
@@ -963,6 +964,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         list = timeline(s, list, width);
         if s.mode == Mode::Table {
             let mut table = el().grow(1.).shrink().min_h(0.).w_full().child(list.pin(
+            cx.window_size().0 < 640.,
+            |key| icons::icon(s, key),
                 Some(0.),
                 Some(0.),
                 Some(0.),
@@ -1221,7 +1224,9 @@ fn main() -> Result<(), String> {
         if let Some(id) = params.get("post") {
             s.open(id);
         } else if let Some(id) = params.get("page") {
-            if id == "notes" {
+            if id == "graph" {
+                notes::navigation::open_graph(s);
+            } else if id == "notes" {
                 notes::navigation::open(s, "");
             } else {
                 s.open_note(id);

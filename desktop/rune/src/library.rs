@@ -301,9 +301,12 @@ fn tile(s: &State, v: &Value, card: &Summary<'_>, width: f32) -> El {
     }
     openable(s, tile, v).test_id("bookmark-tile")
 }
-pub fn grid(s: &State, width: f32) -> El {
+pub(super) fn grid_columns(s: &State, width: f32) -> usize {
     let size = SIZES[s.library.layout.step.min(SIZES.len() - 1)];
-    let count = (((width - GAP) / (size + GAP)).floor() as usize).max(1);
+    (((width - GAP) / (size + GAP)).floor() as usize).max(1)
+}
+pub fn grid(s: &State, width: f32) -> El {
+    let count = grid_columns(s, width);
     let w = (width - GAP) / count as f32 - GAP;
     let mut lanes = vec![(0.0_f32, Vec::<(usize, f32)>::new()); count];
     for (index, v) in s.items.iter().enumerate() {

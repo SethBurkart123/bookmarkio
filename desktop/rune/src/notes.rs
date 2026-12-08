@@ -871,6 +871,8 @@ pub fn embed(s: &crate::State, v: &Value, compact: bool, width: f32) -> El {
 
 pub fn view_with<S: 'static>(
     note: &NoteEditor,
+    compact: bool,
+    icon: impl Fn(&str) -> El,
     get: fn(&mut S) -> &mut NoteEditor,
     card: impl Fn(&Value, bool) -> El,
     open: impl Fn(&mut S, bool, &str) + Copy + 'static,
@@ -1128,25 +1130,96 @@ pub fn view_with<S: 'static>(
             .collect()
     };
     if !menu_labels.is_empty() {
-        let h = (menu_labels.len() as f32 * 30. + 8.).min(248.);
+        let mut grouped = Vec::new();
+        for (i, title) in menu_labels.into_iter().enumerate() {
+            let (group, glyph, hint) = if note.paste.is_some() {
+                ("Paste as", "Clipboard", "")
+            } else if note.mention().is_some() {
+                let (page, v) = &note.refs.hits[i];
+                if *page {
+                    ("Pages", "FileText", "")
+                } else if v["id"].is_null() {
+                    ("Creators", "User", "")
+                } else {
+                    ("Bookmarks", "Bookmark", "")
+                }
+            } else {
+                let (label, syntax) = commands[i];
+                match label {
+                    "Mention" | "Compact" | "Full" => ("Suggested", "Bookmark", ""),
+                    "Page" => ("Suggested", "FileText", ""),
+                    _ => (
+                        "Basic blocks",
+                        match label {
+                            "Heading 1" => "Heading1",
+                            "Heading 2" => "Heading2",
+                            "Heading 3" => "Heading3",
+                            "Text" => "Type",
+                            "Bulleted list" => "List",
+                            "Numbered list" => "ListOrdered",
+                            "To-do list" => "ListTodo",
+                            "Quote" => "Quote",
+                            "Divider" => "Minus",
+                            _ => "Code",
+                        },
+                        if label == "To-do list" {
+                            "[]"
+                        } else {
+                            syntax.trim()
+                        },
+                    ),
+                }
+            };
+            grouped.push((group, glyph, hint, title));
+        }
+        let groups = 1 + grouped
+            .windows(2)
+            .filter(|pair| pair[0].0 != pair[1].0)
+            .count();
+        let h = (grouped.len() as f32 * 32. + groups as f32 * 24. + 8.).min(248.);
         let mut menu = col()
-            .w(256.)
+            .w(288.)
             .h(h)
             .scroll(Default::default())
             .padding(4.)
-            .radius(8.)
+            .radius(12.)
+            .border(1., kit.c.layer_03)
             .fill(kit.c.layer_02);
-        for (i, title) in menu_labels.into_iter().enumerate() {
+        let mut last = "";
+        for (i, (group, glyph, hint, title)) in grouped.into_iter().enumerate() {
+            if last != group {
+                menu = menu.child(
+                    rune::row().h(24.).px(8.).items_center().child(
+                        rune::text(group)
+                            .font(TextStyle::new(12., 500.))
+                            .color(kit.c.text_faint),
+                    ),
+                );
+                last = group;
+            }
             let key = format!("note-command-{i}");
             let row = rune::row()
-                .h(30.)
+                .h(32.)
+                .gap(8.)
                 .px(8.)
                 .items_center()
-                .radius(5.)
+                .radius(6.)
                 .role("option")
                 .key(key)
                 .label(title.clone())
-                .child(rune::text(title).color(kit.c.text_base));
+                .child(icon(glyph))
+                .child(
+                    rune::text(title)
+                        .grow(1.)
+                        .truncate()
+                        .font(TextStyle::new(14., 400.))
+                        .color(kit.c.text_base),
+                )
+                .child(
+                    rune::text(hint)
+                        .font(TextStyle::new(12., 400.))
+                        .color(kit.c.text_faint),
+                );
             let row = if i == note.choice {
                 row.fill(kit.c.layer_03)
             } else {
@@ -1166,7 +1239,9 @@ pub fn view_with<S: 'static>(
         body = body.line_widget(
             note.body.range().1,
             h,
-            menu.role("listbox").label("Choices"),
+            rune::row()
+                .items_start()
+                .child(menu.role("listbox").label("Choices")),
         );
     }
     let mut content = col().w_full().gap(14.0).hover_group_pointer();
@@ -1256,8 +1331,8 @@ pub fn view_with<S: 'static>(
         .h_full()
         .scroll(Default::default())
         .items_center()
-        .px(48.)
-        .pt(64.)
+        .px(if compact { 24. } else { 48. })
+        .pt(if compact { 56. } else { 64. })
         .pb(128.)
         .child(content.max_w(624.0))
 }

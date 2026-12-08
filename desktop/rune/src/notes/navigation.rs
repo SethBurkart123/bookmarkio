@@ -21,6 +21,8 @@ pub struct Navigation {
     expanded: HashSet<String>,
     rename: TextEdit,
     graph: Value,
+    wait_for_pages: bool,
+    graph_current: Option<String>,
     positions: HashMap<String, [f32; 2]>,
     graph_extent: [f32; 2],
     bookmarks: bool,
@@ -87,7 +89,7 @@ fn label(page: &Value) -> String {
         name.to_owned()
     }
 }
-fn pages(s: &State) -> impl Iterator<Item = &Value> {
+fn pages(s: &State) -> impl Iterator<Item = &Value> + Clone {
     s.pages.as_array().into_iter().flatten()
 }
 fn find<'a>(s: &'a State, id: &str) -> Option<&'a Value> {
@@ -252,10 +254,10 @@ fn mutate(s: &mut State, method: &'static str, id: Option<&str>, body: Value) {
             Ok((get(list)?, Some(response)))
         });
 }
-fn toggle_graph(s: &mut State) {
+pub fn open_graph(s: &mut State) {
     s.sidebar_open = false;
     if !s.note_nav.browsing_graph() {
-        s.note_id = None;
+        s.note_nav.graph_current = s.note_id.take();
         s.note_request.cancel();
         s.selected.cancel();
         s.detail = None;
@@ -264,6 +266,10 @@ fn toggle_graph(s: &mut State) {
         s.note_nav.zoom_log = 0.;
     }
     s.note_nav.panel = Panel::Graph;
+    s.note_nav.wait_for_pages = s.pages.is_null();
+    if s.note_nav.wait_for_pages {
+        return;
+    }
     let mut url = s.base.join("/api/pages/graph").unwrap();
     url.query_pairs_mut().append_pair(
         "bookmarks",
@@ -281,6 +287,9 @@ fn toggle_graph(s: &mut State) {
     });
 }
 pub fn poll(s: &mut State) -> bool {
+    if s.note_nav.browsing_graph() && s.note_nav.wait_for_pages && !s.pages.is_null() {
+        open_graph(s);
+    }
     let mut changed = false;
     if let Some(result) = s.note_nav.loading.take() {
         changed = true;
@@ -322,7 +331,14 @@ fn header(label: &str) -> El {
         .font(tok::type_::TITLE)
         .color(tok::theme(true).text)
 }
-fn page_row(s: &State, p: &Value, depth: usize, inherited: bool, has_children: bool) -> El {
+fn page_row(
+    s: &State,
+    p: &Value,
+    depth: usize,
+    inherited: bool,
+    has_children: bool,
+    expanded: bool,
+) -> El {
     let id = field(p, "id").to_owned();
     let expandable = folder(p) || has_children;
     let t = tok::theme(true);
@@ -342,7 +358,7 @@ fn page_row(s: &State, p: &Value, depth: usize, inherited: bool, has_children: b
     }
     if expandable {
         let id = id.clone();
-        let chevron = if s.note_nav.expanded.contains(&id) {
+        let chevron = if expanded {
             "ChevronDown"
         } else {
             "ChevronRight"
@@ -429,7 +445,7 @@ pub fn sidebar(s: &State) -> El {
                     rune::Color::TRANSPARENT
                 })
                 .key("notes-graph")
-                .on_press(toggle_graph),
+                .on_press(open_graph),
         );
     let mut children: HashMap<&str, Vec<&Value>> = HashMap::new();
     for page in pages(s) {
@@ -438,6 +454,9 @@ pub fn sidebar(s: &State) -> El {
             .or_default()
             .push(page);
     }
+    let mut path = breadcrumbs(s);
+    path.pop();
+    let ancestors: HashSet<_> = path.into_iter().map(|(id, _)| id).collect();
     let mut stack: Vec<_> = children
         .get("")
         .into_iter()
@@ -447,8 +466,16 @@ pub fn sidebar(s: &State) -> El {
         .collect();
     while let Some((p, depth, private)) = stack.pop() {
         let id = field(p, "id");
-        nav = nav.child(page_row(s, p, depth, private, children.contains_key(id)));
-        if s.note_nav.expanded.contains(id) {
+        let expanded = s.note_nav.expanded.contains(id) || ancestors.contains(id);
+        nav = nav.child(page_row(
+            s,
+            p,
+            depth,
+            private,
+            children.contains_key(id),
+            expanded,
+        ));
+        if expanded {
             stack.extend(
                 children
                     .get(id)
@@ -477,12 +504,38 @@ fn folder_contents(s: &State, id: &str, width: f32) -> El {
         return body
             .items_center()
             .padding(48.)
-            .gap(12.)
-            .child(crate::icons::icon(s, "Folder"))
-            .child(text("Nothing here yet").color(t.text_secondary))
-            .child(button("New page", false, move |s| {
-                create(s, Some(&parent), "page")
-            }));
+            .gap(16.)
+            .child(
+                col().h(52.).child(
+                    el().size(36., 36.)
+                        .center()
+                        .radius(8.)
+                        .border(1., t.card_border)
+                        .fill(t.card)
+                        .child(crate::icons::icon(s, "Folder")),
+                ),
+            )
+            .child(
+                text("Nothing here yet")
+                    .font(tok::type_::BODY)
+                    .color(t.text_secondary),
+            )
+            .child(
+                row()
+                    .gap(5.)
+                    .px(10.)
+                    .h(32.)
+                    .radius(7.)
+                    .items_center()
+                    .fill(t.text)
+                    .role("button")
+                    .key("folder-empty-create")
+                    .label("New page")
+                    .focusable(true)
+                    .child(text("+").color(t.bg))
+                    .child(text("New page").font(tok::type_::BODY).color(t.bg))
+                    .on_press(move |s: &mut State| create(s, Some(&parent), "page")),
+            );
     }
     let path = breadcrumbs(s)
         .into_iter()
@@ -492,9 +545,17 @@ fn folder_contents(s: &State, id: &str, width: f32) -> El {
     let grid = matches!(s.mode, crate::Mode::Grid);
     let table = matches!(s.mode, crate::Mode::Table);
     let cols = if grid {
-        ((width / 220.).floor() as usize).max(1)
+        crate::library::grid_columns(s, width)
     } else {
         1
+    };
+    let folder_col = 200_f32.min(width * 0.40);
+    let date_col = 112_f32.min(width * 0.23);
+    let date_cell = |value: String| {
+        row()
+            .w(date_col)
+            .justify_end()
+            .child(text(value).font(tok::type_::BODY).color(t.text_secondary))
     };
     if table {
         body = body.child(
@@ -502,13 +563,16 @@ fn folder_contents(s: &State, id: &str, width: f32) -> El {
                 .px(12.)
                 .h(34.)
                 .items_center()
+                .child(el().w(40.))
                 .child(text("Title").grow(1.).color(t.text_secondary))
-                .child(text("Folder").w(width * 0.22).color(t.text_secondary))
-                .child(text("Updated").w(100.).color(t.text_secondary)),
+                .child(text("Folder").w(folder_col).color(t.text_secondary))
+                .child(date_cell("Updated".into())),
         );
     }
     if grid {
         body = body.padding(8.).gap(8.);
+    } else if !table {
+        body = body.max_w(680.).self_center();
     }
     for chunk in items.chunks(cols) {
         let mut line = row().w_full().gap(if grid { 8. } else { 0. });
@@ -520,7 +584,31 @@ fn folder_contents(s: &State, id: &str, width: f32) -> El {
                 crate::icons::icon(s, if folder(p) { "Folder" } else { "FileText" })
             };
             let mut children = pages(s).filter(|c| field(c, "parentId") == id);
-            let title = label(p);
+            let mut title = row().min_w(0.).gap(6.).items_center().child(
+                text(label(p))
+                    .truncate()
+                    .shrink()
+                    .font(tok::type_::BODY)
+                    .color(t.text),
+            );
+            if folder(p) {
+                title = title.child(
+                    row()
+                        .gap(3.)
+                        .px(5.)
+                        .h(20.)
+                        .items_center()
+                        .radius(5.)
+                        .fill(t.card)
+                        .child(crate::icons::icon(s, "Folder").size(12., 12.))
+                        .child(
+                            text(children.clone().count().to_string())
+                                .font(tok::type_::LABEL)
+                                .color(t.text_secondary),
+                        ),
+                );
+            }
+            let date = crate::library::date(field(p, "updatedAt"));
             let subtitle = if folder(p) {
                 children
                     .by_ref()
@@ -553,24 +641,40 @@ fn folder_contents(s: &State, id: &str, width: f32) -> El {
                                     .color(t.text_secondary),
                             ),
                     )
-                    .child(text(title).truncate().font(tok::type_::BODY).color(t.text))
+                    .child(
+                        row()
+                            .w_full()
+                            .items_center()
+                            .child(title.grow(1.))
+                            .children((!folder(p)).then(|| {
+                                text(date).font(tok::type_::LABEL).color(t.text_secondary)
+                            })),
+                    )
             } else {
                 let mut r = row()
                     .grow(1.)
-                    .h(if table { 36. } else { 52. })
-                    .px(12.)
-                    .gap(8.)
+                    .h(if table {
+                        36.
+                    } else if subtitle.is_empty() {
+                        52.
+                    } else {
+                        74.
+                    })
+                    .px(if table { 12. } else { 16. })
+                    .gap(if table { 0. } else { 12. })
                     .items_center()
-                    .child(glyph);
-                let mut name = col()
-                    .grow(1.)
-                    .min_w(0.)
-                    .child(text(title).truncate().font(tok::type_::BODY).color(t.text));
+                    .child(if table {
+                        row().w(40.).child(glyph)
+                    } else {
+                        glyph
+                    });
+                let mut name = col().grow(1.).shrink().min_w(0.).gap(2.).child(title);
                 if !table && !subtitle.is_empty() {
                     name = name.child(
                         text(subtitle)
+                            .max_w((width.min(680.) - 126.).max(32.))
                             .truncate()
-                            .font(tok::type_::LABEL)
+                            .font(tok::type_::BODY)
                             .color(t.text_secondary),
                     );
                 }
@@ -579,15 +683,13 @@ fn folder_contents(s: &State, id: &str, width: f32) -> El {
                     r = r
                         .child(
                             text(path.clone())
-                                .w(width * 0.22)
+                                .w(folder_col)
                                 .truncate()
                                 .color(t.text_secondary),
                         )
-                        .child(
-                            text(crate::library::date(field(p, "updatedAt")))
-                                .w(100.)
-                                .color(t.text_secondary),
-                        );
+                        .child(date_cell(date));
+                } else if !folder(p) {
+                    r = r.child(text(date).font(tok::type_::LABEL).color(t.text_secondary));
                 }
                 r
             };
@@ -598,6 +700,9 @@ fn folder_contents(s: &State, id: &str, width: f32) -> El {
             );
         }
         body = body.child(line);
+        if !table && !grid {
+            body = body.child(el().w_full().h(1.).fill(t.card_border));
+        }
     }
     body
 }
@@ -815,7 +920,7 @@ fn graph(s: &State, width: f32, height: f32) -> El {
                 .label("Bookmarks")
                 .on_toggle(|s: &mut State| {
                     s.note_nav.bookmarks = !s.note_nav.bookmarks;
-                    toggle_graph(s);
+                    open_graph(s);
                 })
                 .build(&rune_kit::Kit::neutral(true)),
         )
@@ -889,21 +994,28 @@ fn graph(s: &State, width: f32, height: f32) -> El {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|e| (field(e, "from"), field(e, "to")))
-        .chain(pages(s).map(|p| (field(p, "parentId"), field(p, "id"))));
-    for (a, b) in edges {
+        .map(|e| (field(e, "from"), field(e, "to"), false))
+        .chain(pages(s).map(|p| (field(p, "parentId"), field(p, "id"), true)));
+    let mut degree = HashMap::<&str, usize>::new();
+    for (a, b, membership) in edges {
         let (Some(&(x, y)), Some(&(u, v))) = (points.get(a), points.get(b)) else {
             continue;
         };
         let (dx, dy) = (u - x, v - y);
         let len = dx.hypot(dy);
-        canvas = canvas.child(
-            el().absolute((x + u - len) / 2., (y + v) / 2.)
-                .w(len)
-                .h(1.)
-                .rotate(dy.atan2(dx))
-                .fill(tok::theme(true).card_border),
-        );
+        *degree.entry(a).or_default() += 1;
+        *degree.entry(b).or_default() += 1;
+        let edge = el()
+            .absolute((x + u - len) / 2., (y + v) / 2.)
+            .w(len)
+            .h(1.)
+            .rotate(dy.atan2(dx));
+        let stroke = theme.text_secondary.alpha(0.3);
+        canvas = canvas.child(if membership {
+            edge.border(1., stroke).border_dash(4., 4.)
+        } else {
+            edge.fill(stroke)
+        });
     }
     for p in nodes {
         let id = field(p, "id").to_owned();
@@ -916,7 +1028,9 @@ fn graph(s: &State, width: f32, height: f32) -> El {
         } else {
             ((radius - 1.2) / 0.6).clamp(0., 1.)
         };
-        let diameter = (if is_folder || bookmark { 10. } else { 8. }) * radius;
+        let neighbors = degree.get(id.as_str()).copied().unwrap_or(0) as f32;
+        let diameter =
+            ((if is_folder || bookmark { 5. } else { 4. }) + neighbors.sqrt() * 1.5) * 2. * radius;
         let item = col()
             .hover_group()
             .items_center()
@@ -927,6 +1041,14 @@ fn graph(s: &State, width: f32, height: f32) -> El {
                     } else {
                         diameter / 2.
                     })
+                    .border(
+                        if n.graph_current.as_deref() == Some(&id) {
+                            2.
+                        } else {
+                            0.
+                        },
+                        rune_kit::Kit::neutral(true).c.text_accent,
+                    )
                     .fill(tok::theme(true).text_secondary),
             )
             .child(

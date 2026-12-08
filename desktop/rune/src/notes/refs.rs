@@ -150,15 +150,32 @@ impl References {
         let Ok(base) = Url::parse(base) else { return };
         self.search.request(query.to_owned(), move |q| {
             let mut hits = Vec::new();
-            for (page, path) in [(true, "/api/pages"), (false, "/api/bookmarks")] {
-                let mut url = base.join(path).unwrap();
-                url.query_pairs_mut()
-                    .append_pair("q", &q)
-                    .append_pair("limit", "6")
-                    .append_pair("format", "native");
-                if let Some(Value::Array(items)) = read(url) {
-                    hits.extend(items.into_iter().take(6).map(|v| (page, v)));
+            if !q.trim().is_empty() {
+                let words = q.to_lowercase();
+                let open = base.path_segments().and_then(|mut parts| parts.next_back());
+                if let Some(Value::Array(items)) = read(base.join("/api/pages").unwrap()) {
+                    hits.extend(
+                        items
+                            .into_iter()
+                            .filter(|page| {
+                                let title = page["title"].as_str().unwrap_or("").to_lowercase();
+                                page["kind"].is_null()
+                                    && page["id"].as_str() != open
+                                    && words.split_whitespace().all(|w| title.contains(w))
+                            })
+                            .take(6)
+                            .map(|v| (true, v)),
+                    );
                 }
+            }
+            let mut bookmarks = base.join("/api/bookmarks").unwrap();
+            bookmarks
+                .query_pairs_mut()
+                .append_pair("q", &q)
+                .append_pair("limit", "8")
+                .append_pair("format", "native");
+            if let Some(Value::Array(items)) = read(bookmarks) {
+                hits.extend(items.into_iter().map(|v| (false, v)));
             }
             if !q.trim().is_empty() {
                 let mut creators = base.join("/api/creators").unwrap();
