@@ -274,8 +274,18 @@ impl Media {
                     p.seek(start)
                 }
             }
-            rune::Key::Left => p.seek((p.time() - 5.).max(0.)),
-            rune::Key::Right => p.seek((p.time() + 5.).min(p.duration().unwrap_or(f64::MAX))),
+            rune::Key::Up | rune::Key::Down if tx.focus_within("native-video") => {
+                let level = if p.muted() { 0. } else { p.volume() };
+                set_volume(p, level + if e.key == rune::Key::Up { 0.05 } else { -0.05 });
+            }
+            rune::Key::Home if tx.focus_within("native-video") => p.seek(0.),
+            rune::Key::End if tx.focus_within("native-video") => {
+                if let Some(end) = p.duration() {
+                    p.seek(end)
+                }
+            }
+            rune::Key::Left => p.seek((p.time() - 10.).max(0.)),
+            rune::Key::Right => p.seek((p.time() + 10.).min(p.duration().unwrap_or(f64::MAX))),
             _ => return false,
         }
         c.controls.set(Instant::now());
