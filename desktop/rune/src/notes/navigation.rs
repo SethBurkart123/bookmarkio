@@ -22,6 +22,7 @@ pub struct Navigation {
     rename: TextEdit,
     graph: Value,
     positions: HashMap<String, [f32; 2]>,
+    graph_extent: [f32; 2],
     bookmarks: bool,
     pan: [f32; 2],
     zoom_log: f32,
@@ -29,6 +30,43 @@ pub struct Navigation {
     mutation: Latest<Result<(Value, Option<Value>), String>>,
 }
 impl Navigation {
+    pub fn browsing_graph(&self) -> bool {
+        matches!(self.panel, Panel::Graph)
+    }
+    pub fn active(&self) -> bool {
+        !matches!(self.panel, Panel::Closed)
+    }
+    pub fn folder_id(&self) -> Option<&str> {
+        if let Panel::Folder(id) = &self.panel {
+            Some(id)
+        } else {
+            None
+        }
+    }
+    fn fit_graph(&mut self) {
+        let mut min = [f32::INFINITY; 2];
+        let mut max = [f32::NEG_INFINITY; 2];
+        for point in self.positions.values() {
+            for axis in 0..2 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+        for point in self.positions.values_mut() {
+            for axis in 0..2 {
+                point[axis] -= (min[axis] + max[axis]) * 0.5;
+            }
+        }
+        self.graph_extent = [(max[0] - min[0]).max(1.), (max[1] - min[1]).max(1.)];
+        self.pan = [0.; 2];
+        self.zoom_log = 0.;
+    }
+    fn zoom(&mut self, x: f32, y: f32, change: f32) {
+        let next = (self.zoom_log + change).clamp(-3., 2.1);
+        let scale = (next - self.zoom_log).exp();
+        self.pan = [x - (x - self.pan[0]) * scale, y - (y - self.pan[1]) * scale];
+        self.zoom_log = next;
+    }
     pub fn close_panel(&mut self) {
         self.panel = Panel::Closed;
     }
@@ -55,9 +93,35 @@ fn find<'a>(s: &'a State, id: &str) -> Option<&'a Value> {
 fn folder(p: &Value) -> bool {
     field(p, "kind") == "folder"
 }
-fn open(s: &mut State, id: &str) {
+pub fn breadcrumbs(s: &State) -> Vec<(String, String)> {
+    let mut path = Vec::new();
+    let mut id = s.note_id.as_deref().or_else(|| s.note_nav.folder_id());
+    while let Some(page) = id.and_then(|id| find(s, id)) {
+        let key = field(page, "id");
+        if path.iter().any(|(seen, _)| seen == key) {
+            break;
+        }
+        path.push((key.to_owned(), label(page)));
+        id = page["parentId"].as_str();
+    }
+    path.reverse();
+    path
+}
+pub fn create_root(s: &mut State, kind: &str) {
+    let body = if kind.eq_ignore_ascii_case("folder") {
+        json!({"kind":"folder","title":"New folder"})
+    } else {
+        json!({})
+    };
+    mutate(s, "POST", None, body);
+}
+pub fn open(s: &mut State, id: &str) {
     if find(s, id).is_some_and(folder) {
         s.note_id = None;
+        s.note_request.cancel();
+        s.selected.cancel();
+        s.detail = None;
+        s.media = None;
         s.note_nav.expanded.insert(id.into());
         s.note_nav.panel = Panel::Folder(id.into());
     } else {
@@ -89,8 +153,16 @@ fn mutate(s: &mut State, method: &'static str, id: Option<&str>, body: Value) {
         });
 }
 fn toggle_graph(s: &mut State) {
+    if !s.note_nav.browsing_graph() {
+        s.note_id = None;
+        s.note_request.cancel();
+        s.selected.cancel();
+        s.detail = None;
+        s.media = None;
+        s.note_nav.pan = [0.; 2];
+        s.note_nav.zoom_log = 0.;
+    }
     s.note_nav.panel = Panel::Graph;
-    s.note_id = None;
     let mut url = s.base.join("/api/pages/graph").unwrap();
     url.query_pairs_mut().append_pair(
         "bookmarks",
@@ -115,6 +187,7 @@ pub fn poll(s: &mut State) -> bool {
             Ok((graph, positions)) => {
                 s.note_nav.graph = graph;
                 s.note_nav.positions = positions;
+                s.note_nav.fit_graph();
             }
             Err(e) => s.error = e,
         }
@@ -162,7 +235,7 @@ fn page_row(s: &State, p: &Value, depth: usize, inherited: bool, has_children: b
         .items_center()
         .radius(7.)
         .hover_fill(t.card);
-    if s.note_id.as_ref() == Some(&id) {
+    if s.note_id.as_ref() == Some(&id) || s.note_nav.folder_id() == Some(id.as_str()) {
         line = line.fill(t.card);
     }
     if expandable {
@@ -281,28 +354,154 @@ pub fn sidebar(s: &State) -> El {
     }
     nav
 }
-pub fn panel(s: &State, width: f32) -> Option<El> {
+fn folder_contents(s: &State, id: &str, width: f32) -> El {
+    let t = tok::theme(true);
+    let mut items: Vec<_> = pages(s).filter(|p| field(p, "parentId") == id).collect();
+    items.sort_by_key(|p| {
+        (
+            !folder(p),
+            p["position"].as_i64().unwrap_or(0),
+            field(p, "createdAt"),
+        )
+    });
+    let mut body = col().w_full();
+    if items.is_empty() {
+        let parent = id.to_owned();
+        return body
+            .items_center()
+            .padding(48.)
+            .gap(12.)
+            .child(crate::icons::icon(s, "Folder"))
+            .child(text("Nothing here yet").color(t.text_secondary))
+            .child(button("New page", false, move |s| {
+                mutate(s, "POST", None, json!({"parentId":parent}))
+            }));
+    }
+    let path = breadcrumbs(s)
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let grid = matches!(s.mode, crate::Mode::Grid);
+    let table = matches!(s.mode, crate::Mode::Table);
+    let cols = if grid {
+        ((width / 220.).floor() as usize).max(1)
+    } else {
+        1
+    };
+    if table {
+        body = body.child(
+            row()
+                .px(12.)
+                .h(34.)
+                .items_center()
+                .child(text("Title").grow(1.).color(t.text_secondary))
+                .child(text("Folder").w(width * 0.22).color(t.text_secondary))
+                .child(text("Updated").w(100.).color(t.text_secondary)),
+        );
+    }
+    if grid {
+        body = body.padding(8.).gap(8.);
+    }
+    for chunk in items.chunks(cols) {
+        let mut line = row().w_full().gap(if grid { 8. } else { 0. });
+        for p in chunk {
+            let id = field(p, "id").to_owned();
+            let glyph = if let Some(icon) = p["icon"].as_str().filter(|s| !s.is_empty()) {
+                text(icon.to_owned())
+            } else {
+                crate::icons::icon(s, if folder(p) { "Folder" } else { "FileText" })
+            };
+            let mut children = pages(s).filter(|c| field(c, "parentId") == id);
+            let title = label(p);
+            let subtitle = if folder(p) {
+                children
+                    .by_ref()
+                    .take(5)
+                    .map(label)
+                    .collect::<Vec<_>>()
+                    .join(if grid { "\n" } else { " · " })
+            } else {
+                field(p, "excerpt").to_owned()
+            };
+            let item = if grid {
+                let w = (width - 16. - 8. * (cols - 1) as f32) / cols as f32;
+                col()
+                    .w(w)
+                    .padding(8.)
+                    .gap(8.)
+                    .child(
+                        col()
+                            .w_full()
+                            .h((w - 16.) * 0.5625)
+                            .clip_rounded(8.)
+                            .fill(t.card)
+                            .padding(12.)
+                            .gap(8.)
+                            .child(glyph)
+                            .child(
+                                text(subtitle)
+                                    .max_lines(4)
+                                    .font(tok::type_::LABEL)
+                                    .color(t.text_secondary),
+                            ),
+                    )
+                    .child(text(title).truncate().font(tok::type_::BODY).color(t.text))
+            } else {
+                let mut r = row()
+                    .grow(1.)
+                    .h(if table { 36. } else { 52. })
+                    .px(12.)
+                    .gap(8.)
+                    .items_center()
+                    .child(glyph);
+                let mut name = col()
+                    .grow(1.)
+                    .min_w(0.)
+                    .child(text(title).truncate().font(tok::type_::BODY).color(t.text));
+                if !table && !subtitle.is_empty() {
+                    name = name.child(
+                        text(subtitle)
+                            .truncate()
+                            .font(tok::type_::LABEL)
+                            .color(t.text_secondary),
+                    );
+                }
+                r = r.child(name);
+                if table {
+                    r = r
+                        .child(
+                            text(path.clone())
+                                .w(width * 0.22)
+                                .truncate()
+                                .color(t.text_secondary),
+                        )
+                        .child(
+                            text(field(p, "updatedAt").get(..10).unwrap_or("").to_owned())
+                                .w(100.)
+                                .color(t.text_secondary),
+                        );
+                }
+                r
+            };
+            line = line.child(
+                item.key(format!("folder-item-{id}"))
+                    .hover_fill(t.card)
+                    .on_press(move |s: &mut State| open(s, &id)),
+            );
+        }
+        body = body.child(line);
+    }
+    body
+}
+
+pub fn panel(s: &State, width: f32, height: f32) -> Option<El> {
     let n = &s.note_nav;
     let mut pane = col().w_full().gap(8.).padding(20.);
     match &n.panel {
         Panel::Closed => return None,
-        Panel::Graph => return Some(graph(s, width)),
-        Panel::Folder(id) => {
-            pane = pane.child(header(&find(s, id).map(label).unwrap_or_default()));
-            let parent = id.clone();
-            pane = pane.child(button("Add page or folder", false, move |s| {
-                s.note_nav.panel = Panel::Create(Some(parent.clone()))
-            }));
-            for p in pages(s).filter(|p| field(p, "parentId") == id) {
-                pane = pane.child(page_row(
-                    s,
-                    p,
-                    0,
-                    false,
-                    pages(s).any(|child| field(child, "parentId") == field(p, "id")),
-                ));
-            }
-        }
+        Panel::Graph => return Some(graph(s, width, height)),
+        Panel::Folder(id) => return Some(folder_contents(s, id, width)),
         Panel::Create(parent) => {
             for (name, is_folder) in [("Page", false), ("Folder", true)] {
                 let parent = parent.clone();
@@ -493,34 +692,16 @@ fn graph_positions(graph: &Value, pages: &Value) -> HashMap<String, [f32; 2]> {
             }
         }
     }
-    let mut min = [f32::MAX; 2];
-    let mut max = [f32::MIN; 2];
-    for p in &points {
-        for axis in 0..2 {
-            min[axis] = min[axis].min(p[axis]);
-            max[axis] = max[axis].max(p[axis]);
-        }
-    }
-    let scale = ((max[0] - min[0]).max(max[1] - min[1]) * 0.5).max(1.);
-    ids.into_iter()
-        .zip(points)
-        .map(|(id, mut p)| {
-            for axis in 0..2 {
-                p[axis] = (p[axis] - (min[axis] + max[axis]) * 0.5) / scale;
-            }
-            (id.to_owned(), p)
-        })
-        .collect()
+    ids.into_iter().map(str::to_owned).zip(points).collect()
 }
 
-fn graph(s: &State, width: f32) -> El {
+fn graph(s: &State, width: f32, height: f32) -> El {
     let n = &s.note_nav;
     let mut shell = col().w_full().gap(8.).child(
         row()
             .child(header("Graph").grow(1.))
             .child(button("Fit", false, |s| {
-                s.note_nav.zoom_log = 0.;
-                s.note_nav.pan = [0.; 2];
+                s.note_nav.fit_graph();
             }))
             .child(button("Bookmarks", n.bookmarks, |s| {
                 s.note_nav.bookmarks = !s.note_nav.bookmarks;
@@ -536,8 +717,11 @@ fn graph(s: &State, width: f32) -> El {
             "No pages yet"
         }));
     }
-    let (width, height) = (width.max(260.), 540.);
-    let radius = f32::min(width - 120., height - 100.) * 0.42 * n.zoom_log.exp();
+    let (width, height) = (width.max(140.), (height - 44.).max(120.));
+    let radius = ((width - 104.) / n.graph_extent[0].max(1.))
+        .min((height - 80.) / n.graph_extent[1].max(1.))
+        .min(2.)
+        * n.zoom_log.exp();
     let mut points = HashMap::new();
     for v in &nodes {
         let id = field(v, "id");
@@ -561,13 +745,17 @@ fn graph(s: &State, width: f32) -> El {
             let [x, y] = d.data_xy();
             s.note_nav.pan = [x + d.dx, y + d.dy];
         })
-        .on_wheel(|s: &mut State, e, _| {
-            s.note_nav.zoom_log = (s.note_nav.zoom_log + e.dy * 0.006).clamp(-2.5, 2.5);
+        .on_wheel(move |s: &mut State, e, _| {
+            s.note_nav
+                .zoom(e.x - width / 2., e.y - height / 2., e.dy * 0.002);
             true
         })
-        .on_magnify(|s: &mut State, e, _| {
-            s.note_nav.zoom_log =
-                (s.note_nav.zoom_log + (1. + e.delta).max(0.1).ln()).clamp(-2.5, 2.5);
+        .on_magnify(move |s: &mut State, e, _| {
+            s.note_nav.zoom(
+                e.x - width / 2.,
+                e.y - height / 2.,
+                (1. + e.delta).max(0.05).ln(),
+            );
             true
         });
     let edges = n.graph["edges"]
