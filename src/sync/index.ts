@@ -3,10 +3,20 @@ import { fileHandoff, merge, reload } from "../links";
 import { loadPlugin, loadPlugins, settingsOf } from "../plugins";
 import { store } from "../store";
 
-const KNOWN_IN_A_ROW = 20;
+const KNOWN_IN_A_ROW = 10;
 const FAILURES_BEFORE_PAUSE = 3;
 const TICK_MS = 60_000;
-const EVERY_MS = 30 * 60_000;
+// Pick a local daytime slot at least 24 hours after the last run.
+function nextSyncAfter(last: number) {
+  const earliest = last + 24 * 60 * 60_000;
+  const morning = new Date(earliest);
+  if (morning.getHours() >= 18) morning.setDate(morning.getDate() + 1);
+  morning.setHours(8, 0, 0, 0);
+  const start = Math.max(earliest, morning.getTime());
+  const end = morning.setHours(18);
+  return Math.floor(start + Math.random() * (end - start));
+}
+
 // Completing posts reads the user's real account one page at a time, so a run does a few, slowly.
 const COMPLETE_PAUSE_MS = 3_000;
 const PROGRESS_MS = 1_000;
@@ -43,7 +53,6 @@ function reporter(accountId: string) {
 export function createSync(deps: { access: Access; media: Media; index: SearchIndex; pauseMs?: number }): Sync {
   const logs = new Map<string, string[]>();
   const failures = new Map<string, number>();
-  const lastAttempt = new Map<string, number>();
   const running = new Set<string>();
   const cancelled = new Set<string>();
   const saveMedia = inBackground("media", (b) => deps.media.save(b));
@@ -80,7 +89,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     else await deps.access.withPage(account.profile, page => walk({ ...ctx, page }));
   }
 
-  async function syncNow(accountId: string) {
+  async function syncNow(accountId: string, completeScan?: { feed?: string }) {
     const lines: string[] = [];
     const log = (m: string) => void lines.push(m);
     logs.set(accountId, lines);
@@ -97,7 +106,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     };
     const update = (patch: Partial<Account>) => (ours(), store.updateAccount(accountId, patch));
     try {
-      const account = update({ status: "syncing" });
+      const account = update({ status: "syncing", nextSyncAt: nextSyncAfter(startMs) });
       log(`started ${account.plugin} sync`);
       // Stored before any item, so the UI shows a switch per feed while a first sync is still running.
       const found = (patch: { feeds?: Feed[]; identity?: Identity }) => void update(patch);
@@ -110,6 +119,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
       await pull(account, log, found, (feed, claimsLinks) => {
         // Read per feed, so switching one off mid-run applies to the feeds not started yet.
         const { feedsOff, feedsDone = [] } = ours();
+        if (completeScan?.feed && completeScan.feed !== feed.id) return;
         let seen = 0;
         report({ feed: feed.name, seen, fresh });
         if (feedsOff?.includes(feed.id)) {
@@ -134,7 +144,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
           const stored = store.bookmark(id) ?? (claimsLinks ? store.claimed(account.plugin, item.externalId) : undefined);
           const filing = { account: accountId, plugin: account.plugin, collection: feed.name };
           if (stored && store.count({ ids: [stored.id], accountId, collection: feed.name })) {
-            if (feed.unordered || !wasDone || ++known < KNOWN_IN_A_ROW) return false;
+            if (completeScan || feed.unordered || !wasDone || ++known < KNOWN_IN_A_ROW) return false;
             log(`${feed.name}: stopped after ${KNOWN_IN_A_ROW} known in a row`);
             return true;
           }
@@ -219,13 +229,13 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
   }
 
   // Accounts run side by side; the browser profile an account signs in with is serialised in access, not here.
-  function run(accountId: string): Promise<void> {
+  function run(accountId: string, completeScan?: { feed?: string }): Promise<void> {
     if (running.has(accountId)) return Promise.resolve();
     running.add(accountId);
-    lastAttempt.set(accountId, Date.now());
-    return syncNow(accountId)
+    const uid = store.account(accountId)?.uid;
+    return syncNow(accountId, completeScan)
       .then(async (fresh) => {
-        if (fresh !== undefined) await complete(accountId, fresh);
+        if (fresh !== undefined && !completeScan?.feed) await complete(accountId, fresh);
       })
       .catch((e) => void logs.get(accountId)?.push(`aborted: ${errorText(e)}`)) // only if the account vanished mid-run
       .finally(() => {
@@ -233,16 +243,20 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
         cancelled.delete(accountId);
         // Failures and sign-outs set their own status; a finished or cancelled run goes back to idle.
         const a = store.account(accountId);
-        if (a) store.updateAccount(accountId, { status: a.status === "syncing" ? "idle" : a.status, progress: undefined });
+        if (a && a.uid === uid) store.updateAccount(accountId, { nextSyncAt: nextSyncAfter(Date.now()), status: a.status === "syncing" ? "idle" : a.status, progress: undefined });
       });
   }
 
   function tick() {
     const now = Date.now();
     for (const a of store.accounts()) {
-      // After a restart, the last successful sync stands in for the last attempt.
-      const last = lastAttempt.get(a.id) ?? (a.lastSyncedAt ? Date.parse(a.lastSyncedAt) : 0);
-      if (a.enabled && a.status === "idle" && now - last >= EVERY_MS) void run(a.id);
+      if (!a.enabled || a.status !== "idle") continue;
+      let due = a.nextSyncAt;
+      if (due === undefined && a.lastSyncedAt) {
+        due = nextSyncAfter(Date.parse(a.lastSyncedAt));
+        store.updateAccount(a.id, { nextSyncAt: due });
+      }
+      if (due === undefined || now >= due) void run(a.id);
     }
   }
 

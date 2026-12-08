@@ -11,7 +11,7 @@ import { MediaViewer } from "./media.tsx";
 import { FilterBar, useFilterBar } from "./filterbar.tsx";
 import { combine, Filters, type Single } from "./filters.tsx";
 import { AddMenu } from "./notes/add.tsx";
-import { Browse } from "./notes/browse.tsx";
+import { Breadcrumb, Browse, Create } from "./notes/browse.tsx";
 import { Graph } from "./notes/graph.tsx";
 import { PageView } from "./notes/page.tsx";
 import { created, NEW, usePages } from "./notes/pages.ts";
@@ -210,8 +210,10 @@ function App() {
           onAdd={() => setAdding(true)}
           onSettings={openSettings}
           bar={page ? undefined : bar}
-          view={view}
+          view={!page || browsing ? view : undefined}
           onView={(view) => navigate({ view })}
+          leading={page && page !== "graph" && <Breadcrumb pages={pages ?? []} id={page} />}
+          trailing={browsing && <Create folder={page === "notes" ? undefined : page} />}
         />
         {!page && <DataTableFilterChips table={bar} size="compact" className="px-3 py-2" />}
         <div className="min-h-0 flex-1">

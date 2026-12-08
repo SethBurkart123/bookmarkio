@@ -8,6 +8,7 @@ import {
   FolderInputIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  LockIcon,
   NotebookTextIcon,
   PencilIcon,
   PlusIcon,
@@ -96,6 +97,9 @@ export function NotesTree({ selected }: { selected?: string }) {
     tree.push(row);
     stack.push(...(children.get(row.p.id) ?? []).map((p) => ({ p, depth })).reverse());
   }
+  // Private by its own flag or a parent's (parents come first in the tree): hidden from AI connections.
+  const secret = new Set<string>();
+  for (const { p } of tree) if (p.private || (p.parentId && secret.has(p.parentId))) secret.add(p.id);
   // The branch holding the selected page always shows it.
   const forced = new Set<string>();
   for (let p = pages.find((x) => x.id === selected); p?.parentId; p = pages.find((x) => x.id === p!.parentId)) forced.add(p.parentId);
@@ -228,6 +232,7 @@ export function NotesTree({ selected }: { selected?: string }) {
             {/* With children, the chevron takes the icon's place while the row is hovered. */}
             <span className={cn("grid size-4 shrink-0 place-items-center text-muted-foreground", kids && "group-hover/row:invisible pointer-coarse:invisible")}>{icon}</span>
             <span className="min-w-0 flex-1 truncate">{pageTitle(p)}</span>
+            {secret.has(p.id) && <LockIcon role="img" aria-label="Private" className={cn("size-3.5! shrink-0 text-muted-foreground", !p.private && "opacity-48")} />}
           </SidebarMenuButton>
         )}
         {kids && renaming !== p.id && (
@@ -256,7 +261,15 @@ export function NotesTree({ selected }: { selected?: string }) {
                   <MoveTo page={p} tree={tree} onMove={(parentId) => move(p.id, parentId)} />
                 </DropdownSubContent>
               </DropdownSub>
-              <MenuItem index={p.kind ? 4 : 2} icon={Trash2Icon} label="Delete" destructive onSelect={() => setDeleting(p)} />
+              <MenuItem
+                index={p.kind ? 4 : 2}
+                icon={LockIcon}
+                label="Private"
+                checked={secret.has(p.id)}
+                disabled={secret.has(p.id) && !p.private}
+                onSelect={() => api("PATCH /api/pages/:id", { id: p.id, body: { private: !p.private } })}
+              />
+              <MenuItem index={p.kind ? 5 : 3} icon={Trash2Icon} label="Delete" destructive onSelect={() => setDeleting(p)} />
             </DropdownContent>
           </DropdownMenu>
           <SidebarMenuAction aria-label={`New page in ${pageTitle(p)}`} title="New page inside" onClick={() => add(p.id)}>

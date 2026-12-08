@@ -1,7 +1,8 @@
-import { ChevronLeftIcon, HardDriveIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { BotIcon, ChevronLeftIcon, HardDriveIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
+import { Connections } from "./connections.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
 import { EngineIcon, EnginePane, engineCue, SearchPane, useSearch } from "./search.tsx";
@@ -43,6 +44,10 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   // Platforms with an account first, then A to Z.
   const has = (p: { id: string }) => accounts.some((a) => a.plugin === p.id);
   const list = [...byId.values()].sort((a, b) => Number(has(b)) - Number(has(a)) || a.name.localeCompare(b.name));
+  // A browser reads local bookmarks. A platform signs in, syncs or imports, or already has an account; the rest only read a pasted link.
+  const browsers = list.filter((p) => p.browser);
+  const platforms = list.filter((p) => !p.browser && (has(p) || p.loginUrl || p.canSync || p.canImport));
+  const handlers = list.filter((p) => !p.browser && !platforms.includes(p));
 
   const [tab, setTab] = useState(section ?? list[0]?.id ?? "storage");
   const [opened, setOpened] = useState(!!section); // on a narrow window: the pane, else the list
@@ -70,11 +75,13 @@ function Panes({ accounts, plugins, apply, section }: Props) {
           {icon}
           <span className="truncate">{label}</span>
         </span>
-        {after && <span className="ms-auto me-10 flex">{after}</span>}
+        {after && <span className={cn("ms-auto flex", toggle && "me-10")}>{after}</span>}
       </TabsPrimitive.Tab>
       {toggle && <Switch className="absolute end-2 top-1/2 -translate-y-1/2 p-0 [&>span:last-child]:sr-only" size="compact" checked={toggle.on} label={toggle.label} onToggle={toggle.onToggle} />}
     </div>
   );
+
+  const entry = (p: Plugin) => row(p.id, <PlatformIcon plugin={p} />, p.name, cue(accounts.filter((a) => a.plugin === p.id), waiting));
 
   return (
     <Tabs value={tab} onValueChange={setTab} orientation="vertical" className="min-h-0 flex-1 gap-0">
@@ -84,6 +91,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
           <div className="grid grid-cols-1 gap-0.5">
             <Heading>App</Heading>
             {row("storage", <HardDriveIcon />, "Storage")}
+            {row("connections", <BotIcon />, "AI connections")}
           </div>
           <div className="grid grid-cols-1 gap-0.5">
             <Heading>Search</Heading>
@@ -93,17 +101,21 @@ function Panes({ accounts, plugins, apply, section }: Props) {
           </div>
           <div className="grid grid-cols-1 gap-0.5">
             <Heading>Platforms</Heading>
-            {list.map((p) => {
-              const own = accounts.filter((a) => a.plugin === p.id);
-              const on = own.some((a) => a.enabled);
-              // A local plugin needs no sign-in, so its switch exists before an account does: turning it on connects.
-              const connectable = !p.loginUrl && p.canSync && p.available;
-              const onToggle = own.length ? () => own.forEach((a) => a.enabled === on && update(a.id, { enabled: !on })) : () => api("POST /api/accounts", { body: { plugin: p.id } }).then(signIn);
-              const toggle = own.length || connectable ? { label: `Sync ${p.name}`, on, onToggle } : undefined;
-              return row(p.id, <PlatformIcon plugin={p} />, p.name, cue(own, waiting), !!toggle && !on, toggle);
-            })}
             {row("add", <PlusIcon />, "Add platform")}
+            {platforms.map(entry)}
           </div>
+          {browsers.length > 0 && (
+            <div className="grid grid-cols-1 gap-0.5">
+              <Heading>Browsers</Heading>
+              {browsers.map(entry)}
+            </div>
+          )}
+          {handlers.length > 0 && (
+            <div className="grid grid-cols-1 gap-0.5">
+              <Heading>Sources</Heading>
+              {handlers.map(entry)}
+            </div>
+          )}
         </TabsPrimitive.List>
       </nav>
 
@@ -129,6 +141,9 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         ))}
         <TabsPanel value="add-search" className={PANEL}>
           <AddPlatform search plugins={engines} accounts={accounts} open={(id) => setTab(`search:${id}`)} signIn={signIn} />
+        </TabsPanel>
+        <TabsPanel value="connections" className={PANEL}>
+          <Connections />
         </TabsPanel>
         <TabsPanel value="storage" className={PANEL}>
           <Storage accounts={accounts} plugins={plugins} />

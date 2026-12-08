@@ -40,6 +40,7 @@ db.transaction(() => {
   db.run("CREATE INDEX memberships_by_source ON memberships(plugin, collection, bookmark)");
   db.run("CREATE INDEX memberships_by_account ON memberships(account, bookmark)");
 }).immediate();
+db.run("CREATE INDEX IF NOT EXISTS memberships_by_plugin ON memberships(plugin, bookmark)");
 db.run("PRAGMA foreign_keys = ON");
 db.run("CREATE INDEX IF NOT EXISTS bookmarks_external ON bookmarks(plugin, json_extract(doc, '$.externalId'))");
 
@@ -49,6 +50,11 @@ const fileUnder = (id: string, f: Filing) => db.query("INSERT OR IGNORE INTO mem
 
 type Doc = { doc: string };
 type Count = { name: string; count: number };
+type FacetCounts = { plugins: { id: string; count: number; collections: Count[] }[]; tags: Count[] };
+let cachedFacets: FacetCounts | undefined;
+subscribe(event => {
+  if (event.type === "bookmark" || event.type === "account.deleted") cachedFacets = undefined;
+});
 
 /** v1 documents have no collections or tags. */
 /** Accounts from before shared profiles live in a profile named after their id; ones from before switches are on. */
@@ -276,7 +282,8 @@ export const store = {
   },
 
   /** Counts for the sidebar. Plugin names are filled in by the server. */
-  facets(): { plugins: { id: string; count: number; collections: Count[] }[]; tags: Count[] } {
+  facets(): FacetCounts {
+    if (cachedFacets) return cachedFacets;
     const collections = db
       .query<Count & { plugin: string }, []>(`SELECT * FROM (SELECT plugin, collection AS name, count(DISTINCT bookmark) AS count
         FROM memberships WHERE collection <> '' GROUP BY plugin, collection
@@ -291,7 +298,7 @@ export const store = {
       .query<Count, []>(`SELECT t.value AS name, count(DISTINCT b.id) AS count
         FROM bookmarks b, json_each(b.doc, '$.tags') t GROUP BY t.value ORDER BY count DESC, name`)
       .all();
-    return { plugins, tags };
+    return cachedFacets = { plugins, tags };
   },
 
   setting<T>(key: string, fallback: T): T {

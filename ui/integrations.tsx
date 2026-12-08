@@ -2,6 +2,7 @@ import {
   ArrowBigUpIcon,
   BookmarkIcon,
   CheckIcon,
+  ChevronDownIcon,
   CirclePauseIcon,
   ClockIcon,
   CopyIcon,
@@ -40,7 +41,7 @@ import { Tooltip } from "@/components/fluid/tooltip";
 import { toastManager } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
-export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; canSync?: boolean; canImport?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings };
+export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; canSync?: boolean; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings };
 export type Update = (id: string, body: Api["PATCH /api/accounts/:id"]["in"]) => void;
 /** all and plugins: every platform's, to offer and show shared sign-ins. */
 type Props = { plugin: Plugin; accounts: Api["GET /api/accounts"]["out"]; all: Account[]; plugins: Plugin[]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
@@ -138,7 +139,6 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
           {own.map((x) => {
             const name = nameOf(x);
             const shared = all.filter((y) => y.profile === x.profile && y.id !== x.id);
-            const busy = x.status === "syncing" || waiting.includes(x.id);
             const status = STATUS[x.status];
             return (
               <div key={x.id} onClick={() => setSelected(x.id)} className={cn("flex min-h-12 items-center gap-3 ps-4 pe-2 text-sm", own.length > 1 && x.id === a.id && "bg-active")}>
@@ -190,12 +190,9 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
                   <Button variant="tertiary" size="compact" leadingIcon={LogInIcon} loading={waiting.includes(x.id)} onClick={() => api("POST /api/accounts/:id/signin", { id: x.id }).then(() => signIn(x))}>
                     Sign in again
                   </Button>
-                ) : (
-                  <Button variant="ghost" size="compact" className="text-muted-foreground tabular-nums" leadingIcon={busy ? Spinner : RefreshCwIcon} disabled={busy || !!status} onClick={() => api("POST /api/accounts/:id/sync", { id: x.id })}>
-                    {x.lastSyncedAt ? ago(x.lastSyncedAt) : "Sync now"}
-                  </Button>
+                ) : x.lastSyncedAt && (
+                  <span className="text-xs text-muted-foreground" title={new Date(x.lastSyncedAt).toLocaleString()}>Synced {ago(x.lastSyncedAt)}</span>
                 )}
-                {own.length > 1 && <Switch className="p-0 [&>span:last-child]:sr-only" checked={x.enabled} label={`Sync ${name}`} onToggle={() => update(x.id, { enabled: !x.enabled })} />}
                 {remove(x, name)}
               </div>
             );
@@ -221,6 +218,36 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
           )}
         </Alert>
       )}
+
+      <Section title="Sync">
+        <SettingRow label="Auto-sync">
+          <Tooltip content="Check for new posts about once a day. Turn off to sync manually. Saved posts remain available.">
+            <Switch size="compact" className="p-0 [&>span:last-child]:sr-only" label={`Auto-sync ${nameOf(a)}`} checked={a.enabled} onToggle={() => update(id, { enabled: !a.enabled })} />
+          </Tooltip>
+        </SettingRow>
+        <SettingRow
+          icon={a.status === "syncing" && <Spinner aria-hidden="true" />}
+          label={a.status === "syncing" ? (a.progress?.feed ? `Syncing ${a.progress.feed}` : "Syncing") : "Manual sync"}
+        >
+          {a.status === "syncing" ? (
+            <Button size="compact" variant="tertiary" onClick={() => api("POST /api/accounts/:id/cancel", { id })}>Stop sync</Button>
+          ) : (
+            <div className="flex items-stretch">
+              <Button size="compact" variant="tertiary" className="rounded-e-none" leadingIcon={RefreshCwIcon} disabled={!!STATUS[a.status]} onClick={() => api("POST /api/accounts/:id/sync", { id })}>Sync now</Button>
+              <DropdownMenu>
+                <DropdownTrigger render={<Button size="icon-compact" variant="tertiary" className="-ms-px rounded-s-none" aria-label="More sync options" disabled={!!STATUS[a.status]}><ChevronDownIcon /></Button>} />
+                <DropdownContent className="max-h-72 overflow-y-auto">
+                  <MenuItem index={0} label="Resync all history" onSelect={() => api("POST /api/accounts/:id/sync", { id, query: { mode: "complete" } })} />
+                  {!!a.feeds?.some(f => !a.feedsOff?.includes(f.id)) && <DropdownLabel>Resync one feed’s history</DropdownLabel>}
+                  {a.feeds?.filter(f => !a.feedsOff?.includes(f.id)).map((f, i) => (
+                    <MenuItem key={f.id} index={i + 1} label={f.name} onSelect={() => api("POST /api/accounts/:id/sync", { id, query: { mode: "complete", feed: f.id } })} />
+                  ))}
+                </DropdownContent>
+              </DropdownMenu>
+            </div>
+          )}
+        </SettingRow>
+      </Section>
 
       <Section title="What to save">
         {a.feeds?.length ? (
@@ -395,7 +422,7 @@ export function fixPrompt(a: Account) {
 
 ${a.lastError ?? "(no error recorded)"}
 
-Repair the plugin using the bookmarkest MCP server at ${location.origin}/mcp. Follow this loop:
+Repair the plugin using the bookmarkest MCP server at ${location.origin}/mcp (it needs an admin key from Settings > AI connections). Follow this loop:
 1. inspect_account "${a.id}": read the error, the last sync log and the plugin source.
 2. capture: load the relevant page in the account's signed-in browser and look at its DOM, screenshot and JSON responses.
 3. write_plugin: rewrite the plugin to match what the platform sends now.

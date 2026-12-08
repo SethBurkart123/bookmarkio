@@ -76,7 +76,7 @@ test("first sync stores the whole feed in order; the next one is incremental", a
   const pulled = feed("inc", [...ids(3, "n"), ...ids(100)]);
   await sync.run("inc");
   expect(externalIds("inc")).toEqual([...ids(3, "n"), ...ids(100)]);
-  expect(pulled.Saved).toBe(3 + 20);
+  expect(pulled.Saved).toBe(3 + 10);
 });
 
 test("a plugin's settings reach its sync: the declared defaults with the stored values over them", async () => {
@@ -126,7 +126,7 @@ test("a first walk cut short resumes past its known items; only a walked feed st
   expect(store.account("cut")?.feedsDone).toEqual(["saved"]);
   pulled = 0;
   await sync.run("cut");
-  expect(pulled).toBe(20);
+  expect(pulled).toBe(10);
 });
 
 test("a run never writes to a new account given its deleted account's id", async () => {
@@ -177,9 +177,20 @@ test("a post in two feeds is one bookmark in both collections; each feed stops o
 
   const pulled = feeds("two", { Bookmarks: ["an0", "an1", ...ids(10, "a"), ...shared], Likes: ["bn0", ...shared, ...ids(10, "b")] });
   await sync.run("two");
-  expect(pulled).toEqual({ Bookmarks: 2 + 20, Likes: 1 + 20 });
+  expect(pulled).toEqual({ Bookmarks: 2 + 10, Likes: 1 + 10 });
   expect(store.bookmarks({ accountId: "two" })).toHaveLength(53);
   expect(collections("bn0")).toEqual(["Likes"]);
+
+  const deep = feeds("two", { Bookmarks: [...ids(10, "a"), "buried"], Likes: ["elsewhere"] });
+  await sync.run("two", { feed: "bookmarks" });
+  expect(deep).toEqual({ Bookmarks: 11 });
+  expect(collections("buried")).toEqual(["Bookmarks"]);
+
+  const history = feeds("two", { Bookmarks: [...ids(10, "a"), "older"], Likes: [...shared, "old-like"] });
+  await sync.run("two", {});
+  expect(history).toEqual({ Bookmarks: 11, Likes: 31 });
+  expect(collections("older")).toEqual(["Bookmarks"]);
+  expect(collections("old-like")).toEqual(["Likes"]);
 });
 
 test("a feed found at run time adds its name and keeps the note, tags and saved media", async () => {
@@ -307,6 +318,10 @@ test("start() resets stuck accounts and runs the due, enabled ones once", async 
     await until(() => store.account("due")?.lastSyncedAt !== undefined);
     expect(externalIds("stuck")).toEqual([]);
 
+    const due = store.account("due")!.nextSyncAt!;
+    expect(due).toBeGreaterThanOrEqual(Date.parse(store.account("due")!.lastSyncedAt!) + 86_400_000);
+    expect(new Date(due).getHours()).toBeGreaterThanOrEqual(8);
+    expect(new Date(due).getHours()).toBeLessThan(18);
     tick();
     await Bun.sleep(20);
     expect(pulled.Saved).toBe(1);

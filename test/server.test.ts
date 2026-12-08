@@ -2,7 +2,7 @@ import { afterAll, expect, mock, spyOn, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { keyed } from "./mcp";
 import { accountName, DEFAULT_MEDIA_POLICY, type Access, type Account, type Bookmark, type Capture, type Facets, type Media, type SearchIndex, type Sync } from "../src/contracts";
 import { paths } from "../src/paths";
 import { createSearchIndex } from "../src/search";
@@ -129,7 +129,7 @@ test("the accounts list carries each account's identity and saved count", async 
   for (const id of ["cnt", "cnt-2"]) store.deleteAccount(id);
 });
 
-test("PATCH sets media, enabled, feedsOff and full independently; switching an account back on syncs it", async () => {
+test("PATCH sets media, enabled, feedsOff and full independently; disabling cancels a run and enabling leaves it scheduled", async () => {
   store.saveAccount({ id: "sw", plugin: "srv", profile: "sw", status: "idle", enabled: true });
   const patch = async (body: unknown) => {
     const res = await api("/api/accounts/sw", { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
@@ -140,12 +140,14 @@ test("PATCH sets media, enabled, feedsOff and full independently; switching an a
   expect(await patch({ feedsOff: ["likes", "gone-feed"] })).toMatchObject({ media, enabled: true, feedsOff: ["likes", "gone-feed"] });
   expect(await patch({ full: true })).toMatchObject({ media, enabled: true, feedsOff: ["likes", "gone-feed"], full: true });
   (sync.run as any).mockClear();
+  (sync.cancel as any).mockClear();
   expect(await patch({ enabled: false })).toMatchObject({ media, enabled: false, feedsOff: ["likes", "gone-feed"] });
   expect(sync.run).not.toHaveBeenCalled();
+  expect(sync.cancel).toHaveBeenCalledWith("sw");
   const cleared = await patch({ enabled: true, media: null });
   expect(cleared).toMatchObject({ enabled: true, feedsOff: ["likes", "gone-feed"] });
   expect(cleared.media).toBeUndefined();
-  expect(sync.run).toHaveBeenCalledWith("sw");
+  expect(sync.run).not.toHaveBeenCalled();
   expect(await patch({ enabled: "yes" })).toBe(400);
   expect(await patch({ feedsOff: "likes" })).toBe(400);
   expect(await patch({ media: { enabled: true } })).toBe(400);
@@ -356,7 +358,7 @@ test("an account stored before shared profiles and switches keeps a profile name
 
 test("MCP tools over HTTP", async () => {
   const client = new Client({ name: "test", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
+  await client.connect(keyed(server.url));
   const text = (r: any) => JSON.parse(r.content[0].text);
 
   const { tools } = await client.listTools();
@@ -403,7 +405,7 @@ test("MCP tools over HTTP", async () => {
 
 test("MCP: an agent adds a new platform end to end", async () => {
   const client = new Client({ name: "test", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
+  await client.connect(keyed(server.url));
   const call = async (name: string, args: Record<string, unknown> = {}) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
   const listed = async (id: string) => (await call("list_plugins")).find((p: any) => p.id === id);
 

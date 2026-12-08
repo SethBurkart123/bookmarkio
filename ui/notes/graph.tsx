@@ -1,6 +1,6 @@
 import { ScanIcon, WaypointsIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { PageGraph } from "../../src/contracts.ts";
+import type { PageGraph, PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { Button } from "../components/fluid/button.tsx";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "../components/ui/empty.tsx";
@@ -9,14 +9,13 @@ import type { Plugin } from "../feed.tsx";
 import { faviconOf } from "../filters.tsx";
 import { openPage, usePages } from "./pages.ts";
 
-type Node = PageGraph["nodes"][number] & { x: number; y: number; vx: number; vy: number; r: number; held?: boolean };
+type Node = (PageGraph["nodes"][number] | { kind: "folder"; id: string; title: string }) & { x: number; y: number; vx: number; vy: number; r: number; held?: boolean };
 
 const BOOKMARKS = "bookmarkest.graph-bookmarks";
 const LINK = 50; // a reference's rest length, in graph units
 const REACH = 200; // the distance past which nodes stop repelling, in graph units
 const SETTLED = 0.005; // the simulation's heat below which it stops
 
-/** Pages as dots and their references as lines, laid out by a small force simulation (Obsidian's graph view). */
 export function Graph({ current }: { current?: string }) {
   const pages = usePages();
   const [bookmarks, setBookmarks] = useState(() => {
@@ -36,14 +35,14 @@ export function Graph({ current }: { current?: string }) {
   useEffect(() => {
     if (!pages) return;
     let live = true;
-    api("GET /api/pages/graph", { query: { bookmarks } }).then((g) => live && graph.current?.set(g));
+    api("GET /api/pages/graph", { query: { bookmarks } }).then((g) => live && graph.current?.set(g, pages));
     return () => void (live = false);
   }, [pages, bookmarks]);
 
   return (
     <div className="relative size-full">
-      <canvas ref={canvas} tabIndex={0} aria-label="Graph of pages and their references" className="size-full touch-none outline-none" />
-      {pages && !pages.some((p) => !p.kind) && (
+      <canvas ref={canvas} tabIndex={0} aria-label="Graph of pages, folders, and references" className="size-full touch-none outline-none" />
+      {pages?.length === 0 && (
         <Empty className="absolute inset-0">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -77,7 +76,7 @@ export function Graph({ current }: { current?: string }) {
 function mount(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext("2d")!;
   let nodes: Node[] = [];
-  let edges: [Node, Node][] = [];
+  let edges: [Node, Node, membership?: true][] = [];
   let near = new Map<Node, Set<Node>>();
   let view = { x: 0, y: 0, k: 1 };
   let fitting = true; // follows the layout until the reader pans or zooms
@@ -149,19 +148,25 @@ function mount(canvas: HTMLCanvasElement) {
     const lit = hover && near.get(hover)!;
     const shown = (n: Node) => !hover || n === hover || lit!.has(n);
     ctx.lineWidth = 1 / view.k;
-    for (const strong of [false, true]) {
-      ctx.beginPath();
-      for (const [a, b] of edges) if ((hover === a || hover === b) === strong) ctx.moveTo(a.x, a.y), ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = strong ? color.brand : color.muted;
-      ctx.globalAlpha = strong ? 0.9 : hover ? 0.08 : 0.3;
-      ctx.stroke();
+    for (const dashed of [true, false]) {
+      ctx.setLineDash(dashed ? [4 / view.k, 4 / view.k] : []);
+      for (const strong of [false, true]) {
+        ctx.beginPath();
+        for (const [a, b, membership] of edges) {
+          if (Boolean(membership) !== dashed || (hover === a || hover === b) !== strong) continue;
+          ctx.moveTo(a.x, a.y), ctx.lineTo(b.x, b.y);
+        }
+        ctx.strokeStyle = strong ? color.brand : color.muted;
+        ctx.globalAlpha = strong ? 0.9 : hover ? 0.08 : 0.3;
+        ctx.stroke();
+      }
     }
     for (const n of nodes) {
       ctx.globalAlpha = shown(n) ? 1 : 0.2;
       ctx.beginPath();
       if (n.kind === "page") ctx.arc(n.x, n.y, n.r, 0, 2 * Math.PI);
       else ctx.roundRect(n.x - n.r, n.y - n.r, 2 * n.r, 2 * n.r, n.r / 3);
-      ctx.fillStyle = n === hover ? color.brand : n.kind === "page" ? (hover ? color.fg : color.muted) : color.bg;
+      ctx.fillStyle = n === hover ? color.brand : n.kind === "bookmark" ? color.bg : hover ? color.fg : color.muted;
       ctx.fill();
       if (n.kind === "bookmark") bookmark(n);
       if (n.id === current) ring(n);
@@ -175,7 +180,8 @@ function mount(canvas: HTMLCanvasElement) {
     const all = Math.min(1, Math.max(0, (view.k - 1.2) / 0.6));
     for (const n of nodes) {
       const x = n.x * view.k + view.x, y = (n.y + n.r) * view.k + view.y + 14;
-      ctx.globalAlpha = n === hover ? 1 : shown(n) ? all : all * 0.2;
+      const opacity = n.kind === "folder" ? 1 : all;
+      ctx.globalAlpha = n === hover ? 1 : shown(n) ? opacity : opacity * 0.2;
       if (!ctx.globalAlpha || x < -100 || x > w + 100 || y < 0 || y > h + 20) continue;
       const title = n.title.length > 40 ? `${n.title.slice(0, 39)}…` : n.title || "Untitled";
       ctx.fillStyle = n === hover ? color.fg : color.muted;
@@ -262,7 +268,7 @@ function mount(canvas: HTMLCanvasElement) {
   });
   on("pointerup", () => {
     const node = press?.node;
-    if (node && !press!.moved) node.kind === "page" ? openPage(node.id) : dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: node.id }));
+    if (node && !press!.moved) node.kind === "bookmark" ? dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: node.id })) : openPage(node.id);
     if (node) node.held = false;
     press = undefined;
   });
@@ -290,9 +296,10 @@ function mount(canvas: HTMLCanvasElement) {
   });
 
   return {
-    set(g: PageGraph) {
+    set(g: PageGraph, pages: PageSummary[]) {
       const old = new Map(nodes.map((n) => [n.id, n]));
-      nodes = g.nodes.map((n, i) => {
+      const folders = pages.filter((p) => p.kind === "folder").map(({ id, title }) => ({ kind: "folder" as const, id, title }));
+      nodes = [...g.nodes, ...folders].map((n, i) => {
         const was = old.get(n.id);
         // New nodes start on a sunflower spiral, so none share a point and the first layout unfolds evenly.
         const r = 10 * Math.sqrt(i + 0.5), turn = i * 2.39996;
@@ -300,6 +307,11 @@ function mount(canvas: HTMLCanvasElement) {
       });
       const byId = new Map(nodes.map((n) => [n.id, n]));
       edges = g.edges.map((e) => [byId.get(e.from)!, byId.get(e.to)!]);
+      for (const { id, parentId } of pages) {
+        const parent = parentId ? byId.get(parentId) : undefined;
+        const child = byId.get(id);
+        if (parent?.kind === "folder" && child) edges.push([parent, child, true]);
+      }
       near = new Map(nodes.map((n) => [n, new Set()]));
       for (const [a, b] of edges) near.get(a)!.add(b), near.get(b)!.add(a);
       for (const n of nodes) n.r = (n.kind === "page" ? 4 : 5) + Math.sqrt(near.get(n)!.size) * 1.5;

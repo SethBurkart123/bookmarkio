@@ -57,40 +57,55 @@ export function Browse({ folder, view }: { folder?: string; view: View }) {
       </Empty>
     );
 
+  return <div className="h-full min-w-0 overflow-y-auto overscroll-contain">{body}</div>;
+}
+
+/** A folder's New page and New folder, for the top bar. */
+export function Create({ folder }: { folder?: string }) {
   return (
-    <div className="flex h-full min-w-0 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-        <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-0.5 text-sm">
-          {[undefined, ...chain].map((p, i) => {
-            const current = i === chain.length;
-            return (
-              <span key={p?.id ?? "notes"} className="flex min-w-0 items-center gap-0.5">
-                {i > 0 && <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/64" />}
-                <button
-                  type="button"
-                  aria-current={current ? "page" : undefined}
-                  className={cn(
-                    "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
-                    current ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={() => openPage(p?.id ?? "notes")}
-                >
-                  {p && <PageIcon p={p} />}
-                  <span className="max-w-48 truncate">{p ? pageTitle(p) : "Notes"}</span>
-                </button>
-              </span>
-            );
-          })}
-        </nav>
-        <Button variant="ghost" size="compact" leadingIcon={PlusIcon} onClick={() => createPage(folder)}>
-          New page
-        </Button>
-        <Button variant="ghost" size="compact" leadingIcon={FolderPlusIcon} onClick={() => createPage(folder, "folder")}>
-          New folder
-        </Button>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{body}</div>
-    </div>
+    <>
+      <Button variant="ghost" size="compact" leadingIcon={PlusIcon} onClick={() => createPage(folder)}>
+        New page
+      </Button>
+      <Button variant="ghost" size="compact" leadingIcon={FolderPlusIcon} onClick={() => createPage(folder, "folder")}>
+        New folder
+      </Button>
+    </>
+  );
+}
+
+/** Notes, then the page's or folder's ancestors and itself; a long chain keeps its first and last two, with an ellipsis between. */
+export function Breadcrumb({ pages, id }: { pages: PageSummary[]; id: string }) {
+  const chain: PageSummary[] = [];
+  for (let p = pages.find((x) => x.id === id); p; p = pages.find((x) => x.id === p!.parentId)) chain.unshift(p);
+  const shown = [undefined, ...(chain.length > 3 ? [chain[0]!, null, ...chain.slice(-2)] : chain)];
+  return (
+    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-0.5 text-sm">
+      {shown.map((p, i) => {
+        const current = (p?.id ?? "notes") === id;
+        return (
+          <span key={p === null ? "…" : (p?.id ?? "notes")} className="flex min-w-0 items-center gap-0.5">
+            {i > 0 && <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/64" />}
+            {p === null ? (
+              <span className="px-1.5 text-muted-foreground">…</span>
+            ) : (
+              <button
+                type="button"
+                aria-current={current ? "page" : undefined}
+                className={cn(
+                  "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+                  current ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+                onClick={() => openPage(p?.id ?? "notes")}
+              >
+                {p && <PageIcon p={p} />}
+                <span className="max-w-48 truncate">{p ? pageTitle(p) : "Notes"}</span>
+              </button>
+            )}
+          </span>
+        );
+      })}
+    </nav>
   );
 }
 

@@ -40,8 +40,11 @@ type Props = {
   onSettings(): void;
   /** The library's filters, where they apply: its button adds the first one. */
   bar?: DataTableInstance<unknown>;
-  view: View;
+  /** Undefined where the library's views do not apply. */
+  view?: View;
   onView(view: View): void;
+  leading?: ReactNode;
+  trailing?: ReactNode;
 };
 
 const number = new Intl.NumberFormat();
@@ -53,7 +56,7 @@ const VIEWS = [
 const search = (query: string) => dispatchEvent(new CustomEvent("bookmarkest:search", { detail: query }));
 
 /** The app's one search, always at the top: filters, posts and commands as you type; Enter searches the current view. */
-export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, onAdd, onSettings, bar, view, onView }: Props) {
+export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, onAdd, onSettings, bar, view, onView, leading, trailing }: Props) {
   const { q } = useNav();
   const [text, setText] = useState(q);
   const [open, setOpen] = useState(false);
@@ -195,9 +198,10 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
 
   return (
     <header data-drag-region className="grid shrink-0 grid-cols-[1fr_minmax(0,32rem)_1fr] items-start gap-x-3 border-b px-3 py-2">
-      <div className="flex h-8 items-center">
+      <div className="flex h-8 min-w-0 items-center gap-1">
         {/* The sidebar is always there on desktop; only a narrow window folds it into a sheet. */}
         {isMobile && <SidebarTrigger size="icon-compact" />}
+        {leading}
       </div>
       <div ref={box} className="min-w-0">
         <Autocomplete
@@ -257,18 +261,21 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
       </div>
       <div className="flex items-center gap-3 justify-self-end">
         {bar && <DataTableFilters table={bar} size="compact" />}
+        {trailing}
         {view === "grid" && <TileSize />}
-        <SegmentedControl size="sm" role="group" aria-label="View">
-          <TooltipGroup>
-            {VIEWS.map(({ value, label, Icon }) => (
-              <Tooltip key={value} content={label} side="bottom">
-                <SegmentedControlItem aria-label={label} aria-pressed={view === value} data-pressed={view === value ? "" : undefined} onClick={() => onView(value)}>
-                  <Icon />
-                </SegmentedControlItem>
-              </Tooltip>
-            ))}
-          </TooltipGroup>
-        </SegmentedControl>
+        {view && (
+          <SegmentedControl size="sm" role="group" aria-label="View">
+            <TooltipGroup>
+              {VIEWS.map(({ value, label, Icon }) => (
+                <Tooltip key={value} content={label} side="bottom">
+                  <SegmentedControlItem aria-label={label} aria-pressed={view === value} data-pressed={view === value ? "" : undefined} onClick={() => onView(value)}>
+                    <Icon />
+                  </SegmentedControlItem>
+                </Tooltip>
+              ))}
+            </TooltipGroup>
+          </SegmentedControl>
+        )}
       </div>
     </header>
   );

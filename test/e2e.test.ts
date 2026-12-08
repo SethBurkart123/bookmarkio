@@ -3,7 +3,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { keyed } from "./mcp";
 import { createAccess } from "../src/access";
 import type { Account, AppEvent, Facets, RenderedBookmark } from "../src/contracts";
 import { createMedia } from "../src/media";
@@ -232,7 +232,7 @@ test("8. a broken plugin pauses the account and an agent repairs it over MCP", a
   timings.threeFailedSyncs = performance.now() - t;
 
   const client = new Client({ name: "e2e-agent", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
+  await client.connect(keyed(server.url));
   const call = async (name: string, args: Record<string, unknown>) => {
     const result: any = await client.callTool({ name, arguments: args });
     expect(result.isError).toBeFalsy();

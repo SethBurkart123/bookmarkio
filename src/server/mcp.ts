@@ -3,7 +3,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { activeFiles, loadFile, loadPlugins, pluginFile } from "../plugins";
-import { accountName } from "../contracts";
+import { accountName, allows, type Grant } from "../contracts";
+import { connections } from "../connections";
 import { install, sources } from "../sources";
 import { tools } from "../pages";
 import { validateSelection } from "../search";
@@ -11,6 +12,14 @@ import { store } from "../store";
 import { add, addFile, connect, edit, refreshBookmark, resume, saveSettingsOf, Selection, SettingValues, type Deps } from "./index";
 
 const CONTRACTS = join(import.meta.dir, "../contracts.ts");
+
+const LIBRARY = `Tagging: list_bookmarks with untagged: true (page with offset) -> tag_bookmarks in bulk, reusing the user's existing tags.
+
+Notes: pages are the user's own notes, nested to any depth; each document is markdown. References: [[bookmark:<id>]] mentions
+a bookmark inline, ![[bookmark:<id>]] on its own line embeds it as a card, [[page:<id>]] mentions a page inline, or alone on its line shows it as a row.
+Ids come from list_bookmarks and list_pages. Edit a page with the revision read_page gave you; a refused edit means the user changed it meanwhile.
+A page this connection may not see is referenced as [[page:private-<n>]]: keep such references as they are.
+This connection sees only what the user granted it: tools it may not use are not listed.`;
 
 const INSTRUCTIONS = `bookmarkest pulls a user's saved posts from platforms into one local database. Each platform is a plugin:
 one TypeScript file that default-exports the Plugin interface, imported from "bookmarkest" (its source is ${CONTRACTS}; read it:
@@ -49,11 +58,21 @@ B. Add a new platform
 7. write_plugin render (card and detail) and css.
 8. resume_account for a real sync.
 
-Tagging: list_bookmarks with untagged: true (page with offset) -> tag_bookmarks in bulk, reusing the user's existing tags.
+${LIBRARY}`;
 
-Notes: pages are the user's own notes, nested to any depth; each document is markdown. References: [[bookmark:<id>]] mentions
-a bookmark inline, ![[bookmark:<id>]] on its own line embeds it as a card, [[page:<id>]] mentions a page inline, or alone on its line shows it as a row.
-Ids come from list_bookmarks and list_pages.`;
+/** What each library tool needs; every other tool (plugin code, signed-in browsers, local files, settings) is admin only, new ones included. */
+const NEEDS: Record<string, (g: Grant) => boolean> = {
+  list_bookmarks: (g) => g.bookmarks.read,
+  add_bookmark: (g) => g.bookmarks.create,
+  tag_bookmarks: (g) => g.bookmarks.edit,
+  refresh_bookmark: (g) => g.bookmarks.read && g.bookmarks.edit,
+  list_pages: (g) => allows(g.notes.read),
+  read_page: (g) => allows(g.notes.read),
+  page_graph: (g) => allows(g.notes.read),
+  create_page: (g) => allows(g.notes.create),
+  update_page: (g) => allows(g.notes.edit),
+  delete_page: (g) => allows(g.notes.delete),
+};
 
 export const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
 
@@ -69,8 +88,15 @@ function account(id: string) {
   return a;
 }
 
-function server(deps: Deps) {
-  const mcp = new McpServer({ name: "bookmarkest", version: "1.0.0" }, { instructions: INSTRUCTIONS });
+function server(deps: Deps, grant: Grant) {
+  const mcp = new McpServer({ name: "bookmarkest", version: "1.0.0" }, { instructions: grant.admin ? INSTRUCTIONS : LIBRARY });
+  // Every tool passes here, so one the grant does not name is removed before the client can list or call it.
+  const register = mcp.registerTool.bind(mcp);
+  mcp.registerTool = ((name: string, ...rest: [any, any]) => {
+    const tool = register(name, ...rest);
+    if (!grant.admin && !NEEDS[name]?.(grant)) tool.remove();
+    return tool;
+  }) as typeof mcp.registerTool;
 
   mcp.registerTool(
     "list_bookmarks",
@@ -119,7 +145,7 @@ function server(deps: Deps) {
       const results = [];
       for (const id of ids) {
         const { tags: saved } = await edit(deps, id, { addTags: add, removeTags: remove });
-        results.push({ id, tags: saved });
+        results.push(grant.admin || grant.bookmarks.read ? { id, tags: saved } : { id });
       }
       return json(results);
     },
@@ -132,7 +158,10 @@ function server(deps: Deps) {
         "Save a link (http/https) as a bookmark: its page is fetched for title, description and preview image. A link already saved comes back with the tags added (and the note replaced, if given). plugin picks which of the plugins that claim the link reads it (the first by default). Returns the bookmark.",
       inputSchema: { url: z.string(), plugin: z.string().optional(), tags: z.array(z.string()).optional(), note: z.string().optional() },
     },
-    async (input) => json(await add(deps, input)),
+    async (input) => {
+      const b = await add(deps, input, grant.admin || grant.bookmarks.edit);
+      return json(grant.admin || grant.bookmarks.read ? b : { id: b.id, url: b.url });
+    },
   );
 
   mcp.registerTool(
@@ -322,14 +351,20 @@ function server(deps: Deps) {
     },
   );
 
-  tools(mcp);
+  tools(mcp, grant);
 
   return mcp;
 }
 
-/** Stateless Streamable HTTP: a fresh server and transport per request. */
+/** Stateless Streamable HTTP: a fresh server and transport per request, built for the grant of the key the request carries. */
 export async function mcp(deps: Deps, request: Request) {
+  const grant = connections.authorize(request.headers.get("authorization"));
+  if (!grant)
+    return Response.json(
+      { error: "Missing or unknown key. Create a connection in bookmarkest Settings > AI connections and send its key as Authorization: Bearer <key>." },
+      { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="bookmarkest"' } },
+    );
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
-  await server(deps).connect(transport);
+  await server(deps, grant).connect(transport);
   return transport.handleRequest(request);
 }

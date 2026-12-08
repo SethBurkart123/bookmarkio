@@ -74,7 +74,7 @@ export function localBookmarks(id: string, name: string, site: string, family: "
     return found;
   }
   return {
-    id, name, site, importFile,
+    id, name, site, importFile, browser: true,
     available: () => files().size > 0,
     feeds: () => ["Bookmarks", "Reading List"].map(name => ({ id: name, name, unordered: true })),
     async *sync(_, feed) {

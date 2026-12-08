@@ -164,8 +164,12 @@ async function feeds({ page }: SyncContext): Promise<Feed[]> {
       expected("a library playlist with contentId and title", card ?? row);
     lists.set(card.contentId, name);
   }
-  // Only Liked videos lists newest first; Watch later and playlists are in the user's manual order.
-  return Array.from(lists, ([id, name]) => ({ id, name, unordered: id !== "LL" }));
+  return Array.from(lists, ([id, name]) => ({ id, name }));
+}
+
+// Custom playlist thumbnail variants can disappear while the video's standard poster stays available.
+function stableThumbnail(url: string) {
+  return url.replace(/^https:\/\/i\.ytimg\.com\/vi(?:_webp)?\/([\w-]+)\/hqdefault_custom_\d+\.(?:jpg|webp)(?:\?.*)?$/, "https://i.ytimg.com/vi/$1/hqdefault.jpg");
 }
 
 function largest(images?: Row[]): string | undefined {
@@ -232,7 +236,7 @@ function video(row: Row, position: number, liked: boolean): Item {
   return { externalId: id, url: watch(id),
     title, author: byline?.text ?? author?.content ?? (bylineParts.map(p => p.text?.content).filter(Boolean).join(", ") || undefined), text: label(v.descriptionSnippet) ?? "",
     createdAt: youtubeCreatedAt(meta.publishedText, new Date().toISOString()),
-    attachments: [...thumbnailUrl ? [{ type: "image" as const, url: thumbnailUrl }] : [], ...meta.unavailable ? [] : [{ type: "video" as const, url: watch(id) }]], meta,
+    attachments: [...thumbnailUrl ? [{ type: "image" as const, url: stableThumbnail(thumbnailUrl) }] : [], ...meta.unavailable ? [] : [{ type: "video" as const, url: watch(id) }]], meta,
     // Playlist rows carry no description or exact publish date; fetch has nothing to read for an unplayable one.
     partial: meta.unavailable ? undefined : true };
 }
@@ -305,7 +309,7 @@ async function fetchVideo({ page }: SyncContext, url: URL): Promise<Item | undef
   const image = largest(images.filter(i => i.url.includes("/maxresdefault."))) ?? largest(images);
   if (!image) expected("a watch page thumbnail", v.thumbnail);
   return { externalId: id, url: origin + path, title: v.title, author: v.author, text: v.shortDescription,
-    createdAt: new Date(date).toISOString(), attachments: [{ type: "image", url: image }, { type: "video", url: origin + path }], meta };
+    createdAt: new Date(date).toISOString(), attachments: [{ type: "image", url: stableThumbnail(image) }, { type: "video", url: origin + path }], meta };
 }
 
 /** yt-dlp's formats for the captions in the video's own language: the creator's first, then YouTube's speech recognition, never a translation. */
@@ -428,7 +432,8 @@ button.youtube-watch { width: 100%; padding: 0; border: 0; cursor: pointer; }
     const likes = (liked || m.likeCount != null) && html`<span class="${liked && "youtube-liked"}">${thumbUp(liked ? "Liked" : "Likes")}<b>${m.likeCount ? count.format(m.likeCount) : ""}</b></span>`;
     const facts = (views || published || likes) && html`<footer class="metrics">${views}${published && html`<span>${published}</span>`}${likes}</footer>`;
     const channel = b.author ?? m.channelHandle;
-    const poster = html`${image && html`<img src="${mediaSrc(image)}" alt="" width="480" height="270" loading="lazy" />`}
+    const imageSrc = image && stableThumbnail(mediaSrc(image));
+    const poster = html`${image && html`<img src="${imageSrc}" alt="" width="480" height="270" loading="lazy" />`}
       ${badge && html`<span class="youtube-badge">${badge}</span>`}`;
     // Played on YouTube: data-play="" keeps the thumbnail out of the app's image viewer (see Plugin.render).
     const thumb = html`<div class="youtube-thumb" data-play="">${poster}</div>`;
@@ -441,7 +446,7 @@ button.youtube-watch { width: 100%; padding: 0; border: 0; cursor: pointer; }
     // The saved file plays here; an unsaved one downloads on click (data-play, through yt-dlp) and then plays.
     const at = b.attachments.findIndex((a) => a.type === "video");
     const video = b.attachments[at];
-    const player = video?.path ? html`<div class="youtube-video"><video src="${mediaSrc(video)}" poster="${image && mediaSrc(image)}" width="1280" height="720" controls preload="metadata"></video></div>`
+    const player = video?.path ? html`<div class="youtube-video"><video src="${mediaSrc(video)}" poster="${imageSrc}" width="1280" height="720" controls preload="metadata"></video></div>`
       : video && !m.unavailable ? html`<button type="button" class="youtube-thumb youtube-watch" data-play="${at}" aria-label="Download and play ${b.title}">${poster}<span class="youtube-play">${download}Download</span></button>`
       : html`<a class="youtube-watch" href="${b.url}" aria-label="Watch ${b.title}">${thumb}</a>`;
     return html`<article class="youtube-detail${m.unavailable ? " youtube-off" : ""}">

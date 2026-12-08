@@ -43,10 +43,10 @@ export function SwapIcon({ from: From, to: To, copied }: { from: LucideIcon; to:
   );
 }
 
-/** A settings pane: a header (icon tile, title, an optional line under it, actions) that stays put over the scrolling content. */
+/** A settings pane: a header (icon tile, title, an optional line under it, actions) that scrolls with the settings. */
 export function Pane({ icon, title, meta, actions, children }: { icon: ReactNode; title: string; meta?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <>
+    <ScrollArea className="min-h-0 flex-1" viewportClassName="overscroll-contain">
       <header className="flex shrink-0 flex-wrap items-center gap-3 px-6 pt-6 pb-4 max-sm:px-4 max-sm:pt-1 sm:pe-16">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl border bg-card shadow-xs/5 *:size-5! [&>svg]:text-muted-foreground">{icon}</span>
         <div className="grid min-w-40 flex-1 justify-items-start gap-0.5">
@@ -55,10 +55,8 @@ export function Pane({ icon, title, meta, actions, children }: { icon: ReactNode
         </div>
         {actions && <div className="flex items-center gap-2">{actions}</div>}
       </header>
-      <ScrollArea className="min-h-0 flex-1" viewportClassName="overscroll-contain">
-        <div className="grid gap-8 px-6 pt-4 pb-8 max-sm:px-4">{children}</div>
-      </ScrollArea>
-    </>
+      <div className="grid gap-8 px-6 pt-4 pb-8 max-sm:px-4">{children}</div>
+    </ScrollArea>
   );
 }
 

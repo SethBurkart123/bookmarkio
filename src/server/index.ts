@@ -12,6 +12,7 @@ import { PORT, paths } from "../paths";
 import { loadPlugin, loadPlugins, saveSettings, settingsOf } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
 import { routes } from "../pages";
+import { routes as connectionRoutes } from "../connections";
 import { store, subscribe } from "../store";
 import { mcp } from "./mcp";
 
@@ -128,8 +129,10 @@ const link = (deps: Deps, url: string, preview = false, plugin?: string, quick?:
  * Saves a pasted link (REST and MCP) like a synced item; an already saved link gains the tags (and note) and the Added collection.
  * Never waits on a signed-in read: without a recent one from a preview, the public page is saved and the read completes it in the background.
  */
-export async function add(deps: Deps, input: { url: string; plugin?: string; tags?: string[]; note?: string; collections?: string[] }) {
+export async function add(deps: Deps, input: { url: string; plugin?: string; tags?: string[]; note?: string; collections?: string[] }, editExisting = true) {
   const { bookmark: b, unread } = await link(deps, input.url, false, input.plugin, true);
+  // A caller that may only save new links leaves one already saved as it was.
+  if (!editExisting && store.has(b.id)) return store.bookmark(b.id)!;
   b.collections = [...new Set([...b.collections, ...(input.collections ?? [])])];
   store.saveBookmark(b);
   void deps.media.save(b);
@@ -290,7 +293,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/plugins", async (c) =>
-    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canSync: !!p.sync, canImport: !!p.importFile, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) }))),
+    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canSync: !!p.sync, canImport: !!p.importFile, browser: p.browser, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) }))),
   );
   app.put("/api/plugins/:id/settings", async (c) => c.json(await saveSettingsOf(deps, c.req.param("id"), await body(c, SettingValues))));
 
@@ -376,7 +379,7 @@ export function serve(deps: Deps, port = PORT) {
       ...(media !== undefined && { media: media ?? undefined }),
       ...(label !== undefined && { label: label.trim() || undefined }),
     });
-    if (after.enabled && !before.enabled && after.status === "idle") void deps.sync.run(before.id); // paused and signed-out accounts wait for the user
+    if (before.enabled && switches.enabled === false) deps.sync.cancel(before.id);
     return c.json(after);
   });
 
@@ -396,7 +399,11 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.post("/api/accounts/:id/sync", (c) => {
-    void deps.sync.run(account(c.req.param("id")).id);
+    const a = account(c.req.param("id"));
+    const { mode, feed } = parse(z.object({ mode: z.literal("complete").optional(), feed: z.string().min(1).optional() }), c.req.query());
+    if (feed && (!mode || !a.feeds?.some(f => f.id === feed) || a.feedsOff?.includes(feed)))
+      throw new HTTPException(400, { message: "Choose an enabled feed for a complete sync" });
+    void deps.sync.run(a.id, mode ? { feed } : undefined);
     return c.json({});
   });
 
@@ -531,6 +538,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   routes(app);
+  connectionRoutes(app);
 
   app.post("/mcp", (c) => mcp(deps, c.req.raw));
   // Stateless: no standalone SSE stream (GET) and no sessions to end (DELETE).

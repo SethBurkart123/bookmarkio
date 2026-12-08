@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "server": "bun src/main.ts",
+    "server": "NODE_ENV=production bun src/main.ts",
+    "server:dev": "NODE_ENV=development bun src/main.ts",
     "stop": "curl -fsS -X POST http://127.0.0.1:4747/api/shutdown",
     "app": "cd desktop && bun run dev",
     "test": "bun test",

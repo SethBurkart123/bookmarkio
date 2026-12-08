@@ -5,6 +5,7 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   ClockIcon,
+  DownloadIcon,
   GlobeIcon,
   HeartIcon,
   LayersIcon,
@@ -44,6 +45,7 @@ const COLLECTION_ICONS: Record<string, LucideIcon> = {
   upvoted: ArrowBigUpIcon,
   reposts: Repeat2Icon,
   "watch later": ClockIcon,
+  downloaded: DownloadIcon,
 };
 
 /** What one sidebar row selects: a platform, a collection or a tag; the search and the filter chips combine several, and add

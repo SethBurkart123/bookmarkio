@@ -2,7 +2,7 @@ import { afterAll, expect, mock, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { keyed } from "./mcp";
 import { NeedsAuth, type Access, type AppEvent, type Bookmark, type Facets, type Item, type RenderedBookmark, type Sync } from "../src/contracts";
 import { ADDED, claimWait, merge, moveLinks } from "../src/links";
 import { createMedia } from "../src/media";
@@ -247,7 +247,7 @@ test("tag colours and icons are set and cleared independently, and shown in face
 
 test("MCP add_bookmark and list_plugins", async () => {
   const client = new Client({ name: "test", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
+  await client.connect(keyed(server.url));
   const call = async (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args }) as Promise<any>;
   const added = JSON.parse((await call("add_bookmark", { url: at("/bare"), tags: ["agent"] })).content[0].text);
   expect(added).toMatchObject({ id: `web:${at("/bare")}`, tags: ["agent"] });
@@ -377,7 +377,7 @@ test("MCP refresh_bookmark", async () => {
   store.saveBookmark(synced("6"));
   posts["6"] = { externalId: "6", url: at("/post/6"), text: "read by an agent" };
   const client = new Client({ name: "test", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
+  await client.connect(keyed(server.url));
   const call = async (args: Record<string, unknown>) => client.callTool({ name: "refresh_bookmark", arguments: args }) as Promise<any>;
   expect(JSON.parse((await call({ id: "post-acc:6", replies: true })).content[0].text)).toMatchObject({ id: "post-acc:6", text: "read by an agent", collections: ["Likes"] });
   expect(read).toHaveBeenLastCalledWith("6", { replies: true });

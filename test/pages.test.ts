@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { keyed } from "./mcp";
 import type { AppEvent, Bookmark, Page, PageGraph, PageSummary } from "../src/contracts";
 import { pages } from "../src/pages";
 import { serve, type Deps } from "../src/server";
@@ -198,12 +198,12 @@ test("graph: pages and distinct references between existing pages; bookmarks on 
 
 test("MCP page tools", async () => {
   const client = new Client({ name: "test", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
+  await client.connect(keyed(server.url));
   const tool = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
   const page = await tool("create_page", { title: "From MCP", markdown: "[[bookmark:x:1]]" });
   const child = await tool("create_page", { title: "Child", parentId: page.id });
   expect((await tool("list_pages", { query: "mcp" })).map((p: PageSummary) => p.id)).toEqual([page.id]);
-  expect(await tool("update_page", { id: child.id, parentId: null, markdown: "moved" })).toMatchObject({ title: "Child", markdown: "moved" });
+  expect(await tool("update_page", { id: child.id, parentId: null, markdown: "moved", revision: child.revision })).toMatchObject({ title: "Child", markdown: "moved" });
   expect(await tool("read_page", { id: child.id })).not.toHaveProperty("parentId");
   const folder = await tool("create_page", { kind: "folder", title: "MCP folder", parentId: page.id });
   expect((await tool("list_pages", { query: "mcp" })).map((p: PageSummary) => p.kind)).toEqual([undefined, "folder"]);

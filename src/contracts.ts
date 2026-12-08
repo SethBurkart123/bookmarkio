@@ -24,6 +24,7 @@ export interface Account {
   status: AccountStatus;
   lastError?: string;
   lastSyncedAt?: string;
+  nextSyncAt?: number;
   media?: MediaPolicy; // overrides the global policy when set
   /** Off: the schedule skips it and nothing is deleted. A manual sync still runs. */
   enabled: boolean;
@@ -139,6 +140,8 @@ export interface Plugin {
   sync?(ctx: SyncContext, feed: Feed): AsyncIterable<SyncItem>;
   importFile?(name: string, file: File): AsyncIterable<Handoff>;
   available?(): boolean; // local data is present
+  /** A web browser whose bookmarks it reads; Settings lists it apart from platforms. */
+  browser?: true;
   /** Who the page is signed in as. Called before feeds on each sync (which also follows each sign-in); a throw keeps the last answer. */
   whoami?(ctx: SyncContext): Promise<Identity | undefined>;
   /**
@@ -354,7 +357,7 @@ export interface Sync {
   /** Starts the schedule. */
   start(): void;
   /** Syncs one account now. Records the outcome on the account; never throws. */
-  run(accountId: string): Promise<void>;
+  run(accountId: string, completeScan?: { feed?: string }): Promise<void>;
   /** Stops the account's run at the next item or post, keeping what it stored; a queued run is dropped. Not a failure. */
   cancel(accountId: string): void;
   /** Dry run with the plugin freshly loaded from disk: nothing is stored. */
@@ -387,6 +390,8 @@ export interface Page {
   position: number; // order among siblings, ascending
   createdAt: string;
   updatedAt: string;
+  revision?: number; // counts saves; absent is 0. An edit that names a revision is refused once the page has moved past it
+  private?: true; // hidden, with every page under it, from AI connections other than admin
 }
 /** excerpt: the first ~200 characters of the page's plain text (markdown syntax stripped, inline references read as their titles, block ones dropped, whitespace collapsed); "" for a folder. */
 export type PageSummary = Omit<Page, "markdown"> & { excerpt: string };
@@ -394,6 +399,24 @@ export interface PageGraph {
   nodes: ({ kind: "page"; id: string; title: string; icon?: string } | { kind: "bookmark"; id: string; title: string; plugin: string })[];
   /** from is always a page id; to is a page id or a bookmark id as kind says. */
   edges: { from: string; to: string; kind: "page" | "bookmark" }[];
+}
+
+/** What an AI connection may do. Private pages stay hidden from all but admin, which may do anything, plugin code included. */
+export interface Grant {
+  bookmarks: { read: boolean; create: boolean; edit: boolean };
+  notes: { read: Scope; create: Scope; edit: Scope; delete: Scope };
+  admin: boolean;
+}
+/** Where a connection may do one thing to notes: true, every page; a list, only those pages and what is under them; false or [], nowhere. */
+export type Scope = boolean | string[];
+export const allows = (s: Scope) => s === true || (Array.isArray(s) && s.length > 0);
+/** A client of POST /mcp, which sends its key as a Bearer token; only the key's hash is stored. */
+export interface Connection {
+  id: string;
+  name: string;
+  grant: Grant;
+  createdAt: string;
+  lastUsedAt?: string;
 }
 
 export const TAG_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"] as const;
@@ -420,11 +443,11 @@ export interface Source {
   plugins: { id: string; name: string; kind?: "search"; description?: string; site?: string; state: "active" | "shadowed" | "available" | "installed" | "update" }[];
 }
 
-/** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp. */
+/** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp (Bearer key of a Connection). */
 export interface Api {
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
-  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canSync?: boolean; canImport?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };
+  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canSync?: boolean; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };
   /** Any plugin with a settings declaration: a platform, a search engine or a reranker. Keys left out stay; 400 for an unknown key, a wrong type or a value outside a select's options. Out: every value. */
   "PUT /api/plugins/:id/settings": { in: Settings; out: Settings };
   "GET /api/search": { out: SearchState };
@@ -449,7 +472,7 @@ export interface Api {
   "PATCH /api/accounts/:id": { in: { media?: MediaPolicy | null; enabled?: boolean; feedsOff?: string[]; full?: boolean; label?: string }; out: Account };
   /** These three return at once; progress arrives as events. */
   "POST /api/accounts/:id/signin": {};
-  "POST /api/accounts/:id/sync": {};
+  "POST /api/accounts/:id/sync": { query: { mode?: "complete"; feed?: string } };
   "POST /api/accounts/:id/resume": {};
   /** Stops a running or queued sync (Sync.cancel); a no-op when there is none. */
   "POST /api/accounts/:id/cancel": {};
@@ -511,8 +534,16 @@ export interface Api {
   /** Added last among its siblings. */
   "POST /api/pages": { in: { parentId?: string; kind?: "folder"; title?: string; icon?: string; markdown?: string }; out: Page };
   /** Each key optional. icon null clears it; parentId null moves it to the top level; 400 when the new parent is the page itself or under it, or markdown on a folder. */
-  "PATCH /api/pages/:id": { in: { title?: string; icon?: string | null; markdown?: string; parentId?: string | null; position?: number }; out: Page };
+  /** revision: refused (409) unless the page is still at it. */
+  "PATCH /api/pages/:id": { in: { title?: string; icon?: string | null; markdown?: string; parentId?: string | null; position?: number; private?: boolean; revision?: number }; out: Page };
   /** Removes the page and every page under it; ids lists all of them. */
   "DELETE /api/pages/:id": { out: { ids: string[] } };
+  "GET /api/connections": { out: Connection[] };
+  /** key is shown this once. */
+  "POST /api/connections": { in: { name: string; grant: Grant }; out: { connection: Connection; key: string } };
+  "PATCH /api/connections/:id": { in: { name?: string; grant?: Grant }; out: Connection };
+  /** A new key; the old one stops working at once. */
+  "POST /api/connections/:id/rotate": { out: { connection: Connection; key: string } };
+  "DELETE /api/connections/:id": {};
   "POST /api/shutdown": {};
 }

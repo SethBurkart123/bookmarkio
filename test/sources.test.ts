@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { keyed } from "./mcp";
 import type { Access, Bookmark, Media, SearchIndex, Source, Sync } from "../src/contracts";
 import { paths } from "../src/paths";
 import { serve } from "../src/server";
@@ -127,7 +127,7 @@ test("write_plugin: a new id goes to the personal folder, an existing one to the
   const ext = join(tmp, "dev");
   await call("POST /api/sources", { location: ext });
   const client = new Client({ name: "test", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
+  await client.connect(keyed(server.url));
   const tool = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
   expect(await tool("write_plugin", { id: "fresh", source: plugin("fresh", "Fresh") })).toMatchObject({ file: join(paths.personal, "fresh.ts") });
   mine.push(join(paths.personal, "fresh.ts"));
@@ -208,7 +208,7 @@ test("Git sources: plugins at the root without plugins.json, failures and instal
   expect((await list()).some((s) => s.location.endsWith("no-repo"))).toBe(false);
 
   const client = new Client({ name: "test", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(server.url + "/mcp")));
+  await client.connect(keyed(server.url));
   const result: any = await client.callTool({ name: "install_plugin", arguments: { location: url, id: "gamma" } });
   expect(JSON.parse(result.content[0].text)).toEqual({ id: "gamma", changed: true });
   const listed: any = await client.callTool({ name: "list_sources", arguments: {} });
