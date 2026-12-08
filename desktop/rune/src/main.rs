@@ -307,6 +307,10 @@ impl State {
                 }
             }
             "replies" | "refresh" => {
+                if matches!(&self.post_route, Some((active, detail::Status::Refreshing)) if active == id) {
+                    return;
+                }
+                self.post_route = Some((id.to_owned(), detail::Status::Refreshing));
                 let mut url = self.base.join("api/bookmarks/").unwrap();
                 url.path_segments_mut().unwrap().pop_if_empty().push(id);
                 let mut refresh = url.clone();
@@ -1488,9 +1492,13 @@ fn main() -> Result<(), String> {
                         v["moments"] = moments.clone();
                     }
                     s.pdf.open(&s.base, &v);
-                    s.post_note = TextEdit::new(field(&v, "note"));
-                    s.post_note_dirty = false;
-                    s.post_tags = TextEdit::new("");
+                    if !s.detail.as_ref().is_some_and(|shown| shown["id"] == v["id"]) {
+                        s.post_note = TextEdit::new(field(&v, "note"));
+                        s.post_note_dirty = false;
+                        s.post_tags = TextEdit::new("");
+                    } else if !s.post_note_dirty && s.post_note.text != field(&v, "note") {
+                        s.post_note = TextEdit::new(field(&v, "note"));
+                    }
                     if s.detail.is_none() && s.mode == Mode::Table {
                         tx.animated();
                     }
@@ -1510,7 +1518,12 @@ fn main() -> Result<(), String> {
                         *status = detail::Status::Failed;
                     }
                 }
-                Err(detail::Error::Refresh(error)) => s.error = error,
+                Err(detail::Error::Refresh(error)) => {
+                    if let Some((_, status)) = &mut s.post_route {
+                        *status = detail::Status::Ready;
+                    }
+                    s.error = error;
+                }
             }
         }
         dirty

@@ -52,6 +52,7 @@ fn action(s: &State, icon: &str, key: &str, label: &str) -> El {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Status {
+    Refreshing,
     Loading,
     Ready,
     Failed,
@@ -171,8 +172,9 @@ pub fn view(s: &State, width: f32) -> El {
             .any(|p| p["id"] == v["plugin"] && p["canFetch"] == true)
     {
         let id = field(v, "id").to_owned();
+        let refreshing = matches!(&s.post_route, Some((active, Status::Refreshing)) if active == &id);
         bar = bar.child(
-            action(s, "RefreshCw", "detail-refresh", "Load full post").on_press(
+            action(s, "RefreshCw", "detail-refresh", "Load full post").disabled(refreshing).on_press(
                 move |s: &mut State| {
                     s.act(
                         &id,
