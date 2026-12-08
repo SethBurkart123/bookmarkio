@@ -526,16 +526,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let header = col()
         .w_full()
-        .px(4.)
+        .px(8.)
         .pb(8.)
         .gap(8.)
-        .pt(if cx.is_full_screen() { 0. } else { 32. })
+        .pt(if cx.is_full_screen() { 8. } else { 40. })
         .window_drag()
         .child({
             let asset = include_str!("../../../brand/final/lockup-horizontal-on-dark.svg");
-            let mut brand = el().size(145., 25.).label("Bookmarkio");
+            let mut brand = el().size(126., 20.).label("Bookmarkio");
             if let Some(images) = &s.images {
-                let image = images.svg(asset, 145., 2.);
+                let image = images.svg(asset, 126., 2.);
                 brand = brand.pixels_fit(image.pixels(), rune::SurfaceFit::Fit);
             }
             row().h(32.).px(8.).items_center().child(brand)
@@ -584,7 +584,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut sidebar = col()
         .key("sidebar-scroll")
         .w_full()
-        .px(4.)
+        .px(8.)
         .pt(8.)
         .scroll(scroll)
         .instant_changes()
@@ -599,7 +599,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .filter_map(|p| p["count"].as_u64())
                 .sum(),
         ))
-        .child(notes::navigation::sidebar(s).key("notes-tree"));
+        .child(
+            col()
+                .py(16.)
+                .child(notes::navigation::sidebar(s).key("notes-tree")),
+        );
     for p in s.facets["plugins"].as_array().into_iter().flatten() {
         let id = field(p, "id");
         sidebar = sidebar.child(scope_button(
@@ -631,17 +635,17 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
     }
     let sidebar = col()
-        .w(232.)
+        .w(240.)
         .h_full()
         .child(header)
         .child(sidebar.grow(1.).shrink())
         .child(
             row()
                 .key("open-settings")
-                .h(42.)
+                .h(48.)
                 .items_center()
                 .gap(8.)
-                .px(10.)
+                .px(16.)
                 .child(icons::icon(s, "Settings"))
                 .child(text("Settings").color(t.text))
                 .on_press(|s: &mut State| {
@@ -877,7 +881,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .key("app-shell")
         .w_full()
         .h_full()
-        .padding(8.)
+        .py(8.)
+        .pr(8.)
+        .pl(if compact { 8. } else { 0. })
         .fill(rune::color::hex("#0d0d0d").unwrap());
     let mut drawer = None;
     if !compact {
