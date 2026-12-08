@@ -139,6 +139,7 @@ fn worker() {
                     if let Some(wait) = draft.due.checked_duration_since(Instant::now()) {
                         drafts = wake.wait_timeout(drafts, wait).unwrap().0;
                     } else {
+                        persist(url, &draft.journal);
                         break (url.clone(), draft.clone());
                     }
                 } else {
