@@ -30,7 +30,7 @@ const COMMANDS: &[(&str, &str)] = &[
 ];
 
 #[derive(Clone)]
-struct DraggedEmbed {
+struct DraggedBlocks {
     page: String,
     at: Range<usize>,
     markdown: String,
@@ -48,6 +48,9 @@ pub struct NoteEditor {
     refs: References,
     tasks: Vec<Range<usize>>,
     margins: Vec<usize>,
+    blocks: Vec<Range<usize>>,
+    lists: Vec<Range<usize>>,
+    drop_at: Option<usize>,
     embed_heights: std::collections::HashMap<(String, bool), f32>,
     images: Vec<(usize, Value)>,
     backlinks: Vec<Value>,
@@ -132,6 +135,9 @@ impl NoteEditor {
         let mut code = Vec::new();
         self.tasks.clear();
         self.margins.clear();
+        self.blocks.clear();
+        self.lists.clear();
+        let mut depth = 0;
         self.images.clear();
         let mut blocks = vec![Block::Paragraph; source.bytes().filter(|&b| b == b'\n').count() + 1];
         let mut starts = vec![0];
@@ -144,6 +150,27 @@ impl NoteEditor {
         {
             let start = span.start;
             let raw = &source[span.clone()];
+            let block = match &event {
+                Event::Start(tag) => {
+                    if depth == 0 && matches!(tag, Tag::List(_)) {
+                        self.lists.push(span.clone());
+                    }
+                    let block = (depth == 0 && !matches!(tag, Tag::List(_)))
+                        || (depth == 1 && matches!(tag, Tag::Item));
+                    depth += 1;
+                    block
+                }
+                Event::End(_) => {
+                    depth -= 1;
+                    false
+                }
+                Event::Rule => depth == 0,
+                _ => false,
+            };
+            if block {
+                let end = start + raw.trim_end_matches(['\r', '\n']).len();
+                self.blocks.push(start..end);
+            }
             let line = starts.partition_point(|&i| i <= span.start) - 1;
             let style = match event {
                 Event::Start(Tag::Strong) => Some((Mark::Bold, 2)),
@@ -731,7 +758,7 @@ impl NoteEditor {
             .set_selection(range.start, range.start + result.len());
         self.edited();
     }
-    fn move_embed(&mut self, from: &DraggedEmbed, target: usize) {
+    fn move_blocks(&mut self, from: &DraggedBlocks, target: usize) {
         let text = &self.body.text;
         if self.url != from.page || text.get(from.at.clone()) != Some(from.markdown.as_str()) {
             return;
@@ -751,7 +778,7 @@ impl NoteEditor {
                 .take(2)
                 .count();
         }
-        if (cut.start..=cut.end).contains(&target) {
+        if target > text.len() || (cut.start..=cut.end).contains(&target) {
             return;
         }
         let dest = if target < cut.start {
@@ -762,16 +789,31 @@ impl NoteEditor {
         let mut reordered = text.clone();
         reordered.replace_range(cut, "");
         let at_end = dest == reordered.len();
-        let insert = if at_end {
-            format!("\n\n{}", from.markdown)
+        let (left, right) = if at_end {
+            (target.saturating_sub(1), from.at.start)
         } else {
-            format!("{}\n\n", from.markdown)
+            (from.at.end.saturating_sub(1), target)
+        };
+        let gap = if self
+            .lists
+            .iter()
+            .any(|l| l.contains(&left) && l.contains(&right))
+        {
+            "\n"
+        } else {
+            "\n\n"
+        };
+        let insert = if at_end {
+            format!("{gap}{}", from.markdown)
+        } else {
+            format!("{}{gap}", from.markdown)
         };
         reordered.insert_str(dest, &insert);
         self.body.break_history_group();
         self.body.set_selection(0, self.body.text.len());
         self.body.insert(&reordered);
-        self.body.set_caret(dest + if at_end { 2 } else { 0 });
+        self.body
+            .set_caret(dest + if at_end { gap.len() } else { 0 });
         self.edited();
     }
 
@@ -1203,25 +1245,86 @@ pub fn view_with<S: 'static>(
             .on_press(move |s: &mut S| get(s).toggle_task(r.clone()));
         body = body.line_widget(at, 0.1, rune::el().child(cb.absolute(0., -20.)));
     }
-    let has_embeds = note.refs.in_text.iter().any(|r| r.embed);
+    let active_blocks = if !note.body.focused {
+        None
+    } else {
+        let first = note
+            .blocks
+            .partition_point(|r| r.end < a || (a != b && r.end == a));
+        let last = if a == b {
+            first + 1
+        } else {
+            note.blocks.partition_point(|r| r.start < b)
+        };
+        note.blocks.get(first..last).and_then(|blocks| {
+            let range = blocks.first()?.start..blocks.last()?.end;
+            (blocks.len() < note.blocks.len() && (a != b || range.start <= a)).then_some(range)
+        })
+    };
+    let has_targets = active_blocks.is_some() || note.refs.in_text.iter().any(|r| r.embed);
+    if let Some(at) = active_blocks {
+        let first = at.start;
+        let handle = rune::text("⠿")
+            .center()
+            .size(24., 24.)
+            .color(kit.c.text_faint)
+            .key("note-block-grip")
+            .label(if a == b {
+                "Move block"
+            } else {
+                "Move selected blocks"
+            })
+            .drag_payload(DraggedBlocks {
+                page: note.url.clone(),
+                markdown: note.body.text[at.clone()].to_owned(),
+                at,
+            });
+        body = body.line_widget(first, 0.1, rune::el().child(handle.absolute(-24., -23.)));
+    }
     let drop_slot = |target: usize| {
         rune::el()
             .w_full()
             .h(8.)
             .key(format!("note-drop-{target}"))
-            .on_payload_drop_as(move |s: &mut S, from: &DraggedEmbed, _, _| {
-                get(s).move_embed(from, target)
+            .center()
+            .child(
+                rune::el()
+                    .w_full()
+                    .h(2.)
+                    .fill(if note.drop_at == Some(target) {
+                        kit.c.text_accent
+                    } else {
+                        rune::Color::TRANSPARENT
+                    }),
+            )
+            .on_payload_hover(move |s: &mut S, hover, _| {
+                let note = get(s);
+                if hover.phase() == rune::PayloadHoverPhase::Leave {
+                    if note.drop_at == Some(target) {
+                        note.drop_at = None;
+                    }
+                } else {
+                    note.drop_at = Some(target);
+                }
+            })
+            .on_payload_drop_as(move |s: &mut S, from: &DraggedBlocks, _, _| {
+                get(s).move_blocks(from, target)
             })
     };
     for &at in &note.margins {
-        let target = if has_embeds {
+        let target = if has_targets {
             drop_slot(at + 2)
         } else {
             rune::el()
         };
         body = body.line_widget(at, 6., target);
     }
-    if has_embeds {
+    if has_targets {
+        for block in note.blocks.iter().skip(1) {
+            if !note.body.text[..block.start].ends_with("\n\n") {
+                body = body.line_widget(block.start, 0.1, drop_slot(block.start));
+            }
+        }
         body = body.line_widget(0, 1., drop_slot(0));
         body = body.line_widget(note.body.text.len(), 1., drop_slot(note.body.text.len()));
     }
@@ -1272,7 +1375,7 @@ pub fn view_with<S: 'static>(
                     get(s).embed_heights.insert(measure_key.clone(), height);
                 }
             });
-        let payload = DraggedEmbed {
+        let payload = DraggedBlocks {
             page: note.url.clone(),
             at: reference.at.clone(),
             markdown: note.body.text[reference.at.clone()].to_owned(),
