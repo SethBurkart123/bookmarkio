@@ -79,6 +79,7 @@ struct State {
     platform_icons: std::collections::HashMap<String, (String, String)>,
     listing: Latest<(usize, usize, Result<Vec<Value>, String>)>,
     refreshing_list: bool,
+    refresh_pending: bool,
     facets_request: Latest<Result<Value, String>>,
     pages_request: Latest<Result<Value, String>>,
     plugins_request: Latest<Result<Value, String>>,
@@ -143,6 +144,7 @@ impl State {
         url
     }
     fn load(&mut self, offset: usize) {
+        if offset == 0 { self.refresh_pending = false; }
         self.load_range(offset, Vec::new(), PAGE);
     }
     fn load_range(&mut self, offset: usize, mut items: Vec<Value>, requested: usize) {
@@ -1242,6 +1244,7 @@ fn main() -> Result<(), String> {
             platform_icons: Default::default(),
             listing: Latest::default(),
             refreshing_list: false,
+            refresh_pending: false,
             facets_request: Latest::default(),
             pages_request: Latest::default(),
             plugins_request: Latest::default(),
@@ -1335,10 +1338,7 @@ fn main() -> Result<(), String> {
                 dirty |= flags & events::SETTINGS != 0;
                 s.event_due = None;
                 s.reload_navigation(flags);
-                if flags & events::BOOKMARKS != 0 && !s.busy && s.failed_offset.is_none() {
-                    s.load(0);
-                    s.refreshing_list = true;
-                }
+                s.refresh_pending |= flags & events::BOOKMARKS != 0;
                 if flags & events::SETTINGS != 0 && s.settings.visible {
                     s.settings.open(&s.base);
                 }
@@ -1508,6 +1508,10 @@ fn main() -> Result<(), String> {
                 }
                 Err(_) => s.failed_offset = Some(offset),
             }
+        }
+        if s.refresh_pending && !s.busy && s.failed_offset.is_none() {
+            s.load(0);
+            s.refreshing_list = true;
         }
         if let Some(Ok(pages)) = s.detail_refs.take() {
             s.referenced_in = pages;
