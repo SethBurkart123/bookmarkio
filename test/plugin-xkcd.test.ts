@@ -1,4 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
+import { parseHTML } from "linkedom";
+import { webView } from "../src/server/plugin-html";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import xkcd, { type Meta } from "../plugins/xkcd";
@@ -52,5 +54,9 @@ test("render escapes hostile text", () => {
   const hostile = `<img src=x onerror="alert(1)">`;
   const meta: Meta = { num: 1, alt: hostile, date: "2024-03-07" };
   const b: Bookmark = { id: "a:1", accountId: "a", plugin: "xkcd", externalId: "1", url: "https://xkcd.com/1/", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
-  for (const view of ["card", "detail"] as const) expect(String(xkcd.render(b, view))).not.toContain("<img src=x");
+  for (const view of ["card", "detail"] as const) {
+    const { document } = parseHTML(webView(xkcd.render(b, view)).value);
+    expect(document.documentElement.textContent).toContain(hostile);
+    expect(document.querySelector("img")).toBeNull();
+  }
 });
