@@ -312,18 +312,11 @@ impl State {
                 }
                 self.post_route = Some((id.to_owned(), detail::Status::Refreshing));
                 let mut url = self.base.join("api/bookmarks/").unwrap();
-                url.path_segments_mut().unwrap().pop_if_empty().push(id);
-                let mut refresh = url.clone();
-                refresh.path_segments_mut().unwrap().push("refresh");
-                url.set_query(Some("format=native&view=detail"));
-                self.selected.request(
-                    (refresh, url, a.kind == "replies"),
-                    |(refresh, url, replies)| {
-                        add::post_json((refresh, serde_json::json!({"replies":replies})))
-                            .map_err(detail::Error::Refresh)?;
-                        detail::fetch(url)
-                    },
-                );
+                url.path_segments_mut().unwrap().pop_if_empty().push(id).push("refresh");
+                url.set_query(Some("format=native"));
+                self.selected.request((url, serde_json::json!({"replies":a.kind == "replies"})), |input| {
+                    add::post_json(input).map_err(detail::Error::Refresh)
+                });
             }
             _ => self.open(id),
         }

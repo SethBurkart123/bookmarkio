@@ -163,7 +163,7 @@ export async function addFile(deps: Deps, file: Blob, name: string) {
 }
 
 /** Re-reads a stored post through its plugin's fetch and merges it in (REST and MCP); returns the detail view. */
-export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?: boolean }) {
+export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?: boolean }, native = false) {
   const stored = bookmark(id);
   const plugin = await loadPlugin(stored.plugin);
   const owner = store.account(stored.accountId);
@@ -174,7 +174,7 @@ export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?:
     throw e instanceof Error && e.name === "NeedsAuth" ? signedOut : e;
   });
   if (!b) throw new HTTPException(404, { message: "This post is no longer available" });
-  return (await render([b], "detail"))[0]!;
+  return (await render([b], "detail", native))[0]!;
 }
 
 /** Saves the settings of a platform, search engine or reranker by id (REST and MCP); an engine whose `reindex` field changed rebuilds its index in the background. */
@@ -489,7 +489,7 @@ export function serve(deps: Deps, port = PORT) {
 
   app.post("/api/bookmarks/:id/refresh", async (c) => {
     const opts = await body(c, z.object({ replies: z.boolean().optional() }).optional());
-    return c.json(await refreshBookmark(deps, c.req.param("id"), opts));
+    return c.json(await refreshBookmark(deps, c.req.param("id"), opts, c.req.query("format") === "native"));
   });
 
   app.post("/api/bookmarks", async (c) => {
