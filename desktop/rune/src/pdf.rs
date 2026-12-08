@@ -1,6 +1,6 @@
 //! The attachment is fetched once. One worker owns its document and rasterizes the page on demand.
 use crate::{button, field};
-use rune::{El, Pixels, SurfaceFit, Waker, col, el, row, text, tok};
+use rune::{El, Pixels, PositionedText, SurfaceFit, Waker, col, el, positioned_text, row, text, tok};
 use serde_json::Value;
 use std::sync::mpsc::{self, Receiver, Sender};
 use url::Url;
@@ -14,6 +14,7 @@ struct Page {
     request: Request,
     count: usize,
     pixels: Pixels,
+    text: Option<PositionedText>,
 }
 struct Document {
     url: Url,
@@ -139,11 +140,14 @@ impl PdfViewer {
         let (w, h) = page.pixels.size();
         let shown = width * ZOOM[page.request.zoom];
         let height = shown * h as f32 / w as f32;
-        let canvas = el()
+        let mut canvas = el()
             .key(format!("pdf-page-{}", page.request.page))
             .size(shown, height)
             .label(format!("{} · page {}", d.title, page.request.page))
             .pixels_fit(&page.pixels, SurfaceFit::Fit);
+        if let Some(layer) = &page.text {
+            canvas = canvas.selection_group(true).child(positioned_text(layer).w_full().h_full());
+        }
         pane =
             pane.child(tools).child(col().key("pdf-viewport").size(width, height.min(600.)).scroll_xy().child(canvas));
         Some(pane)
@@ -152,11 +156,14 @@ impl PdfViewer {
 
 #[cfg(target_os = "macos")]
 fn render(url: Url, requests: Receiver<Request>, send: &impl Fn(Result<Page, String>) -> bool) -> Result<(), String> {
-    use objc2_core_foundation::{CFData, CGPoint, CGRect, CGSize};
+    use objc2::AnyThread;
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_core_graphics::{
-        CGBitmapContextCreate, CGColorSpace, CGContext, CGDataProvider, CGImageAlphaInfo, CGPDFBox, CGPDFDocument,
-        CGPDFPage,
+        CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGPDFBox, CGPDFDocument, CGPDFPage,
+        CGRectApplyAffineTransform,
     };
+    use objc2_foundation::NSData;
+    use objc2_pdf_kit::PDFDocument;
     let bytes = ureq::get(url.as_str())
         .call()
         .map_err(|e| e.to_string())?
@@ -165,10 +172,10 @@ fn render(url: Url, requests: Receiver<Request>, send: &impl Fn(Result<Page, Str
         .limit(200 * 1024 * 1024)
         .read_to_vec()
         .map_err(|e| e.to_string())?;
-    let data = CFData::from_bytes(&bytes);
+    let data = NSData::with_bytes(&bytes);
     drop(bytes);
-    let provider = CGDataProvider::with_cf_data(Some(&data)).ok_or("Could not read PDF data")?;
-    let doc = CGPDFDocument::with_provider(Some(&provider)).ok_or("Invalid PDF document")?;
+    let document = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &data) }.ok_or("Invalid PDF document")?;
+    let doc = unsafe { document.documentRef() }.ok_or("Missing PDF document")?;
     if !CGPDFDocument::is_unlocked(Some(&doc)) {
         return Err("This PDF requires a password. Open it to unlock it.".into());
     }
@@ -205,13 +212,34 @@ fn render(url: Url, requests: Receiver<Request>, send: &impl Fn(Result<Page, Str
         }
         .ok_or("Could not render PDF page")?;
         CGContext::scale_ctm(Some(&context), width as f64 / display.width, height as f64 / display.height);
-        CGContext::concat_ctm(
-            Some(&context),
-            CGPDFPage::drawing_transform(Some(&page), CGPDFBox::CropBox, rect, 0, true),
-        );
+        let transform = CGPDFPage::drawing_transform(Some(&page), CGPDFBox::CropBox, rect, 0, true);
+        CGContext::concat_ctm(Some(&context), transform);
         CGContext::draw_pdf_page(Some(&context), Some(&page));
         drop(context);
-        if !send(Ok(Page { request, count, pixels: Pixels::from_rgba(width as u32, height as u32, rgba) })) {
+        let text = unsafe { document.pageAtIndex(request.page - 1) }.and_then(|p| {
+            let text = unsafe { p.string() }?.to_string();
+            let length = unsafe { p.numberOfCharacters() };
+            if text.is_empty() || text.encode_utf16().count() > length {
+                return None;
+            }
+            let mut offset = 0;
+            let bounds = text
+                .chars()
+                .map(|c| {
+                    let glyph = unsafe { p.characterBoundsAtIndex(offset as isize) };
+                    offset += c.len_utf16();
+                    let b = CGRectApplyAffineTransform(glyph, transform);
+                    [
+                        b.origin.x as f32,
+                        (display.height - b.origin.y - b.size.height) as f32,
+                        b.size.width as f32,
+                        b.size.height as f32,
+                    ]
+                })
+                .collect::<Vec<_>>();
+            Some(PositionedText::new(text, bounds).view_box(display.width as f32, display.height as f32))
+        });
+        if !send(Ok(Page { request, count, text, pixels: Pixels::from_rgba(width as u32, height as u32, rgba) })) {
             break;
         }
     }
