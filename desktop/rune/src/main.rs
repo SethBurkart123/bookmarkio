@@ -35,6 +35,11 @@ enum Mode {
     Table,
     Grid,
 }
+#[derive(Default)]
+struct PendingNote {
+    text: String,
+    writes: usize,
+}
 struct State {
     library: library::Options,
     events: events::Events,
@@ -53,6 +58,7 @@ struct State {
     play_request: Latest<Result<Value, String>>,
     post_note: TextEdit,
     post_note_dirty: bool,
+    pending_notes: std::collections::HashMap<String, PendingNote>,
     link_copied_until: Option<std::time::Instant>,
     post_tags: TextEdit,
     post_update: Option<detail::Writes>,
@@ -226,6 +232,11 @@ impl State {
             .pop_if_empty()
             .push(field(v, "id"));
         if let Some(writes) = &self.post_update {
+            if let Some(note) = patch["note"].as_str() {
+                let pending = self.pending_notes.entry(field(v, "id").to_owned()).or_default();
+                pending.text = note.to_owned();
+                pending.writes += 1;
+            }
             writes.send(field(v, "id"), url, patch);
         }
     }
@@ -1235,6 +1246,7 @@ fn main() -> Result<(), String> {
             play_request: Latest::default(),
             post_note: TextEdit::new(""),
             post_note_dirty: false,
+            pending_notes: Default::default(),
             link_copied_until: None,
             post_tags: TextEdit::new(""),
             post_update: None,
@@ -1416,7 +1428,10 @@ fn main() -> Result<(), String> {
         while let Some(r) = s.post_update.as_ref().and_then(|writes| writes.results.try_recv().ok()) {
             dirty = true;
             match r {
-                Ok(v) => {
+                Ok((v, wrote_note)) => {
+                    if wrote_note && let Some(pending) = s.pending_notes.get_mut(field(&v, "id")) {
+                        pending.writes -= 1;
+                    }
                     let listed = s.items.iter_mut().find(|post| post["id"] == v["id"]);
                     let pending = s.pending_grid.as_mut().and_then(|items| items.iter_mut().find(|post| post["id"] == v["id"]));
                     let open = s.detail.as_mut().filter(|post| post["id"] == v["id"]);
@@ -1427,6 +1442,9 @@ fn main() -> Result<(), String> {
                     }
                 }
                 Err((id, patch, message)) => {
+                    if patch.get("note").is_some() && let Some(pending) = s.pending_notes.get_mut(&id) {
+                        pending.writes -= 1;
+                    }
                     if s.detail.as_ref().is_some_and(|v| v["id"] == id)
                         && patch["note"].as_str() == Some(&s.post_note.text)
                     {
@@ -1587,6 +1605,9 @@ fn main() -> Result<(), String> {
                     {
                         v["moments"] = moments.clone();
                     }
+                    if let Some(note) = s.pending_notes.get(field(&v, "id")) {
+                        v["note"] = Value::String(note.text.clone());
+                    }
                     s.pdf.open(&s.base, &v);
                     let changed_post = !s.detail.as_ref().is_some_and(|shown| shown["id"] == v["id"]);
                     if changed_post {
@@ -1625,6 +1646,9 @@ fn main() -> Result<(), String> {
                 }
             }
         }
+        // A read already in flight can still contain the note from before its save.
+        s.pending_notes.retain(|id, note| note.writes > 0 || matches!(&s.post_route,
+            Some((open, detail::Status::Loading | detail::Status::Refreshing)) if open == id));
         dirty
     });
     spec.on_key = Some(|s, e, tx| {

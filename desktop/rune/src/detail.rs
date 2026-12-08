@@ -3,7 +3,7 @@ use std::sync::mpsc;
 
 pub struct Writes {
     input: mpsc::Sender<(String, Url, Value)>,
-    pub results: mpsc::Receiver<Result<Value, (String, Value, String)>>,
+    pub results: mpsc::Receiver<Result<(Value, bool), (String, Value, String)>>,
     worker: std::thread::JoinHandle<()>,
 }
 impl Writes {
@@ -18,6 +18,7 @@ impl Writes {
                     .build()
                     .send_json(&patch)
                     .and_then(|mut response| response.body_mut().read_json())
+                    .map(|value| (value, patch.get("note").is_some()))
                     .map_err(|e| (id, patch, e.to_string()));
                 if output.send(result).is_err() {
                     break;
