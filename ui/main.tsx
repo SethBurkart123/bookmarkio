@@ -201,7 +201,7 @@ function App() {
         </SidebarFooter>
       </Sidebar>
       {/* The content is one inset panel on the darker window, like a sheet of paper on a desk. */}
-      <SidebarInset className="h-svh overflow-hidden md:h-[calc(100svh-1rem)] md:border">
+      <SidebarInset className="h-[calc(100svh-1rem)] overflow-hidden md:border">
         <TopBar
           facets={facets}
           accounts={accounts ?? []}
