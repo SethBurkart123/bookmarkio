@@ -61,8 +61,8 @@ impl Default for Options {
     }
 }
 impl Options {
-    pub fn reset_grid_measures(&mut self) {
-        self.grid_measures.get_mut().clear();
+    pub fn invalidate_grid_from(&mut self, index: usize) {
+        self.grid_measures.get_mut().truncate(index);
     }
     fn save(&mut self) {
         let _ = self.prefs.set("layout", &self.layout);

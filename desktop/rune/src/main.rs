@@ -1461,11 +1461,19 @@ fn main() -> Result<(), String> {
             s.busy = false;
             let refreshing = std::mem::take(&mut s.refreshing_list);
             match result {
-                Ok(items) if refreshing && items.len() == PAGE && s.items.starts_with(&items) => {}
+                Ok(items) if refreshing && items.len() == PAGE && s.items.len() >= PAGE
+                    && s.items.iter().zip(&items).all(|(old, new)| old["id"] == new["id"]) => {
+                    for (index, (old, new)) in s.items.iter_mut().zip(items).enumerate() {
+                        if *old != new {
+                            *old = new;
+                            s.library.invalidate_grid_from(index);
+                        }
+                    }
+                }
                 Ok(items) => {
                     if offset == 0 {
                         s.items.clear();
-                        s.library.reset_grid_measures();
+                        s.library.invalidate_grid_from(0);
                     }
                     s.more = items.len() == PAGE;
                     s.items.extend(items);
