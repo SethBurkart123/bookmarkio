@@ -53,6 +53,7 @@ pub struct Style {
     background: String,
     tone: String,
     font_size: Option<f32>,
+    line_height: Option<f32>,
     weight: Option<f32>,
     aspect: Option<f32>,
     fit: String,
@@ -148,6 +149,7 @@ impl Style {
 struct Typography<'a> {
     tone: &'a str,
     size: f32,
+    line_height: f32,
     weight: f32,
     italic: bool,
 }
@@ -161,6 +163,7 @@ impl<'a> Typography<'a> {
                 &style.tone
             },
             size: style.font_size.unwrap_or(self.size),
+            line_height: style.line_height.unwrap_or(self.line_height),
             weight: style.weight.unwrap_or(self.weight),
             italic: self.italic || style.italic,
         }
@@ -224,7 +227,8 @@ fn rich_text<S: 'static>(
     for child in &node.children {
         append(child, typography, &mut content, &mut spans, &mut links);
     }
-    let mut font = TextStyle::new(typography.size, typography.weight);
+    let mut font = TextStyle::new(typography.size, typography.weight)
+        .lh(typography.size * typography.line_height);
     font.italic = typography.italic;
     let mut view = text(content)
         .font(font)
@@ -384,12 +388,19 @@ pub fn render_media<S: 'static>(
                     frame = frame.pixels_fit(image.pixels(), fit);
                 }
                 if matches!(node.kind.as_str(), "video" | "audio") {
+                    if node.alt.is_empty() {
+                        frame = frame.label(format!("Play {}", node.kind));
+                    }
                     frame = frame.center().child(
-                        el().size(42., 42.)
+                        el().size(58., 58.)
                             .center()
-                            .radius(21.)
-                            .fill(color("#161616").alpha(0.8))
-                            .child(text("▶").color(color("#ffffff"))),
+                            .radius(29.)
+                            .fill(Color::WHITE)
+                            .child(
+                                text("▶")
+                                    .font(TextStyle::new(23., 600.))
+                                    .color(Color::BLACK),
+                            ),
                     );
                     if action.is_none() {
                         action = node.src.as_ref().map(|src| Action {
@@ -402,6 +413,7 @@ pub fn render_media<S: 'static>(
                 frame
             }
             "button" => row()
+                .self_start()
                 .center()
                 .gap(5.)
                 .px(9.)
@@ -471,6 +483,7 @@ pub fn render_media<S: 'static>(
         Typography {
             tone: "default",
             size: 15.,
+            line_height: 1.45,
             weight: 400.,
             italic: false,
         },

@@ -1282,6 +1282,9 @@ fn main() -> Result<(), String> {
                     s.pdf.open(&s.base, &v);
                     s.post_note = TextEdit::new(field(&v, "note"));
                     s.post_tags = TextEdit::new("");
+                    if s.detail.is_none() && s.mode == Mode::Table {
+                        tx.animated();
+                    }
                     s.detail = Some(v)
                 }
                 Err(e) => s.error = e,

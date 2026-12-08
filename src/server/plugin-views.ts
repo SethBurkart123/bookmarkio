@@ -63,7 +63,10 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
     const attr = (key: string) => el.getAttribute(key) ?? undefined;
     const color = css.color ?? "";
     const background = css.background ?? "";
+    const leading = css["line-height"];
+    const lineHeight = leading?.endsWith("px") ? Number.parseFloat(leading) / (px(css["font-size"]) || 15) : Number(leading);
     const style: Style = {
+      lineHeight: Number.isFinite(lineHeight) && lineHeight > 0 ? lineHeight : undefined,
       paddingX: px(css["padding-left"]) !== px(css["padding-top"]) ? px(css["padding-left"]) : undefined,
       pushEnd: css["margin-left"] === "auto" || undefined,
       background: (background.includes("#000") && background.includes("transparent") || background.includes("0 0 0 /")) ? "scrim" : background.includes("--muted") ? "muted" : background.includes("--card") ? "card" : undefined,
@@ -75,7 +78,7 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
       align: alignments[(css["align-items"] ?? css["place-items"]) as keyof typeof alignments],
       justify: css["justify-content"] === "space-between" ? "between" : (css["justify-content"] ?? css["place-items"]) === "center" ? "center" : undefined,
       wrap: css["flex-wrap"] === "wrap" || undefined,
-      tone: color.includes("muted-foreground") ? "muted" : (color.includes("brand") || color.includes("tag-blue")) ? "accent" : color.includes("red") ? "negative" : color.includes("green") ? "positive" : undefined,
+      tone: color.includes("muted-foreground") ? "muted" : color.includes("--foreground") ? "default" : (color.includes("brand") || color.includes("tag-blue")) ? "accent" : color.includes("red") ? "negative" : color.includes("green") ? "positive" : undefined,
       anchor: css.position === "absolute" ? css.bottom ? (css.right ? "bottom-right" : "bottom-left") : "center" : undefined,
       fit: css["object-fit"] === "contain" ? "contain" : css["object-fit"] === "cover" ? "cover" : undefined,
       lines: px(css["-webkit-line-clamp"]),

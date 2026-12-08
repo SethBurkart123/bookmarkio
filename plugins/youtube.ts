@@ -430,7 +430,7 @@ button.youtube-watch { width: 100%; padding: 0; border: 0; cursor: pointer; }
       m.viewCount != null && caption(`${count.format(m.viewCount)} ${m.viewCount === 1 ? "view" : "views"}`),
       published ? { kind: "text", role: "time", text: published } : undefined,
       (liked || m.likeCount != null) && {
-        kind: "row", style: { gap: 4, align: "center", tone: liked ? "negative" : "muted" }, children: nodes(
+        kind: "row", className: liked ? "youtube-liked" : undefined, style: { gap: 4, align: "center", tone: liked ? "negative" : "muted" }, children: nodes(
           { kind: "svg", svg: thumbUp(liked), alt: liked ? "Liked" : "Likes", style: { width: 16, height: 16 } },
           m.likeCount ? caption(count.format(m.likeCount)) : undefined),
       });

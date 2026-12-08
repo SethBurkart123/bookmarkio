@@ -12,7 +12,7 @@ export function webView(node: PluginNode): Html {
     "justify-self": s.anchor === "center" ? "center" : s.anchor === "bottom-left" ? "start" : s.anchor === "bottom-right" ? "end" : undefined,
     display: layout ? "flex" : node.kind === "overlay" ? "grid" : undefined,
     "flex-direction": layout ? node.kind : undefined, gap: s.gap, padding: s.padding, width: s.width, height: s.height,
-    "max-height": s.maxHeight, "font-style": s.italic ? "italic" : undefined, "max-width": s.maxWidth, "border-radius": s.radius, "font-size": s.fontSize, "font-weight": s.weight?.toString(),
+    "max-height": s.maxHeight, "font-style": s.italic ? "italic" : undefined, "max-width": s.maxWidth, "border-radius": s.radius, "font-size": s.fontSize, "line-height": s.lineHeight?.toString(), "font-weight": s.weight?.toString(),
     "align-items": s.align, "justify-content": s.justify === "between" ? "space-between" : s.justify,
     "flex-wrap": s.wrap ? "wrap" : undefined, "flex-grow": s.grow ? "1" : undefined, "object-fit": s.fit,
     border: s.border ? "1px solid var(--border)" : undefined, color: s.tone && 'var(--' + tone[s.tone] + ')',

@@ -171,16 +171,15 @@ pub fn view(s: &State, v: &Value, width: f32) -> El {
                 .child(content),
         );
     if s.mode == Mode::Table {
-        pane = pane.transition(
-            rune::Transition::asymmetric(
+        pane = pane
+            .transition(rune::Transition::asymmetric(
                 rune::Transition::move_edge(rune::Edge::Trailing),
                 rune::Transition::identity(),
-            )
-            .springs(rune::SpringPair::new(
-                rune::Spring::new(0.15, 0.),
-                rune::Spring::NONE,
-            )),
-        );
+            ))
+            .transition_motion(
+                rune::Curve::tween(0.15, rune::Easing::cubic(0.23, 1., 0.32, 1.)),
+                rune::Anim::INSTANT,
+            );
     }
     pane
 }
