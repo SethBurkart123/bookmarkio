@@ -49,6 +49,8 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
       styles.set(el, style);
     }
   }
+  // Native layout may regroup grid cells into columns. Keep keyboard navigation in DOM order.
+  let galleryOrder = 0;
   function convert(node: Node, inheritedSize = 16): PluginNode | undefined {
     if (node.nodeType === 3) {
       const text = node.textContent ?? "";
@@ -109,7 +111,7 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
       const index = bookmark.attachments.findIndex(a => a.url === src || (a.path && "/media/" + a.path === src));
       const interactive = !!src && !el.closest("a,[data-play],button") && !el.classList.contains("avatar") && (style.width ?? px(attr("width")) ?? 100) >= 64;
       if (!style.aspect && px(attr("width")) && px(attr("height"))) style.aspect = Number(attr("width")) / Number(attr("height"));
-      return { ...props, kind: "image", src, action: interactive ? { kind: "image", url: src, index: index >= 0 ? index : undefined } : undefined };
+      return { ...props, kind: "image", src, action: interactive ? { kind: "image", url: src, index: index >= 0 ? index : undefined, galleryOrder: galleryOrder++ } : undefined };
     }
     if (tag === "video" || tag === "audio") return { ...props, kind: tag, src, poster: attr("poster"), action: { kind: "play", url: src } };
     const fontSize = style.fontSize ?? inheritedSize;
@@ -162,7 +164,7 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
       a.type === "image" && (a.url === href || (a.path && "/media/" + a.path === href))) : -1;
     const intent: PluginNode["action"] = action === "refresh" || action === "replies" ? { kind: action }
       : play && /^\d+$/.test(play) ? { kind: "play", index: Number(play) }
-      : picture ? { kind: "image", url: picture.getAttribute("src") ?? href, index: photo >= 0 ? photo : undefined }
+      : picture ? { kind: "image", url: picture.getAttribute("src") ?? href, index: photo >= 0 ? photo : undefined, galleryOrder: galleryOrder++ }
       : href ? { kind: "link", url: href } : undefined;
     const layout = css.display?.includes("flex") && css["flex-direction"] !== "column" || tag === "tr" || grid && children.length > 1 ? "row"
       : Array.from(el.children).some(c => styles.get(c)?.position === "absolute") ? "overlay"

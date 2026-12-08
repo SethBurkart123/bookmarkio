@@ -156,7 +156,7 @@ impl Media {
             node: &serde_json::Value,
             record: &serde_json::Value,
             base: &url::Url,
-            urls: &mut Vec<String>,
+            urls: &mut Vec<(usize, String)>,
         ) {
             let action = &node["action"];
             if action["kind"] == "image" {
@@ -168,7 +168,10 @@ impl Media {
                     .map(|p| format!("/media/{p}"))
                     .or_else(|| action["url"].as_str().map(String::from));
                 if let Some(url) = source.and_then(|src| base.join(&src).ok()) {
-                    urls.push(url.into());
+                    let order = action["galleryOrder"]
+                        .as_u64()
+                        .map_or(urls.len(), |i| i as usize);
+                    urls.push((order, url.into()));
                 }
             } else if let Some(children) = node["children"].as_array() {
                 for child in children {
@@ -178,8 +181,9 @@ impl Media {
         }
         let mut urls = Vec::new();
         collect(&record["ui"], record, base, &mut urls);
-        if let Some(i) = urls.iter().position(|url| url == &gallery.urls[0]) {
-            gallery.urls = urls;
+        urls.sort_by_key(|(order, _)| *order);
+        if let Some(i) = urls.iter().position(|(_, url)| url == &gallery.urls[0]) {
+            gallery.urls = urls.into_iter().map(|(_, url)| url).collect();
             gallery.at.set(i);
         }
     }

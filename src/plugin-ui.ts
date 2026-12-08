@@ -9,7 +9,7 @@ export interface PluginNode {
   alt?: string;
   className?: string;
   role?: "heading" | "time";
-  action?: { kind: "link" | "image" | "play" | "refresh" | "replies"; url?: string; index?: number };
+  action?: { kind: "link" | "image" | "play" | "refresh" | "replies"; url?: string; index?: number; galleryOrder?: number };
   style?: {
     fullWidth?: boolean; scrollX?: boolean; monospace?: boolean; translateY?: number;
     gap?: number; marginTop?: number; marginX?: number; marginBottom?: number; padding?: number; paddingX?: number; pushEnd?: boolean; width?: number; height?: number; maxWidth?: number; maxHeight?: number; italic?: boolean; radius?: number;
