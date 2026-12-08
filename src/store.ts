@@ -123,12 +123,20 @@ function filter(q: BookmarkQuery) {
   if (membership.length > 1) where.push(`EXISTS (SELECT 1 FROM memberships m WHERE ${membership.join(" AND ")})`);
   for (const [scopes, not] of [[q.scope, ""], [q.notScope, "NOT "]] as const) {
     if (!scopes?.length) continue;
-    where.push(not + inScope);
-    const pairs = scopes.map((s) => {
+    const pairs = scopes.map((s): [string, string | null] => {
       const [plugin, ...collection] = s.split("/"); // plugin ids have no "/"; collection names may
-      return [plugin, collection.length ? collection.join("/") : null];
+      return [plugin!, collection.length ? collection.join("/") : null];
     });
-    params.push(JSON.stringify(pairs));
+    const [plugin, collection] = pairs[0]!;
+    if (pairs.length === 1 && collection !== DOWNLOADED) {
+      const byCollection = collection !== null;
+      where.push(`${not}EXISTS (SELECT 1 FROM memberships m WHERE m.bookmark = b.id AND m.plugin = ?${byCollection ? " AND m.collection = ?" : ""})`);
+      params.push(plugin);
+      if (byCollection) params.push(collection);
+    } else {
+      where.push(not + inScope);
+      params.push(JSON.stringify(pairs));
+    }
   }
   for (const [tags, not] of [[q.tag, ""], [q.notTag, "NOT "]] as const) {
     for (const tag of [tags ?? []].flat().filter(Boolean)) { // every tag, or none of them
