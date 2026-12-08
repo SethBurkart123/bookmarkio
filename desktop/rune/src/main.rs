@@ -1528,6 +1528,10 @@ fn main() -> Result<(), String> {
         true
     });
     let mut app = rune::App::new(spec);
+    #[cfg(target_os = "macos")]
+    {
+        app = app.font_smoothing(rune::FontSmoothing::Off);
+    }
     if std::env::args_os().skip(1).any(|arg| arg == "--background") {
         app = app.open_inactive();
     }
