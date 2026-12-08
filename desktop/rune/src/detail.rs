@@ -195,8 +195,22 @@ pub fn view(s: &State, width: f32) -> El {
             ),
         )
         .child(
-            action(s, "Link", "detail-copy", "Copy link")
-                .on_press_tx(move |_: &mut State, tx| tx.copy(url.clone())),
+            action(
+                s,
+                if s.link_copied_until.is_some() {
+                    "Check"
+                } else {
+                    "Link"
+                },
+                "detail-copy",
+                "Copy link",
+            )
+            .on_press_tx(move |s: &mut State, tx| {
+                tx.copy(url.clone());
+                let delay = std::time::Duration::from_millis(1500);
+                s.link_copied_until = Some(std::time::Instant::now() + delay);
+                tx.wake_after(delay);
+            }),
         );
     let content_width = (width - 1.).min(960.);
     let side_properties = width - 1. >= 896.;

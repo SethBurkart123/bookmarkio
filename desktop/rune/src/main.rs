@@ -53,6 +53,7 @@ struct State {
     play_request: Latest<Result<Value, String>>,
     post_note: TextEdit,
     post_note_dirty: bool,
+    link_copied_until: Option<std::time::Instant>,
     post_tags: TextEdit,
     post_update: Option<detail::Writes>,
     search_open: bool,
@@ -174,6 +175,7 @@ impl State {
     }
     fn close_detail(&mut self) {
         self.save_post_note();
+        self.link_copied_until = None;
         self.post_route = None;
         self.selected.cancel();
         self.detail_refs.cancel();
@@ -325,6 +327,7 @@ impl State {
     }
     fn open(&mut self, id: &str) {
         self.save_post_note();
+        self.link_copied_until = None;
         self.post_route = Some((id.to_owned(), detail::Status::Loading));
         self.play_request.cancel();
         self.playing = false;
@@ -1189,6 +1192,7 @@ fn main() -> Result<(), String> {
             play_request: Latest::default(),
             post_note: TextEdit::new(""),
             post_note_dirty: false,
+            link_copied_until: None,
             post_tags: TextEdit::new(""),
             post_update: None,
             search_open: false,
@@ -1286,6 +1290,10 @@ fn main() -> Result<(), String> {
     });
     spec.poll = Some(|s, _, tx| {
         let mut dirty = s.notes.poll();
+        if s.link_copied_until.is_some_and(|end| std::time::Instant::now() >= end) {
+            s.link_copied_until = None;
+            dirty = true;
+        }
         dirty |= s.suggestions.poll(&mut s.error);
         dirty |= s.library.poll_filters(&s.base);
         dirty |= s.add.as_mut().is_some_and(|draft| draft.poll(&s.base));
