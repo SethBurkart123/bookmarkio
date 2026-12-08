@@ -447,7 +447,8 @@ impl NoteEditor {
             return None;
         }
         let query = &self.body.text[start + 1..a];
-        (!query.contains(['\n', '@']) && query.len() < 80).then_some((start..a, query))
+        (!query.starts_with(char::is_whitespace) && !query.contains(['\n', '@']))
+            .then_some((start..a, query))
     }
     fn pick(&mut self, i: usize) {
         let Some((range, _)) = self.mention() else {
@@ -868,6 +869,11 @@ impl NoteEditor {
         {
             self.pending_style = None;
         }
+        if event.key == Key::Escape && self.mention().is_some() {
+            self.dismissed = true;
+            self.refs.search(&self.url, None);
+            return true;
+        }
         let commands = self.commands();
         let menu_len = if self.paste.is_some() {
             5
@@ -886,7 +892,7 @@ impl NoteEditor {
                     self.choice = (self.choice + menu_len - 1) % menu_len;
                     return true;
                 }
-                Key::Enter => {
+                Key::Enter | Key::Tab => {
                     let i = self.choice.min(menu_len - 1);
                     if self.paste.is_some() {
                         self.paste_as(i)
