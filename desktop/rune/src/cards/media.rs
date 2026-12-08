@@ -196,6 +196,9 @@ impl Media {
         let Self::Clip(c) = self else { return false };
         let p = &c.player;
         let moving = p.is_playing() || p.is_seeking() || p.state() == PlayerState::Loading;
+        if tx.focus_visible() && tx.focus_within("native-video") {
+            c.controls.set(Instant::now());
+        }
         if moving {
             tx.wake_after(Duration::from_millis(150));
         }
