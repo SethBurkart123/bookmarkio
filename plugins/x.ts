@@ -621,7 +621,7 @@ export default {
 .x-name { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
 .x-name b { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .plugin-body .x-name .icon { color: var(--muted-foreground); }
-.x-time { flex: none; margin-left: auto; }
+.x-time { color: var(--muted-foreground); flex: none; margin-left: auto; }
 .x-who > .x-cue { display: inline-flex; flex: none; align-self: center; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
 .plugin-body .x-cue .icon { width: 14px; height: 14px; }
 .x-body { margin-top: 2px; }

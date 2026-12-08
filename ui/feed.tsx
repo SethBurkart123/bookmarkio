@@ -476,7 +476,7 @@ const Row = memo(function Row({ b, position, selected, marks, platform, observer
           --row-actions), or the space beside a short last line. Only a card that ends in a picture gets a line added for them. */}
       <div className="relative has-[>.plugin-body>article>:last-child:is(.media,img,video,[class$=-image])]:pb-7">
         {/* Clamped here, whatever the plugin renders; a fade marks the cut. */}
-        <PluginMarkup
+        <PluginMarkup data-plugin={b.plugin}
           data-view="card"
           className="plugin-body max-h-200 overflow-clip data-clamped:[mask-image:linear-gradient(#000_calc(100%-3rem),transparent)]"
           html={b.html} />

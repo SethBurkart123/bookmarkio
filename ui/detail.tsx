@@ -173,7 +173,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
       </Bar>
       <div className="@container">
         <div className="mx-auto grid max-w-240 gap-8 p-6 @4xl:grid-cols-[minmax(0,1fr)_15rem] @4xl:gap-12 @4xl:p-8">
-          <PluginMarkup ref={setBody} data-view="detail" data-id={b.id} className="plugin-body min-w-0" onClick={act} html={b.html} />
+          <PluginMarkup data-plugin={b.plugin} ref={setBody} data-view="detail" data-id={b.id} className="plugin-body min-w-0" onClick={act} html={b.html} />
           <Players body={body} moments={moments} transcript={b.transcript} />
           {/* The owner's own layer: a properties column beside the post when there is room, under it when not. */}
           <div key={b.id} className="grid content-start gap-6 border-t pt-6 @4xl:border-t-0 @4xl:pt-1">

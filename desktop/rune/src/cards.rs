@@ -104,7 +104,7 @@ impl Style {
             view = view.gap(n);
         }
         if let Some(n) = self.padding {
-            view = view.padding(n);
+            view = view.padding(n + u8::from(self.border) as f32);
         }
         if let Some(n) = self.padding_x {
             view = view.px(n);

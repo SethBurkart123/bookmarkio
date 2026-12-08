@@ -284,7 +284,8 @@ export function serve(deps: Deps, port = PORT) {
   );
 
   app.get("/plugins.css", async (c) => {
-    const css = (await loadPlugins()).map((p) => p.css ?? "").join("\n");
+    const css = (await loadPlugins()).filter(p => p.css).map(p =>
+      `@scope ([data-plugin=${JSON.stringify(p.id)}]) {\n${p.css!.replace(/\.plugin-body\b/g, ":scope")}\n}`).join("\n");
     return c.body(css, 200, { "Content-Type": "text/css; charset=utf-8" });
   });
 

@@ -75,10 +75,10 @@ const openPost = (id: string) => dispatchEvent(new CustomEvent("bookmarkest:open
 // The one card open on the page: opening another closes it.
 let openCard: (() => void) | undefined;
 
-type CardProps = { anchor: HTMLElement; html: string; hover(open: boolean): void; close(): void; open(): void };
+type CardProps = { anchor: HTMLElement; plugin: string; html: string; hover(open: boolean): void; close(): void; open(): void };
 
 /** The bookmark's own card next to a chip. It stays while the pointer is on either, scrolls inside itself and never takes focus; any key closes it. */
-function HoverCard({ anchor, html, hover, close, open }: CardProps) {
+function HoverCard({ anchor, plugin, html, hover, close, open }: CardProps) {
   const card = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = card.current!;
@@ -110,7 +110,7 @@ function HoverCard({ anchor, html, hover, close, open }: CardProps) {
         className="max-h-[min(28rem,45vh)] cursor-pointer overflow-y-auto overscroll-contain rounded-xl border bg-popover p-4 text-popover-foreground shadow-lg/5"
         onClick={(e) => !(e.target as Element).closest(INTERACTIVE) && open()}
       >
-        <PluginMarkup data-view="card" className="plugin-body" html={html} />
+        <PluginMarkup data-plugin={plugin} data-view="card" className="plugin-body" html={html} />
       </div>
     </div>,
     document.body,
@@ -178,7 +178,7 @@ function Mention({ node }: ReactNodeViewProps) {
         )}
       </span>
       {card && found && chip.current && (
-        <HoverCard anchor={chip.current} html={found.b.html} hover={hover} close={hide} open={() => openPost(found.b.id)} />
+        <HoverCard plugin={found.b.plugin} anchor={chip.current} html={found.b.html} hover={hover} close={hide} open={() => openPost(found.b.id)} />
       )}
     </NodeViewWrapper>
   );
@@ -211,7 +211,7 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
         <span className="flex h-5 items-center gap-1.5 text-muted-foreground text-xs">
           <PlatformIcon plugin={plugin} className="size-3.5" />
           {metrics ? (
-            <PluginMarkup inline
+            <PluginMarkup data-plugin={b.plugin} inline
               className="plugin-body min-w-0 overflow-hidden [&_.metrics]:flex-nowrap! [&_.metrics]:text-xs! [&_.metrics]:leading-5!"
               html={metrics} />
           ) : (
@@ -279,7 +279,7 @@ function Embed({ node }: ReactNodeViewProps) {
       ) : found && compact ? (
         <Compact {...found} />
       ) : found ? (
-        <PluginMarkup
+        <PluginMarkup data-plugin={found.b.plugin}
           ref={fitCard}
           data-view="card"
           className="plugin-body max-h-200 overflow-clip data-clamped:[mask-image:linear-gradient(#000_calc(100%-3rem),transparent)]"
