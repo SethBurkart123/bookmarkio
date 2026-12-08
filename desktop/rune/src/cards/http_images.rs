@@ -104,6 +104,13 @@ impl HttpImages {
             None => original.clone(),
         };
         let mut response = agent.run(request.clone()).ok()?;
+        if matches!(response.status().as_u16(), 502..=504)
+            && !response.headers().contains_key("retry-after")
+        {
+            drop(response);
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            response = agent.run(request.clone()).ok()?;
+        }
         let now = SystemTime::now();
         if response.status().as_u16() == 304 {
             let (old, bytes) = cached?;

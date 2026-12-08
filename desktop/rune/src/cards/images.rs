@@ -40,6 +40,7 @@ impl Images {
         let (pending, receiver) = mpsc::sync_channel::<()>(8);
         let receiver = Arc::new(Mutex::new(receiver));
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(15)))
             .build()
             .into();
