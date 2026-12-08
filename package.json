@@ -7,6 +7,8 @@
     "server:dev": "NODE_ENV=development bun src/main.ts",
     "stop": "curl -fsS -X POST http://127.0.0.1:4747/api/shutdown",
     "app": "cd desktop && bun run dev",
+    "app:rune": "cargo run --manifest-path desktop/rune/Cargo.toml --",
+    "app:rune:build": "bun desktop/rune/package.ts",
     "test": "bun test",
     "check": "tsc --noEmit"
   },

@@ -455,7 +455,7 @@ export function serve(deps: Deps, port = PORT) {
   app.post("/api/bookmarks/preview", async (c) => {
     const { url, plugin, quick } = await body(c, z.object({ url: z.string(), plugin: z.string().optional(), quick: z.boolean().optional() }));
     const { bookmark, claims } = await link(deps, url, true, plugin, quick);
-    const [rendered] = await render([bookmark], "detail");
+    const [rendered] = await render([bookmark], "detail", c.req.query("format") === "native");
     return c.json(claims.length > 1 ? { ...rendered, claims: claims.map(({ id, name, loginUrl, site }) => ({ id, name, loginUrl, site })) } : rendered);
   });
 
