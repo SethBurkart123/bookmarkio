@@ -37,6 +37,7 @@ pub struct NoteEditor {
     base_icon: String,
     title: TextEdit,
     body: TextEdit,
+    pending_style: Option<(usize, &'static str)>,
     refs: References,
     tasks: Vec<Range<usize>>,
     margins: Vec<usize>,
@@ -293,6 +294,21 @@ impl NoteEditor {
     }
 
     fn edited(&mut self) {
+        if let Some((start, delim)) = self.pending_style.take() {
+            let end = self.body.focus;
+            if end > start
+                && self.base_markdown.get(..start) == self.body.text.get(..start)
+                && self.base_markdown.get(start..) == self.body.text.get(end..)
+                && self.body.text.is_char_boundary(start)
+            {
+                let typed = self.body.text[start..end].to_owned();
+                // Replace the just-typed edit so undo removes the text and its formatting together.
+                self.body.undo();
+                self.body.set_caret(start);
+                self.body.insert(&format!("{delim}{typed}{delim}"));
+                self.body.set_caret(end + delim.len());
+            }
+        }
         self.href = None;
         self.paste = None;
         self.error = None;
@@ -586,8 +602,29 @@ impl NoteEditor {
         self.edited();
     }
 
-    fn format(&mut self, delim: &str) {
+    fn format(&mut self, delim: &'static str) {
         let (start, end) = self.body.range();
+        if start == end {
+            let closing = self.body.marks().iter().any(|m| {
+                m.end == end
+                    && matches!(
+                        (&m.mark, delim),
+                        (Mark::Bold, "**")
+                            | (Mark::Italic, "*")
+                            | (Mark::Strike, "~~")
+                            | (Mark::Code, "`")
+                    )
+            });
+            if closing && self.body.text[end..].starts_with(delim) {
+                self.body.set_caret(end + delim.len());
+                self.pending_style = None;
+            } else {
+                self.body.break_history_group();
+                self.pending_style =
+                    (self.pending_style != Some((start, delim))).then_some((start, delim));
+            }
+            return;
+        }
         let content = self.body.selected().to_owned();
         if self.body.text[..start].ends_with(delim) && self.body.text[end..].starts_with(delim) {
             self.body
@@ -636,6 +673,23 @@ impl NoteEditor {
         self.edited();
     }
     fn key(&mut self, event: &KeyEvent) -> bool {
+        if matches!(
+            event.key,
+            Key::Left
+                | Key::Right
+                | Key::Up
+                | Key::Down
+                | Key::Home
+                | Key::End
+                | Key::Escape
+                | Key::Enter
+                | Key::Backspace
+                | Key::Delete
+        ) || event.is_command('a')
+            || event.is_command('z')
+        {
+            self.pending_style = None;
+        }
         let commands = self.commands();
         let menu_len = if self.paste.is_some() {
             5
@@ -872,6 +926,7 @@ pub fn view_with<S: 'static>(
             };
             let n = get(s);
             n.paste = None;
+            n.pending_style = None;
             if let Some(r) = n.refs.in_text.iter().find(|r| r.at.contains(&at)) {
                 if let Some(creator) = &r.creator {
                     n.open_creator = Some(creator.clone());
