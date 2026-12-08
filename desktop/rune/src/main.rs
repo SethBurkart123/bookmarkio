@@ -1060,7 +1060,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 Some(0.),
             ));
             if s.post_route.is_some() && wide {
-                table = table.child(detail::view(s, pane_width).pin(
+                table = table.child(detail::view(s, pane_width, small_controls).pin(
                     None,
                     Some(0.),
                     Some(0.),
@@ -1069,7 +1069,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
             list = table;
         } else if s.post_route.is_some() && wide {
-            let pane = detail::view(s, pane_width);
+            let pane = detail::view(s, pane_width, small_controls);
             list = row()
                 .grow(1.)
                 .shrink()
@@ -1148,7 +1148,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .focus_return(id.as_str())
             .scrim(el().fill(rune::Color::BLACK.alpha(0.4)))
             .layer_box(row().justify_end())
-            .content(detail::view(s, pane_width))
+            .content(detail::view(s, pane_width, small_controls))
             .on_close(State::close_detail)
             .build(&mut layer);
         root = el()

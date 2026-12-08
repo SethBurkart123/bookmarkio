@@ -40,10 +40,12 @@ impl Writes {
     }
 }
 
-fn action(icon: El, key: &str, label: &str) -> El {
-    el().size(28., 28.)
+fn header_action(icon: El, key: &str, label: &str, size: f32) -> El {
+    el().size(size, size)
         .center()
-        .radius(14.)
+        .radius(size / 2.)
+        .hover_fill(tok::theme(true).card_border)
+        .focus_ring(1., 0., tok::theme(true).text_secondary)
         .key(key.to_owned())
         .focusable(true)
         .label(label.to_owned())
@@ -92,7 +94,10 @@ pub fn fetch(url: Url) -> Result<Value, Error> {
         .map_err(|_| Error::Failed)
 }
 
-pub fn view(s: &State, width: f32) -> El {
+pub fn view(s: &State, width: f32, compact: bool) -> El {
+    let action = |icon, key: &str, label: &str| {
+        header_action(icon, key, label, if compact { 32. } else { 28. })
+    };
     let t = tok::theme(true);
     let mut bar = row().w_full().h(48.).px(16.).gap(6.).items_center().child(
         action(icons::icon(s, "ChevronsRight"), "detail-close", "Close")
@@ -159,33 +164,45 @@ pub fn view(s: &State, width: f32) -> El {
         .map(String::from)
         .unwrap_or_else(|_| url.clone());
     bar = bar.child(icons::scope(s, field(v, "plugin")));
-    for c in v["collections"]
+    let mut seen = std::collections::HashSet::new();
+    let mut collections = row().min_w(0.).shrink().gap(6.).items_center();
+    for collection in v["memberships"]
         .as_array()
+        .or_else(|| v["collections"].as_array())
         .into_iter()
         .flatten()
-        .filter_map(Value::as_str)
-        .filter(|c| !c.is_empty())
+        .filter_map(|m| m.as_str().or_else(|| m["collection"].as_str()))
+        .filter(|name| !name.is_empty() && seen.insert(*name))
     {
-        bar = bar.child(
+        collections = collections.child(
             row()
-                .px(8.)
-                .h(24.)
+                .px(11.)
+                .h(28.)
+                .min_w(0.)
+                .shrink()
                 .items_center()
-                .radius(12.)
+                .radius(14.)
+                .fill(t.bg)
                 .border(1., t.card_border)
                 .child(
-                    text(c.to_owned())
-                        .font(tok::type_::LABEL)
+                    text(collection.to_owned())
+                        .truncate()
+                        .font(rune::TextStyle::new(13., 500.))
                         .color(t.text_secondary),
                 ),
         );
     }
+    if !seen.is_empty() {
+        bar = bar.child(collections);
+    }
     bar = bar.child(el().grow(1.));
+    let mut actions = row().gap(4.).items_center();
     if let Some(retry) = retry() {
-        bar = bar.child(retry);
+        actions = actions.child(retry);
     }
     if v["partial"] == true
-        && let Some(plugin) = s.plugins
+        && let Some(plugin) = s
+            .plugins
             .as_array()
             .into_iter()
             .flatten()
@@ -204,9 +221,11 @@ pub fn view(s: &State, width: f32) -> El {
         }
         let mut icon = icons::icon(s, "RefreshCw");
         if refreshing {
-            icon = icon.key("refreshing-icon").looping(rune::LoopSpec::rotation(1.));
+            icon = icon
+                .key("refreshing-icon")
+                .looping(rune::LoopSpec::rotation(1.));
         }
-        bar = bar.child(
+        actions = actions.child(
             action(icon, "detail-refresh", &label)
                 .disabled(refreshing)
                 .on_press(move |s: &mut State| {
@@ -222,13 +241,14 @@ pub fn view(s: &State, width: f32) -> El {
                 }),
         );
     }
-    bar = bar
+    actions = actions
         .child(
             action(
                 icons::icon(s, "ArrowUpRight"),
                 "detail-open",
                 "Open original",
             )
+            .role("link")
             .on_press_tx(move |_: &mut State, tx| {
                 let _ = tx.open_url(&original);
             }),
@@ -244,7 +264,7 @@ pub fn view(s: &State, width: f32) -> El {
                     },
                 ),
                 "detail-copy",
-                "Copy link",
+                if s.link_copied_until.is_some() { "Link copied" } else { "Copy link" },
             )
             .on_press_tx(move |s: &mut State, tx| {
                 tx.copy(url.clone());
@@ -253,6 +273,7 @@ pub fn view(s: &State, width: f32) -> El {
                 tx.wake_after(delay);
             }),
         );
+    bar = bar.child(actions);
     let content_width = (width - 1.).min(960.);
     let side_properties = width - 1. >= 896.;
     let w = (content_width
