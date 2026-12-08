@@ -57,6 +57,7 @@ function openWindow() {
   const { workArea } = Screen.getPrimaryDisplay();
   const window = new BrowserWindow({
     title: "bookmarkest",
+    activate: process.env.BOOKMARKEST_BACKGROUND !== "1",
     frame: { width: Math.min(1440, workArea.width), height: Math.min(900, workArea.height) },
     titleBarStyle: "hiddenInset",
     sandbox: true,

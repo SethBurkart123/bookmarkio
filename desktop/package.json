@@ -5,7 +5,7 @@
   "scripts": {
     "stage": "rm -rf server && mkdir server && cp -R ../src ../ui ../plugins ../package.json ../bun.lock ../bunfig.toml ../tsconfig.json server && cd server && bun install --production --frozen-lockfile && cd node_modules && rm -rf @huggingface/transformers/.cache onnxruntime-web onnxruntime-node/bin/napi-v6/linux onnxruntime-node/bin/napi-v6/win32",
     "dev": "bun run stage && electrobun dev",
-    "build": "bun run stage && electrobun build --env=stable && rm -rf /Applications/bookmarkest.app && tar -xf artifacts/stable-macos-arm64-bookmarkest.app.tar.zst -C /Applications"
+    "build": "bun run stage && electrobun build --env=stable && rm -rf /Applications/bookmarkest.app && tar -xf artifacts/chromium/stable-macos-arm64-bookmarkest.app.tar.zst -C /Applications"
   },
   "devDependencies": {
     "electrobun": "2.0.7"
