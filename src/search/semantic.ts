@@ -103,11 +103,13 @@ export function createSemantic(spec: Spec, library?: string[], onProgress?: (p: 
     // A pre-passages index already contains the same text and media embeddings.
     const entry = entries.get(b.id);
     const legacy = entry && entry.hash !== hash && entry.hash === Bun.hash(JSON.stringify(base)).toString(36) ? entry : undefined;
-    return { b, text: b.title || body.trim() ? text : "", hash, media, passages, document, legacy };
+    // Keep previously indexed YouTube videos searchable without backfilling caption vectors.
+    const current = entry?.hash === hash || Boolean(legacy && b.plugin === "youtube" && !document);
+    return { b, text: b.title || body.trim() ? text : "", hash, media, passages, document, legacy, current };
   }
 
   async function indexBatch(bookmarks: Bookmark[], ctx: SearchContext) {
-    const batch = bookmarks.map(input).filter(item => entries.get(item.b.id)?.hash !== item.hash);
+    const batch = bookmarks.map(input).filter(item => !item.current);
     const texts = batch.filter(item => !item.legacy).map(item => item.text).filter(Boolean);
     const rows = texts.length ? await embed({ texts }, ctx) : undefined;
     const dims = rows ? rows.length / texts.length : 0;
@@ -168,7 +170,7 @@ export function createSemantic(spec: Spec, library?: string[], onProgress?: (p: 
     pending(bookmarks, dir) {
       if (!db && !existsSync(fileOf(dir, spec.id))) return bookmarks;
       open(dir);
-      return bookmarks.filter(b => entries.get(b.id)?.hash !== input(b).hash);
+      return bookmarks.filter(b => !input(b).current);
     },
     /** Loads the model, downloading it first, and checks that it embeds text. */
     async probe() {
