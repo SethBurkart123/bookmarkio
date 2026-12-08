@@ -8,9 +8,14 @@ pub fn icon(s: &State, name: &str) -> El {
     glyph(s.images.as_ref(), name)
 }
 pub fn glyph(images: Option<&cards::Images>, name: &str) -> El {
-    let mut e = el().size(16., 16.);
+    let size = if matches!(name, "Play" | "Pause" | "Replay") {
+        18.
+    } else {
+        16.
+    };
+    let mut e = el().size(size, size);
     if let (Some(images), Some(svg)) = (images, ICONS.get(name)) {
-        let img = images.svg(svg, 16., 2.);
+        let img = images.svg(svg, size, 2.);
         e = e.pixels_fit(img.pixels(), rune::SurfaceFit::Fit);
     }
     e
