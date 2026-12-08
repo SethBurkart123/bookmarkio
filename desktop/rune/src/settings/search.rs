@@ -19,7 +19,8 @@ pub(super) fn engine_change(search: &Value, e: &Value, reranker: bool) -> (bool,
     (on, change)
 }
 
-pub(super) fn search(s: &Settings) -> El {
+pub(super) fn search(state: &State, overlay: &mut Vec<El>) -> El {
+    let s = &state.settings;
     let search = &s.data.search;
     let mut out = col().gap(5.);
     for (group, key) in [("Search engines", "engines"), ("Reranker", "rerankers")] {
@@ -32,7 +33,9 @@ pub(super) fn search(s: &Settings) -> El {
                 continue;
             }
             let (on, change) = engine_change(search, e, key == "rerankers");
-            out = out.child(toggle(field(e, "name"), on, "PUT", "api/search".into(), change));
+            if s.page == "search" {
+                out = out.child(toggle(field(e, "name"), on, "PUT", "api/search".into(), change));
+            }
             if s.page == "search" && key == "engines" && on {
                 let weight = e["weight"].as_f64().unwrap_or(1.);
                 let knob = format!("weight-{id}");
@@ -63,7 +66,7 @@ pub(super) fn search(s: &Settings) -> El {
             }
             if s.page == id {
                 if id == "semantic" {
-                    out = out.child(models(s));
+                    out = out.child(models(state, overlay));
                 }
                 if key == "engines" {
                     if let Some(done) = e["progress"]["done"].as_u64() {
@@ -90,62 +93,125 @@ pub(super) fn search(s: &Settings) -> El {
     out
 }
 
-fn models(s: &Settings) -> El {
+fn models(state: &State, overlay: &mut Vec<El>) -> El {
+    let s = &state.settings;
+    use rune_kit::{Combobox, ComboboxOption};
     let data = &s.data.search["semantic"];
     let models = values(&data["models"]);
-    let active = models.iter().find(|m| enabled(m, "active")).map(|m| field(m, "name")).unwrap_or("Choose a model");
-    let mut page = section("Models").child(entry("Search model", menu(s, "models", active)));
+    let active = models.iter().find(|m| enabled(m, "active"));
+    let selected =
+        if s.model_choice.is_empty() { active.map(|m| field(m, "id")).unwrap_or("") } else { &s.model_choice };
+    let selected_model = models.iter().find(|m| field(m, "id") == selected);
+    let query = s.model_picker.search().text.trim();
+    let mut options: Vec<_> = models
+        .iter()
+        .filter(|m| format!("{} {}", field(m, "name"), field(m, "id")).to_lowercase().contains(&query.to_lowercase()))
+        .map(|m| ComboboxOption::new(field(m, "id"), field(m, "name")))
+        .collect();
+    if !query.is_empty() && !models.iter().any(|m| field(m, "id") == query) {
+        options.push(ComboboxOption::new(query, format!("Use model ID “{query}”")));
+    }
     let next = &data["next"];
-    if !next.is_null() {
-        let id = field(next, "id");
-        let status = if let Some(e) = next["error"].as_str() {
-            e.into()
-        } else if !next["download"].is_null() {
-            format!("Downloading · {} MB", next["download"]["loaded"].as_u64().unwrap_or(0) / 1_000_000)
+    let picker =
+        Combobox::new("settings-model", &s.model_picker, &options, |s: &mut State| &mut s.settings.model_picker)
+            .trigger(
+                row()
+                    .w_full()
+                    .h(36.)
+                    .items_center()
+                    .px(10.)
+                    .gap(8.)
+                    .radius(8.)
+                    .border(1., rune::color::hex("#393939").unwrap())
+                    .child(icons::icon(state, "Box"))
+                    .child(
+                        text(selected_model.map(|m| field(m, "name")).unwrap_or(selected).to_owned())
+                            .font(tok::type_::BODY)
+                            .color(tok::theme(true).text)
+                            .grow(1.)
+                            .shrink()
+                            .truncate(),
+                    )
+                    .child(icons::icon(state, "ChevronDown")),
+            )
+            .label("Search model")
+            .placeholder("Choose a model")
+            .search_placeholder("Search or enter a Hugging Face model ID")
+            .current(Some(selected))
+            .current_label(Some(selected_model.map(|m| field(m, "name")).unwrap_or(selected)))
+            .external_filter(true)
+            .fill()
+            .match_trigger_width()
+            .disabled(s.busy || !next.is_null())
+            .on_choose(|s, id, _| s.settings.model_choice = id.to_owned())
+            .build(&Kit::neutral(true), overlay);
+    let mut box_ = col()
+        .padding(12.)
+        .gap(8.)
+        .radius(12.)
+        .border(1., rune::color::hex("#343434").unwrap())
+        .fill(tok::theme(true).card)
+        .child(picker);
+    if next.is_null() && !selected.is_empty() {
+        let mut line = row()
+            .w_full()
+            .items_center()
+            .gap(6.)
+            .flex_wrap()
+            .child(heading(selected).min_w(0.).grow(1.).shrink().truncate());
+        if let Some(m) = selected_model {
+            let mut modes = row()
+                .gap(3.)
+                .label(if enabled(m, "media") { "Text, images and video" } else { "Text" })
+                .child(icons::icon(state, "Type"));
+            if enabled(m, "media") {
+                modes = modes.child(icons::icon(state, "Image")).child(icons::icon(state, "Film"));
+            }
+            line = line.child(modes);
+            if let Some(bytes) = m["bytes"].as_u64() {
+                line = line.child(heading(&storage::bytes(bytes)));
+            }
+        }
+        let id = json!({"id":selected});
+        if selected_model.is_some_and(|m| enabled(m, "active")) {
+            line = line.child(
+                row()
+                    .items_center()
+                    .px(6.)
+                    .py(3.)
+                    .gap(4.)
+                    .radius(6.)
+                    .border(1., rune::color::hex("#383838").unwrap())
+                    .child(el().size(5., 5.).radius(3.).fill(rune::color::hex("#579fff").unwrap()))
+                    .child(heading("Active")),
+            );
+        } else {
+            let installed = selected_model.is_some_and(|m| enabled(m, "installed"));
+            line = line.child(action(
+                if installed { "Use model" } else { "Download" },
+                "POST",
+                "api/search/models".into(),
+                id.clone(),
+            ));
+            if installed {
+                line = line.child(confirm(s, "Remove", "api/search/models".into(), id));
+            }
+        }
+        box_ = box_.child(line);
+    } else if !next.is_null() {
+        let id = json!({"id":next["id"]});
+        let status = if let Some(err) = next["error"].as_str() {
+            err.to_owned()
+        } else if let Some(loaded) = next["download"]["loaded"].as_u64() {
+            format!("Downloading · {}", storage::bytes(loaded))
         } else {
             "Preparing index…".into()
         };
-        page = page.child(entry(&status, action("Cancel", "DELETE", "api/search/models".into(), json!({"id":id}))));
-    }
-    if s.menu == "models" {
-        page = page.child(
-            text_input(&s.input, tok::type_::BODY)
-                .key("settings-model-id")
-                .h(36.)
-                .px(8.)
-                .color(tok::theme(true).text)
-                .label("Search or enter Hugging Face model ID")
-                .placeholder("Search or enter Hugging Face model ID", tok::theme(true).text_secondary)
-                .on_edit(|s: &mut State| &mut s.settings.input),
-        );
-        let filter = s.input.text.trim().to_lowercase();
-        for m in models
-            .iter()
-            .filter(|m| format!("{} {}", field(m, "id"), field(m, "name")).to_lowercase().contains(&filter))
-        {
-            let body = json!({"id":m["id"]});
-            let controls = if enabled(m, "active") {
-                heading("Active")
-            } else if enabled(m, "installed") {
-                row().child(action("Use", "POST", "api/search/models".into(), body.clone())).child(confirm(
-                    s,
-                    "Remove",
-                    "api/search/models".into(),
-                    body,
-                ))
-            } else {
-                action("Download", "POST", "api/search/models".into(), body)
-            };
-            page = page.child(entry(field(m, "name"), controls));
+        let mut line = row().w_full().gap(8.).items_center().child(heading(&status).shrink().grow(1.));
+        if next["error"].is_string() {
+            line = line.child(action("Retry", "POST", "api/search/models".into(), id.clone()));
         }
-        if s.input.text.trim().contains('/') && !models.iter().any(|m| field(m, "id") == s.input.text.trim()) {
-            page = page.child(action(
-                "Download model",
-                "POST",
-                "api/search/models".into(),
-                json!({"id":s.input.text.trim()}),
-            ));
-        }
+        box_ = box_.child(line.child(action("Cancel", "DELETE", "api/search/models".into(), id)));
     }
-    page
+    col().gap(8.).child(heading("Models")).child(box_)
 }

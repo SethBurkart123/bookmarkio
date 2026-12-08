@@ -1,15 +1,62 @@
 use super::*;
 
-pub(super) fn account_pane(s: &Settings, p: &Value, a: &Value) -> El {
-    let id = field(a, "id");
+pub(super) fn account_row(state: &State, a: &Value) -> El {
+    let id = field(a, "id").to_owned();
     let path = format!("api/accounts/{id}");
-    let display = a["label"].as_str().or(a["identity"]["name"].as_str()).unwrap_or(id);
-    let mut controls = row().items_center();
+    let display = a["label"].as_str().or(a["identity"]["name"].as_str()).unwrap_or(&id);
+    let mut controls = row()
+        .gap(6.)
+        .items_center()
+        .child(icons::icon(state, "Bookmark"))
+        .child(heading(&format!("{}", a["count"].as_u64().unwrap_or(0))));
     if field(a, "status") == "needs_auth" {
         controls = controls.child(action("Sign in again", "POST", format!("{path}/signin"), json!({})));
     }
-    controls = controls.child(confirm(s, "Remove", path.clone(), Value::Null));
-    let mut out = col().gap(5.).child(entry(display, controls));
+    let name = display.to_owned();
+    let removal = if state.settings.confirm == format!("{path}null") {
+        confirm(&state.settings, "Remove", path.clone(), Value::Null)
+    } else {
+        let path = path.clone();
+        el().size(32., 32.)
+            .center()
+            .key(format!("remove-{id}"))
+            .role("button")
+            .label("Remove account")
+            .focusable(true)
+            .child(icons::icon(state, "Trash2"))
+            .on_press(move |s: &mut State| s.settings.confirm = format!("{path}null"))
+    };
+    row()
+        .min_h(48.)
+        .gap(8.)
+        .items_center()
+        .px(12.)
+        .radius(12.)
+        .border(1., rune::color::hex("#353535").unwrap())
+        .child(icons::scope(state, field(a, "plugin")))
+        .child(button(&name, false, move |s| s.settings.account_choice = id.clone()).grow(1.).shrink())
+        .child(controls)
+        .child(removal)
+}
+
+fn group(title: &str, rows: Vec<El>) -> El {
+    col().gap(8.).child(row().h(28.).items_center().pl(4.).child(heading(title))).child(
+        col()
+            .w_full()
+            .gap(1.)
+            .radius(12.)
+            .clip_rounded(12.)
+            .border(1., rune::color::hex("#343434").unwrap())
+            .fill(rune::color::hex("#343434").unwrap())
+            .children(rows.into_iter().map(|e| e.min_h(48.).radius(0.))),
+    )
+}
+
+pub(super) fn account_pane(state: &State, p: &Value, a: &Value) -> El {
+    let s = &state.settings;
+    let id = field(a, "id");
+    let path = format!("api/accounts/{id}");
+    let mut out = col().pt(24.).gap(32.);
     if let Some(error) = a["lastError"].as_str() {
         out = out.child(heading(error));
     }
@@ -23,6 +70,8 @@ pub(super) fn account_pane(s: &Settings, p: &Value, a: &Value) -> El {
         format!("Syncing {feed}…")
     };
     let sync = format!("{path}/sync");
+    let off = values(&a["feedsOff"]);
+    let locked = matches!(field(a, "status"), "needs_auth" | "paused");
     let buttons = if running {
         row().items_center().gap(6.).child(Spinner::new().size(16.).build(&Kit::neutral(true))).child(action(
             "Stop sync",
@@ -31,46 +80,113 @@ pub(super) fn account_pane(s: &Settings, p: &Value, a: &Value) -> El {
             json!({}),
         ))
     } else {
-        row().items_center().child(action("Sync now", "POST", sync.clone(), json!({}))).child(menu(s, id, ""))
+        let mut options = rune::PopupMenu::new().item(rune::PopupItem::new("all", "Resync all history"));
+        for f in values(&a["feeds"]).iter().filter(|f| !off.contains(&f["id"])) {
+            options = options.item(rune::PopupItem::new(format!("feed:{}", field(f, "id")), field(f, "name")));
+        }
+        let trigger = format!("sync-options-{id}");
+        let arrow = el()
+            .key(&trigger)
+            .role("button")
+            .label("More sync options")
+            .focusable(true)
+            .size(28., 30.)
+            .center()
+            .child(icons::icon(state, "ChevronDown"))
+            .on_press_tx(move |_: &mut State, tx| {
+                let sync = sync.clone();
+                tx.popup_menu(options.clone(), &trigger, move |s: &mut State, pick, _| {
+                    let Some(pick) = pick else { return };
+                    let mut query = url::form_urlencoded::Serializer::new(String::new());
+                    query.append_pair("mode", "complete");
+                    if let Some(id) = pick.strip_prefix("feed:") {
+                        query.append_pair("feed", id);
+                    }
+                    send(s, "POST", &format!("{sync}?{}", query.finish()), json!({}));
+                });
+            });
+        row()
+            .items_center()
+            .disabled(locked)
+            .radius(8.)
+            .border(1., rune::color::hex("#414141").unwrap())
+            .child({
+                let path = format!("{path}/sync");
+                row()
+                    .h(30.)
+                    .px(8.)
+                    .gap(5.)
+                    .items_center()
+                    .key(format!("sync-now-{id}"))
+                    .role("button")
+                    .label("Sync now")
+                    .focusable(true)
+                    .child(icons::icon(state, "RefreshCw"))
+                    .child(text("Sync now").font(tok::type_::BODY).color(tok::theme(true).text))
+                    .on_press(move |s: &mut State| send(s, "POST", &path, json!({})))
+            })
+            .child(el().w(1.).h(30.).fill(rune::color::hex("#414141").unwrap()))
+            .child(arrow)
     };
-    out = out
-        .child(section("Sync"))
-        .child(
+    out = out.child(group(
+        "Sync",
+        vec![
             toggle("Auto-sync", enabled(a, "enabled"), "PATCH", path.clone(), json!({"enabled":!enabled(a,"enabled")}))
                 .help("Check for new posts about once a day. Turn off to sync manually. Saved posts remain available."),
-        )
-        .child(entry(&label, buttons));
-    let off = values(&a["feedsOff"]);
+            entry(&label, buttons),
+        ],
+    ));
     if field(a, "status") == "paused" {
         out = out.child(action("Resume", "POST", format!("{path}/resume"), json!({})));
     }
-    if s.menu == id {
-        out = out.child(action("Resync all history", "POST", format!("{sync}?mode=complete"), json!({})));
-        for f in values(&a["feeds"]).iter().filter(|f| !off.contains(&f["id"])) {
-            let query = url::form_urlencoded::Serializer::new(String::new())
-                .append_pair("mode", "complete")
-                .append_pair("feed", field(f, "id"))
-                .finish();
-            out = out.child(action(
-                &format!("Resync {}", field(f, "name")),
-                "POST",
-                format!("{sync}?{query}"),
-                json!({}),
-            ));
-        }
-    }
-    out = out.child(section("What to save"));
+    let mut feeds = Vec::new();
     for f in values(&a["feeds"]) {
         let on = !off.contains(&f["id"]);
         let mut updated: Vec<_> = off.iter().filter(|id| **id != f["id"]).cloned().collect();
         if on {
             updated.push(f["id"].clone());
         }
-        out = out.child(toggle(field(f, "name"), on, "PATCH", path.clone(), json!({"feedsOff":updated})));
+        let label = field(f, "name");
+        let iconscope = format!("{}/{label}", p["id"].as_str().unwrap_or(""));
+        feeds.push(
+            row()
+                .px(16.)
+                .gap(12.)
+                .items_center()
+                .fill(tok::theme(true).card)
+                .child(icons::scope(state, &iconscope))
+                .child(text(label.to_owned()).font(tok::type_::BODY).grow(1.).shrink().color(tok::theme(true).text))
+                .child(switch_control(label, on, "PATCH", path.clone(), json!({"feedsOff":updated}))),
+        );
     }
-    if p["full"].is_array() {
-        out =
-            out.child(toggle("Load full posts", enabled(a, "full"), "PATCH", path, json!({"full":!enabled(a,"full")})));
+    if let Some(features) = p["full"].as_array() {
+        let mut chips = row().w_full().gap(4.).flex_wrap();
+        for feature in features.iter().filter_map(Value::as_str).chain(["40 per sync"]) {
+            chips = chips.child(
+                row().px(5.).py(2.).radius(4.).fill(rune::color::hex("#292929").unwrap()).child(heading(feature)),
+            );
+        }
+        feeds.push(
+            row()
+                .px(16.)
+                .py(8.)
+                .gap(12.)
+                .items_center()
+                .fill(tok::theme(true).card)
+                .child(icons::icon(state, "ScrollText"))
+                .child(col().grow(1.).shrink().gap(5.).child(heading("Load full posts")).child(chips))
+                .child(switch_control(
+                    "Load full posts",
+                    enabled(a, "full"),
+                    "PATCH",
+                    path,
+                    json!({"full":!enabled(a,"full")}),
+                )),
+        );
+    }
+
+    if !feeds.is_empty() {
+        out = out.child(group("What to save", feeds));
     }
     if enabled(p, "canImport") {
         out = out.child(section("Import")).child(entry("Bookmarks file", import_file(id)));

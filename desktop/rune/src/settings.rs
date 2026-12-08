@@ -3,7 +3,7 @@ mod connections;
 mod search;
 mod storage;
 use super::{State, button, dialog, field, get, icons};
-use accounts::{account_pane, import_file};
+use accounts::{account_pane, account_row, import_file};
 use rune::{El, Latest, ScrollSpec, TextEdit, Waker, col, el, row, text, text_input, tok};
 use rune_kit::{Kit, Spinner, Switch};
 use search::search;
@@ -29,6 +29,10 @@ pub struct Settings {
     data: Data,
     input: TextEdit,
     menu: String,
+    narrow_pane: bool,
+    account_choice: String,
+    model_picker: rune_kit::ComboboxState,
+    model_choice: String,
     confirm: String,
     error: String,
     busy: bool,
@@ -45,6 +49,10 @@ impl Default for Settings {
             data: Data::default(),
             input: TextEdit::new(""),
             menu: String::new(),
+            narrow_pane: false,
+            account_choice: String::new(),
+            model_picker: Default::default(),
+            model_choice: String::new(),
             confirm: String::new(),
             error: String::new(),
             busy: false,
@@ -64,6 +72,13 @@ fn endpoint(base: &Url, path: &str) -> Url {
     base.join(path).expect("settings API path")
 }
 impl Settings {
+    pub fn platform(&mut self, base: &Url, id: &str) {
+        self.select(id);
+        self.open(base);
+    }
+    pub fn stop_sync(&mut self, base: &Url, id: &str) {
+        self.send(base, "POST", &format!("api/accounts/{id}/cancel"), json!({}));
+    }
     pub fn set_waker(&mut self, w: Waker) {
         self.load.set_waker(w.clone());
         self.update.set_waker(w);
@@ -76,11 +91,16 @@ impl Settings {
         } else {
             self.connections = Default::default();
             self.visible = true;
+            self.narrow_pane = false;
             self.refresh(base, false);
         }
     }
     fn select(&mut self, page: &str) {
         self.page = page.into();
+        self.narrow_pane = true;
+        self.account_choice.clear();
+        self.model_picker = Default::default();
+        self.model_choice.clear();
         self.connections = Default::default();
         self.menu.clear();
         self.confirm.clear();
@@ -218,7 +238,8 @@ fn nav(state: &State, name: &str, id: &str) -> El {
     let icon = match id.as_str() {
         "storage" => icons::icon(state, "HardDrive"),
         "add-platform" | "add-search" => icons::icon(state, "Plus"),
-        "search" | "semantic" | "keyword" | "fuzzy" | "cross-encoder" => icons::icon(state, "Search"),
+        "semantic" => icons::icon(state, "Sparkles"),
+        "search" | "keyword" | "fuzzy" | "cross-encoder" => icons::icon(state, "Search"),
         _ => icons::scope(state, &id),
     };
     let t = tok::theme(true);
@@ -269,14 +290,17 @@ fn switch_theme() -> Kit {
     kit.c.layer_04 = rune::color::hex("#303030").unwrap();
     kit
 }
-fn toggle(label: &str, on: bool, method: &'static str, path: String, payload: Value) -> El {
+fn switch_control(label: &str, on: bool, method: &'static str, path: String, payload: Value) -> El {
     let switch = Switch::new(on)
         .flat()
         .label(label)
         .hide_label()
         .on_toggle(move |s: &mut State| send(s, method, &path, payload.clone()))
         .build(&switch_theme());
-    entry(label, switch.key(format!("settings-toggle-{label}")))
+    switch.key(format!("settings-toggle-{label}"))
+}
+fn toggle(label: &str, on: bool, method: &'static str, path: String, payload: Value) -> El {
+    entry(label, switch_control(label, on, method, path, payload))
 }
 fn menu(s: &Settings, id: &str, name: &str) -> El {
     let key = id.to_string();
@@ -317,9 +341,11 @@ fn fields(s: &Settings, plugin: &Value) -> El {
 pub fn view(state: &State, size: (f32, f32)) -> El {
     let s = &state.settings;
     let scroll = ScrollSpec { stick_bottom: false };
+    let narrow = size.0 < 640.;
+    let mut overlays = Vec::new();
     let mut navlist = col()
         .key("settings-navigation")
-        .w((size.0 * 0.23).clamp(138., 240.))
+        .w(if narrow { (size.0 - 34.).max(1.) } else { 240. })
         .h_full()
         .px(12.)
         .pt(24.)
@@ -417,8 +443,10 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
     } else if let Some(p) = plugins.iter().find(|p| field(p, "id") == s.page) {
         name = field(p, "name").into();
         let mut out = col().gap(8.);
-        for a in accounts.iter().filter(|a| a["plugin"] == p["id"]) {
-            out = out.child(account_pane(s, p, a));
+        let own: Vec<_> = accounts.iter().filter(|a| a["plugin"] == p["id"]).collect();
+        let selected = own.iter().copied().find(|a| a["id"] == s.account_choice).or(own.first().copied());
+        for a in &own {
+            out = out.child(account_row(state, a));
         }
         if p["loginUrl"].is_string() {
             out = out.child(menu(s, "signin", "Add account"));
@@ -449,23 +477,26 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
             }
             if p["available"] == false {
                 out = out.child(heading("Not found on this Mac"));
-            } else if !enabled(p, "canSync") && !enabled(p, "canImport") && !p["loginUrl"].is_string() {
-                out = out.child(heading("Links you add are saved here."));
             }
+        }
+        if let Some(a) = selected {
+            out = out.child(account_pane(state, p, a));
         }
         out.child(fields(s, p))
     } else {
         if s.page == "search" {
             name = "Search".into();
         }
-        search(s)
+        search(state, &mut overlays)
     };
     let mut body = col()
         .key(format!("settings-pane-{}", s.page))
         .grow(1.)
         .shrink()
         .h_full()
-        .padding(24.)
+        .px(if narrow { 16. } else { 24. })
+        .pt(if narrow { 4. } else { 24. })
+        .pb(24.)
         .gap(36.)
         .scroll(scroll)
         .child(
@@ -474,7 +505,11 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
                 .items_center()
                 .gap(12.)
                 .child(el().size(40., 40.).radius(12.).center().border(1., rune::color::hex("#353535").unwrap()).child(
-                    if s.page == "storage" { icons::icon(state, "HardDrive") } else { icons::scope(state, &s.page) },
+                    match s.page.as_str() {
+                        "storage" => icons::icon(state, "HardDrive"),
+                        "semantic" => icons::icon(state, "Sparkles"),
+                        _ => icons::scope(state, &s.page),
+                    },
                 ))
                 .child({
                     let mut text = col().grow(1.).child(title(&name));
@@ -485,17 +520,7 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
                     }
                     text
                 })
-                .child(
-                    el().key("settings-close")
-                        .role("button")
-                        .label("Close settings")
-                        .focusable(true)
-                        .size(32., 32.)
-                        .radius(16.)
-                        .center()
-                        .child(icons::icon(state, "X"))
-                        .on_press(|s: &mut State| s.settings.visible = false),
-                ),
+                .pr(40.),
         );
     if !s.error.is_empty() {
         body = body.child(heading(&s.error));
@@ -503,10 +528,39 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
     if s.busy {
         body = body.child(heading("Saving…"));
     }
-    let panel = row()
-        .w((size.0 - 32.).clamp(1., 880.))
-        .h((size.1 - 32.).clamp(1., 640.))
-        .child(navlist)
-        .child(body.child(pane));
+    let mut panel = row().w((size.0 - 32.).clamp(1., 880.)).h(if narrow {
+        (size.1 - 48.).max(1.)
+    } else {
+        (size.1 - 32.).clamp(1., 640.)
+    });
+    if !narrow || !s.narrow_pane {
+        panel = panel.child(navlist);
+    }
+    if !narrow || s.narrow_pane {
+        let mut content = col().grow(1.).shrink().h_full();
+        if narrow {
+            content = content.child(
+                button("‹  Settings", false, |s| s.settings.narrow_pane = false)
+                    .mt(12.)
+                    .ml(12.)
+                    .key("settings-back")
+                    .label("Settings")
+                    .focusable(true),
+            );
+        }
+        panel = panel.child(content.child(body.child(pane)));
+    }
+    panel = panel.child(
+        el().key("settings-close")
+            .pin(None, Some(28.), Some(20.), None)
+            .size(32., 32.)
+            .center()
+            .role("button")
+            .label("Close settings")
+            .focusable(true)
+            .child(icons::icon(state, "X"))
+            .on_press(|s: &mut State| s.settings.visible = false),
+    );
+    let panel = panel.children(overlays);
     dialog::show("settings", "Settings", "open-settings", col().center(), panel, false, |s| s.settings.visible = false)
 }
