@@ -87,12 +87,12 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
   prioritize = id => { first = id; add(id); };
   const legacy = !store.setting("handoffReadsMarked", false);
   const backfill = !store.setting("webPreviewsMarked", false);
-  for (const b of store.bookmarks()) {
+  if (backfill || legacy) for (const b of store.bookmarks()) {
     const needsPreview = backfill && b.plugin === "web" && !b.attachments.some(a => a.type === "image");
     if (needsPreview || legacy && !b.collections.length && store.memberships(b.id).some(m => m.plugin !== b.plugin || m.collection === "Imported"))
       store.saveBookmark({ ...b, needsPageRead: true });
-    add(b.id);
   }
+  for (const id of store.bookmarkIds()) add(id);
   if (backfill) store.setSetting("webPreviewsMarked", true);
   if (legacy) store.setSetting("handoffReadsMarked", true);
   subscribe(e => e.type === "bookmark" && add(e.id));

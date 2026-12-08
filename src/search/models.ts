@@ -69,7 +69,7 @@ export function createModels(library: string[] | undefined, hooks: { reindex(): 
       const spec = (mine.spec = await specOf(mine.id));
       if (next !== mine) return;
       save({ next: spec });
-      mine.engine = createSemantic({ ...spec, cpu: true }, store.bookmarks().map(b => b.id), (p) => {
+      mine.engine = createSemantic({ ...spec, cpu: true }, store.bookmarkIds(), (p) => {
         mine.download = p;
         hooks.report();
       });
@@ -160,7 +160,7 @@ export function createModels(library: string[] | undefined, hooks: { reindex(): 
     settle() {
       const mine = next;
       if (!mine?.ready || mine.error) return;
-      const missing = store.bookmarks().filter(b => !mine.engine!.has(b.id)).length;
+      const missing = store.bookmarkIds().filter(id => !mine.engine!.has(id)).length;
       if (missing) mine.error = `Indexing stopped with ${missing} bookmarks left`;
       else {
         // A fresh engine on the same index takes the GPU the old one gives up.

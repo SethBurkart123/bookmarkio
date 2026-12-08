@@ -184,7 +184,7 @@ export const store = {
   /** Every account with how many bookmarks it has saved. */
   listAccounts(): (Account & { count: number })[] {
     return db
-      .query<Doc & { count: number }, []>("SELECT a.doc, count(DISTINCT m.bookmark) AS count FROM accounts a LEFT JOIN memberships m ON m.account = a.id GROUP BY a.id ORDER BY a.id")
+      .query<Doc & { count: number }, []>("SELECT a.doc, (SELECT count(DISTINCT m.bookmark) FROM memberships m WHERE m.account = a.id) AS count FROM accounts a ORDER BY a.id")
       .all()
       .map((r) => ({ ...toAccount(r), count: r.count }));
   },
@@ -263,6 +263,11 @@ export const store = {
       }
     })();
     emit({ type: "bookmark", id: b.id, accountId: b.accountId });
+  },
+
+  /** The default feed order, from the posted index without loading bookmark documents. */
+  bookmarkIds(): string[] {
+    return db.query<{ id: string }, []>(`SELECT b.id FROM bookmarks b ORDER BY ${SORTS.posted} DESC, b.id DESC`).all().map(b => b.id);
   },
 
   /** Newest posted first, or by sort with ties by id. With ids: exactly those, in the given order unless sort is set. */

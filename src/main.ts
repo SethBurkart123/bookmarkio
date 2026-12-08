@@ -9,7 +9,7 @@ import { createSync } from "./sync";
 
 const access = createAccess();
 moveLinks();
-const index = createSearchIndex(store.bookmarks().map((b) => b.id));
+const index = createSearchIndex(store.bookmarkIds());
 const media = createMedia();
 const sync = createSync({ access, media, index });
 void index.reindex(); // every engine skips what it has, so only a new, swapped or cancelled index is built
