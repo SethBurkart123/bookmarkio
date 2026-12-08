@@ -580,7 +580,7 @@ export function serve(deps: Deps, port = PORT) {
       store.saveBookmark(b);
       return [b];
     })).immediate();
-    for (const b of changed) await deps.index.upsert(b);
+    await Promise.all(changed.map(b => deps.index.upsert(b)));
     return c.json({ applied: changed.length });
   });
   app.post("/api/bookmarks/bulk", async c => {

@@ -526,7 +526,7 @@ async function libraryView(show) {
       "div",
       { className: "page" },
       state.views.length > 0 && h("div", { className: "filters", role: "group", "aria-label": "Smart views" }, state.views.map((v) =>
-        h("button", { type: "button", className: f.view === v.id ? "chip active" : "chip", "aria-pressed": String(f.view === v.id), onclick: () => ((f.view = f.view === v.id ? "" : v.id), route()) }, v.name, h("span", { className: "muted" }, ` ${v.count}`)),
+        h("button", { type: "button", className: f.view === v.id ? "chip active" : "chip", "aria-pressed": String(f.view === v.id), onclick: () => ((f.view = f.view === v.id ? "" : v.id), route()) }, v.name, h("span", { className: "muted" }, v.count)),
       )),
       !f.view && search,
       !f.view && h(

@@ -193,7 +193,7 @@ function App() {
             <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter}>
               <ViewsGroup />
               <NotesTree selected={page} />
-              <RediscoverGroup plugins={plugins} />
+              {facets?.plugins.length ? <RediscoverGroup plugins={plugins} /> : null}
             </Filters>
           )}
         </SidebarContent>

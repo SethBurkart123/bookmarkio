@@ -13,24 +13,30 @@ export async function suggestions(index: SearchIndex): Promise<Suggestion[]> {
     )
     .all();
   const profiles = new Map<string, Map<string, number>>();
+  for (const tag of Object.keys(store.setting("tags", {}))) profiles.set(tag, new Map());
+  if (!profiles.size && rows.every(row => row.tags === "[]")) return [];
   const frequency = new Map<string, number>();
+  const candidates = new Map<Row, Set<string>>();
   for (const row of rows) {
     const terms = words(row.title + " " + row.text);
     for (const word of terms) frequency.set(word, (frequency.get(word) ?? 0) + 1);
+    if (row.tags === "[]") {
+      candidates.set(row, terms);
+      continue;
+    }
     for (const tag of JSON.parse(row.tags) as string[]) {
       const profile = profiles.get(tag) ?? new Map<string, number>();
       for (const word of terms) profile.set(word, (profile.get(word) ?? 0) + 1);
       profiles.set(tag, profile);
     }
   }
-  for (const tag of Object.keys(store.setting("tags", {}))) if (!profiles.has(tag)) profiles.set(tag, new Map());
-  const candidates = rows.filter((r) => r.tags === "[]");
-  if (!candidates.length || !profiles.size) return [];
+  if (!candidates.size) return [];
   const scores = new Map<string, Suggestion>();
   const offer = (r: Row, tag: string, score: number) => {
     if (score > (scores.get(r.id)?.score ?? 0)) scores.set(r.id, { id: r.id, title: r.title || r.text.slice(0, 100) || r.id, tag, score });
   };
-  const idf = (word: string) => Math.log(1 + rows.length / (frequency.get(word) ?? 1));
+  for (const [word, count] of frequency) frequency.set(word, Math.log1p(rows.length / count));
+  const idf = (word: string) => frequency.get(word) ?? Math.log1p(rows.length);
   const inverted = new Map<string, [string, number][]>();
   for (const [tag, profile] of profiles) {
     for (const word of words(tag)) profile.set(word, (profile.get(word) ?? 0) + 3);
@@ -42,8 +48,7 @@ export async function suggestions(index: SearchIndex): Promise<Suggestion[]> {
       inverted.set(word, matches);
     }
   }
-  for (const row of candidates) {
-    const terms = words(row.title + " " + row.text);
+  for (const [row, terms] of candidates) {
     const total = new Map<string, number>();
     let sum = 0;
     for (const word of terms) {
@@ -57,7 +62,7 @@ export async function suggestions(index: SearchIndex): Promise<Suggestion[]> {
     }
   }
   if (index.semanticMatches) {
-    const byId = new Map(candidates.map((r) => [r.id, r]));
+    const byId = new Map(Array.from(candidates.keys(), r => [r.id, r]));
     for (const tag of profiles.keys()) {
       const hits = await index.semanticMatches(tag, 12);
       hits.forEach(({ id }, rank) => {
@@ -79,15 +84,15 @@ export function rediscover(seed: string) {
   const now = new Date();
   const cutoff = now.getTime() - 30 * 86400_000;
   const rows = db
-    .query<{ id: string; saved_at: string }, [string, number]>(
-      `SELECT b.id,b.saved_at FROM bookmarks b LEFT JOIN bookmark_visits v ON v.id=b.id
-    WHERE b.saved_at < ? AND NOT coalesce(b.doc->>'$.archived',0) AND (v.visited IS NULL OR v.visited < ?)`,
+    .query<{ id: string; eligible_since: string }, [string, number]>(
+      `SELECT b.id, min(b.saved_at, coalesce(b.doc->>'$.createdAt', b.saved_at)) AS eligible_since
+    FROM bookmarks b LEFT JOIN bookmark_visits v ON v.id=b.id WHERE eligible_since < ? AND NOT coalesce(b.doc->>'$.archived',0) AND (v.visited IS NULL OR v.visited < ?)`,
     )
     .all(new Date(cutoff).toISOString(), cutoff);
   const anniversary = now.toISOString().slice(5, 10);
   const preview = db.query<Rediscovered, [string]>("SELECT id,plugin,doc->>'$.url' AS url,doc->>'$.title' AS title FROM bookmarks WHERE id=?");
   return rows
-    .map((r) => ({ id: r.id, anniversary: r.saved_at.slice(5, 10) === anniversary, order: Bun.hash(seed + "\n" + r.id) }))
+    .map((r) => ({ id: r.id, anniversary: r.eligible_since.slice(5, 10) === anniversary, order: Bun.hash(seed + "\n" + r.id) }))
     .sort((a, b) => Number(b.anniversary) - Number(a.anniversary) || (a.order < b.order ? -1 : 1))
     .slice(0, 7)
     .map((r) => preview.get(r.id)!);

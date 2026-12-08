@@ -472,6 +472,8 @@ test("auto-tag reviews existing tags and preserves later manual edits; rediscove
     expect(store.bookmark(pending.id)?.tags).toEqual(["Bonsai"]);
     expect(await apply()).toEqual({ applied: 0 });
     expect(await ids("/api/rediscover?seed=test")).not.toContain(recent.id);
+    store.saveBookmark({ ...recent, createdAt: new Date().toISOString().replace(/^\d{4}/, "2001") });
+    expect(await ids("/api/rediscover?seed=test")).toContain(recent.id);
     expect(await ids("/api/rediscover?seed=test")).not.toContain(archived.id);
     await api("/api/bookmarks/" + encodeURIComponent(pending.id) + "?view=detail");
     expect(await ids("/api/rediscover?seed=test")).not.toContain(pending.id);
