@@ -256,7 +256,8 @@ export function createSearchIndex(library?: string[]): SearchIndex {
       for (const engine of enabled()) {
         if (id && engine.id !== id) continue;
         const r = runner(engine.id);
-        for (const b of bookmarks) if (!r.urgent.has(b.id)) r.backlog.set(b.id, b);
+        const pending = engine === semantic.engine ? (await attempt(engine, async () => semantic.pending(bookmarks))) ?? bookmarks : bookmarks;
+        for (const b of pending) if (!r.urgent.has(b.id)) r.backlog.set(b.id, b);
         r.total = r.backlog.size;
         r.eta = track((r.pace = []), 0, r.total);
         start(engine, r);

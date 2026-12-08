@@ -51,6 +51,7 @@ export const fileOf = (dir: string, id: string) => join(dir, id === DEFAULT_SPEC
 /** One model's index. library: every bookmark id, so entries of deleted bookmarks are dropped when it opens. */
 export function createSemantic(spec: Spec, library?: string[], onProgress?: (p: { loaded: number; total: number }) => void): SearchEngine & {
   has(id: string): boolean;
+  pending(bookmarks: Bookmark[], dir: string): Bookmark[];
   probe(): Promise<void>;
   close(): void;
 } {
@@ -83,32 +84,39 @@ export function createSemantic(spec: Spec, library?: string[], onProgress?: (p: 
     }
   }
 
+  function input(b: Bookmark) {
+    const body = bodyOf(b);
+    const text = gemma ? `title: ${b.title || "none"} | text: ${body}` : `${b.title ?? ""}\n${body}`.trim();
+    const media = spec.media ? b.attachments.filter(a => a.path && a.type !== "other") : [];
+    const passages: ReturnType<typeof transcriptCues> = [];
+    for (const cue of transcriptCues(b.transcript)) {
+      const last = passages.at(-1);
+      if (last && cue.start >= last.start && cue.start - last.start < 20 && cue.start <= last.end + 1) {
+        last.text += " " + cue.text;
+        last.end = Math.max(last.end, cue.end);
+      } else passages.push(cue);
+    }
+    // The model truncates its input. Give later paragraphs their own vectors so the last page can match.
+    const document = documentText(b);
+    const base = [text, media.map(a => [a.type, a.path, a.bytes])];
+    const hash = Bun.hash(JSON.stringify([...base, ...(passages.length ? [passages] : []), ...(document ? [document] : [])])).toString(36);
+    // A pre-passages index already contains the same text and media embeddings.
+    const entry = entries.get(b.id);
+    const legacy = entry && entry.hash !== hash && entry.hash === Bun.hash(JSON.stringify(base)).toString(36) ? entry : undefined;
+    return { b, text: b.title || body.trim() ? text : "", hash, media, passages, document, legacy };
+  }
+
   async function indexBatch(bookmarks: Bookmark[], ctx: SearchContext) {
-    const batch = bookmarks.flatMap(b => {
-      const body = bodyOf(b);
-      const text = gemma ? `title: ${b.title || "none"} | text: ${body}` : `${b.title ?? ""}\n${body}`.trim();
-      const media = spec.media ? b.attachments.filter(a => a.path && a.type !== "other") : [];
-      const passages: ReturnType<typeof transcriptCues> = [];
-      for (const cue of transcriptCues(b.transcript)) {
-        const last = passages.at(-1);
-        if (last && cue.start >= last.start && cue.start - last.start < 20 && cue.start <= last.end + 1) {
-          last.text += " " + cue.text;
-          last.end = Math.max(last.end, cue.end);
-        } else passages.push(cue);
-      }
-      // The model truncates its input. Give later paragraphs their own vectors so the last page can match.
-      const document = documentText(b);
-      const hash = Bun.hash(JSON.stringify([text, media.map(a => [a.type, a.path, a.bytes]), ...(passages.length ? [passages] : []), ...(document ? [document] : [])])).toString(36);
-      return entries.get(b.id)?.hash === hash ? [] : [{ b, text: b.title || body.trim() ? text : "", hash, media, passages, document }];
-    });
-    const texts = batch.map(item => item.text).filter(Boolean);
+    const batch = bookmarks.map(input).filter(item => entries.get(item.b.id)?.hash !== item.hash);
+    const texts = batch.filter(item => !item.legacy).map(item => item.text).filter(Boolean);
     const rows = texts.length ? await embed({ texts }, ctx) : undefined;
     const dims = rows ? rows.length / texts.length : 0;
     let row = 0;
-    for (const { b, text, hash, media, passages, document } of batch) {
-      const vectors = text ? [rows!.subarray(row, row + dims)] : [];
-      row += vectors.length * dims;
-      const offsets: (Moment | null)[] = vectors.map(() => null);
+    for (const { b, text, hash, media, passages, document, legacy } of batch) {
+      const oldWidth = legacy?.offsets.length ? legacy.vectors.length / legacy.offsets.length : 0;
+      const vectors = text ? [legacy ? legacy.vectors.subarray(0, oldWidth) : rows!.subarray(row, row + dims)] : [];
+      if (text && !legacy) row += dims;
+      const offsets: Entry["offsets"] = vectors.map(() => null);
       const chunks: {text: string; offset: Moment | null}[] = passages.map(({text, start, end}) => ({text, offset: {start, end}}));
       for (const [part] of document.matchAll(/[\s\S]{1,1000}(?:\s|$)|[\s\S]{1,1000}/gu)) {
         if (part.trim()) chunks.push({text: part.trim(), offset: null});
@@ -122,7 +130,13 @@ export function createSemantic(spec: Spec, library?: string[], onProgress?: (p: 
           offsets.push(offset);
         });
       }
-      for (const a of media) {
+      if (legacy) {
+        for (let i = text ? 1 : 0; i < legacy.offsets.length; i++) {
+          vectors.push(legacy.vectors.subarray(i * oldWidth, (i + 1) * oldWidth));
+          offsets.push(legacy.offsets[i]!);
+        }
+      }
+      for (const a of legacy ? [] : media) {
         const file = ctx.mediaFile(a);
         if (!file) continue;
         if (a.type === "video" && !Bun.which("ffmpeg")) continue; // shortcut: video windows require a local ffmpeg.
@@ -151,6 +165,11 @@ export function createSemantic(spec: Spec, library?: string[], onProgress?: (p: 
     id: "semantic",
     name: "Semantic",
     has: (id: string) => entries.has(id),
+    pending(bookmarks, dir) {
+      if (!db && !existsSync(fileOf(dir, spec.id))) return bookmarks;
+      open(dir);
+      return bookmarks.filter(b => entries.get(b.id)?.hash !== input(b).hash);
+    },
     /** Loads the model, downloading it first, and checks that it embeds text. */
     async probe() {
       const vector = (await worker.call({ model: spec, texts: ["probe"] }))?.vector;

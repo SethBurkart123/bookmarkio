@@ -131,6 +131,10 @@ export function createModels(library: string[] | undefined, hooks: { reindex(): 
 
   return {
     engine,
+    pending(bookmarks: Parameters<typeof active.pending>[0]) {
+      // Preparing another model still needs the library feed for its own index.
+      return next?.ready && !next.error ? bookmarks : active.pending(bookmarks, dir());
+    },
     /** Adds the model or switches back to an added one, in the background; again on a failed one retries it. */
     use(id: string) {
       cacheOf(id);
