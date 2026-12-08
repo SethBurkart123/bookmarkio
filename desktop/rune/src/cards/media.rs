@@ -751,13 +751,14 @@ impl Media {
                 let src = &g.urls[g.at.get()];
                 panel = panel.fill(color("#000000").alpha(0.82)).center().child(
                     el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                        .label("Close image viewer")
                         .on_press_tx(close.clone()),
                 );
-                let mut frame = el().key("gallery-image").role("image").label(format!(
-                    "Image {} of {}",
-                    g.at.get() + 1,
-                    g.urls.len()
-                ));
+                let mut frame = el()
+                    .key("gallery-image")
+                    .transition(rune::Transition::none())
+                    .role("image")
+                    .label(format!("Image {} of {}", g.at.get() + 1, g.urls.len()));
                 if let Some(image) = images.get(base, src, width, scale)
                     && let Some([w, h]) = image.size()
                 {
@@ -794,19 +795,17 @@ impl Media {
                     }
                 }
                 let original = src.clone();
-                panel
-                    .child(
-                        tool(images, "gallery-original", "Open original", "ArrowUpRight")
-                            .pin(None, Some(16.), Some(54.), None)
-                            .on_press_tx(move |_: &mut S, tx| {
-                                let _ = tx.open_url(&original);
-                            }),
-                    )
-                    .child(
-                        tool(images, "media-close", "Close", "X")
-                            .pin(None, Some(16.), Some(16.), None)
-                            .on_press_tx(close),
-                    )
+                let size = if width >= 640. { 32. } else { 36. };
+                panel.child(
+                    tool(images, "gallery-original", "Open original", "ExternalLink")
+                        .size(size, size)
+                        .fill(color("#000000").alpha(0.5))
+                        .hover_fill(color("#000000").alpha(0.7))
+                        .pin(None, Some(16.), Some(16.), None)
+                        .on_press_tx(move |_: &mut S, tx| {
+                            let _ = tx.open_url(&original);
+                        }),
+                )
             }
         }
     }
