@@ -29,6 +29,13 @@ const COMMANDS: &[(&str, &str)] = &[
     ("Code block", "```\n\n```"),
 ];
 
+#[derive(Clone)]
+struct DraggedEmbed {
+    page: String,
+    at: Range<usize>,
+    markdown: String,
+}
+
 #[derive(Default)]
 pub struct NoteEditor {
     url: String,
@@ -625,6 +632,10 @@ impl NoteEditor {
             }
             return;
         }
+        if self.body.selected().contains('\n') {
+            self.format_blocks(start..end, delim);
+            return;
+        }
         let content = self.body.selected().to_owned();
         if self.body.text[..start].ends_with(delim) && self.body.text[end..].starts_with(delim) {
             self.body
@@ -639,6 +650,131 @@ impl NoteEditor {
         }
         self.edited();
     }
+    fn format_blocks(&mut self, selection: Range<usize>, delim: &str) {
+        let source = &self.body.text;
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        let mut in_code = false;
+        for (event, span) in Parser::new_ext(
+            source,
+            Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH,
+        )
+        .into_offset_iter()
+        {
+            match event {
+                Event::Start(Tag::CodeBlock(_)) => in_code = true,
+                Event::End(pulldown_cmark::TagEnd::CodeBlock) => in_code = false,
+                Event::Text(_) if !in_code => {
+                    let mut from = span.start.max(selection.start);
+                    let to = span.end.min(selection.end);
+                    let refs = &self.refs.in_text;
+                    let first = refs.partition_point(|r| r.at.end <= from);
+                    let mut append = |from: usize, to: usize| {
+                        if from >= to {
+                            return;
+                        }
+                        if let Some(previous) = runs.last_mut().filter(|r| r.end == from) {
+                            previous.end = to;
+                        } else {
+                            runs.push(from..to);
+                        }
+                    };
+                    for atom in refs[first..].iter().take_while(|r| r.at.start < to) {
+                        append(from, atom.at.start);
+                        from = from.max(atom.at.end);
+                    }
+                    append(from, to);
+                }
+                Event::Code(_)
+                    if delim == "`"
+                        && selection.start <= span.start
+                        && span.end <= selection.end =>
+                {
+                    runs.push(span.start + 1..span.end - 1);
+                }
+                _ => {}
+            }
+        }
+        for run in &mut runs {
+            let fragment = &source[run.clone()];
+            let trimmed = fragment.trim_start();
+            run.start += fragment.len() - trimmed.len();
+            run.end = run.start + trimmed.trim_end().len();
+        }
+        runs.retain(|r| !r.is_empty());
+        if runs.is_empty() {
+            return;
+        }
+        let marked = |r: &Range<usize>| {
+            source[..r.start].ends_with(delim) && source[r.end..].starts_with(delim)
+        };
+        let remove = runs.iter().all(marked);
+        let mut range = selection;
+        if remove {
+            range.start = range.start.min(runs[0].start - delim.len());
+            range.end = range.end.max(runs.last().unwrap().end + delim.len());
+        }
+        let mut result = source[range.clone()].to_string();
+        for run in runs.iter().rev() {
+            let a = run.start - range.start;
+            let b = run.end - range.start;
+            if remove {
+                result.replace_range(b..b + delim.len(), "");
+                result.replace_range(a - delim.len()..a, "");
+            } else if !marked(run) {
+                result.insert_str(b, delim);
+                result.insert_str(a, delim);
+            }
+        }
+        self.body.set_selection(range.start, range.end);
+        self.body.insert(&result);
+        self.body
+            .set_selection(range.start, range.start + result.len());
+        self.edited();
+    }
+    fn move_embed(&mut self, from: &DraggedEmbed, target: usize) {
+        let text = &self.body.text;
+        if self.url != from.page || text.get(from.at.clone()) != Some(from.markdown.as_str()) {
+            return;
+        }
+        let mut cut = from.at.clone();
+        let trailing = text[cut.end..]
+            .bytes()
+            .take_while(|&c| c == b'\n')
+            .take(2)
+            .count();
+        cut.end += trailing;
+        if trailing == 0 && cut.end == text.len() {
+            cut.start -= text[..cut.start]
+                .bytes()
+                .rev()
+                .take_while(|&c| c == b'\n')
+                .take(2)
+                .count();
+        }
+        if (cut.start..=cut.end).contains(&target) {
+            return;
+        }
+        let dest = if target < cut.start {
+            target
+        } else {
+            target - cut.len()
+        };
+        let mut reordered = text.clone();
+        reordered.replace_range(cut, "");
+        let at_end = dest == reordered.len();
+        let insert = if at_end {
+            format!("\n\n{}", from.markdown)
+        } else {
+            format!("{}\n\n", from.markdown)
+        };
+        reordered.insert_str(dest, &insert);
+        self.body.break_history_group();
+        self.body.set_selection(0, self.body.text.len());
+        self.body.insert(&reordered);
+        self.body.set_caret(dest + if at_end { 2 } else { 0 });
+        self.edited();
+    }
+
     fn link(&mut self) {
         let Some(entry) = self.href.take() else {
             return;
@@ -771,10 +907,16 @@ impl NoteEditor {
                 return true;
             }
         }
-        if let Some(delim) = [('b', "**"), ('i', "*")]
-            .iter()
-            .find_map(|(c, d)| event.is_command(*c).then_some(*d))
-        {
+        if let Some(delim) = [
+            ('b', false, "**"),
+            ('i', false, "*"),
+            ('s', true, "~~"),
+            ('e', false, "`"),
+        ]
+        .iter()
+        .find_map(|(c, shift, d)| {
+            (event.is_command(*c) && event.mods.shift == *shift).then_some(*d)
+        }) {
             self.format(delim);
             return true;
         }
@@ -921,7 +1063,12 @@ pub fn view_with<S: 'static>(
             },
         )
         .on_key_preview(move |s: &mut S, e, _| get(s).key(e))
-        .on_input_change(move |s: &mut S, _| get(s).edited())
+        .on_input_change(move |s: &mut S, _| {
+            let note = get(s);
+            if note.body.text != note.base_markdown {
+                note.edited();
+            }
+        })
         .on_input_press(move |s: &mut S, p, tx| {
             let Some(at) = p.glyph_offset() else {
                 return false;
@@ -1056,8 +1203,27 @@ pub fn view_with<S: 'static>(
             .on_press(move |s: &mut S| get(s).toggle_task(r.clone()));
         body = body.line_widget(at, 0.1, rune::el().child(cb.absolute(0., -20.)));
     }
+    let has_embeds = note.refs.in_text.iter().any(|r| r.embed);
+    let drop_slot = |target: usize| {
+        rune::el()
+            .w_full()
+            .h(8.)
+            .key(format!("note-drop-{target}"))
+            .on_payload_drop_as(move |s: &mut S, from: &DraggedEmbed, _, _| {
+                get(s).move_embed(from, target)
+            })
+    };
     for &at in &note.margins {
-        body = body.line_widget(at, 6., rune::el());
+        let target = if has_embeds {
+            drop_slot(at + 2)
+        } else {
+            rune::el()
+        };
+        body = body.line_widget(at, 6., target);
+    }
+    if has_embeds {
+        body = body.line_widget(0, 1., drop_slot(0));
+        body = body.line_widget(note.body.text.len(), 1., drop_slot(note.body.text.len()));
     }
     for reference in note.refs.in_text.iter().filter(|r| r.embed) {
         let child = match note.refs.records.get(&reference.key()) {
@@ -1106,11 +1272,29 @@ pub fn view_with<S: 'static>(
                     get(s).embed_heights.insert(measure_key.clone(), height);
                 }
             });
+        let payload = DraggedEmbed {
+            page: note.url.clone(),
+            at: reference.at.clone(),
+            markdown: note.body.text[reference.at.clone()].to_owned(),
+        };
+        let handle = rune::text("⠿")
+            .center()
+            .size(26., 24.)
+            .radius(5.)
+            .fill(kit.c.layer_02)
+            .color(kit.c.text_faint)
+            .label("Move bookmark block")
+            .key(format!("note-drag-{at}"))
+            .group_opacity(0., 1.)
+            .drag_payload(payload.clone());
         let child = col()
             .w_full()
             .hover_group()
+            .key(format!("note-embed-{at}"))
+            .drag_payload(payload)
             .child(child)
-            .child(switch.absolute(4., 4.));
+            .child(switch.absolute(4., 4.))
+            .child(handle.absolute(34., 4.));
         body = body.line_widget(reference.at.start, height, child);
     }
     for (at, image) in &note.images {

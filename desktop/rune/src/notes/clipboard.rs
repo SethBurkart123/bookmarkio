@@ -39,6 +39,10 @@ pub fn paste(clip: &ClipboardContent, literal: bool) -> String {
     let Some(html) = clip.html() else {
         return plain;
     };
+    // Our web editor serializes references to Markdown in plain text and to empty atoms in HTML.
+    if html.contains("data-pm-slice") && !super::refs::references(&plain, &[]).is_empty() {
+        return plain;
+    }
     // A code editor wrapping its plaintext in spans or a pre is still a Markdown paste.
     let rich = html
         .split('<')

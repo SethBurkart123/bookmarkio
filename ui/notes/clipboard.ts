@@ -35,11 +35,12 @@ export const pasteMarkdown = Extension.create({
         props: {
           handleDOMEvents: {
             paste(view, event) {
-              const text = event.clipboardData?.getData("text/plain") ?? "";
+              const markdown = event.clipboardData?.getData("text/markdown");
+              const text = markdown || event.clipboardData?.getData("text/plain") || "";
               const html = event.clipboardData?.getData("text/html");
               // ProseMirror's own flag for Cmd/Ctrl+Shift+V.
               const literal = (view as unknown as { input: { shiftKey: boolean } }).input.shiftKey;
-              if (!text || literal || view.state.selection.$from.parent.type.spec.code || (html && !isWrapper(html))) return false;
+              if (!text || literal || view.state.selection.$from.parent.type.spec.code || (!markdown && html && !isWrapper(html))) return false;
               const doc = editor.markdown!.parse(text);
               if (isProse(doc)) return false;
               const { content } = editor.schema.nodeFromJSON(doc);
