@@ -14,6 +14,20 @@ enum Entry {
 }
 type ImageKey = (String, u32);
 
+// Reuse the thumbnail already drawn in the list while its detail-sized image decodes.
+fn preview(entries: &HashMap<ImageKey, Entry>, mut key: ImageKey) -> Option<Image> {
+    while key.1 > 1 {
+        key.1 /= 2;
+        if let Some(Entry::Ready(_, image)) = entries.get(&key)
+            && image.is_ready()
+            && image.error().is_none()
+        {
+            return Some(image.clone());
+        }
+    }
+    None
+}
+
 /// Rune loads local bytes. Use a small HTTP worker pool for server media and remote thumbnails.
 pub struct Images {
     cache: Arc<ImageCache>,
@@ -130,12 +144,17 @@ impl Images {
         match entries.get_mut(&key) {
             Some(Entry::Queued { frame: last, .. }) => {
                 *last = frame;
-                return None;
+                return preview(&entries, key);
             }
-            Some(Entry::Fetching(_)) => return None,
+            Some(Entry::Fetching(_)) => return preview(&entries, key),
             Some(Entry::Ready(last, image)) => {
                 *last = Instant::now();
-                return Some(image.clone());
+                let exact = image.clone();
+                return if exact.is_ready() {
+                    Some(exact)
+                } else {
+                    preview(&entries, key).or(Some(exact))
+                };
             }
             Some(Entry::Failed(at)) if at.elapsed() < Duration::from_secs(60) => return None,
             _ => {}
@@ -162,6 +181,7 @@ impl Images {
             Entry::Fetching(owner) if url == &key.0 => Some(*owner),
             _ => None,
         });
+        let placeholder = preview(&entries, key.clone());
         entries.insert(
             key,
             if let Some(owner) = in_flight {
@@ -176,7 +196,7 @@ impl Images {
         if in_flight.is_none() {
             let _ = self.pending.try_send(());
         }
-        None
+        placeholder
     }
 }
 
