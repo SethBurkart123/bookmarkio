@@ -665,6 +665,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let browsing_folder = s.note_nav.folder_id().is_some();
     let field_width = (bar_width - if browsing_folder { 540. } else { 312. }).clamp(96., 512.);
     let side_width = ((bar_width - field_width - 48.) / 2.).max(0.);
+    let action_width = if browsing_folder {
+        if compact { 150. } else { 300. }
+    } else {
+        side_width
+    };
+    let leading_width = (bar_width - field_width - action_width - 48.).max(0.);
     let search = row()
         .key("search-box")
         .w(field_width)
@@ -714,7 +720,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(text("/").font(tok::type_::LABEL).color(t.text_secondary)),
         );
     let mut actions = row()
-        .w(side_width)
+        .w(action_width)
         .gap(8.)
         .items_center()
         .child(el().grow(1.));
@@ -762,7 +768,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .px(12.)
                 .gap(12.)
                 .items_center()
-                .child(breadcrumb.w(side_width).shrink().clip_rounded(0.))
+                .child(breadcrumb.w(leading_width).shrink().clip_rounded(0.))
                 .child(search)
                 .child(actions),
         )
