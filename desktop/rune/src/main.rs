@@ -921,14 +921,18 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(search)
                 .child(actions),
         )
-        .child(el().w_full().h(1.).fill(rune::color::hex("#282828").unwrap()));
+        .child(
+            el().w_full()
+                .h(1.)
+                .fill(rune::color::hex("#282828").unwrap()),
+        );
     let available = bar_width;
     let wide = cx.window_size().0 >= 1100.;
     let column = (available - 480.).clamp(420., 680.);
     let pane_width = if wide {
         available - column
     } else if compact {
-        available
+        window_width
     } else {
         560.
     };
@@ -936,7 +940,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let feed_width = if split && s.mode != Mode::Table {
         column
     } else {
-        window_width
+        available
     };
     let width = if s.mode == Mode::Feed {
         if wide { column } else { available.min(680.) }
