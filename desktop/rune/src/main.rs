@@ -988,6 +988,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         feed_width
     };
+    let page_ahead = if s.mode == Mode::Grid {
+        cx.window_size().1.max(320.)
+    } else {
+        320.
+    };
     let mut list = col()
         .key(
             s.note_id
@@ -1005,7 +1010,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .items_center()
         .scroll(scroll)
-        .on_scroll_tail_gap_if(320., |s: &mut State, far| {
+        .on_scroll_tail_gap_if(page_ahead, |s: &mut State, far| {
             if !far && !s.note_nav.active() && s.more && !s.busy && s.failed_offset.is_none() && s.note_id.is_none() {
                 s.load(s.pending_grid.as_ref().unwrap_or(&s.items).len());
                 return true;
