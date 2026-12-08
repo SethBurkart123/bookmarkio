@@ -437,6 +437,9 @@ fn timeline(s: &State, mut list: El, width: f32) -> El {
     list
 }
 fn view(s: &State, cx: &mut Cx<State>) -> El {
+    if let Some(media) = &s.media {
+        media.observe_window(cx.is_full_screen());
+    }
     let t = tok::theme(true);
     let scroll = ScrollSpec {
         stick_bottom: false,
@@ -685,9 +688,28 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         );
     }
     if let (Some(media), Some(images)) = (&s.media, &s.images)
-        && (matches!(media, cards::Media::Image(_)) || media.fullscreen())
+        && media.overlay()
     {
-        root = root.child(media.view(images, s.base.as_str(), 2., |s: &mut State| s.media = None));
+        let overlay = media.view(
+            images,
+            s.base.as_str(),
+            cx.window_size().0,
+            2.,
+            |s: &mut State, tx| {
+                if let Some(m) = &s.media
+                    && m.fullscreen()
+                {
+                    m.leave_fullscreen(tx);
+                } else {
+                    s.media = None;
+                }
+            },
+        );
+        return el()
+            .w_full()
+            .h_full()
+            .child(root.inert().a11y_hidden())
+            .child(overlay);
     }
     root
 }
@@ -956,9 +978,16 @@ fn main() -> Result<(), String> {
     });
     spec.on_key = Some(|s, e, tx| {
         if let Some(media) = &s.media {
-            if e.key == rune::Key::Escape && media.fullscreen() {
-                media.leave_fullscreen(tx);
-                return true;
+            if media.overlay() {
+                if e.key == rune::Key::Escape {
+                    if media.fullscreen() {
+                        media.leave_fullscreen(tx);
+                    } else {
+                        s.media = None;
+                    }
+                    return true;
+                }
+                return media.key(e, tx);
             }
             if !tx.text_focused() && !s.settings.visible && s.add.is_none() && media.key(e, tx) {
                 return true;

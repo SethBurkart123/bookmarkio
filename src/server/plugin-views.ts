@@ -124,9 +124,13 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
     }
     const action = attr("data-action");
     const play = attr("data-play");
+    const href = tag === "a" ? attr("href") : undefined;
+    const photo = href && el.querySelector("img") ? bookmark.attachments.findIndex(a =>
+      a.type === "image" && (a.url === href || (a.path && "/media/" + a.path === href))) : -1;
     const intent: PluginNode["action"] = action === "refresh" || action === "replies" ? { kind: action }
       : play && /^\d+$/.test(play) ? { kind: "play", index: Number(play) }
-      : tag === "a" && attr("href") ? { kind: "link", url: attr("href") } : undefined;
+      : photo >= 0 ? { kind: "image", url: href, index: photo }
+      : href ? { kind: "link", url: href } : undefined;
     const layout = css.display?.includes("flex") && css["flex-direction"] !== "column" || tag === "tr" || grid && children.length > 1 ? "row"
       : Array.from(el.children).some(c => styles.get(c)?.position === "absolute") ? "overlay"
       : textTags.has(tag) && children.every(n => n.kind === "text") ? "text" : "column";
@@ -140,7 +144,7 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
       const text = summary?.textContent.trim() || summary?.querySelector("[aria-label]")?.getAttribute("aria-label") || "Details";
       return { ...props, kind: "disclosure", text, children };
     }
-    return { ...props, kind: tag === "button" && layout !== "overlay" ? "button" : layout, action: intent, children };
+    return { ...props, alt: props.alt || (photo >= 0 ? el.querySelector("img")?.getAttribute("alt") || "Open image" : undefined), kind: tag === "button" && layout !== "overlay" ? "button" : layout, action: intent, children };
   }
   const node = convert(root)!;
   if (markup.value.length < 64_000) {

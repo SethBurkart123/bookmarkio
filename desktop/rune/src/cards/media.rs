@@ -24,10 +24,40 @@ pub struct Clip {
     frames: Rc<RefCell<Option<rune::Thumbnails>>>,
     last: Cell<Option<(u64, bool, usize, bool)>>,
     controls: Rc<Cell<Instant>>,
-    fullscreen: Rc<Cell<bool>>,
+    fullscreen: Rc<VideoFullscreen>,
     captions: Rc<Cell<bool>>,
     transcript: Vec<(f64, String)>,
     moments: Vec<(f64, f64)>,
+}
+#[derive(Default)]
+struct VideoFullscreen {
+    window: Cell<bool>,
+    // Some(true) when the player requested a new fullscreen Space.
+    owns_window: Cell<Option<bool>>,
+}
+impl VideoFullscreen {
+    fn observe(&self, fullscreen: bool) {
+        if self.window.replace(fullscreen) && !fullscreen {
+            self.owns_window.set(None);
+        }
+    }
+    fn toggle(&self, tx: &mut rune::Tx) {
+        match self.owns_window.get() {
+            None => {
+                let enter = !self.window.get();
+                self.owns_window.set(Some(enter));
+                if enter {
+                    tx.set_full_screen(true);
+                }
+            }
+            Some(owned) => {
+                self.owns_window.set(None);
+                if owned {
+                    tx.set_full_screen(false);
+                }
+            }
+        }
+    }
 }
 fn time(seconds: f64) -> String {
     let n = seconds.max(0.) as u64;
@@ -128,13 +158,22 @@ impl Media {
             c.player.seek(start)
         }
     }
+    pub fn observe_window(&self, full: bool) {
+        if let Self::Clip(c) = self {
+            c.fullscreen.observe(full);
+        }
+    }
     pub fn fullscreen(&self) -> bool {
-        matches!(self,Self::Clip(c) if c.fullscreen.get())
+        matches!(self,Self::Clip(c) if c.fullscreen.owns_window.get().is_some())
+    }
+    pub fn overlay(&self) -> bool {
+        matches!(self, Self::Image(_)) || self.fullscreen()
     }
     pub fn leave_fullscreen(&self, tx: &mut rune::Tx) {
-        if let Self::Clip(c) = self {
-            c.fullscreen.set(false);
-            tx.set_full_screen(false);
+        if self.fullscreen()
+            && let Self::Clip(c) = self
+        {
+            c.fullscreen.toggle(tx);
         }
     }
     pub fn poll(&self, tx: &mut rune::Tx) -> bool {
@@ -153,6 +192,9 @@ impl Media {
         c.last.replace(Some(stamp)) != Some(stamp)
     }
     pub fn key(&self, e: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+        if e.mods.cmd || e.mods.ctrl || e.mods.alt {
+            return false;
+        }
         if let Self::Image(g) = self {
             match e.key {
                 rune::Key::Left => g.at.set(g.at.get().saturating_sub(1)),
@@ -167,9 +209,7 @@ impl Media {
             rune::Key::Text(k) if k == " " || k == "k" => toggle(p),
             rune::Key::Text(k) if k == "m" => p.set_muted(!p.muted()),
             rune::Key::Text(k) if k == "f" => {
-                let full = !c.fullscreen.get();
-                c.fullscreen.set(full);
-                tx.set_full_screen(full);
+                c.fullscreen.toggle(tx);
             }
             rune::Key::Text(k) if k == "c" && !c.transcript.is_empty() => {
                 c.captions.set(!c.captions.get())
@@ -228,9 +268,7 @@ impl Media {
                 .video(p, SurfaceFit::Fit)
                 .on_press(move |_: &mut S| toggle(&toggle_player))
                 .on_double_press_tx(move |_: &mut S, tx| {
-                    let next = !full_state.get();
-                    full_state.set(next);
-                    tx.set_full_screen(next);
+                    full_state.toggle(tx);
                 }),
         );
         let now = p.time();
@@ -316,8 +354,7 @@ impl Media {
                 if full { "Minimize" } else { "Maximize" },
             )
             .on_press_tx(move |_: &mut S, tx| {
-                fs.set(!full);
-                tx.set_full_screen(!full);
+                fs.toggle(tx);
             }),
         );
         let player = p.clone();
@@ -485,21 +522,28 @@ impl Media {
         &self,
         images: &Images,
         base: &str,
+        width: f32,
         scale: f32,
-        close: impl Fn(&mut S) + 'static,
+        close: impl Fn(&mut S, &mut rune::Tx) + Clone + 'static,
     ) -> El {
         let mut panel = col()
             .key("media-overlay")
             .role("dialog")
+            .modal_tx(false, close.clone())
             .label("Media viewer")
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
             .fill(color("#000000"));
         match self {
-            Self::Clip(_) => panel.child(self.inline::<S>(images, 1440., true)),
+            Self::Clip(_) => panel.child(self.inline::<S>(images, width, true)),
             Self::Image(g) => {
                 let src = &g.urls[g.at.get()];
-                let mut frame = el().w_full().grow(1.).center();
-                if let Some(image) = images.get(base, src, 1440., scale) {
+                let mut frame = el()
+                    .key("gallery-image")
+                    .label(format!("Image {} of {}", g.at.get() + 1, g.urls.len()))
+                    .w_full()
+                    .grow(1.)
+                    .center();
+                if let Some(image) = images.get(base, src, width, scale) {
                     frame = frame.pixels_fit(image.pixels(), SurfaceFit::Fit);
                 }
                 panel = panel.child(frame);
@@ -529,7 +573,7 @@ impl Media {
                 panel.child(
                     tool(images, "media-close", "Close", "X")
                         .pin(None, Some(12.), Some(12.), None)
-                        .on_press(close),
+                        .on_press_tx(close),
                 )
             }
         }
