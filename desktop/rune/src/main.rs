@@ -1356,9 +1356,11 @@ fn main() -> Result<(), String> {
             dirty = true;
             match r {
                 Ok(v) => {
-                    if let Some(d) = s.detail.as_mut().filter(|d| d["id"] == v["id"]) {
+                    let listed = s.items.iter_mut().find(|post| post["id"] == v["id"]);
+                    let open = s.detail.as_mut().filter(|post| post["id"] == v["id"]);
+                    for post in listed.into_iter().chain(open) {
                         for key in ["tags", "note"] {
-                            d[key] = v[key].clone();
+                            post[key] = v[key].clone();
                         }
                     }
                 }
