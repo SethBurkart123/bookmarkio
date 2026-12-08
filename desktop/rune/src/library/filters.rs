@@ -116,7 +116,9 @@ fn edit(s: &mut State, key: &str, tx: &mut rune::Tx) {
         if let Some(w) = &s.wake {
             editor.suggestions.set_waker(w.clone());
         }
-        tx.focus("filter-value", true);
+        tx.focus_when_shown("filter-value", true);
+    } else {
+        tx.focus_when_shown("filter-from-year", false);
     }
 }
 
@@ -326,8 +328,20 @@ pub fn filters(s: &State, layer: &mut Vec<El>) -> Option<El> {
             );
         }
         bar = bar
-            .child(button("Apply", false, commit))
-            .child(button("Cancel", false, |s| s.library.filters.edit = None));
+            .child(
+                button("Apply", false, commit)
+                    .key("filter-apply")
+                    .role("button")
+                    .label("Apply")
+                    .focusable(true),
+            )
+            .child(
+                button("Cancel", false, |s| s.library.filters.edit = None)
+                    .key("filter-cancel")
+                    .role("button")
+                    .label("Cancel")
+                    .focusable(true),
+            );
         if !date && !e.matches.is_empty() {
             let mut choices = row().w_full().flex_wrap().gap(5.);
             for hit in &e.matches {

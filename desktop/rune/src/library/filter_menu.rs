@@ -269,7 +269,7 @@ pub(super) fn panel(s: &State) -> Option<El> {
             item = item.fill(t.control_off);
         }
         if s.library.has_filter(&menu.key, &id) {
-            item = item.child(icons::icon(s, "Check"));
+            item = item.checked(true).child(icons::icon(s, "Check"));
         }
         list = list.child(
             item.hover_fill(t.control_off)
