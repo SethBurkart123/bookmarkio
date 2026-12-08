@@ -320,10 +320,12 @@ impl Media {
                 .center()
                 .child(text(message).color(tone("default")).wrap());
         }
+        let playback_action = if p.is_playing() { "Pause" } else { "Play" };
         let toggle_player = p.clone();
         let full_state = c.fullscreen.clone();
         frame = frame.child(
             el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .label(format!("{playback_action} video"))
                 .video(p, SurfaceFit::Fit)
                 .on_press(move |_: &mut S| toggle(&toggle_player))
                 .on_double_press_tx(move |_: &mut S, tx| {
@@ -422,13 +424,8 @@ impl Media {
         let mut bar = pill()
             .pin(Some(inset), None, Some(inset), Some(inset))
             .child(
-                tool(
-                    images,
-                    "video-play",
-                    if p.is_playing() { "Pause" } else { "Play" },
-                    if p.is_playing() { "Pause" } else { "Play" },
-                )
-                .on_press(move |_: &mut S| toggle(&player)),
+                tool(images, "video-play", playback_action, playback_action)
+                    .on_press(move |_: &mut S| toggle(&player)),
             )
             .child(
                 tool(
