@@ -30,3 +30,42 @@ export async function serveBlob(req: Request, userBlobDirectory: string, digest:
     default: return new Response(null, { status: 405, headers: { Allow: "GET, HEAD, PUT" } });
   }
 }
+
+function mediaType(head: Buffer) {
+  const ascii = head.toString("latin1");
+  if (head.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
+  if (head[0] === 255 && head[1] === 216 && head[2] === 255) return "image/jpeg";
+  if (/^GIF8[79]a/.test(ascii)) return "image/gif";
+  if (ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WEBP") return "image/webp";
+  if (ascii.startsWith("%PDF-")) return "application/pdf";
+  if (ascii.slice(4, 8) === "ftyp") return /^avi[fs]$/.test(ascii.slice(8, 12)) ? "image/avif" : "video/mp4";
+  if (head.length >= 4 && head.readUInt32BE(0) === 0x1a45dfa3) return "video/webm";
+  if (ascii.startsWith("OggS")) return "audio/ogg";
+  return "application/octet-stream";
+}
+
+/** Serve untrusted uploads from a narrow inline type list. Unknown formats download as attachments. */
+export async function browserBlob(req: Request, directory: string, digest: string) {
+  const file = Bun.file(join(directory, digest));
+  if (!await file.exists()) return new Response(null, { status: 404 });
+  const mime = mediaType(Buffer.from(await file.slice(0, 32).arrayBuffer()));
+  const headers = new Headers({ "Content-Type": mime, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'self'",
+    "Cross-Origin-Resource-Policy": "same-origin", "Content-Disposition": mime === "application/octet-stream" ? "attachment" : "inline" });
+  const range = req.headers.get("Range");
+  let start = 0, end = file.size - 1;
+  if (range) {
+    const match = range.match(/^bytes=(\d*)-(\d*)$/);
+    if (match && (match[1] || match[2])) {
+      start = match[1] ? Number(match[1]) : Math.max(0, file.size - Number(match[2]));
+      end = match[1] && match[2] ? Math.min(end, Number(match[2])) : end;
+    } else start = file.size;
+    if (!Number.isSafeInteger(start) || start > end || start >= file.size) {
+      headers.set("Content-Range", `bytes */${file.size}`);
+      return new Response(null, { status: 416, headers });
+    }
+    headers.set("Content-Range", `bytes ${start}-${end}/${file.size}`);
+  }
+  headers.set("Content-Length", String(end - start + 1));
+  return new Response(req.method === "HEAD" ? null : file.slice(start, end + 1), { headers, status: range ? 206 : 200 });
+}

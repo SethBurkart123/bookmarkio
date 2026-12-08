@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Bookmark } from "../src/contracts";
 
-test("a second device can find and open a saved article and PDF with the original site offline", async () => {
+test("desktop and web libraries sync edits and open archived content after its origin goes offline", async () => {
   const dir = await mkdtemp(join(tmpdir(), "bookmarkio-archive-sync-"));
   const children: Bun.Subprocess[] = [];
   async function start(args: string[], env: Record<string, string>) {
@@ -77,8 +77,19 @@ test("a second device can find and open a saved article and PDF with the origina
       });
     const first = await device("first");
     const second = await device("second");
+    const video = {
+      id: "youtube:lecture0001", accountId: "youtube", plugin: "youtube", externalId: "lecture0001",
+      url: "https://www.youtube.com/watch?v=lecture0001", title: "Lecture", text: "", savedAt: new Date().toISOString(),
+      transcript: [{ start: 83, end: 91, text: "The bathymetric survey starts here." }],
+      attachments: [], collections: [], tags: [], meta: {},
+    };
+    const seed = Bun.spawnSync([Bun.which("bun")!, "-e",
+      'import { store } from "./src/store"; store.saveBookmark(JSON.parse(process.argv[1]));', JSON.stringify(video)],
+      { env: { ...Bun.env, BOOKMARKEST_HOME: join(dir, "first") } });
+    if (seed.exitCode) throw new Error(seed.stderr.toString());
     const article: Bookmark = await json(first + "/api/bookmarks", {
       url: origin.url.href,
+      note: "Field notes",
     });
     expect(article.article?.markdown).toContain("heliospheric turbulence");
     const detail = (base: string, id: string): Promise<Bookmark> => json(base + "/api/bookmarks/" + encodeURIComponent(id));
@@ -106,6 +117,7 @@ test("a second device can find and open a saved article and PDF with the origina
         (s) => s === "searchable",
       ),
     ).toBe("searchable");
+    const collection = await json(first + "/api/collections", { name: "Expedition" });
     const login = {
       remote,
       email: "reader@example.test",
@@ -135,6 +147,74 @@ test("a second device can find and open a saved article and PDF with the origina
     const saved = await detail(second, article.id);
     expect(saved.article).toEqual(article.article);
     expect(await (await fetch(second + "/media/" + saved.attachments[0]!.path)).bytes()).toEqual(new Uint8Array(image));
+    const web = async (path: string, cookie: string, method = "GET", body?: unknown) => fetch(remote + path, {
+      method, headers: { cookie, origin: remote, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const session = async (path: string, email: string) => {
+      const response = await web(path, "", "POST", { email, password: login.password });
+      expect(response.status).toBe(200);
+      return response.headers.getSetCookie()[0]!.split(";")[0]!;
+    };
+    const reader = await session("/web/login", login.email);
+    const other = await session("/web/register", "other@example.test");
+    const library = async (path: string, method = "GET", body?: unknown) => {
+      const res = await web("/v1/library/" + path, reader, method, body);
+      if (!res.ok) throw new Error(res.status + " " + await res.text());
+      return res.json();
+    };
+    const [hosted] = (await library("bookmarks?q=heliospheric")).items;
+    expect((await library("bookmarks?q=" + encodeURIComponent("astronomers turbulence"))).items[0].id).toBe(hosted.id);
+    expect((await library("bookmarks?q=" + encodeURIComponent('"astronomers turbulence"'))).total).toBe(0);
+    expect((await library("bookmarks?q=" + encodeURIComponent('"heliospheric turbulence"'))).items[0].id).toBe(hosted.id);
+    const articlePath = "bookmark?id=" + encodeURIComponent(hosted.id);
+    const archived = await library(articlePath);
+    expect(archived.article.markdown).toContain("heliospheric turbulence");
+    const imagePath = archived.attachments[0].href;
+    expect(await (await web(imagePath, reader)).bytes()).toEqual(new Uint8Array(image));
+    const part = await fetch(remote + imagePath, {headers:{cookie:reader, range:"bytes=1-4"}});
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-type")).toBe("image/png");
+    expect(await part.bytes()).toEqual(new Uint8Array(image.subarray(1, 5)));
+    expect((await web(imagePath, other)).status).toBe(404);
+    expect((await web("/v1/library/" + articlePath, other)).status).toBe(404);
+    expect((await (await web("/v1/library/bookmarks?q=heliospheric", other)).json()).total).toBe(0);
+    expect((await library("bookmarks?q=nyctographic")).total).toBe(1);
+    const [moment] = (await library("bookmarks?q=bathymetric")).items;
+    expect(moment.url).toBe(video.url);
+    expect(moment.moments).toEqual(video.transcript);
+    expect((await library("page?id=" + encodeURIComponent(page.id))).markdown).toContain("heliospheric turbulence");
+
+    await json(first + "/api/device-sync/disconnect", {});
+    const localEdit = await fetch(first + "/api/bookmarks/" + encodeURIComponent(article.id), {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: "Desktop observation. Field notes" }),
+    });
+    expect(localEdit.ok).toBe(true);
+    await library(articlePath, "PATCH", { note: "Field notes. Mobile annotation", baseNote: "Field notes", addTags: ["mobile"], archived: true });
+    const mobileURL = "https://example.test/mobile";
+    for (let i = 0; i < 2; i++) await library("bookmarks", "POST", { url: mobileURL, title: "Mobile capture", collection: collection.id });
+    expect((await library("bookmarks?collection=" + encodeURIComponent(collection.id))).items.map((b:Bookmark) => b.url)).toEqual([mobileURL]);
+    const mobilePage = await library("pages", "POST", { title: "Field log", markdown: "Notes from mobile" });
+    await json(first + "/api/device-sync/connect", { ...login, register: false });
+    await json(first + "/api/device-sync/sync", {});
+    const merged = await detail(first, article.id);
+    expect(merged.archived).toBe(true);
+    expect(merged.tags).toContain("mobile");
+    expect((await library("bookmarks?status=archive&tag=mobile")).items.map((b: Bookmark) => b.id)).toEqual([hosted.id]);
+    expect(merged.note).toBe("Desktop observation. Field notes. Mobile annotation");
+    const stale = await web("/v1/library/" + articlePath, reader, "PATCH", { note: "Replacement", baseNote: "Field notes" });
+    expect(stale.status).toBe(409);
+    expect((await library(articlePath)).note).toBe(merged.note);
+    expect((await json(first + "/api/bookmarks")).filter((b: Bookmark) => b.url === mobileURL)).toHaveLength(1);
+    expect((await json(first + "/api/pages/" + mobilePage.id)).markdown).toBe("Notes from mobile");
+    const reshared = await library("bookmarks", "POST", { url: "https://youtu.be/lecture0001?t=83", title: "Lecture" });
+    expect(reshared.id).toBe(moment.id);
+    expect((await library("bookmark?id=" + encodeURIComponent(reshared.id))).transcript).toEqual(video.transcript);
+    const mobileVideo = await library("bookmarks", "POST", { url: "https://youtu.be/lecture0002", title: "A second lecture" });
+    const canonical = await library("bookmarks", "POST", { url: "https://www.youtube.com/watch?v=lecture0002", title: "A second lecture" });
+    expect(canonical.id).toBe(mobileVideo.id);
+    await json(first + "/api/device-sync/sync", {});
+    expect((await json(first + "/api/bookmarks")).filter((b: Bookmark) => b.externalId === "lecture0002")).toHaveLength(1);
     const syncedPage = await json(second + "/api/pages/" + page.id);
     expect(syncedPage.markdown).toBe(page.markdown);
     const copy = (await json(second + "/api/bookmarks/" + encodeURIComponent(file!.id))) as Bookmark;

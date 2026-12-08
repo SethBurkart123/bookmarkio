@@ -1,7 +1,11 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import { serveBlob } from "./blobs";
+import { browserBlob, serveBlob } from "./blobs";
 import { createHash, randomBytes } from "node:crypto";
+
+import { createLibrary } from "./library";
+import { createWriter, WriteError } from "./writes";
+import { webAsset, browserOrigin, sessionCookie } from "./web";
 
 const db = new Database(process.env.SYNC_DATABASE || "bookmarkio.sqlite", { create: true });
 db.exec(`
@@ -87,7 +91,7 @@ async function authenticate(register: boolean, data: any, ip: string) {
   const token = secret();
   db.query("DELETE FROM sessions WHERE expires<=?").run(Date.now());
   db.query("INSERT INTO sessions VALUES(?,?,?)").run(digest(token), user!.id, Date.now() + 90 * 86400_000);
-  return json({ email, token });
+  return { email, token };
 }
 
 const fields: Record<string, Set<string>> = {
@@ -234,27 +238,70 @@ async function body(req: Request) {
   } catch {}
   return bad("Expected JSON object");
 }
+const library = createLibrary(db);
+const mutate = createWriter(db, validate, (owner, c) => write.run(owner, c.entity, c.id, c.field, JSON.stringify(c.value), c.stamp));
+const findSession = db.query<{ owner: number; email: string }, [string, number]>(
+  "SELECT owner,email FROM sessions JOIN users ON users.id=sessions.owner WHERE digest=? AND expires>?",
+);
 const server = Bun.serve({
   hostname: process.env.HOST || "127.0.0.1",
   port: Number(process.env.PORT || 4786),
   maxRequestBodySize: 2 ** 31 - 1,
   async fetch(req, server) {
     try {
-      const path = new URL(req.url).pathname;
+      const url = new URL(req.url);
+      const path = url.pathname;
+      const safe = req.method === "GET" || req.method === "HEAD";
+      if (req.method === "GET") {
+        const asset = webAsset(path);
+        if (asset) return asset;
+      }
       if (req.method === "GET" && /^\/s\/[\w-]+$/.test(path)) return publicShare(path.slice(3));
       if (req.method === "POST" && ["/v1/login", "/v1/register"].includes(path)) {
-        return await authenticate(path.endsWith("/register"), await body(req), server.requestIP(req)?.address || "local");
+        return json(await authenticate(path.endsWith("/register"), await body(req), server.requestIP(req)?.address || "local"));
       }
-      const token = req.headers.get("Authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
-      const session =
-        token &&
-        db
-          .query<{ owner: number }, [string, number]>("SELECT owner FROM sessions WHERE digest=? AND expires>?")
-          .get(digest(token), Date.now());
-      if (!session) throw new Failure(401, "Sign in required");
+      const bearer = req.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
+      const browser = path.startsWith("/web/") || path.startsWith("/media/") || path.startsWith("/v1/library/");
+      if (browser && !safe && (!bearer || path.startsWith("/web/"))) {
+        if (req.headers.get("origin") !== browserOrigin(req) || req.headers.get("sec-fetch-site") === "cross-site")
+          throw new Failure(403, "Request must come from this app");
+        if (req.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
+          throw new Failure(415, "Expected application/json");
+      }
+      if (req.method === "POST" && ["/web/login", "/web/register"].includes(path)) {
+        const { email, token } = await authenticate(path === "/web/register", await body(req), server.requestIP(req)?.address || "local");
+        const res = json({ email });
+        res.headers.set("Set-Cookie", sessionCookie(req, token));
+        return res;
+      }
+      const cookie = browser && req.headers.get("cookie")?.match(/(?:^|;\s*)bookmarkio_session=([\w-]{43})(?:;|$)/)?.[1];
+      const token = bearer || cookie;
+      const session = token ? findSession.get(digest(token), Date.now()) : undefined;
+      if (req.method === "GET" && path === "/web/session") return json({ email: session?.email ?? null, registrationOpen: process.env.SYNC_REGISTRATION !== "closed" });
+      if (!session || !token) throw new Failure(401, "Sign in required");
       const { owner } = session;
+      const directory = join(process.env.SYNC_BLOBS || db.filename + ".blobs", String(owner));
+      if (safe && /^\/media\/[a-f0-9]{64}$/.test(path)) return await browserBlob(req, directory, path.slice(7));
+      if (req.method === "GET") {
+        const res = library.handle(owner, url);
+        if (res) return res;
+      }
+      if (req.method === "POST" && path === "/web/logout") {
+        db.query("DELETE FROM sessions WHERE digest=?").run(digest(token));
+        return new Response(null, {status: 204, headers: {"Set-Cookie": sessionCookie(req, ""), "Cache-Control": "no-store"}});
+      }
+      if (req.method === "POST" && ["/v1/library/bookmarks", "/v1/library/pages"].includes(path)) {
+        const data = await body(req);
+        const isBookmark = path.endsWith("/bookmarks");
+        return json(await mutate(owner, isBookmark ? "bookmark" : "page", null, data));
+      }
+      if (req.method === "PATCH" && ["/v1/library/bookmark", "/v1/library/page"].includes(path)) {
+        const id = url.searchParams.get("id");
+        if (!id) return bad("An item ID is required");
+        return json(await mutate(owner, path.endsWith("/bookmark") ? "bookmark" : "page", id, await body(req)));
+      }
       const blob = path.match(/^\/v1\/blobs\/([a-f0-9]{64})$/);
-      if (blob) return await serveBlob(req, join(process.env.SYNC_BLOBS || db.filename + ".blobs", String(owner)), blob[1]!);
+      if (blob) return await serveBlob(req, directory, blob[1]!);
       if (req.method === "POST" && path === "/v1/logout") {
         db.query("DELETE FROM sessions WHERE digest=?").run(digest(token!));
         return new Response(null, { status: 204 });
@@ -288,7 +335,7 @@ const server = Bun.serve({
       }
       throw new Failure(404, "Route unavailable");
     } catch (err) {
-      if (err instanceof Failure) return json({ error: err.message }, err.status);
+      if (err instanceof Failure || err instanceof WriteError) return json({ error: err.message }, err.status);
       console.error(err);
       return json({ error: "Request failed" }, 500);
     }

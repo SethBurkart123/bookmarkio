@@ -1,4 +1,4 @@
-import * as Y from "yjs";
+import { textDocument, editText } from "../../sync-server/text";
 import type { Database } from "bun:sqlite";
 import type { Attachment, Bookmark, Page, TagStyle } from "../contracts";
 
@@ -57,29 +57,6 @@ function displayMetadata(value: unknown): unknown {
         .map(([key, v]) => [key, displayMetadata(v)]),
     );
   return value;
-}
-
-// Each device keeps its latest cumulative update. A relay can compact the other fields by timestamp
-// without throwing away concurrent edits to a paragraph.
-function textDocument(fields: Fields, name: string) {
-  const doc = new Y.Doc();
-  for (const [field, value] of Object.entries(fields))
-    if (field.startsWith(name + ":") && typeof value === "string") Y.applyUpdate(doc, Buffer.from(value, "base64"));
-  return doc;
-}
-
-function editText(doc: Y.Doc, value: string) {
-  const text = doc.getText("body"),
-    old = text.toString();
-  let start = 0,
-    end = 0;
-  while (start < Math.min(old.length, value.length) && old[start] === value[start]) start++;
-  while (end < Math.min(old.length, value.length) - start && old[old.length - 1 - end] === value[value.length - 1 - end]) end++;
-  doc.transact(() => {
-    if (old.length - start - end) text.delete(start, old.length - start - end);
-    if (value.length - start - end) text.insert(start, value.slice(start, value.length - end));
-  });
-  return Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64");
 }
 
 /** SQLite triggers remember changed rows even when a write bypasses the app or the network is down. */

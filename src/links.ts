@@ -1,3 +1,4 @@
+import { normalise } from "../sync-server/url";
 import type { Access, Account, Attachment, Bookmark, Handoff, Item, LinkMeta, Media, Plugin, SearchIndex, SyncContext } from "./contracts";
 import { extractArticle } from "./article";
 import { fetchPublic } from "./outbound";
@@ -5,21 +6,12 @@ import { loadPlugins, settingsOf } from "./plugins";
 import { store } from "./store";
 
 const MAX_CHARS = 2_000_000; // YouTube's Open Graph tags sit about 870 KB into the page
-const TRACKING = /^(utm_.*|fbclid|gclid|si)$/;
 const USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
 /** HTMLRewriter hands over attributes and text with their entities still encoded. */
 const decode = (s: string) =>
   s.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (m, e: string) => (e[0] === "#" ? String.fromCodePoint(Number(`0${e.slice(1)}`)) : (ENTITIES[e.toLowerCase()] ?? m)));
-
-/** Same link, same string: no fragment, no tracking parameters. */
-function normalise(url: URL): string {
-  const clean = new URL(url);
-  clean.hash = "";
-  for (const key of [...clean.searchParams.keys()]) if (TRACKING.test(key)) clean.searchParams.delete(key);
-  return clean.href;
-}
 
 function httpUrl(href: string, base?: string): URL | undefined {
   try {

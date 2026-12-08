@@ -1,4 +1,4 @@
-import { LinkIcon, MonitorSmartphoneIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
+import { ExternalLinkIcon, GlobeIcon, LinkIcon, MonitorSmartphoneIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent, type HTMLAttributes, type ReactElement } from "react";
 import type { CollectionShare, DeviceSyncState } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
@@ -48,6 +48,7 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
     await load();
   };
   const nameOf = (id: string) => plugins.find((p) => p.id === id)?.name ?? id;
+  const { remote } = sync;
   return (
     <Pane
       icon={<MonitorSmartphoneIcon />}
@@ -67,6 +68,14 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
         </Alert>
       ) : (
         <span className="-mt-6 ps-1 text-muted-foreground text-sm">{sync.lastSync ? `Synced ${ago(new Date(sync.lastSync).toISOString())}` : "Not synced yet"}</span>
+      )}
+      {remote && (
+        <Section title="Web">
+          <SettingRow icon={<GlobeIcon />} label="Web and mobile app">
+            <CopyButton size="compact" variant="ghost" text={() => remote}>Copy link</CopyButton>
+            <Button size="compact" variant="ghost" leadingIcon={ExternalLinkIcon} render={<a href={remote} target="_blank" rel="noreferrer" />}>Open</Button>
+          </SettingRow>
+        </Section>
       )}
       {shares.length > 0 && (
         <Section title="Shared">
