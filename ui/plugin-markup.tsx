@@ -33,7 +33,7 @@ function pluginStyles(kind: PluginNode["kind"], s: NonNullable<PluginNode["style
   const styles: Record<string, string | number | undefined> = {
     "font-family": s.monospace ? "var(--font-mono)" : undefined, "overflow-x": s.scrollX ? "auto" : undefined,
     transform: Number.isFinite(s.translateY) ? `translateY(${s.translateY}px)` : undefined,
-    "margin-left": s.pushEnd ? "auto" : undefined, "padding-inline": s.paddingX,
+    "margin-inline": s.marginX, "margin-bottom": s.marginBottom, "margin-top": s.marginTop, "margin-left": s.pushEnd ? "auto" : undefined, "padding-inline": s.paddingX,
     "align-self": s.anchor === "center" ? "center" : s.anchor ? "end" : undefined,
     "justify-self": s.anchor === "center" ? "center" : s.anchor === "bottom-left" ? "start" : s.anchor === "bottom-right" ? "end" : undefined,
     display: layout ? "flex" : kind === "overlay" ? "grid" : undefined,

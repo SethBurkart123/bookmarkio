@@ -49,7 +49,7 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
       styles.set(el, style);
     }
   }
-  function convert(node: Node): PluginNode | undefined {
+  function convert(node: Node, inheritedSize = 16): PluginNode | undefined {
     if (node.nodeType === 3) {
       const text = node.textContent ?? "";
       return text.trim() || text === " " ? { kind: "text", text } : undefined;
@@ -69,7 +69,10 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
     const round = radius?.match(/^(\d+(?:\.\d+)?)%$/);
     const shifted = css.transform?.match(/^translateY\((-?[\d.]+)px\)$/);
     const gaps = css.gap?.trim().split(/\s+/);
+    const margins = css.margin?.trim().split(/\s+/);
+    const negativePx = (n?: string) => n?.match(/^-\d+(?:\.\d+)?px$/) ? Number.parseFloat(n) : undefined;
     const style: Style = {
+      marginX: negativePx(css["margin-left"] ?? margins?.[1]), marginBottom: negativePx(css["margin-bottom"] ?? margins?.[2]),
       fullWidth: css.width === "100%" || undefined,
       scrollX: (css["overflow-x"] === "auto" && css.display?.includes("flex")) || undefined,
       monospace: ["pre", "code", "kbd"].includes(tag) || css["font-family"]?.includes("mono") || undefined,
@@ -109,10 +112,11 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
       return { ...props, kind: "image", src, action: interactive ? { kind: "image", url: src, index: index >= 0 ? index : undefined } : undefined };
     }
     if (tag === "video" || tag === "audio") return { ...props, kind: tag, src, poster: attr("poster"), action: { kind: "play", url: src } };
+    const fontSize = style.fontSize ?? inheritedSize;
     const childNodes = Array.from(el.childNodes).flatMap(n =>
       n.nodeType === 1 && styles.get(n as Element)?.display === "contents" ? Array.from(n.childNodes) : [n]);
     const items = childNodes.flatMap(n => {
-      const child = convert(n);
+      const child = convert(n, fontSize);
       return child ? [{ node: child, css: styles.get(n as Element) ?? {} }] : [];
     });
     const children = items.map(i => i.node);
@@ -159,7 +163,22 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
     const layout = css.display?.includes("flex") && css["flex-direction"] !== "column" || tag === "tr" || grid && children.length > 1 ? "row"
       : Array.from(el.children).some(c => styles.get(c)?.position === "absolute") ? "overlay"
       : textTags.has(tag) && children.every(n => n.kind === "text") ? "text" : "column";
-    if (layout === "column" && !style.gap) style.gap = Math.max(0, ...items.slice(1).map(i => px(i.css["margin-top"]) ?? 0)) || undefined;
+    if (layout === "column") {
+      const block = !css.display || css.display === "block";
+      if (block) delete style.gap;
+      for (const { node, css } of items) {
+        const top = css["margin-top"];
+        if (!top) continue;
+        const em = top.match(/^(\d*\.?\d+)em$/);
+        const margin = em ? Number(em[1]) * (node.style?.fontSize ?? fontSize) : px(top);
+        if (margin) node.style = { ...node.style, marginTop: Math.max(margin, node.style?.marginTop ?? 0) };
+      }
+      const first = children[0]?.style;
+      if (block && !style.padding && !style.border && first?.marginTop) {
+        style.marginTop = first.marginTop;
+        delete first.marginTop;
+      }
+    }
     if (layout === "overlay" && !style.aspect) style.aspect = children.find(n => n.kind === "image" || n.kind === "video")?.style?.aspect;
     if (layout === "text" && children.length === 1 && children[0]?.text !== undefined && !children[0].style) {
       return { ...props, kind: "text", action: intent, text: children[0].text };

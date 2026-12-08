@@ -35,6 +35,9 @@ pub struct CardNode {
 #[serde(default, rename_all = "camelCase")]
 pub struct Style {
     gap: Option<f32>,
+    margin_top: Option<f32>,
+    margin_x: Option<f32>,
+    margin_bottom: Option<f32>,
     padding: Option<f32>,
     padding_x: Option<f32>,
     push_end: bool,
@@ -88,6 +91,15 @@ fn tone(name: &str) -> Color {
 
 impl Style {
     fn apply(&self, mut view: El) -> El {
+        if let Some(n) = self.margin_x {
+            view = view.mx(n);
+        }
+        if let Some(n) = self.margin_bottom {
+            view = view.mb(n);
+        }
+        if let Some(n) = self.margin_top {
+            view = view.mt(n);
+        }
         if let Some(n) = self.gap {
             view = view.gap(n);
         }

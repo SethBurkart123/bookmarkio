@@ -12,7 +12,7 @@ export interface PluginNode {
   action?: { kind: "link" | "image" | "play" | "refresh" | "replies"; url?: string; index?: number };
   style?: {
     fullWidth?: boolean; scrollX?: boolean; monospace?: boolean; translateY?: number;
-    gap?: number; padding?: number; paddingX?: number; pushEnd?: boolean; width?: number; height?: number; maxWidth?: number; maxHeight?: number; italic?: boolean; radius?: number;
+    gap?: number; marginTop?: number; marginX?: number; marginBottom?: number; padding?: number; paddingX?: number; pushEnd?: boolean; width?: number; height?: number; maxWidth?: number; maxHeight?: number; italic?: boolean; radius?: number;
     border?: boolean; grow?: boolean; wrap?: boolean; align?: "start" | "center" | "end" | "stretch";
     justify?: "start" | "center" | "end" | "between"; background?: "card" | "muted" | "accent" | "paper" | "scrim";
     tone?: "inherit" | "default" | "muted" | "accent" | "positive" | "negative"; fontSize?: number; lineHeight?: number; weight?: number;
