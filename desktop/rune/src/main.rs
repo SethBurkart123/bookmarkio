@@ -776,6 +776,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         0.
     };
+    let icon_only_create = cx.window_size().0 < 480.;
     let actions_min = if s.note_id.is_some() || s.note_nav.browsing_graph() {
         0.
     } else if browsing_folder {
@@ -783,7 +784,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.mode == Mode::Grid {
         216.
     } else {
-    let icon_only_create = cx.window_size().0 < 480.;
         132.
     };
     let columns = (toolbar_width - 48.).max(0.);
