@@ -100,12 +100,15 @@ impl Draft {
     }
 }
 pub fn post_json((url, input): (Url, Value)) -> Result<Value, String> {
-    let mut response = ureq::post(url.as_str())
+    let response = ureq::post(url.as_str())
         .config()
         .http_status_as_error(false)
         .build()
         .send_json(input)
         .map_err(|e| e.to_string())?;
+    response_value(response)
+}
+fn response_value(mut response: ureq::http::Response<ureq::Body>) -> Result<Value, String> {
     let status = response.status();
     let value: Value = response.body_mut().read_json().map_err(|e| e.to_string())?;
     if status.is_success() {
@@ -143,19 +146,19 @@ pub fn upload(url: Url, files: Vec<PathBuf>) -> Result<Value, String> {
         );
     }
     let mut stream = stream.chain(Cursor::new(format!("--{boundary}--\r\n")));
-    let result: Vec<Value> = ureq::post(url.as_str())
+    let response = ureq::post(url.as_str())
+        .config()
+        .http_status_as_error(false)
+        .build()
         .header(
             "Content-Type",
             &format!("multipart/form-data; boundary={boundary}"),
         )
         .send(ureq::SendBody::from_reader(&mut stream))
-        .map_err(|e| e.to_string())?
-        .body_mut()
-        .read_json()
         .map_err(|e| e.to_string())?;
-    result
-        .into_iter()
-        .next()
+    response_value(response)?
+        .get(0)
+        .cloned()
         .ok_or("No files saved".to_string())
 }
 pub fn open(s: &mut State, files: &[PathBuf]) {
@@ -323,9 +326,6 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
             }
         }
     }
-    if !d.error.is_empty() {
-        contents = contents.child(text(d.error.clone()).color(t.text_secondary));
-    }
     for (i, f) in d.files.iter().enumerate() {
         let thumb = el()
             .size(40., 40.)
@@ -371,6 +371,10 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         );
     }
 
+    if !d.error.is_empty() {
+        contents =
+            contents.child(text(d.error.clone()).color(rune::color::hex("#ff6467").unwrap()));
+    }
     if d.valid_link() || !d.error.is_empty() || !d.files.is_empty() {
         panel = panel
             .child(el().w_full().h(1.).fill(t.card_border))
