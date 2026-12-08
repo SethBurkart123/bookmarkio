@@ -28,6 +28,7 @@ pub struct Clip {
     wake: Waker,
     hover: Rc<Cell<Option<f32>>>,
     volume_open: Rc<Cell<bool>>,
+    volume_focused: Rc<Cell<bool>>,
     frames: Rc<RefCell<Option<rune::Thumbnails>>>,
     last: Cell<Option<(u64, bool, usize, bool)>>,
     controls: Rc<Cell<Instant>>,
@@ -116,6 +117,7 @@ impl Media {
             wake,
             hover: Default::default(),
             volume_open: Default::default(),
+            volume_focused: Default::default(),
             frames: Default::default(),
             last: Default::default(),
             controls: Rc::new(Cell::new(Instant::now())),
@@ -219,6 +221,20 @@ impl Media {
         }
         let Self::Clip(c) = self else { return false };
         let p = &c.player;
+        if tx.focus_within("video-volume") {
+            let level = if p.muted() { 0. } else { p.volume() };
+            let value = match e.key {
+                rune::Key::Home => Some(0.),
+                rune::Key::End => Some(1.),
+                rune::Key::Up | rune::Key::Right => Some(level + 0.05),
+                rune::Key::Down | rune::Key::Left => Some(level - 0.05),
+                _ => None,
+            };
+            if let Some(value) = value {
+                set_volume(p, value);
+                return true;
+            }
+        }
         if tx.focus_within("video-seek")
             && let Some(duration) = p.duration()
         {
@@ -354,7 +370,10 @@ impl Media {
                     ),
             );
         }
-        if p.is_playing() && c.controls.get().elapsed() > Duration::from_secs(3) {
+        if p.is_playing()
+            && !c.volume_focused.get()
+            && c.controls.get().elapsed() > Duration::from_secs(3)
+        {
             return frame;
         }
         let black = color("#000000");
@@ -421,12 +440,10 @@ impl Media {
         );
         let player = p.clone();
         let volume = p.clone();
-        let mut bar = pill()
-            .pin(Some(inset), None, Some(inset), Some(inset))
-            .child(
-                tool(images, "video-play", playback_action, playback_action)
-                    .on_press(move |_: &mut S| toggle(&player)),
-            )
+        let focused = c.volume_focused.clone();
+        let mut mute = el()
+            .size(36., 36.)
+            .on_focus_within_change(move |_: &mut S, inside, _| focused.set(inside))
             .child(
                 tool(
                     images,
@@ -436,6 +453,62 @@ impl Media {
                 )
                 .on_press(move |_: &mut S| volume.set_muted(!volume.muted())),
             );
+        if c.volume_open.get() || c.volume_focused.get() {
+            let level = if p.muted() { 0. } else { p.volume() };
+            let volume = p.clone();
+            let step = p.clone();
+            let set = p.clone();
+            mute = mute.child(
+                el().key("video-volume")
+                    .role("slider")
+                    .label("Volume")
+                    .focusable(true)
+                    .range_value(level as f64, 0., 1.)
+                    .range_step(0.05)
+                    .on_step(move |_: &mut S, n, _| {
+                        set_volume(&step, step.volume() + n as f32 * 0.05)
+                    })
+                    .on_set_value(move |_: &mut S, v, _| set_volume(&set, v as f32))
+                    .on_drag(move |_: &mut S, d: &mut Drag, _| {
+                        if !d.cancelled() {
+                            set_volume(&volume, 1. - (d.y - 18.) / (d.h - 36.).max(1.));
+                        }
+                    })
+                    .pin(Some(2.), None, None, Some(48.))
+                    .size(32., 96.)
+                    .radius(16.)
+                    .backdrop_blur(16.)
+                    .fill(color("#ffffff").alpha(0.1))
+                    .border(1., color("#ffffff").alpha(0.08))
+                    .center()
+                    .child(
+                        el().w(4.)
+                            .h(72.)
+                            .radius(2.)
+                            .fill(color("#ffffff").alpha(0.3))
+                            .child(
+                                el().pin(Some(0.), None, None, Some(0.))
+                                    .w(4.)
+                                    .h(72. * level)
+                                    .radius(2.)
+                                    .fill(color("#ffffff")),
+                            ),
+                    )
+                    .child(
+                        el().pin(Some(10.), None, None, Some(12. + 60. * level))
+                            .size(12., 12.)
+                            .radius(6.)
+                            .fill(color("#ffffff")),
+                    ),
+            );
+        }
+        let mut bar = pill()
+            .pin(Some(inset), None, Some(inset), Some(inset))
+            .child(
+                tool(images, "video-play", playback_action, playback_action)
+                    .on_press(move |_: &mut S| toggle(&player)),
+            )
+            .child(mute);
         let clock = |s: String| {
             text(s)
                 .font(TextStyle::new(13., 600.))
@@ -584,54 +657,7 @@ impl Media {
         } else {
             frame.child(bar.child(secondary))
         };
-        if !c.volume_open.get() {
-            return frame;
-        }
-        let level = if p.muted() { 0. } else { p.volume() };
-        let volume = p.clone();
-        let step = p.clone();
-        let set = p.clone();
-        frame.child(
-            el().key("video-volume")
-                .role("slider")
-                .label("Volume")
-                .focusable(true)
-                .range_value(level as f64, 0., 1.)
-                .range_step(0.05)
-                .on_step(move |_: &mut S, n, _| set_volume(&step, step.volume() + n as f32 * 0.05))
-                .on_set_value(move |_: &mut S, v, _| set_volume(&set, v as f32))
-                .on_drag(move |_: &mut S, d: &mut Drag, _| {
-                    if !d.cancelled() {
-                        set_volume(&volume, 1. - (d.y - 18.) / (d.h - 36.).max(1.));
-                    }
-                })
-                .pin(Some(mute_left + 2.), None, None, Some(volume_bottom))
-                .size(32., 96.)
-                .radius(16.)
-                .backdrop_blur(16.)
-                .fill(color("#ffffff").alpha(0.1))
-                .border(1., color("#ffffff").alpha(0.08))
-                .center()
-                .child(
-                    el().w(4.)
-                        .h(72.)
-                        .radius(2.)
-                        .fill(color("#ffffff").alpha(0.3))
-                        .child(
-                            el().pin(Some(0.), None, None, Some(0.))
-                                .w(4.)
-                                .h(72. * level)
-                                .radius(2.)
-                                .fill(color("#ffffff")),
-                        ),
-                )
-                .child(
-                    el().pin(Some(10.), None, None, Some(12. + 60. * level))
-                        .size(12., 12.)
-                        .radius(6.)
-                        .fill(color("#ffffff")),
-                ),
-        )
+        frame
     }
     pub fn view<S: 'static>(
         &self,
