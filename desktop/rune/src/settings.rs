@@ -151,6 +151,9 @@ impl Settings {
                         self.stopped = true;
                         return true;
                     }
+                    if response["modelChanged"] == true {
+                        self.model_choice.clear();
+                    }
                     if self.page == "connections" {
                         self.connections.saved(&response);
                     }
@@ -218,6 +221,9 @@ impl Settings {
                     .ok()
                     .and_then(|v| v["error"].as_str().map(str::to_string))
                     .unwrap_or(status));
+            }
+            if url.path() == "/api/search/models" {
+                return Ok(json!({"modelChanged":true}));
             }
             if url.path() == "/api/shutdown" {
                 return Ok(json!({"serverStopped":true}));

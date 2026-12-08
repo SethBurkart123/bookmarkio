@@ -66,7 +66,7 @@ pub(super) fn search(state: &State, overlay: &mut Vec<El>) -> El {
             }
             if s.page == id {
                 if id == "semantic" {
-                    out = out.child(models(state, overlay));
+                    out = out.child(models(state, e, overlay));
                 }
                 if key == "engines" {
                     if let Some(done) = e["progress"]["done"].as_u64() {
@@ -93,7 +93,7 @@ pub(super) fn search(state: &State, overlay: &mut Vec<El>) -> El {
     out
 }
 
-fn models(state: &State, overlay: &mut Vec<El>) -> El {
+fn models(state: &State, engine: &Value, overlay: &mut Vec<El>) -> El {
     let s = &state.settings;
     use rune_kit::{Combobox, ComboboxOption};
     let data = &s.data.search["semantic"];
@@ -103,12 +103,25 @@ fn models(state: &State, overlay: &mut Vec<El>) -> El {
         if s.model_choice.is_empty() { active.map(|m| field(m, "id")).unwrap_or("") } else { &s.model_choice };
     let selected_model = models.iter().find(|m| field(m, "id") == selected);
     let query = s.model_picker.search().text.trim();
+    let filter = query.to_lowercase();
     let mut options: Vec<_> = models
         .iter()
-        .filter(|m| format!("{} {}", field(m, "name"), field(m, "id")).to_lowercase().contains(&query.to_lowercase()))
-        .map(|m| ComboboxOption::new(field(m, "id"), field(m, "name")))
+        .filter(|m| format!("{} {}", field(m, "name"), field(m, "id")).to_lowercase().contains(&filter))
+        .map(|m| {
+            let status = if enabled(m, "active") {
+                "Active"
+            } else if enabled(m, "installed") {
+                "Installed"
+            } else {
+                ""
+            };
+            ComboboxOption::new(field(m, "id"), field(m, "name")).detail(status)
+        })
         .collect();
-    if !query.is_empty() && !models.iter().any(|m| field(m, "id") == query) {
+    if selected_model.is_none() && !selected.is_empty() && selected.to_lowercase().contains(&filter) {
+        options.push(ComboboxOption::new(selected, selected));
+    }
+    if !query.is_empty() && !options.iter().any(|option| option.id == query) {
         options.push(ComboboxOption::new(query, format!("Use model ID “{query}”")));
     }
     let next = &data["next"];
@@ -143,7 +156,10 @@ fn models(state: &State, overlay: &mut Vec<El>) -> El {
             .fill()
             .match_trigger_width()
             .disabled(s.busy || !next.is_null())
-            .on_choose(|s, id, _| s.settings.model_choice = id.to_owned())
+            .on_choose(|s, id, _| {
+                s.settings.model_choice = id.to_owned();
+                s.settings.error.clear();
+            })
             .build(&Kit::neutral(true), overlay);
     let mut box_ = col()
         .padding(12.)
@@ -188,7 +204,7 @@ fn models(state: &State, overlay: &mut Vec<El>) -> El {
         } else {
             let installed = selected_model.is_some_and(|m| enabled(m, "installed"));
             line = line.child(action(
-                if installed { "Use model" } else { "Download" },
+                if installed { "Use" } else { "Download" },
                 "POST",
                 "api/search/models".into(),
                 id.clone(),
@@ -200,18 +216,30 @@ fn models(state: &State, overlay: &mut Vec<El>) -> El {
         box_ = box_.child(line);
     } else if !next.is_null() {
         let id = json!({"id":next["id"]});
-        let status = if let Some(err) = next["error"].as_str() {
-            err.to_owned()
-        } else if let Some(loaded) = next["download"]["loaded"].as_u64() {
-            format!("Downloading · {}", storage::bytes(loaded))
-        } else {
-            "Preparing index…".into()
-        };
-        let mut line = row().w_full().gap(8.).items_center().child(heading(&status).shrink().grow(1.));
+        let name = models.iter().find(|m| m["id"] == next["id"]).map(|m| field(m, "name")).unwrap_or(field(next, "id"));
+        let mut line = row().w_full().items_center().gap(8.).child(
+            text(name.to_owned()).grow(1.).shrink().truncate().font(tok::type_::BODY).color(tok::theme(true).text),
+        );
         if next["error"].is_string() {
             line = line.child(action("Retry", "POST", "api/search/models".into(), id.clone()));
+        } else {
+            let download = &next["download"];
+            let progress = if download.is_object() { download } else { &engine["progress"] };
+            let done = progress[if download.is_object() { "loaded" } else { "done" }].as_u64();
+            let total = progress["total"].as_u64();
+            let fraction = done.zip(total).filter(|&(_, n)| n > 0).map(|(d, n)| (d as f32 / n as f32).min(1.));
+            line = line
+                .child(rune_kit::Progress::new(fraction).label("Model preparation").build(&Kit::neutral(true)).w(68.));
+            if let Some((done, total)) = done.zip(total) {
+                let count = |n| if download.is_object() { storage::bytes(n) } else { n.to_string() };
+                line = line.child(heading(&format!("{} of {}", count(done), count(total))));
+            }
         }
         box_ = box_.child(line.child(action("Cancel", "DELETE", "api/search/models".into(), id)));
+        if let Some(message) = next["error"].as_str() {
+            box_ =
+                box_.child(text(message.to_owned()).wrap().role("alert").color(rune::color::hex("#ff6467").unwrap()));
+        }
     }
     col().gap(8.).child(heading("Models")).child(box_)
 }
