@@ -42,6 +42,8 @@ impl VideoFullscreen {
         }
     }
     fn toggle(&self, tx: &mut rune::Tx) {
+        // A playing surface must move between its two hosts in a single frame.
+        tx.instant();
         match self.owns_window.get() {
             None => {
                 let enter = !self.window.get();
@@ -242,6 +244,7 @@ impl Media {
             .unwrap_or(16. / 9.);
         let mut frame = el()
             .key("native-video")
+            .transition(rune::Transition::none())
             .role("group")
             .label("Video player")
             .focusable(true)
@@ -528,6 +531,7 @@ impl Media {
     ) -> El {
         let mut panel = col()
             .key("media-overlay")
+            .transition(rune::Transition::none())
             .role("dialog")
             .modal_tx(false, close.clone())
             .label("Media viewer")
