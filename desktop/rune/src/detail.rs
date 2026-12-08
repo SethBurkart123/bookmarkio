@@ -66,6 +66,18 @@ pub enum Error {
     Refresh(String),
 }
 
+pub fn refresh((mut url, replies): (Url, bool)) -> Result<Value, Error> {
+    url.set_query(Some("format=native"));
+    let mut endpoint = url.clone();
+    endpoint.path_segments_mut().unwrap().push("refresh");
+    let post = add::post_json((endpoint, serde_json::json!({ "replies": replies })))
+        .map_err(Error::Refresh)?;
+    if post.get("ui").is_none() && post["html"].is_string() {
+        return fetch(url);
+    }
+    Ok(post)
+}
+
 pub fn fetch(url: Url) -> Result<Value, Error> {
     ureq::get(url.as_str())
         .call()
