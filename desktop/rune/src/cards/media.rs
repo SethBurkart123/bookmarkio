@@ -77,6 +77,16 @@ fn time(seconds: f64) -> String {
         format!("{}:{:02}", n / 60, n % 60)
     }
 }
+fn audible_volume(p: &Player) -> f32 {
+    if p.muted() { 0. } else { p.volume() }
+}
+fn toggle_mute(p: &Player) {
+    if p.volume() == 0. {
+        set_volume(p, 0.25);
+    } else {
+        p.set_muted(!p.muted());
+    }
+}
 fn set_volume(p: &Player, value: f32) {
     p.set_muted(false);
     p.set_volume(value.clamp(0., 1.));
@@ -225,7 +235,7 @@ impl Media {
         let Self::Clip(c) = self else { return false };
         let p = &c.player;
         if tx.focus_within("video-volume") {
-            let level = if p.muted() { 0. } else { p.volume() };
+            let level = audible_volume(p);
             let value = match e.key {
                 rune::Key::Home => Some(0.),
                 rune::Key::End => Some(1.),
@@ -259,7 +269,7 @@ impl Media {
         }
         match &e.key {
             rune::Key::Text(k) if k == " " || k == "k" => toggle(p),
-            rune::Key::Text(k) if k == "m" => p.set_muted(!p.muted()),
+            rune::Key::Text(k) if k == "m" => toggle_mute(p),
             rune::Key::Text(k) if k == "f" => {
                 c.fullscreen.toggle(tx);
             }
@@ -278,7 +288,7 @@ impl Media {
                 }
             }
             rune::Key::Up | rune::Key::Down if tx.focus_within("native-video") => {
-                let level = if p.muted() { 0. } else { p.volume() };
+                let level = audible_volume(p);
                 set_volume(p, level + if e.key == rune::Key::Up { 0.05 } else { -0.05 });
             }
             rune::Key::Home if tx.focus_within("native-video") => p.seek(0.),
@@ -459,6 +469,7 @@ impl Media {
         let player = p.clone();
         let volume = p.clone();
         let focused = c.volume_focused.clone();
+        let level = audible_volume(p);
         let mut mute = el()
             .size(36., 36.)
             .on_focus_within_change(move |_: &mut S, inside, _| focused.set(inside))
@@ -466,13 +477,18 @@ impl Media {
                 tool(
                     images,
                     "video-mute",
-                    if p.muted() { "Unmute" } else { "Mute" },
-                    if p.muted() { "VolumeX" } else { "Volume2" },
+                    if level == 0. { "Unmute" } else { "Mute" },
+                    if level == 0. {
+                        "VolumeX"
+                    } else if level < 0.5 {
+                        "Volume1"
+                    } else {
+                        "Volume2"
+                    },
                 )
-                .on_press(move |_: &mut S| volume.set_muted(!volume.muted())),
+                .on_press(move |_: &mut S| toggle_mute(&volume)),
             );
         if c.volume_open.get() || c.volume_focused.get() {
-            let level = if p.muted() { 0. } else { p.volume() };
             let volume = p.clone();
             let step = p.clone();
             let set = p.clone();
@@ -484,7 +500,7 @@ impl Media {
                     .range_value(level as f64, 0., 1.)
                     .range_step(0.05)
                     .on_step(move |_: &mut S, n, _| {
-                        set_volume(&step, step.volume() + n as f32 * 0.05)
+                        set_volume(&step, audible_volume(&step) + n as f32 * 0.05)
                     })
                     .on_set_value(move |_: &mut S, v, _| set_volume(&set, v as f32))
                     .on_drag(move |_: &mut S, d: &mut Drag, _| {

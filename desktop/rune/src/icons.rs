@@ -8,7 +8,10 @@ pub fn icon(s: &State, name: &str) -> El {
     glyph(s.images.as_ref(), name)
 }
 pub fn glyph(images: Option<&cards::Images>, name: &str) -> El {
-    let size = if matches!(name, "Play" | "Pause" | "Replay") {
+    let size = if matches!(
+        name,
+        "Play" | "Pause" | "Replay" | "Volume1" | "Volume2" | "VolumeX"
+    ) {
         18.
     } else {
         16.
