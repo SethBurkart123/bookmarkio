@@ -33,6 +33,29 @@ pub struct CardNode {
     pub style: Style,
 }
 
+impl CardNode {
+    pub fn visible(
+        value: &serde_json::Value,
+        key: &str,
+        expanded: &HashSet<String>,
+    ) -> Result<Self, serde_json::Error> {
+        let (Some(fields), Some(children)) = (value.as_object(), value["children"].as_array()) else {
+            return Self::deserialize(value);
+        };
+        // A closed transcript can contain thousands of cues. Decode its children on expansion.
+        let fields = fields.iter()
+            .filter(|(name, _)| name.as_str() != "children")
+            .map(|(name, value)| (name.as_str(), value));
+        let mut node = Self::deserialize(serde::de::value::MapDeserializer::new(fields))?;
+        if node.kind != "disclosure" || expanded.contains(key) {
+            node.children = children.iter().enumerate()
+                .map(|(i, child)| Self::visible(child, &format!("{key}/{i}"), expanded))
+                .collect::<Result<_, _>>()?;
+        }
+        Ok(node)
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Style {

@@ -556,13 +556,13 @@ fn item(s: &State, v: &Value, width: f32) -> El {
     let t = tok::theme(true);
     let id = field(v, "id").to_owned();
     {
+        let in_detail = s.detail.as_ref().is_some_and(|d| std::ptr::eq(v, d));
+        let surface = if in_detail { "detail" } else { "list" };
+        let card_key = format!("{surface}-{id}");
         if let (Ok(node), Some(images)) = (
-            <cards::CardNode as serde::Deserialize>::deserialize(&v["ui"]),
+            cards::CardNode::visible(&v["ui"], &card_key, &s.expanded),
             &s.images,
         ) {
-            let in_detail = s.detail.as_ref().is_some_and(|d| std::ptr::eq(v, d));
-            let surface = if in_detail { "detail" } else { "list" };
-            let card_key = format!("{surface}-{id}");
             let ctx = cards::CardContext {
                 base_url: s.base.as_str().trim_end_matches('/'),
                 images,
