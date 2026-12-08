@@ -1,4 +1,5 @@
 use super::*;
+use rune_kit::{DateField, DateFieldState, DateValue};
 
 #[derive(Default)]
 pub(super) struct Filters {
@@ -9,7 +10,9 @@ pub(super) struct Filters {
 struct Editor {
     key: String,
     input: TextEdit,
-    end: TextEdit,
+    range: [DateFieldState; 2],
+    matches: Vec<Value>,
+    suggestions: Latest<Vec<Value>>,
     error: bool,
 }
 
@@ -82,34 +85,42 @@ fn edit(s: &mut State, key: &str, tx: &mut rune::Tx) {
     s.library.filters.edit = Some(Editor {
         key: key.into(),
         input: TextEdit::new(a),
-        end: TextEdit::new(b),
+        range: [a, b].map(|day| DateFieldState::new(DateValue::parse(day))),
+        matches: Vec::new(),
+        suggestions: Latest::default().debounce(std::time::Duration::from_millis(180)),
         error: false,
     });
-    tx.focus("filter-value", true);
+    if !dates(key) {
+        let editor = s.library.filters.edit.as_mut().unwrap();
+        if let Some(w) = &s.wake {
+            editor.suggestions.set_waker(w.clone());
+        }
+        tx.focus("filter-value", true);
+    }
 }
 
 fn commit(s: &mut State) {
     let Some(editor) = s.library.filters.edit.as_mut() else {
         return;
     };
-    let a = editor.input.text.trim();
-    let b = editor.end.text.trim();
     let key = editor.key.clone();
     let value = if dates(&key) {
-        let valid = |day: &str| {
-            day.is_empty() || OffsetDateTime::parse(&format!("{day}T00:00:00Z"), &Rfc3339).is_ok()
-        };
-        if !valid(a) || !valid(b) || !a.is_empty() && !b.is_empty() && a > b {
+        let [a, b] = editor.range.each_ref().map(DateFieldState::value);
+        if a.zip(b).is_some_and(|(a, b)| a > b) {
             editor.error = true;
             return;
         }
-        if a.is_empty() && b.is_empty() {
+        if a.is_none() && b.is_none() {
             String::new()
         } else {
-            format!("{a}..{b}")
+            format!(
+                "{}..{}",
+                a.map(|d| d.to_string()).unwrap_or_default(),
+                b.map(|d| d.to_string()).unwrap_or_default()
+            )
         }
     } else {
-        a.to_string()
+        editor.input.text.trim().to_owned()
     };
     s.library.filters.values.retain(|(k, _)| {
         if matches!(key.as_str(), "author" | "authorHas") {
@@ -200,7 +211,35 @@ pub fn filter_button(s: &State) -> El {
         })
 }
 
-pub fn filters(s: &State) -> Option<El> {
+impl Options {
+    pub fn poll_filters(&mut self, base: &Url) -> bool {
+        let Some(editor) = &mut self.filters.edit else {
+            return false;
+        };
+        if dates(&editor.key) {
+            return false;
+        }
+        let mut url = base.join("/api/creators").unwrap();
+        editor
+            .suggestions
+            .request_if_changed(&editor.input.text, move |q| {
+                url.query_pairs_mut()
+                    .append_pair("q", &q)
+                    .append_pair("limit", "5");
+                get(url)
+                    .ok()
+                    .and_then(|v| v.as_array().cloned())
+                    .unwrap_or_default()
+            });
+        if let Some(hits) = editor.suggestions.take() {
+            editor.matches = hits;
+            return true;
+        }
+        false
+    }
+}
+
+pub fn filters(s: &State, layer: &mut Vec<El>) -> Option<El> {
     let f = &s.library.filters;
     if f.values.is_empty() && f.edit.is_none() && s.scope.is_empty() {
         return None;
@@ -259,42 +298,60 @@ pub fn filters(s: &State) -> Option<El> {
     if let Some(e) = &f.edit {
         let date = dates(&e.key);
         let theme = tok::theme(true);
-        bar = bar.child(label(name(&e.key), 13., 500., false)).child(
-            text_input(&e.input, tok::type_::BODY)
-                .key("filter-value")
-                .label(if date { "From date" } else { "Author" })
-                .w(if date { 120. } else { 190. })
-                .px(7.)
-                .h(28.)
-                .radius(5.)
-                .fill(theme.card)
-                .color(theme.text)
-                .placeholder(
-                    if date { "YYYY-MM-DD" } else { "Author" },
-                    theme.text_secondary,
-                )
-                .on_edit(|s: &mut State| &mut s.library.filters.edit.as_mut().unwrap().input)
-                .on_submit(|s: &mut State, _| commit(s)),
-        );
+        bar = bar.child(label(name(&e.key), 13., 500., false));
         if date {
-            bar = bar.child(label("to", 12., 400., true)).child(
-                text_input(&e.end, tok::type_::BODY)
-                    .key("filter-end")
-                    .label("To date")
-                    .w(120.)
-                    .h(28.)
+            let today = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
+            for (i, field) in e.range.iter().enumerate() {
+                if i == 1 {
+                    bar = bar.child(label("to", 12., 400., true));
+                }
+                let field = DateField::new(field)
+                    .key(if i == 0 { "filter-from" } else { "filter-to" })
+                    .label(if i == 0 { "From date" } else { "To date" })
+                    .today(DateValue::new(today.year(), today.month() as u8, today.day()).unwrap())
+                    .allow_empty(true)
+                    .width(Some(150.))
+                    .height(28.)
+                    .on_edit(move |s: &mut State| {
+                        &mut s.library.filters.edit.as_mut().unwrap().range[i]
+                    });
+                bar = bar.child(field.build(&Kit::neutral(true), layer));
+            }
+        } else {
+            bar = bar.child(
+                text_input(&e.input, tok::type_::BODY)
+                    .key("filter-value")
+                    .label("Author")
+                    .w(190.)
                     .px(7.)
+                    .h(28.)
                     .radius(5.)
                     .fill(theme.card)
                     .color(theme.text)
-                    .placeholder("YYYY-MM-DD", theme.text_secondary)
-                    .on_edit(|s: &mut State| &mut s.library.filters.edit.as_mut().unwrap().end)
+                    .placeholder("Author", theme.text_secondary)
+                    .on_edit(|s: &mut State| &mut s.library.filters.edit.as_mut().unwrap().input)
                     .on_submit(|s: &mut State, _| commit(s)),
             );
         }
         bar = bar
             .child(button("Apply", false, commit))
             .child(button("Cancel", false, |s| s.library.filters.edit = None));
+        if !date && !e.matches.is_empty() {
+            let mut choices = row().w_full().flex_wrap().gap(5.);
+            for hit in &e.matches {
+                let Some(author) = hit["author"].as_str() else {
+                    continue;
+                };
+                let name = author.to_owned();
+                choices = choices.child(button(author, false, move |s| {
+                    if let Some(editor) = &mut s.library.filters.edit {
+                        editor.input = TextEdit::new(&name);
+                    }
+                    commit(s);
+                }));
+            }
+            bar = bar.child(choices);
+        }
         if e.error {
             bar = bar.child(label(
                 "Enter valid dates in chronological order.",
