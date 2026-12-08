@@ -51,9 +51,9 @@ fn action(icon: El, key: &str, label: &str) -> El {
         .child(icon)
 }
 
-#[derive(Clone, Copy, PartialEq)]
 pub enum Status {
     Refreshing,
+    RefreshFailed(String),
     Loading,
     Ready,
     Failed,
@@ -86,7 +86,7 @@ pub fn view(s: &State, width: f32) -> El {
         action(icons::icon(s, "ChevronsRight"), "detail-close", "Close")
             .on_press(State::close_detail),
     );
-    let pane = col()
+    let mut pane = col()
         .key("post-detail")
         .label("Post")
         .w(width)
@@ -119,11 +119,18 @@ pub fn view(s: &State, width: f32) -> El {
                 .on_press(move |s: &mut State| s.open(&id)),
         )
     };
+    let failure = match &s.post_route {
+        Some((_, Status::RefreshFailed(message))) => Some(
+            el().w_full().px(16.).py(8.).role("alert")
+                .child(text(message.clone()).font(tok::type_::LABEL).color(t.text)),
+        ),
+        _ => None,
+    };
     let Some(v) = &s.detail else {
         if let Some(retry) = retry() {
             bar = bar.child(retry);
         }
-        let pane = pane.child(bar.border_sides([0., 0., 1., 0.], t.card_border));
+        let pane = pane.child(bar.border_sides([0., 0., 1., 0.], t.card_border)).children(failure);
         return if matches!(s.post_route, Some((_, Status::Removed))) {
             pane.child(
                 el().padding(24.)
@@ -372,8 +379,9 @@ pub fn view(s: &State, width: f32) -> El {
         )
     }
     .w(content_width);
-    let mut pane = pane
+    pane = pane
         .child(bar.border_sides([0., 0., 1., 0.], t.card_border))
+        .children(failure)
         .child(
             col()
                 .key(format!("detail-scroll-{}", field(v, "id")))

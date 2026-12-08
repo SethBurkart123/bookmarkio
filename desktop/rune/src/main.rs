@@ -319,9 +319,8 @@ impl State {
                 self.selected.request(
                     (refresh, url, a.kind == "replies"),
                     |(refresh, url, replies)| {
-                        ureq::post(refresh.as_str())
-                            .send_json(serde_json::json!({"replies":replies}))
-                            .map_err(|e| detail::Error::Refresh(e.to_string()))?;
+                        add::post_json((refresh, serde_json::json!({"replies":replies})))
+                            .map_err(detail::Error::Refresh)?;
                         detail::fetch(url)
                     },
                 );
@@ -1520,9 +1519,8 @@ fn main() -> Result<(), String> {
                 }
                 Err(detail::Error::Refresh(error)) => {
                     if let Some((_, status)) = &mut s.post_route {
-                        *status = detail::Status::Ready;
+                        *status = detail::Status::RefreshFailed(error);
                     }
-                    s.error = error;
                 }
             }
         }
