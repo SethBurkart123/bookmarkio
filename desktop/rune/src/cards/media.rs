@@ -668,19 +668,24 @@ impl Media {
         }
         let speed = p.clone();
         bar = bar.child(
-            tool(images, "video-settings", "Playback speed", "Settings").on_press_tx(
+            tool(images, "video-settings", "Settings", "Settings").on_press_tx(
                 move |_: &mut S, tx| {
-                    let menu =
-                        PopupMenu::new().items(["0.5", "0.75", "1", "1.25", "1.5", "2"].map(|r| {
+                    let rates = PopupMenu::new().items(
+                        ["0.5", "0.75", "1", "1.25", "1.5", "1.75", "2"].map(|r| {
                             PopupItem::new(r, format!("{r}×"))
                                 .checked(r.parse::<f32>().ok() == Some(speed.rate()))
-                        }));
+                        }),
+                    );
                     let player = speed.clone();
-                    tx.popup_menu(menu, "video-settings", move |_: &mut S, id, _| {
-                        if let Some(rate) = id.and_then(|v| v.parse().ok()) {
-                            player.set_rate(rate)
-                        }
-                    });
+                    tx.popup_menu(
+                        PopupMenu::new().submenu("Speed", rates),
+                        "video-settings",
+                        move |_: &mut S, id, _| {
+                            if let Some(rate) = id.and_then(|v| v.parse().ok()) {
+                                player.set_rate(rate)
+                            }
+                        },
+                    );
                 },
             ),
         );
