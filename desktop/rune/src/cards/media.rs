@@ -806,8 +806,9 @@ impl Media {
                     ] {
                         let at = g.at.clone();
                         let next = g.adjacent(forward);
+                        let arrow = tool(images, name, name, glyph);
                         panel = panel.child(
-                            tool(images, name, name, glyph)
+                            (if forward { arrow } else { arrow.autofocus() })
                                 .size(size, size)
                                 .radius(size / 2.)
                                 .hover_fill(color("#000000").alpha(0.7))
@@ -824,15 +825,21 @@ impl Media {
                 }
                 let original = src.clone();
                 let size = if width >= 640. { 32. } else { 36. };
+                let link =
+                    tool(images, "gallery-original", "Open original", "ExternalLink").role("link");
                 panel.child(
-                    tool(images, "gallery-original", "Open original", "ExternalLink")
-                        .size(size, size)
-                        .fill(color("#000000").alpha(0.5))
-                        .hover_fill(color("#000000").alpha(0.7))
-                        .pin(None, Some(16.), Some(16.), None)
-                        .on_press_tx(move |_: &mut S, tx| {
-                            let _ = tx.open_url(&original);
-                        }),
+                    (if g.urls.len() == 1 {
+                        link.autofocus()
+                    } else {
+                        link
+                    })
+                    .size(size, size)
+                    .fill(color("#000000").alpha(0.5))
+                    .hover_fill(color("#000000").alpha(0.7))
+                    .pin(None, Some(16.), Some(16.), None)
+                    .on_press_tx(move |_: &mut S, tx| {
+                        let _ = tx.open_url(&original);
+                    }),
                 )
             }
         }
