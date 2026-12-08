@@ -385,6 +385,9 @@ impl Media {
             .filter(|n| n.is_finite() && *n > 0.)
             .unwrap_or(0.);
         if c.captions.get()
+            && c.transcript
+                .last()
+                .is_some_and(|(start, _)| now < start + 5.)
             && let Some((_, caption)) = c.transcript.iter().rev().find(|(t, _)| *t <= now)
         {
             frame = frame.child(
