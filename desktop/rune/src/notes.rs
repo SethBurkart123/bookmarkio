@@ -1,0 +1,635 @@
+//! Markdown is the editable backing store. Presentation ranges never enter the saved document.
+pub mod navigation;
+mod refs;
+mod save;
+use refs::{References, label};
+pub use save::flush;
+use serde_json::Value;
+use std::ops::Range;
+
+use pulldown_cmark::{Event, Options, Parser, Tag};
+use rune::{Block, El, Key, KeyEvent, Mark, MarkRange, TextEdit, TextStyle, col};
+use rune_kit::{Button, ButtonVariant, Kit};
+
+const COMMANDS: &[(&str, &str)] = &[
+    ("Mention", "@"),
+    ("Compact", "@compact"),
+    ("Full", "@card"),
+    ("Text", ""),
+    ("Heading 1", "# "),
+    ("Heading 2", "## "),
+    ("Heading 3", "### "),
+    ("Bulleted list", "- "),
+    ("Numbered list", "1. "),
+    ("To-do list", "- [ ] "),
+    ("Quote", "> "),
+    ("Divider", "---\n"),
+    ("Code block", "```\n\n```"),
+];
+
+#[derive(Default)]
+pub struct NoteEditor {
+    url: String,
+    title: TextEdit,
+    body: TextEdit,
+    refs: References,
+    tasks: Vec<Range<usize>>,
+    embed_style: Option<bool>,
+    paste: Option<(Range<usize>, String)>,
+    paste_result: rune::Latest<Result<Option<(String, usize)>, String>>,
+    error: Option<String>,
+
+    choice: usize,
+    dismissed: bool,
+}
+
+impl NoteEditor {
+    pub fn open(base: &str, id: &str, title: &str, markdown: &str) -> Self {
+        let mut url = url::Url::parse(base).expect("server URL");
+        url.path_segments_mut()
+            .unwrap()
+            .clear()
+            .extend(["api", "pages", id]);
+        let url = url.to_string();
+        let mut editor = Self {
+            title: TextEdit::new(save::overlay(&url, "title", title)),
+            body: TextEdit::new(save::overlay(&url, "markdown", markdown)),
+            url,
+            ..Self::default()
+        };
+        editor.decorate();
+        editor
+    }
+
+    fn decorate(&mut self) {
+        let source = &self.body.text;
+        let mut marks = Vec::new();
+        let mut hidden = Vec::new();
+        let mut replacements = Vec::new();
+        let mut code = Vec::new();
+        self.tasks.clear();
+        let mut blocks = vec![Block::Paragraph; source.bytes().filter(|&b| b == b'\n').count() + 1];
+        let mut starts = vec![0];
+        starts.extend(source.match_indices('\n').map(|(i, _)| i + 1));
+        for (event, span) in Parser::new_ext(
+            source,
+            Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+        )
+        .into_offset_iter()
+        {
+            let start = span.start;
+            let raw = &source[span.clone()];
+            let line = starts.partition_point(|&i| i <= span.start) - 1;
+            let style = match event {
+                Event::Start(Tag::Strong) => Some((Mark::Bold, 2)),
+                Event::Start(Tag::Emphasis) => Some((Mark::Italic, 1)),
+                Event::Start(Tag::Strikethrough) => Some((Mark::Strike, 2)),
+                Event::Code(_) => {
+                    code.push(span.clone());
+                    Some((Mark::Code, raw.bytes().take_while(|&b| b == b'`').count()))
+                }
+                Event::Start(Tag::Heading { level, .. }) => {
+                    blocks[line] = Block::Heading(level as u8);
+                    let prefix = raw.bytes().take_while(|&b| b == b'#').count();
+                    if raw.as_bytes().get(prefix) == Some(&b' ') {
+                        hidden.push(span.start..span.start + prefix + 1);
+                    }
+                    None
+                }
+                Event::Start(Tag::Link { dest_url, .. }) => {
+                    if let Some(end) = raw.rfind("](").filter(|_| raw.starts_with('[')) {
+                        hidden.extend([span.start..span.start + 1, span.start + end..span.end]);
+                        marks.push(MarkRange::new(
+                            span.start + 1..span.start + end,
+                            Mark::Link(dest_url.into_string()),
+                        ));
+                    }
+                    None
+                }
+                Event::Start(Tag::CodeBlock(_)) => {
+                    code.push(span.clone());
+                    for (idx, _) in starts
+                        .iter()
+                        .enumerate()
+                        .skip(line)
+                        .take_while(|(_, p)| **p < span.end)
+                    {
+                        blocks[idx] = Block::Code;
+                    }
+                    None
+                }
+                Event::Start(Tag::Item) => {
+                    if let Some((marker, _)) = raw.split_once(' ') {
+                        if matches!(marker, "-" | "*" | "+")
+                            || marker.trim_end_matches(['.', ')']).parse::<usize>().is_ok()
+                        {
+                            let content = &raw[marker.len() + 1..];
+                            let task = content.starts_with("[ ]")
+                                || content.starts_with("[x]")
+                                || content.starts_with("[X]");
+                            let indent = (start - starts[line]) / 2;
+                            if !task {
+                                blocks[line] = if marker.len() == 1 {
+                                    Block::Bullet(indent.min(3) as u8)
+                                } else {
+                                    Block::Numbered(indent.min(3) as u8)
+                                };
+                            }
+                            hidden.push(start..start + marker.len() + 1);
+                        }
+                    }
+                    None
+                }
+                Event::Start(Tag::BlockQuote(_)) => {
+                    for (idx, at) in starts
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .skip(line)
+                        .take_while(|(_, at)| *at < span.end)
+                    {
+                        if source[at..].starts_with("> ") {
+                            blocks[idx] = Block::Quote;
+                            hidden.push(at..at + 2);
+                        }
+                    }
+                    None
+                }
+                Event::Rule => {
+                    blocks[line] = Block::Rule;
+                    let end = start + raw.trim_end_matches(['\r', '\n']).len();
+                    hidden.push(start..end);
+                    None
+                }
+                Event::TaskListMarker(done) => {
+                    self.tasks.push(span.clone());
+                    replacements.push((span, if done { "☑".into() } else { "☐".into() }));
+                    None
+                }
+                _ => None,
+            };
+            if let Some((mark, n)) = style.filter(|(_, n)| raw.len() > 2 * n) {
+                let end = start + raw.len();
+                marks.push(MarkRange::new(start + n..end - n, mark));
+                hidden.extend([start..start + n, end - n..end]);
+            }
+        }
+        self.refs.in_text = refs::references(source, &code);
+        for r in &self.refs.in_text {
+            let name = match self.refs.records.get(&r.key()) {
+                Some(Value::Null) => if r.page {
+                    "Removed page"
+                } else {
+                    "Removed bookmark"
+                }
+                .to_owned(),
+                Some(record) => label(record),
+                None => r.id.clone(),
+            };
+            if r.embed {
+                hidden.push(r.at.clone());
+            } else {
+                marks.push(MarkRange::new(r.at.clone(), Mark::Pill(r.id.clone())));
+                replacements.push((r.at.clone(), name));
+            }
+        }
+        self.refs.load(&self.url);
+        self.body.set_marks(marks);
+        self.body.set_blocks(blocks);
+        self.body.set_concealed(hidden);
+        self.body.set_replacements(replacements);
+    }
+
+    fn edited(&mut self) {
+        self.paste = None;
+        self.error = None;
+        self.paste_result.cancel();
+        self.decorate();
+        save::schedule(&self.url, "markdown", &self.body.text);
+        self.choice = 0;
+        self.dismissed = false;
+        let query = self.mention().map(|(_, q)| q.to_string());
+        self.refs.search(&self.url, query.as_deref());
+    }
+
+    pub fn set_waker(&self, wake: rune::Waker) {
+        self.paste_result.set_waker(wake.clone());
+        self.refs.wake(wake);
+    }
+    pub fn poll(&mut self) -> bool {
+        if let Some(result) = self.paste_result.take() {
+            match result {
+                Ok(Some((id, choice))) => {
+                    if let Some((range, _)) = self
+                        .paste
+                        .take()
+                        .filter(|(range, url)| self.body.text.get(range.clone()) == Some(url))
+                    {
+                        self.insert_ref(
+                            range,
+                            false,
+                            &id,
+                            match choice {
+                                2 => Some(true),
+                                3 => Some(false),
+                                _ => None,
+                            },
+                        );
+                    }
+                }
+                Ok(None) => self.paste = None,
+                Err(e) => {
+                    self.paste = None;
+                    self.error = Some(e)
+                }
+            }
+            return true;
+        }
+        if self.refs.poll() {
+            self.decorate();
+            true
+        } else {
+            false
+        }
+    }
+    fn mention(&self) -> Option<(Range<usize>, &str)> {
+        let (a, b) = self.body.range();
+        if a != b || self.dismissed {
+            return None;
+        }
+        let start = self.body.text[..a].rfind('@')?;
+        let before = &self.body.text[..start];
+        if before
+            .chars()
+            .next_back()
+            .is_some_and(|c| !c.is_whitespace())
+        {
+            return None;
+        }
+        let query = &self.body.text[start + 1..a];
+        (!query.contains(['\n', '@']) && query.len() < 80).then_some((start..a, query))
+    }
+    fn pick(&mut self, i: usize) {
+        let Some((range, _)) = self.mention() else {
+            return;
+        };
+        let Some((page, v)) = self.refs.hits.get(i) else {
+            return;
+        };
+        let Some(id) = v["id"].as_str() else { return };
+        let page = *page;
+        let id = id.to_owned();
+        let display = self.embed_style.take().filter(|_| !page);
+        self.insert_ref(range, page, &id, display);
+    }
+    fn paste_as(&mut self, i: usize) {
+        if i == 0 {
+            self.paste = None;
+            return;
+        }
+        let Some((_, url)) = &self.paste else { return };
+        self.paste_result
+            .request((self.url.clone(), url.clone()), move |(base, url)| {
+                refs::bookmark_from_url(&base, &url, i == 4).map(|found| found.map(|id| (id, i)))
+            });
+    }
+    fn insert_ref(&mut self, range: Range<usize>, page: bool, id: &str, display: Option<bool>) {
+        let kind = if page { "page" } else { "bookmark" };
+        let escaped = id
+            .replace('%', "%25")
+            .replace(']', "%5D")
+            .replace('|', "%7C")
+            .replace(' ', "%20");
+        let mut token = format!(
+            "[[{kind}:{escaped}{}]]",
+            if display == Some(true) {
+                "|compact"
+            } else {
+                ""
+            }
+        );
+        if display.is_some() {
+            token = format!("!{token}\n");
+        } else {
+            token.push(' ');
+        }
+        self.body.set_selection(range.start, range.end);
+        self.body.insert(&token);
+        self.edited();
+    }
+
+    fn slash(&self) -> Option<(Range<usize>, &str)> {
+        let (a, b) = self.body.range();
+        if self.dismissed || a != b {
+            return None;
+        }
+        let start = self.body.text[..a].rfind('\n').map_or(0, |n| n + 1);
+        let query = self.body.text[start..a].strip_prefix('/')?;
+        Some((start..a, query))
+    }
+
+    fn commands(&self) -> Vec<(&'static str, &'static str)> {
+        let Some((_, query)) = self.slash() else {
+            return Vec::new();
+        };
+        let query = query.to_lowercase();
+        COMMANDS
+            .iter()
+            .copied()
+            .filter(|(label, _)| label.to_lowercase().contains(&query))
+            .collect()
+    }
+
+    fn command(&mut self, syntax: &str) {
+        let Some((range, _)) = self.slash() else {
+            return;
+        };
+        let start = range.start;
+        self.body.set_selection(start, range.end);
+        self.embed_style = match syntax {
+            "@compact" => Some(true),
+            "@card" => Some(false),
+            _ => None,
+        };
+        self.body.insert(if self.embed_style.is_some() {
+            "@"
+        } else {
+            syntax
+        });
+        if syntax == "```\n\n```" {
+            self.body.set_caret(start + 4);
+        }
+        self.edited();
+    }
+
+    fn key(&mut self, event: &KeyEvent) -> bool {
+        let commands = self.commands();
+        let menu_len = if self.paste.is_some() {
+            5
+        } else if self.mention().is_some() {
+            self.refs.hits.len()
+        } else {
+            commands.len()
+        };
+        if menu_len > 0 {
+            match event.key {
+                Key::Down => {
+                    self.choice = (self.choice + 1) % menu_len;
+                    return true;
+                }
+                Key::Up => {
+                    self.choice = (self.choice + menu_len - 1) % menu_len;
+                    return true;
+                }
+                Key::Enter => {
+                    let i = self.choice.min(menu_len - 1);
+                    if self.paste.is_some() {
+                        self.paste_as(i)
+                    } else if self.mention().is_some() {
+                        self.pick(i)
+                    } else {
+                        self.command(commands[i].1)
+                    }
+                    return true;
+                }
+                Key::Escape => {
+                    self.dismissed = true;
+                    self.paste = None;
+                    return true;
+                }
+                _ => {
+                    self.paste = None;
+                }
+            }
+        }
+        if matches!(event.key, Key::Enter | Key::Tab) {
+            let (a, b) = self.body.range();
+            let line = self.body.line_of_byte(a);
+            let range = self.body.line_range(line);
+            let full = &self.body.text[range.clone()];
+            let indent = full.len() - full.trim_start_matches(' ').len();
+            let (marker, rest) = full[indent..].split_once(' ').unwrap_or(("", ""));
+            let number = marker
+                .strip_suffix('.')
+                .and_then(|v| v.parse::<usize>().ok());
+            if a == b && (matches!(marker, "-" | "*" | "+") || number.is_some()) {
+                if event.key == Key::Tab {
+                    let end = range.start + if event.mods.shift { indent.min(2) } else { 0 };
+                    self.body.set_selection(range.start, end);
+                    self.body.insert(if event.mods.shift { "" } else { "  " });
+                    self.body.set_caret(if event.mods.shift {
+                        a - (end - range.start)
+                    } else {
+                        a + 2
+                    });
+                } else {
+                    let task = rest.starts_with("[ ] ")
+                        || rest.starts_with("[x] ")
+                        || rest.starts_with("[X] ");
+                    if rest.trim().is_empty() || (task && rest[4..].trim().is_empty()) {
+                        self.body.set_selection(range.start, range.end);
+                        self.body.insert("");
+                    } else {
+                        let marker = number
+                            .map(|n| format!("{}.", n.saturating_add(1)))
+                            .unwrap_or_else(|| marker.into());
+                        self.body.insert(&format!(
+                            "\n{}{marker} {}",
+                            " ".repeat(indent),
+                            if task { "[ ] " } else { "" }
+                        ));
+                    }
+                }
+                self.edited();
+                return true;
+            }
+        }
+        if let Some(delim) = [('b', "**"), ('i', "*")]
+            .iter()
+            .find_map(|(c, d)| event.is_command(*c).then_some(*d))
+        {
+            let (start, end) = self.body.range();
+            let content = self.body.selected().to_owned();
+            if self.body.text[..start].ends_with(delim) && self.body.text[end..].starts_with(delim)
+            {
+                self.body
+                    .set_selection(start - delim.len(), end + delim.len());
+                self.body.insert(&content);
+                self.body
+                    .set_selection(start - delim.len(), end - delim.len());
+            } else {
+                self.body.insert(&format!("{delim}{content}{delim}"));
+                self.body
+                    .set_selection(start + delim.len(), end + delim.len());
+            }
+            self.edited();
+            return true;
+        }
+        false
+    }
+}
+
+pub fn view_with<S: 'static>(
+    note: &NoteEditor,
+    get: fn(&mut S) -> &mut NoteEditor,
+    card: impl Fn(&Value, bool) -> El,
+    open: impl Fn(&mut S, bool, &str) + Copy + 'static,
+) -> El {
+    let kit = Kit::neutral(true);
+    let mut body = rune::text_input(&note.body, TextStyle::new(16., 400.).lh(25.))
+        .w_full()
+        .min_h(160.)
+        .key("note-content")
+        .label("Page content")
+        .color(kit.c.text_base)
+        .placeholder("Write, or press / for commands", kit.c.text_faint)
+        .return_inserts_newline(true)
+        .on_edit(move |s: &mut S| &mut get(s).body)
+        .on_input_paste(move |s: &mut S, clip, _| {
+            if clip.text().is_empty() {
+                return false;
+            }
+            let n = get(s);
+            let start = n.body.range().0;
+            let value = clip.text().replace("\r\n", "\n");
+            n.body.insert(&value);
+            n.edited();
+            if !value.contains(char::is_whitespace)
+                && url::Url::parse(&value).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+            {
+                n.paste = Some((start..start + value.len(), value));
+            }
+            true
+        })
+        .on_key_preview(move |s: &mut S, e, _| get(s).key(e))
+        .on_input_change(move |s: &mut S, _| get(s).edited())
+        .on_input_press(move |s: &mut S, p, tx| {
+            let Some(at) = p.glyph_offset() else {
+                return false;
+            };
+            let n = get(s);
+            n.paste = None;
+            if let Some(r) = n.refs.in_text.iter().find(|r| r.at.contains(&at)) {
+                let page = r.page;
+                let id = r.id.clone();
+                open(s, page, &id);
+                return true;
+            }
+            if let Some(range) = n.tasks.iter().find(|range| range.contains(&at)).cloned() {
+                let next = if n.body.text[range.clone()].eq_ignore_ascii_case("[x]") {
+                    "[ ]"
+                } else {
+                    "[x]"
+                };
+                n.body.set_selection(range.start, range.end);
+                n.body.insert(next);
+                n.edited();
+                return true;
+            }
+            if let Some(url) = n
+                .body
+                .marks()
+                .iter()
+                .filter(|m| m.range().contains(&at))
+                .find_map(|m| m.mark.link_url())
+            {
+                if url::Url::parse(url)
+                    .is_ok_and(|v| matches!(v.scheme(), "http" | "https" | "mailto"))
+                {
+                    let _ = tx.open_url(url);
+                    return true;
+                }
+            }
+            false
+        });
+    for reference in note.refs.in_text.iter().filter(|r| r.embed) {
+        let child = match note.refs.records.get(&reference.key()) {
+            Some(Value::Null) => rune::text("Removed bookmark"),
+            Some(record) => card(record, reference.compact),
+            None => rune::text("Loading bookmark…"),
+        };
+        body = body.line_widget(
+            reference.at.start,
+            if reference.compact { 80. } else { 240. },
+            child,
+        );
+    }
+    let mut content = col()
+        .w_full()
+        .gap(10.0)
+        .child(
+            rune::text_input(&note.title, TextStyle::new(40., 700.).lh(46.))
+                .w_full()
+                .h(49.)
+                .single_line()
+                .color(kit.c.text_base)
+                .label("Page title")
+                .placeholder("Untitled", kit.c.text_faint)
+                .on_submit(|_: &mut S, tx| tx.focus("note-content", false))
+                .on_edit(move |s: &mut S| &mut get(s).title)
+                .on_input_change(move |s: &mut S, _| {
+                    let n = get(s);
+                    save::schedule(&n.url, "title", &n.title.text);
+                })
+                .key("note-title"),
+        )
+        .child(body);
+    if note.paste.is_some() {
+        for (i, title) in ["URL", "Mention", "Compact", "Full", "Save as bookmark"]
+            .iter()
+            .enumerate()
+        {
+            content = content.child(
+                Button::new(*title)
+                    .variant(if note.choice == i {
+                        ButtonVariant::Contrast
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .on_press(move |s: &mut S| get(s).paste_as(i))
+                    .build(&kit),
+            )
+        }
+    }
+    if let Some(error) = &note.error {
+        content = content.child(rune::text(error.clone()));
+    }
+    if note.mention().is_some() {
+        for (i, (_, record)) in note.refs.hits.iter().enumerate() {
+            content = content.child(
+                Button::new(label(record))
+                    .variant(if note.choice == i {
+                        ButtonVariant::Contrast
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .on_press(move |s: &mut S| get(s).pick(i))
+                    .build(&kit),
+            );
+        }
+    }
+    for (i, (label, syntax)) in note.commands().into_iter().enumerate() {
+        content = content.child(
+            Button::new(label)
+                .variant(if note.choice == i {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .on_press(move |s: &mut S| get(s).command(syntax))
+                .build(&kit),
+        );
+    }
+    if let Some(error) = save::error(&note.url) {
+        content = content.child(rune::text(error));
+    }
+    col()
+        .w_full()
+        .h_full()
+        .scroll(Default::default())
+        .items_center()
+        .px(48.)
+        .pt(64.)
+        .pb(128.)
+        .child(content.max_w(624.0))
+}

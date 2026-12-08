@@ -1,0 +1,472 @@
+use crate::{State, button, field, get};
+use rune::{El, Latest, TextEdit, Waker, col, el, row, text, text_input, tok};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+enum Panel {
+    #[default]
+    Closed,
+    Folder(String),
+    Graph,
+    Actions(String),
+    Rename(String),
+    Move(String),
+    Delete(String),
+    Create(Option<String>),
+}
+#[derive(Default)]
+pub struct Navigation {
+    panel: Panel,
+    expanded: HashSet<String>,
+    rename: TextEdit,
+    graph: Value,
+    bookmarks: bool,
+    pan: [f32; 2],
+    zoom_log: f32,
+    loading: Latest<Result<Value, String>>,
+    mutation: Latest<Result<(Value, Option<Value>), String>>,
+}
+impl Navigation {
+    pub fn close_panel(&mut self) {
+        self.panel = Panel::Closed;
+    }
+    pub fn set_waker(&self, w: Waker) {
+        self.loading.set_waker(w.clone());
+        self.mutation.set_waker(w);
+    }
+}
+
+fn label(page: &Value) -> String {
+    let name = field(page, "title");
+    if name.is_empty() {
+        "Untitled".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+fn pages(s: &State) -> impl Iterator<Item = &Value> {
+    s.pages.as_array().into_iter().flatten()
+}
+fn find<'a>(s: &'a State, id: &str) -> Option<&'a Value> {
+    pages(s).find(|p| field(p, "id") == id)
+}
+fn folder(p: &Value) -> bool {
+    field(p, "kind") == "folder"
+}
+fn open(s: &mut State, id: &str) {
+    if find(s, id).is_some_and(folder) {
+        s.note_id = None;
+        s.note_nav.expanded.insert(id.into());
+        s.note_nav.panel = Panel::Folder(id.into());
+    } else {
+        s.open_note(id)
+    }
+}
+fn mutate(s: &mut State, method: &'static str, id: Option<&str>, body: Value) {
+    if s.note_nav.mutation.is_pending() {
+        return;
+    }
+    let mut url = s.base.join("/api/pages").unwrap();
+    if let Some(id) = id {
+        url.path_segments_mut().unwrap().push(id);
+    }
+    let list = s.base.join("/api/pages").unwrap();
+    s.note_nav
+        .mutation
+        .request((url, body), move |(url, body)| {
+            let response = match method {
+                "POST" => ureq::post(url.as_str()).send_json(body),
+                "PATCH" => ureq::patch(url.as_str()).send_json(body),
+                _ => ureq::delete(url.as_str()).call(),
+            }
+            .map_err(|e| e.to_string())?
+            .body_mut()
+            .read_json::<Value>()
+            .map_err(|e| e.to_string())?;
+            Ok((get(list)?, Some(response)))
+        });
+}
+fn toggle_graph(s: &mut State) {
+    s.note_nav.panel = Panel::Graph;
+    s.note_id = None;
+    let mut url = s.base.join("/api/pages/graph").unwrap();
+    url.query_pairs_mut().append_pair(
+        "bookmarks",
+        if s.note_nav.bookmarks {
+            "true"
+        } else {
+            "false"
+        },
+    );
+    s.note_nav.loading.request(url, get);
+}
+pub fn poll(s: &mut State) -> bool {
+    let mut changed = false;
+    if let Some(result) = s.note_nav.loading.take() {
+        changed = true;
+        match result {
+            Ok(v) => s.note_nav.graph = v,
+            Err(e) => s.error = e,
+        }
+    }
+    if let Some(result) = s.note_nav.mutation.take() {
+        changed = true;
+        match result {
+            Ok((list, response)) => {
+                s.pages = list;
+                if let Some(v) = response {
+                    if let Some(id) = v["id"].as_str() {
+                        if let Some(parent) = v["parentId"].as_str() {
+                            s.note_nav.expanded.insert(parent.into());
+                        }
+                        open(s, id);
+                    } else {
+                        s.note_nav.close_panel();
+                        if s.note_id.as_ref().is_some_and(|id| find(s, id).is_none()) {
+                            s.note_id = None;
+                        }
+                    }
+                }
+            }
+            Err(e) => s.error = e,
+        }
+    }
+    changed
+}
+fn header(label: &str) -> El {
+    text(label.to_owned())
+        .font(tok::type_::TITLE)
+        .color(tok::theme(true).text)
+}
+fn page_row(s: &State, p: &Value, depth: usize, inherited: bool) -> El {
+    let id = field(p, "id").to_owned();
+    let expandable = folder(p) || pages(s).any(|q| field(q, "parentId") == id);
+    let mut line = row().items_center().w_full().pl(12. * depth.min(10) as f32);
+    if expandable {
+        let id = id.clone();
+        line = line.child(
+            button(
+                if s.note_nav.expanded.contains(&id) {
+                    "⌄"
+                } else {
+                    "›"
+                },
+                false,
+                move |s| {
+                    if !s.note_nav.expanded.remove(&id) {
+                        s.note_nav.expanded.insert(id.clone());
+                    }
+                },
+            )
+            .label("Expand or collapse"),
+        );
+    }
+    let icon = p["icon"]
+        .as_str()
+        .unwrap_or(if folder(p) { "▱" } else { "▤" });
+    let title = format!(
+        "{icon}  {}{}",
+        label(p),
+        if inherited || p["private"] == true {
+            "  🔒"
+        } else {
+            ""
+        }
+    );
+    let target = id.clone();
+    let menu_key = format!("page-actions-{id}");
+    line.child(
+        button(&title, s.note_id.as_ref() == Some(&id), move |s| {
+            open(s, &target)
+        })
+        .key(format!("page-{id}"))
+        .grow(1.)
+        .min_w(0.),
+    )
+    .child(
+        button("⋯", false, move |s| {
+            s.note_nav.panel = Panel::Actions(id.clone())
+        })
+        .key(menu_key)
+        .label("Page actions"),
+    )
+}
+pub fn sidebar(s: &State) -> El {
+    let mut nav = col()
+        .w_full()
+        .child(
+            row().items_center().child(header("Notes").grow(1.)).child(
+                button("+", false, |s| s.note_nav.panel = Panel::Create(None))
+                    .key("add-note")
+                    .label("Add page or folder"),
+            ),
+        )
+        .child(
+            button(
+                "Graph",
+                matches!(s.note_nav.panel, Panel::Graph),
+                toggle_graph,
+            )
+            .key("notes-graph"),
+        );
+    let mut stack: Vec<_> = pages(s)
+        .filter(|p| p["parentId"].is_null())
+        .map(|p| (p, 0, false))
+        .collect();
+    stack.reverse();
+    while let Some((p, depth, private)) = stack.pop() {
+        nav = nav.child(page_row(s, p, depth, private));
+        let id = field(p, "id");
+        if s.note_nav.expanded.contains(id) {
+            let children: Vec<_> = pages(s)
+                .filter(|q| field(q, "parentId") == id)
+                .map(|q| (q, depth + 1, private || p["private"] == true))
+                .collect();
+            stack.extend(children.into_iter().rev());
+        }
+    }
+    nav
+}
+pub fn panel(s: &State, width: f32) -> Option<El> {
+    let n = &s.note_nav;
+    let mut pane = col().w_full().gap(8.).padding(20.);
+    match &n.panel {
+        Panel::Closed => return None,
+        Panel::Graph => return Some(graph(s, width)),
+        Panel::Folder(id) => {
+            pane = pane.child(header(&find(s, id).map(label).unwrap_or_default()));
+            let parent = id.clone();
+            pane = pane.child(button("Add page or folder", false, move |s| {
+                s.note_nav.panel = Panel::Create(Some(parent.clone()))
+            }));
+            for p in pages(s).filter(|p| field(p, "parentId") == id) {
+                pane = pane.child(page_row(s, p, 0, false));
+            }
+        }
+        Panel::Create(parent) => {
+            for (name, is_folder) in [("Page", false), ("Folder", true)] {
+                let parent = parent.clone();
+                pane = pane.child(
+                    button(name, false, move |s| {
+                        let mut body = json!({});
+                        if let Some(parent) = &parent {
+                            body["parentId"] = json!(parent);
+                        }
+                        if is_folder {
+                            body["kind"] = json!("folder");
+                            body["title"] = json!("New folder");
+                        }
+                        mutate(s, "POST", None, body)
+                    })
+                    .key(format!("new-{name}")),
+                );
+            }
+        }
+        Panel::Actions(id) => {
+            let p = find(s, id)?;
+            pane = pane.child(header(&label(p)));
+            let target = id.clone();
+            pane = pane.child(button("Add page or folder", false, move |s| {
+                s.note_nav.panel = Panel::Create(Some(target.clone()))
+            }));
+            let target = id.clone();
+            pane = pane.child(button("Rename", false, move |s| {
+                s.note_nav.rename = TextEdit::new(
+                    find(s, &target)
+                        .map(|p| field(p, "title"))
+                        .unwrap_or_default(),
+                );
+                s.note_nav.panel = Panel::Rename(target.clone());
+            }));
+            let target = id.clone();
+            pane = pane.child(button("Move to…", false, move |s| {
+                s.note_nav.panel = Panel::Move(target.clone())
+            }));
+            let target = id.clone();
+            let private = p["private"] == true;
+            pane = pane.child(button(
+                if private {
+                    "Make visible to AI connections"
+                } else {
+                    "Make private"
+                },
+                false,
+                move |s| mutate(s, "PATCH", Some(&target), json!({"private":!private})),
+            ));
+            let target = id.clone();
+            pane = pane.child(button("Delete", false, move |s| {
+                s.note_nav.panel = Panel::Delete(target.clone())
+            }));
+        }
+        Panel::Rename(id) => {
+            let target = id.clone();
+            pane = pane.child(header("Rename")).child(
+                text_input(&n.rename, tok::type_::BODY)
+                    .single_line()
+                    .key("page-name")
+                    .color(tok::theme(true).text)
+                    .on_edit(|s: &mut State| &mut s.note_nav.rename)
+                    .on_submit(move |s: &mut State, _| {
+                        mutate(
+                            s,
+                            "PATCH",
+                            Some(&target),
+                            json!({"title":s.note_nav.rename.text}),
+                        )
+                    }),
+            );
+            let target = id.clone();
+            pane = pane.child(button("Save", false, move |s| {
+                mutate(
+                    s,
+                    "PATCH",
+                    Some(&target),
+                    json!({"title":s.note_nav.rename.text}),
+                )
+            }));
+        }
+        Panel::Delete(id) => {
+            pane = pane.child(header(&format!(
+                "Delete “{}” and its contents?",
+                find(s, id).map(label).unwrap_or_default()
+            )));
+            let target = id.clone();
+            pane = pane.child(button("Delete", false, move |s| {
+                mutate(s, "DELETE", Some(&target), Value::Null)
+            }));
+        }
+        Panel::Move(id) => {
+            pane = pane.child(header("Move to"));
+            let target = id.clone();
+            pane = pane.child(button("Top level", false, move |s| {
+                mutate(s, "PATCH", Some(&target), json!({"parentId":null}))
+            }));
+            let mut descendants = HashSet::from([id.as_str()]);
+            for p in pages(s) {
+                let candidate = field(p, "id");
+                if descendants.contains(field(p, "parentId")) {
+                    descendants.insert(candidate);
+                }
+                if descendants.contains(candidate) {
+                    continue;
+                }
+                let target = id.clone();
+                let dest = candidate.to_owned();
+                pane = pane.child(button(&label(p), false, move |s| {
+                    mutate(s, "PATCH", Some(&target), json!({"parentId":dest}))
+                }));
+            }
+        }
+    }
+    Some(pane.child(button("Close", false, |s| s.note_nav.close_panel())))
+}
+fn graph(s: &State, width: f32) -> El {
+    let n = &s.note_nav;
+    let mut shell = col().w_full().gap(8.).child(
+        row()
+            .child(header("Graph").grow(1.))
+            .child(button("Fit", false, |s| {
+                s.note_nav.zoom_log = 0.;
+                s.note_nav.pan = [0.; 2];
+            }))
+            .child(button("Bookmarks", n.bookmarks, |s| {
+                s.note_nav.bookmarks = !s.note_nav.bookmarks;
+                toggle_graph(s);
+            })),
+    );
+    let mut nodes: Vec<_> = n.graph["nodes"].as_array().into_iter().flatten().collect();
+    nodes.extend(pages(s).filter(|p| folder(p)));
+    if nodes.is_empty() {
+        return shell.child(header(if n.loading.is_pending() {
+            "Loading…"
+        } else {
+            "No pages yet"
+        }));
+    }
+    let (width, height) = (width.max(260.), 540.);
+    let radius = f32::min(width - 120., height - 100.) * 0.42 * n.zoom_log.exp();
+    let mut points = HashMap::new();
+    for (i, v) in nodes.iter().enumerate() {
+        let angle = i as f32 / nodes.len() as f32 * std::f32::consts::TAU;
+        let r = if nodes.len() == 1 { 0. } else { radius };
+        points.insert(
+            field(v, "id"),
+            (
+                width / 2. + n.pan[0] + r * angle.cos(),
+                height / 2. + n.pan[1] + r * angle.sin(),
+            ),
+        );
+    }
+    let mut canvas = el()
+        .w_full()
+        .h(height)
+        .clip_rounded(0.0)
+        .on_drag(|s: &mut State, d, _| {
+            if matches!(d.phase, rune::Phase::Down) {
+                d.set_data_xy(s.note_nav.pan)
+            }
+            let [x, y] = d.data_xy();
+            s.note_nav.pan = [x + d.dx, y + d.dy];
+        })
+        .on_wheel(|s: &mut State, e, _| {
+            s.note_nav.zoom_log = (s.note_nav.zoom_log + e.dy * 0.006).clamp(-2.5, 2.5);
+            true
+        })
+        .on_magnify(|s: &mut State, e, _| {
+            s.note_nav.zoom_log =
+                (s.note_nav.zoom_log + (1. + e.delta).max(0.1).ln()).clamp(-2.5, 2.5);
+            true
+        });
+    let edges = n.graph["edges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| (field(e, "from"), field(e, "to")))
+        .chain(pages(s).map(|p| (field(p, "parentId"), field(p, "id"))));
+    for (a, b) in edges {
+        let (Some(&(x, y)), Some(&(u, v))) = (points.get(a), points.get(b)) else {
+            continue;
+        };
+        let (dx, dy) = (u - x, v - y);
+        let len = dx.hypot(dy);
+        canvas = canvas.child(
+            el().absolute((x + u - len) / 2., (y + v) / 2.)
+                .w(len)
+                .h(1.)
+                .rotate(dy.atan2(dx))
+                .fill(tok::theme(true).card_border),
+        );
+    }
+    for p in nodes {
+        let id = field(p, "id").to_owned();
+        let (x, y) = points[id.as_str()];
+        let bookmark = field(p, "kind") == "bookmark";
+        let item = col()
+            .items_center()
+            .child(
+                el().size(9., 9.)
+                    .radius(5.)
+                    .fill(tok::theme(true).text_secondary),
+            )
+            .child(
+                text(label(p))
+                    .font(tok::type_::LABEL)
+                    .max_lines(2)
+                    .color(tok::theme(true).text),
+            )
+            .absolute(x - 50., y - 4.)
+            .w(100.)
+            .on_press(move |s: &mut State| {
+                if bookmark {
+                    s.note_nav.close_panel();
+                    s.open(&id)
+                } else {
+                    open(s, &id)
+                }
+            });
+        canvas = canvas.child(item);
+    }
+    shell = shell.child(canvas);
+    shell
+}
