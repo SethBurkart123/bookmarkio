@@ -1690,7 +1690,11 @@ fn main() -> Result<(), String> {
         }
         match &e.key {
             rune::Key::Escape if tx.focus_within("detail-note") || tx.focus_within("detail-tag-input") => tx.blur(),
-            rune::Key::Escape if s.media.is_some() => s.media = None,
+            rune::Key::Escape if tx.focus_within("post-detail") && !tx.focus_within("post-sheet")
+                && let Some((id, _)) = &s.post_route => {
+                    tx.scroll_into_view_in("bookmarks", id);
+                    tx.focus(id, true);
+                }
             rune::Key::Escape if s.post_route.is_some() => s.close_detail(),
             _ => return false,
         }
