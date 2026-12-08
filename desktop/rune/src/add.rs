@@ -2,6 +2,10 @@ use super::*;
 use std::{
     io::{Cursor, Read},
     path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -20,6 +24,8 @@ pub struct Draft {
     until: Instant,
     post: Option<Value>,
     pub error: String,
+    sent: Arc<AtomicU8>,
+    progress: u8,
 }
 impl Draft {
     pub fn is_preview(&self, value: &Value) -> bool {
@@ -42,6 +48,8 @@ impl Draft {
             preview,
             post: None,
             error: String::new(),
+            sent: Arc::default(),
+            progress: 0,
         }
     }
     pub fn valid_link(&self) -> bool {
@@ -89,7 +97,14 @@ impl Draft {
             self.post = Some(v);
             return true;
         }
-        false
+        let progress = self.sent.load(Ordering::Relaxed);
+        std::mem::replace(&mut self.progress, progress) != progress
+    }
+    pub fn begin_upload(&mut self) -> Arc<AtomicU8> {
+        self.error.clear();
+        self.progress = 0;
+        self.sent.store(0, Ordering::Relaxed);
+        self.sent.clone()
     }
     pub fn bookmark(&self) -> Value {
         let mut input = serde_json::json!({"url":self.url.text.trim()});
@@ -120,7 +135,12 @@ fn response_value(mut response: ureq::http::Response<ureq::Body>) -> Result<Valu
             .unwrap_or_else(|| status.to_string()))
     }
 }
-pub fn upload(url: Url, files: Vec<PathBuf>) -> Result<Value, String> {
+pub fn upload(
+    url: Url,
+    files: Vec<PathBuf>,
+    sent: Arc<AtomicU8>,
+    wake: rune::Waker,
+) -> Result<Value, String> {
     let boundary = format!(
         "bookmarkio-{}",
         std::time::SystemTime::now()
@@ -129,6 +149,8 @@ pub fn upload(url: Url, files: Vec<PathBuf>) -> Result<Value, String> {
             .as_nanos()
     );
     let mut stream: Box<dyn Read> = Box::new(std::io::empty());
+    let suffix = format!("--{boundary}--\r\n");
+    let mut total = suffix.len() as u64;
     for file in files {
         let name = file
             .file_name()
@@ -138,14 +160,40 @@ pub fn upload(url: Url, files: Vec<PathBuf>) -> Result<Value, String> {
         let prefix = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
         );
+        let file = std::fs::File::open(file).map_err(|e| e.to_string())?;
+        total += prefix.len() as u64 + file.metadata().map_err(|e| e.to_string())?.len() + 2;
         stream = Box::new(
             stream
                 .chain(Cursor::new(prefix))
-                .chain(std::fs::File::open(file).map_err(|e| e.to_string())?)
+                .chain(file)
                 .chain(Cursor::new(b"\r\n")),
         );
     }
-    let mut stream = stream.chain(Cursor::new(format!("--{boundary}--\r\n")));
+    struct Meter<R> {
+        inner: R,
+        done: u64,
+        total: u64,
+        sent: Arc<AtomicU8>,
+        wake: rune::Waker,
+    }
+    impl<R: Read> Read for Meter<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.inner.read(buf)?;
+            self.done += n as u64;
+            let percent = (100. * self.done as f64 / self.total as f64).min(100.) as u8;
+            if self.sent.swap(percent, Ordering::Relaxed) != percent {
+                (self.wake)();
+            }
+            Ok(n)
+        }
+    }
+    let mut stream = Meter {
+        inner: stream.chain(Cursor::new(suffix)),
+        done: 0,
+        total,
+        sent,
+        wake,
+    };
     let response = ureq::post(url.as_str())
         .config()
         .http_status_as_error(false)
@@ -376,9 +424,20 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
             contents.child(text(d.error.clone()).color(rune::color::hex("#ff6467").unwrap()));
     }
     if d.valid_link() || !d.error.is_empty() || !d.files.is_empty() {
-        panel = panel
-            .child(el().w_full().h(1.).fill(t.card_border))
-            .child(contents);
+        let divider = if s.saving && !d.files.is_empty() {
+            el().role("progressbar")
+                .label(format!("Uploading {}%", d.progress))
+                .w_full()
+                .h(2.)
+                .child(
+                    el().w((width - 2.) * f32::from(d.progress) / 100.)
+                        .h(2.)
+                        .fill(t.text),
+                )
+        } else {
+            el().w_full().h(1.).fill(t.card_border)
+        };
+        panel = panel.child(divider).child(contents);
     }
     dialog::show(
         "add",

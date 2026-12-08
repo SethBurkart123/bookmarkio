@@ -189,7 +189,7 @@ impl State {
         });
     }
     fn save(&mut self) {
-        let Some(draft) = &self.add else { return };
+        let Some(draft) = &mut self.add else { return };
         if self.saving || (!draft.valid_link() && draft.files.is_empty()) {
             return;
         }
@@ -199,8 +199,10 @@ impl State {
                 (
                     self.base.join("api/files").unwrap(),
                     draft.files.iter().map(|f| f.path.clone()).collect(),
+                    draft.begin_upload(),
+                    self.wake.as_ref().unwrap().clone(),
                 ),
-                |(url, files)| add::upload(url, files),
+                |(url, files, sent, wake)| add::upload(url, files, sent, wake),
             );
         } else {
             self.saved.request(
