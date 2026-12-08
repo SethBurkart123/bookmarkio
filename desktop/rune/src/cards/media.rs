@@ -183,7 +183,8 @@ impl Media {
             .filter_map(|v| Some((v["start"].as_f64()?, v["end"].as_f64()?)))
             .collect();
         if let Some(&(start, _)) = c.moments.first() {
-            c.player.seek(start)
+            c.player.seek(start);
+            c.moments.sort_by(|a, b| a.0.total_cmp(&b.0));
         }
     }
     pub fn observe_window(&self, full: bool) {
