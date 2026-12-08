@@ -126,6 +126,7 @@ function App() {
     events.onerror = () => setOnline(false);
     events.onmessage = (m) => {
       const e: AppEvent = JSON.parse(m.data);
+      if (e.type === "plugins") { loadPlugins(); loadFacets(); return; }
       // Throttled, not debounced: a long sync emits steadily and the feed should still move.
       if (e.type !== "bookmark") return apply(e);
       refresh ??= setTimeout(() => {

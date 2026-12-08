@@ -371,6 +371,7 @@ export interface Sync {
 // ---- HTTP API: the server implements it, the UI consumes it ----
 
 export type AppEvent =
+  | { type: "plugins" }
   | { type: "account"; account: Account }
   | { type: "account.deleted"; id: string }
   | { type: "bookmark"; id: string; accountId: string }

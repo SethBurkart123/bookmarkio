@@ -9,7 +9,7 @@ import { enrichFirst } from "../enrich";
 import { ADDED, fileHandoff, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload, removeOrphanMedia } from "../media";
 import { PORT, paths } from "../paths";
-import { loadPlugin, loadPlugins, saveSettings, settingsOf } from "../plugins";
+import { loadPlugin, loadPlugins, saveSettings, settingsOf, watchPlugins } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
 import { routes } from "../pages";
 import { routes as connectionRoutes } from "../connections";
@@ -578,5 +578,6 @@ export function serve(deps: Deps, port = PORT) {
     return page;
   };
   const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: process.env.NODE_ENV !== "production" && { hmr: false }, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
-  return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+  const stopWatching = watchPlugins();
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => { stopWatching(); return server.stop(true); } };
 }

@@ -50,6 +50,7 @@ impl Events {
                             continue;
                         };
                         let flag = match event["type"].as_str() {
+                            Some("plugins") => PLUGINS | SETTINGS,
                             Some("bookmark") => BOOKMARKS,
                             Some("page" | "page.deleted") => PAGES,
                             Some("account.deleted") => {

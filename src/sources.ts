@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { Source } from "./contracts";
 import { paths } from "./paths";
 import { activeFiles, filesIn, loadFile, locations, PLUGIN_ID } from "./plugins";
-import { store } from "./store";
+import { emit, store } from "./store";
 
 /** Git sources every user starts with; the official repository goes here once it is public. */
 export const DEFAULT_SOURCES: string[] = [];
@@ -140,7 +140,10 @@ export async function addSource(input: string): Promise<Source> {
     if (!stat) fail(400, `Nothing at ${location}`);
     if (!stat.isDirectory() && !(location.endsWith(".ts") && PLUGIN_ID.test(basename(location, ".ts"))))
       fail(400, "A plugin file is a .ts file named by its id, like x.ts");
-    if (!locations().includes(location)) store.setSetting("locations", [...userLocations(), location]);
+    if (!locations().includes(location)) {
+      store.setSetting("locations", [...userLocations(), location]);
+      emit({ type: "plugins" });
+    }
   } else {
     if (!GIT_URL.test(location)) fail(400, "Enter an absolute path, or a Git URL (https, ssh or file)");
     if (!gitSources().includes(location)) {
@@ -153,8 +156,10 @@ export async function addSource(input: string): Promise<Source> {
 
 /** Plugins installed from a Git source stay installed. */
 export function removeSource(location: string) {
-  if (userLocations().includes(location)) store.setSetting("locations", userLocations().filter((l) => l !== location));
-  else if (gitSources().includes(location)) {
+  if (userLocations().includes(location)) {
+    store.setSetting("locations", userLocations().filter((l) => l !== location));
+    emit({ type: "plugins" });
+  } else if (gitSources().includes(location)) {
     store.setSetting("sources", gitSources().filter((url) => url !== location));
     rmSync(cloneOf(location), { recursive: true, force: true });
   } else fail(404, `Not a source you added: ${location}`);
@@ -175,7 +180,7 @@ export function install(url: string, id: string) {
   const source = readFileSync(from);
   if (existsSync(mine(id)) && installed()[id] !== url) fail(409, `Your plugins already has ${id}, not installed from ${nameOf(url)}: rename or delete yours first`);
   const changed = !existsSync(mine(id)) || !readFileSync(mine(id)).equals(source);
-  writeFileSync(mine(id), source);
+  if (changed) writeFileSync(mine(id), source);
   store.setSetting("installed", { ...installed(), [id]: url });
   return { id, changed };
 }

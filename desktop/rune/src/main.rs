@@ -87,7 +87,7 @@ struct State {
 impl State {
     fn reload_navigation(&self, changed: u8) {
         for (flag, path, request) in [
-            (events::BOOKMARKS, "api/facets", &self.facets_request),
+            (events::BOOKMARKS | events::PLUGINS, "api/facets", &self.facets_request),
             (events::PAGES, "api/pages", &self.pages_request),
             (events::PLUGINS, "api/plugins", &self.plugins_request),
         ] {

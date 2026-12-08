@@ -1,11 +1,11 @@
-import { mkdirSync, readdirSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { mkdirSync, readdirSync, statSync, watch, type FSWatcher } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { plugin } from "bun";
 import * as contracts from "./contracts";
 import type { Plugin, Reranker, SearchEngine, SettingField, Settings } from "./contracts";
 import { fetchPublic } from "./outbound";
 import { paths } from "./paths";
-import { store } from "./store";
+import { emit, store, subscribe } from "./store";
 
 // A plugin in any folder imports the contract as "bookmarkest"; the same module instance the app uses, so `instanceof Html` holds.
 plugin({
@@ -24,10 +24,43 @@ export const locations = () => [...store.setting<string[]>("locations", []), pat
 
 const isDir = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
+const pluginDir = (location: string) => isDir(join(location, "plugins")) ? join(location, "plugins") : location;
+
+/** Directory watches survive editors replacing individual files by rename. */
+export function watchPlugins() {
+  const watchers = new Map<string, FSWatcher>();
+  let timer: ReturnType<typeof setTimeout>;
+  const notify = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => emit({ type: "plugins" }), 100);
+  };
+  function refresh() {
+    const configured = new Set(locations());
+    for (const [location, watcher] of watchers) {
+      if (!configured.has(location)) { watcher.close(); watchers.delete(location); }
+    }
+    for (const location of configured) {
+      if (watchers.has(location)) continue;
+      try {
+        const file = location.endsWith(".ts") ? basename(location) : undefined;
+        const dir = file ? dirname(location) : pluginDir(location);
+        const watcher = watch(dir, { persistent: false }, (_, name) => {
+          if (!name || (file ? name === file : /^[a-z0-9-]+\.ts$/.test(name) || name === basename(dir))) notify();
+        });
+        watchers.set(location, watcher);
+        watcher.on("error", () => { watchers.delete(location); watcher.close(); notify(); });
+      } catch { /* An offline or removed source can be retried on the next source change. */ }
+    }
+  }
+  refresh();
+  const unsubscribe = subscribe((event) => { if (event.type === "plugins") refresh(); });
+  return () => { unsubscribe(); clearTimeout(timer); for (const watcher of watchers.values()) watcher.close(); };
+}
+
 /** A location's plugin files by id: a single .ts file, or the .ts files of a folder (of its plugins/ folder when it has one, as a repo does). */
 export function filesIn(location: string): Map<string, string> {
   if (location.endsWith(".ts")) return new Map(statSync(location, { throwIfNoEntry: false }) ? [[basename(location, ".ts"), location]] : []);
-  const dir = isDir(join(location, "plugins")) ? join(location, "plugins") : location;
+  const dir = pluginDir(location);
   const files = isDir(dir) ? readdirSync(dir).filter((f) => f.endsWith(".ts")) : [];
   return new Map(files.map((f) => [f.slice(0, -3), join(dir, f)] as const).filter(([id]) => PLUGIN_ID.test(id)));
 }
