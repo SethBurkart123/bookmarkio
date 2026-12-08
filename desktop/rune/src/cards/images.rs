@@ -30,6 +30,7 @@ fn preview(entries: &HashMap<ImageKey, Entry>, mut key: ImageKey) -> Option<Imag
 
 /// Rune loads local bytes. Use a small HTTP worker pool for server media and remote thumbnails.
 pub struct Images {
+    pub scale: std::cell::Cell<f32>,
     cache: Arc<ImageCache>,
     icons: Mutex<HashMap<(String, u32), Image>>,
     entries: Arc<Mutex<HashMap<ImageKey, Entry>>>,
@@ -121,6 +122,7 @@ impl Images {
             });
         }
         Self {
+            scale: std::cell::Cell::new(1.),
             cache,
             icons: Mutex::default(),
             entries,
@@ -134,9 +136,9 @@ impl Images {
         self.changed.swap(false, Ordering::AcqRel)
     }
 
-    pub fn get(&self, base: &str, source: &str, size: f32, scale: f32) -> Option<Image> {
+    pub fn get(&self, base: &str, source: &str, size: f32) -> Option<Image> {
         let url = http_url(base, source)?;
-        let pixels = ((size * scale).ceil().clamp(1., 4096.) as u32).next_power_of_two();
+        let pixels = ((size * self.scale.get()).ceil().clamp(1., 4096.) as u32).next_power_of_two();
         let key = (url, pixels);
         let mut entries = self.entries.lock().unwrap();
         // Virtual rows can be rebuilt by scrolling without rebuilding the root view.
@@ -212,22 +214,22 @@ pub(super) fn http_url(base: &str, src: &str) -> Option<String> {
 
 impl Images {
     pub(crate) fn png_thumbnail(&self, bytes: Arc<[u8]>) -> Image {
-        self.cache.load_scaled(bytes, 40., 2.)
+        self.cache.load_scaled(bytes, 40., self.scale.get())
     }
 
     pub(crate) fn file_thumbnail(&self, path: &std::path::Path) -> Image {
-        self.cache.file_scaled(path, 40., 2.)
+        self.cache.file_scaled(path, 40., self.scale.get())
     }
 
-    pub(crate) fn svg(&self, svg: &str, size: f32, scale: f32) -> Image {
-        let key = (svg.to_owned(), (size * scale).ceil() as u32);
+    pub(crate) fn svg(&self, svg: &str, size: f32) -> Image {
+        let key = (svg.to_owned(), (size * self.scale.get()).ceil() as u32);
         let mut icons = self.icons.lock().unwrap();
         if icons.len() >= 256 && !icons.contains_key(&key) {
             icons.clear();
         }
         icons
             .entry(key)
-            .or_insert_with(|| self.cache.svg(svg.as_bytes(), size, scale))
+            .or_insert_with(|| self.cache.svg(svg.as_bytes(), size, self.scale.get()))
             .clone()
     }
 }

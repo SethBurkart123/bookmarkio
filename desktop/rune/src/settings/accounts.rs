@@ -14,7 +14,7 @@ pub(super) fn account_row(state: &State, a: &Value) -> El {
     }
     let avatar = a["identity"]["avatar"]
         .as_str()
-        .and_then(|url| state.images.as_ref()?.get(state.base.as_str(), url, 24., 2.))
+        .and_then(|url| state.images.as_ref()?.get(state.base.as_str(), url, 24.))
         .map(|img| el().size(24., 24.).clip_rounded(12.).pixels_fit(img.pixels(), rune::SurfaceFit::Fill))
         .unwrap_or_else(|| icons::scope(state, field(a, "plugin")));
     let name = display.to_owned();

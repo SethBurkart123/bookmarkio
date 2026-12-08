@@ -25,7 +25,7 @@ pub fn glyph(images: Option<&cards::Images>, name: &str) -> El {
     };
     let mut e = el().size(size, size);
     if let (Some(images), Some(svg)) = (images, ICONS.get(name)) {
-        let img = images.svg(svg, size, 2.);
+        let img = images.svg(svg, size);
         e = e.pixels_fit(img.pixels(), rune::SurfaceFit::Fit);
     }
     e
@@ -55,7 +55,7 @@ pub fn scope(s: &State, key: &str) -> El {
     if let Some(img) = s
         .images
         .as_ref()
-        .and_then(|images| images.get("", url, 16., 2.))
+        .and_then(|images| images.get("", url, 16.))
         && img.is_ready()
         && !img.is_not_found()
     {

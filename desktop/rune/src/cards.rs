@@ -72,7 +72,6 @@ pub struct Style {
 pub struct CardContext<'a> {
     pub base_url: &'a str,
     pub images: &'a Images,
-    pub scale: f32,
     pub width: f32,
     pub expanded: &'a HashSet<String>,
     pub key: &'a str,
@@ -405,9 +404,8 @@ pub fn render_media<S: 'static>(
                     Some(svg) => Some(ctx.images.svg(
                         &svg.replace("currentColor", &tone(typography.tone).hex()),
                         size,
-                        ctx.scale,
                     )),
-                    None => source.and_then(|s| ctx.images.get(ctx.base_url, s, size, ctx.scale)),
+                    None => source.and_then(|s| ctx.images.get(ctx.base_url, s, size)),
                 };
                 if auto_size {
                     frame = match node.kind.as_str() {

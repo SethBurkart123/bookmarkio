@@ -566,7 +566,6 @@ fn item(s: &State, v: &Value, width: f32) -> El {
             let ctx = cards::CardContext {
                 base_url: s.base.as_str().trim_end_matches('/'),
                 images,
-                scale: 2.,
                 width,
                 expanded: &s.expanded,
                 key: &card_key,
@@ -660,6 +659,9 @@ fn timeline(s: &State, mut list: El, width: f32) -> El {
 }
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.web_focus();
+    if let Some(images) = &s.images {
+        images.scale.set(cx.env().scale);
+    }
     if let Some(media) = &s.media {
         media.observe_window(cx.is_full_screen());
     }
@@ -683,7 +685,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             let asset = include_str!("../../../brand/final/lockup-horizontal-on-dark.svg");
             let mut brand = el().size(126., 20.).label("Bookmarkio");
             if let Some(images) = &s.images {
-                let image = images.svg(asset, 126., 2.);
+                let image = images.svg(asset, 126.);
                 brand = brand.pixels_fit(image.pixels(), rune::SurfaceFit::Fit);
             }
             row().h(32.).px(8.).items_center().child(brand)
@@ -1173,7 +1175,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             images,
             s.base.as_str(),
             cx.window_size(),
-            2.,
             |s: &mut State, tx| {
                 if let Some(m) = &s.media
                     && m.fullscreen()

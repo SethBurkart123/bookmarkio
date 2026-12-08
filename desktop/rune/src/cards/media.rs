@@ -735,7 +735,6 @@ impl Media {
         images: &Images,
         base: &str,
         viewport: (f32, f32),
-        scale: f32,
         close: impl Fn(&mut S, &mut rune::Tx) + Clone + 'static,
     ) -> El {
         let (width, height) = viewport;
@@ -766,14 +765,14 @@ impl Media {
                     .transition(rune::Transition::none())
                     .role("image")
                     .label(format!("Image {} of {}", g.at.get() + 1, g.urls.len()));
-                if let Some(image) = images.get(base, src, width, scale)
-                    && let Some([w, h]) = image.size()
+                if let Some(image) = images.get(base, src, width.max(height))
+                    && let Some([w, h]) = image.intrinsic_size()
                 {
-                    let fit = ((width - 32.) / w as f32)
-                        .min((height - 32.) / h as f32)
+                    let fit = ((width - 32.) / w)
+                        .min((height - 32.) / h)
                         .clamp(0., 1.);
                     frame = frame
-                        .size(w as f32 * fit, h as f32 * fit)
+                        .size(w * fit, h * fit)
                         .clip_rounded(8.)
                         .pixels_fit(image.pixels(), SurfaceFit::Fit)
                         .focusable(false)

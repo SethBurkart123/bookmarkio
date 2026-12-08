@@ -410,7 +410,7 @@ pub fn tag_mark(s: &State, tag: &Value) -> El {
         );
         return el().size(16., 16.).center().child(
             el().size(14., 14.)
-                .pixels_fit(images.svg(&svg, 14., 2.).pixels(), SurfaceFit::Fit),
+                .pixels_fit(images.svg(&svg, 14.).pixels(), SurfaceFit::Fit),
         );
     }
     row().size(16., 16.).items_center().justify_center().child(

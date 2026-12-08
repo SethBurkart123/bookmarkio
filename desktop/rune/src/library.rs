@@ -177,7 +177,7 @@ fn picture(s: &State, url: &str, w: f32, h: f32, r: f32) -> El {
     if let Some(img) = s
         .images
         .as_ref()
-        .and_then(|imgs| imgs.get(s.base.as_str(), url, w.max(h), 2.))
+        .and_then(|imgs| imgs.get(s.base.as_str(), url, w.max(h)))
     {
         frame = frame.pixels_fit(img.pixels(), SurfaceFit::Fill);
     }
@@ -308,7 +308,6 @@ fn tile(s: &State, v: &Value, card: &Summary<'_>, width: f32) -> El {
         let context = cards::CardContext {
             base_url: s.base.as_str(),
             images,
-            scale: 2.,
             width: inside,
             expanded: &s.expanded,
             key: id,

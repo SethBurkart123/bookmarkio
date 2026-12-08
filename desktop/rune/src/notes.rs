@@ -907,7 +907,7 @@ impl NoteEditor {
                 }
             }
         }
-        if matches!(event.key, Key::Enter | Key::Tab) {
+        if matches!(event.key, Key::Enter | Key::Tab) && self.body.current_block() != Block::Code {
             let (a, b) = self.body.range();
             let line = self.body.line_of_byte(a);
             let range = self.body.line_range(line);
@@ -918,22 +918,85 @@ impl NoteEditor {
                 .strip_suffix('.')
                 .and_then(|v| v.parse::<usize>().ok());
             if a == b && (matches!(marker, "-" | "*" | "+") || number.is_some()) {
-                if event.key == Key::Tab {
-                    let end = range.start + if event.mods.shift { indent.min(2) } else { 0 };
-                    self.body.set_selection(range.start, end);
-                    self.body.insert(if event.mods.shift { "" } else { "  " });
-                    self.body.set_caret(if event.mods.shift {
-                        a.saturating_sub(end - range.start).max(range.start)
+                let task = rest.starts_with("[ ] ")
+                    || rest.starts_with("[x] ")
+                    || rest.starts_with("[X] ");
+                let empty = rest.trim().is_empty() || (task && rest[4..].trim().is_empty());
+                if event.key == Key::Tab || (empty && indent > 0) {
+                    let lifting = event.key == Key::Enter || event.mods.shift;
+                    let parent = self.body.text[..range.start]
+                        .lines()
+                        .rev()
+                        .take_while(|line| !line.trim().is_empty())
+                        .map(|line| {
+                            (
+                                line.len() - line.trim_start_matches(' ').len(),
+                                line.trim_start(),
+                            )
+                        })
+                        .find(|(depth, _)| {
+                            if lifting {
+                                *depth < indent
+                            } else {
+                                *depth <= indent
+                            }
+                        });
+                    let Some((depth, previous)) = parent else {
+                        return true;
+                    };
+                    let Some((parent_marker, _)) = previous.split_once(' ') else {
+                        return true;
+                    };
+                    let parent_number = parent_marker
+                        .strip_suffix('.')
+                        .and_then(|s| s.parse::<usize>().ok());
+                    if !matches!(parent_marker, "-" | "*" | "+") && parent_number.is_none() {
+                        return true;
+                    }
+                    if !lifting && depth != indent {
+                        return true;
+                    }
+                    let new_indent = if lifting {
+                        depth
                     } else {
-                        a + 2
-                    });
+                        indent + parent_marker.len() + 1
+                    };
+                    let new_marker = if number.is_some() {
+                        format!(
+                            "{}.",
+                            if lifting {
+                                parent_number.unwrap_or(0).saturating_add(1)
+                            } else {
+                                1
+                            }
+                        )
+                    } else {
+                        marker.to_owned()
+                    };
+                    let prefix = format!("{}{new_marker} ", " ".repeat(new_indent));
+                    let old = indent + marker.len() + 1;
+                    // Move the item's children with it. Replace the subtree in one undo operation.
+                    let mut replacement = prefix.clone() + rest;
+                    let mut end = range.end;
+                    for child in self.body.text[range.end..].split('\n').skip(1) {
+                        let child_indent = child.len() - child.trim_start_matches(' ').len();
+                        if child_indent <= indent {
+                            break;
+                        }
+                        replacement.push('\n');
+                        replacement.push_str(&" ".repeat(new_indent));
+                        replacement.push_str(&child[indent..]);
+                        end += 1 + child.len();
+                    }
+                    self.body.set_selection(range.start, end);
+                    self.body.insert(&replacement);
+                    self.body.set_caret(
+                        range.start + prefix.len() + a.saturating_sub(range.start + old),
+                    );
                 } else {
-                    let task = rest.starts_with("[ ] ")
-                        || rest.starts_with("[x] ")
-                        || rest.starts_with("[X] ");
-                    if rest.trim().is_empty() || (task && rest[4..].trim().is_empty()) {
+                    if empty {
                         self.body.set_selection(range.start, range.end);
-                        self.body.insert("");
+                        self.body.insert("\n");
                     } else {
                         let marker = number
                             .map(|n| format!("{}.", n.saturating_add(1)))
@@ -973,7 +1036,7 @@ pub fn embed(s: &crate::State, v: &Value, compact: bool, width: f32) -> El {
         if let Some(bitmap) = s
             .images
             .as_ref()
-            .and_then(|cache| cache.get(s.base.as_str(), src, w, 2.))
+            .and_then(|cache| cache.get(s.base.as_str(), src, w))
         {
             photo = photo.pixels_fit(bitmap.pixels(), fit);
         }
