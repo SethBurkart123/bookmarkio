@@ -219,6 +219,25 @@ impl Media {
         }
         let Self::Clip(c) = self else { return false };
         let p = &c.player;
+        if tx.focus_within("video-seek")
+            && let Some(duration) = p.duration()
+        {
+            let step = if e.mods.shift { 10. } else { 1. };
+            let at = match e.key {
+                rune::Key::Home => Some(0.),
+                rune::Key::End => Some(duration),
+                rune::Key::Up | rune::Key::Right => Some(p.time() + step),
+                rune::Key::Down | rune::Key::Left => Some(p.time() - step),
+                rune::Key::PageUp => Some(p.time() + 10.),
+                rune::Key::PageDown => Some(p.time() - 10.),
+                _ => None,
+            };
+            if let Some(at) = at {
+                p.seek(at.clamp(0., duration));
+                c.controls.set(Instant::now());
+                return true;
+            }
+        }
         match &e.key {
             rune::Key::Text(k) if k == " " || k == "k" => toggle(p),
             rune::Key::Text(k) if k == "m" => p.set_muted(!p.muted()),
@@ -514,9 +533,9 @@ impl Media {
                     })
                     .focusable(true)
                     .range_value(now, 0., duration)
-                    .range_step(5.)
+                    .range_step(1.)
                     .on_step(move |_: &mut S, n, _| {
-                        step.seek((step.time() + n as f64 * 5.).clamp(0., duration))
+                        step.seek((step.time() + n as f64).clamp(0., duration))
                     })
                     .on_set_value(move |_: &mut S, n, _| set.seek(n.clamp(0., duration)))
                     .on_drag(move |_: &mut S, d: &mut Drag, _| {
