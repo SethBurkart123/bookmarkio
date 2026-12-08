@@ -1459,6 +1459,7 @@ fn main() -> Result<(), String> {
                 Ok(items) => {
                     if offset == 0 {
                         s.items.clear();
+                        s.library.reset_grid_measures();
                     }
                     s.more = items.len() == PAGE;
                     s.items.extend(items);

@@ -43,6 +43,7 @@ impl Default for Layout {
     }
 }
 pub struct Options {
+    grid_measures: std::cell::RefCell<Vec<GridMeasure>>,
     filters: filters::Filters,
     prefs: Prefs,
     layout: Layout,
@@ -52,6 +53,7 @@ impl Default for Options {
         let prefs = Prefs::open("Bookmarkio.Rune.Library");
         let layout = prefs.get("layout").unwrap_or_default();
         Self {
+            grid_measures: Default::default(),
             filters: Default::default(),
             prefs,
             layout,
@@ -59,6 +61,9 @@ impl Default for Options {
     }
 }
 impl Options {
+    pub fn reset_grid_measures(&mut self) {
+        self.grid_measures.get_mut().clear();
+    }
     fn save(&mut self) {
         let _ = self.prefs.set("layout", &self.layout);
     }
@@ -350,23 +355,40 @@ pub(super) fn grid_columns(s: &State, width: f32) -> usize {
     let size = SIZES[s.library.layout.step.min(SIZES.len() - 1)];
     (((width - GAP) / (size + GAP)).floor() as usize).max(1)
 }
+struct GridMeasure {
+    image_ratio: Option<f32>,
+    title_chars: usize,
+    has_metrics: bool,
+}
+impl GridMeasure {
+    fn of(post: &Value) -> Self {
+        let card = Summary::of(post);
+        Self {
+            image_ratio: card.image.map(|_| card.ratio),
+            title_chars: if card.image.is_none() { title(post).chars().count() } else { 0 },
+            has_metrics: card.metrics.is_some(),
+        }
+    }
+}
 pub fn grid(s: &State, width: f32) -> El {
     let count = grid_columns(s, width);
     let w = (width - GAP) / count as f32 - GAP;
     let mut lanes = vec![(0.0_f32, Vec::<(usize, f32)>::new()); count];
-    for (index, v) in s.items.iter().enumerate() {
-        let card = Summary::of(v);
-        let body = if card.image.is_some() {
-            (w - 16.) * card.ratio + 48.
+    let mut measures = s.library.grid_measures.borrow_mut();
+    let measured = measures.len();
+    measures.extend(s.items[measured..].iter().map(GridMeasure::of));
+    for (index, (v, measure)) in s.items.iter().zip(measures.iter()).enumerate() {
+        let body = if let Some(ratio) = measure.image_ratio {
+            (w - 16.) * ratio + 48.
         } else {
-            (title(v).chars().count() as f32 * 7.5 / (w - 16.))
+            (measure.title_chars as f32 * 7.5 / (w - 16.))
                 .ceil()
                 .clamp(1., 8.)
                 * 24.
         };
         let height = body
             + 40.
-            + if card.metrics.is_some() { 24. } else { 0. }
+            + if measure.has_metrics { 24. } else { 0. }
             + if v["tags"].as_array().is_some_and(|a| !a.is_empty()) {
                 36.
             } else {
