@@ -1285,16 +1285,27 @@ pub fn view_with<S: 'static>(
         .child(
             rune::text_input(&note.title, TextStyle::new(40., 700.).lh(46.))
                 .w_full()
-                .h(49.)
-                .single_line()
+                .min_h(49.)
+                .return_inserts_newline(false)
                 .max_len(500)
                 .color(kit.c.text_base)
                 .label("Page title")
                 .placeholder("Untitled", kit.c.text_faint)
                 .on_submit(|_: &mut S, tx| tx.focus("note-content", false))
+                .on_key_preview(move |s: &mut S, e, tx| {
+                    let title = &get(s).title;
+                    if e.key == rune::Key::Down && title.focus == title.text.len() {
+                        tx.focus("note-content", false);
+                        return true;
+                    }
+                    false
+                })
                 .on_edit(move |s: &mut S| &mut get(s).title)
                 .on_input_change(move |s: &mut S, _| {
                     let n = get(s);
+                    if n.title.text.contains('\n') {
+                        n.title.text = n.title.text.replace('\n', " ");
+                    }
                     save::schedule(&n.url, "title", &n.title.text, &n.base_title);
                     n.base_title.clone_from(&n.title.text);
                 })

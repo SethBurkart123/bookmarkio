@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { SmilePlusIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Page } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { navigate } from "../url.ts";
@@ -98,14 +98,6 @@ export function PageView({ id }: { id: string }) {
     else typed.current[field] = value;
   };
 
-  // The title grows with its text.
-  useLayoutEffect(() => {
-    const el = titleRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [title, page]);
-
   const setIcon = (icon: string | null) => void api("PATCH /api/pages/:id", { id, body: { icon } }).then((p) => setPage((prev) => (prev?.id === p.id ? { ...prev, icon: p.icon } : prev)));
   const icon = page?.icon;
 
@@ -168,7 +160,7 @@ export function PageView({ id }: { id: string }) {
               value={title}
               placeholder="Untitled"
               aria-label="Title"
-              className="block w-full resize-none overflow-hidden bg-transparent font-bold text-[40px] text-foreground leading-[1.15] tracking-tight outline-none placeholder:text-muted-foreground/50"
+              className="block w-full field-sizing-content resize-none overflow-hidden bg-transparent font-bold text-[40px] text-foreground leading-[1.15] tracking-tight outline-none placeholder:text-muted-foreground/50"
               onChange={(e) => {
                 const value = e.target.value.replace(/\n/g, " ");
                 setTitle(value);
