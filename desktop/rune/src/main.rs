@@ -52,8 +52,9 @@ struct State {
     playing: bool,
     play_request: Latest<Result<Value, String>>,
     post_note: TextEdit,
+    post_note_dirty: bool,
     post_tags: TextEdit,
-    post_update: Latest<Result<Value, String>>,
+    post_update: Option<detail::Writes>,
     search_open: bool,
     search_focused: bool,
     search_index: Option<usize>,
@@ -86,6 +87,14 @@ struct State {
     failed_offset: Option<usize>,
     more: bool,
     error: String,
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        self.save_post_note();
+        if let Some(writes) = self.post_update.take() {
+            writes.finish();
+        }
+    }
 }
 impl State {
     fn refresh_detail_refs(&self) {
@@ -182,11 +191,7 @@ impl State {
         self.detail = None;
     }
     fn save_post_note(&mut self) {
-        if self
-            .detail
-            .as_ref()
-            .is_some_and(|v| field(v, "note") != self.post_note.text)
-        {
+        if std::mem::take(&mut self.post_note_dirty) {
             self.patch_post(serde_json::json!({"note":self.post_note.text}));
         }
     }
@@ -197,14 +202,9 @@ impl State {
             .unwrap()
             .pop_if_empty()
             .push(field(v, "id"));
-        self.post_update.request((url, patch), |(url, data)| {
-            ureq::patch(url.as_str())
-                .send_json(data)
-                .map_err(|e| e.to_string())?
-                .body_mut()
-                .read_json()
-                .map_err(|e| e.to_string())
-        });
+        if let Some(writes) = &self.post_update {
+            writes.send(field(v, "id"), url, patch);
+        }
     }
     fn save(&mut self) {
         let Some(draft) = &mut self.add else { return };
@@ -1191,8 +1191,9 @@ fn main() -> Result<(), String> {
             playing: false,
             play_request: Latest::default(),
             post_note: TextEdit::new(""),
+            post_note_dirty: false,
             post_tags: TextEdit::new(""),
-            post_update: Latest::default(),
+            post_update: None,
             search_open: false,
             search_focused: false,
             search_index: None,
@@ -1244,7 +1245,7 @@ fn main() -> Result<(), String> {
         s.note_nav.set_waker(w.clone());
         s.suggestions.set_waker(w.clone());
         s.play_request.set_waker(w.clone());
-        s.post_update.set_waker(w.clone());
+        s.post_update = Some(detail::Writes::new(w.clone()));
         s.wake = Some(w.clone());
         s.note_request.set_waker(w.clone());
         s.images = Some(cards::Images::new(w.clone()));
@@ -1360,7 +1361,7 @@ fn main() -> Result<(), String> {
                 Err(e) => s.error = e,
             }
         }
-        if let Some(r) = s.post_update.take() {
+        while let Some(r) = s.post_update.as_ref().and_then(|writes| writes.results.try_recv().ok()) {
             dirty = true;
             match r {
                 Ok(v) => {
@@ -1370,7 +1371,14 @@ fn main() -> Result<(), String> {
                         }
                     }
                 }
-                Err(e) => s.error = e,
+                Err((id, patch, message)) => {
+                    if s.detail.as_ref().is_some_and(|v| v["id"] == id)
+                        && patch["note"].as_str() == Some(&s.post_note.text)
+                    {
+                        s.post_note_dirty = true;
+                    }
+                    s.error = message;
+                }
             }
         }
         if let Some(draft) = &mut s.add
@@ -1473,6 +1481,7 @@ fn main() -> Result<(), String> {
                     }
                     s.pdf.open(&s.base, &v);
                     s.post_note = TextEdit::new(field(&v, "note"));
+                    s.post_note_dirty = false;
                     s.post_tags = TextEdit::new("");
                     if s.detail.is_none() && s.mode == Mode::Table {
                         tx.animated();

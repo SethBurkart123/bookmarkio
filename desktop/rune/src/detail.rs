@@ -1,4 +1,44 @@
 use super::*;
+use std::sync::mpsc;
+
+pub struct Writes {
+    input: mpsc::Sender<(String, Url, Value)>,
+    pub results: mpsc::Receiver<Result<Value, (String, Value, String)>>,
+    worker: std::thread::JoinHandle<()>,
+}
+impl Writes {
+    pub fn new(wake: rune::Waker) -> Self {
+        let (input, requests) = mpsc::channel::<(String, Url, Value)>();
+        let (output, results) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            for (id, url, patch) in requests {
+                let result = ureq::patch(url.as_str())
+                    .config()
+                    .timeout_global(Some(std::time::Duration::from_secs(15)))
+                    .build()
+                    .send_json(&patch)
+                    .and_then(|mut response| response.body_mut().read_json())
+                    .map_err(|e| (id, patch, e.to_string()));
+                if output.send(result).is_err() {
+                    break;
+                }
+                wake();
+            }
+        });
+        Self {
+            input,
+            results,
+            worker,
+        }
+    }
+    pub fn send(&self, id: &str, url: Url, patch: Value) {
+        let _ = self.input.send((id.to_owned(), url, patch));
+    }
+    pub fn finish(self) {
+        drop(self.input);
+        let _ = self.worker.join();
+    }
+}
 
 fn action(s: &State, icon: &str, key: &str, label: &str) -> El {
     el().size(28., 28.)
@@ -150,6 +190,7 @@ pub fn view(s: &State, v: &Value, width: f32) -> El {
         .placeholder("Add a note", t.text_secondary)
         .color(t.text)
         .on_edit(|s: &mut State| &mut s.post_note)
+        .on_input_change(|s: &mut State, _| s.post_note_dirty = true)
         .on_submit(|s: &mut State, _| s.save_post_note())
         .on_focus_change(|s: &mut State, focused, _| {
             if !focused {
