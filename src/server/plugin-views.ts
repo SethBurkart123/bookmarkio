@@ -65,20 +65,28 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
     const background = css.background ?? "";
     const leading = css["line-height"];
     const lineHeight = leading?.endsWith("px") ? Number.parseFloat(leading) / (px(css["font-size"]) || 15) : Number(leading);
+    const radius = css["border-radius"] ?? css["border-top-left-radius"];
+    const round = radius?.match(/^(\d+(?:\.\d+)?)%$/);
+    const shifted = css.transform?.match(/^translateY\((-?[\d.]+)px\)$/);
+    const gaps = css.gap?.trim().split(/\s+/);
     const style: Style = {
+      fullWidth: css.width === "100%" || undefined,
+      scrollX: (css["overflow-x"] === "auto" && css.display?.includes("flex")) || undefined,
+      monospace: ["pre", "code", "kbd"].includes(tag) || css["font-family"]?.includes("mono") || undefined,
+      translateY: shifted ? Number(shifted[1]) : undefined,
       lineHeight: Number.isFinite(lineHeight) && lineHeight > 0 ? lineHeight : undefined,
       paddingX: px(css["padding-left"]) !== px(css["padding-top"]) ? px(css["padding-left"]) : undefined,
       pushEnd: css["margin-left"] === "auto" || undefined,
       background: (background.includes("#000") && background.includes("transparent") || background.includes("0 0 0 /")) ? "scrim" : background.includes("--muted") ? "muted" : background.includes("--card") ? "card" : undefined,
-      grow: Number(css["flex-grow"]) > 0 || undefined,
-      gap: px(css.gap ?? css["column-gap"]), width: px(css.width), height: px(css.height),
-      maxHeight: px(css["max-height"]), italic: css["font-style"] === "italic" || undefined, maxWidth: px(css["max-width"]), padding: px(css.padding ?? css["padding-top"]), radius: px(css["border-radius"] ?? css["border-top-left-radius"]),
+      grow: Number(css["flex-grow"] ?? css.flex?.split(/\s+/)[0]) > 0 || undefined,
+      gap: px(css["column-gap"] ?? gaps?.at(-1)), width: px(css.width), height: px(css.height),
+      maxHeight: px(css["max-height"]), italic: css["font-style"] === "italic" || undefined, maxWidth: px(css["max-width"]), padding: px(css.padding ?? css["padding-top"]), radius: round && px(css.width) ? px(css.width)! * Number(round[1]) / 100 : px(radius),
       border: css.border && !css.border.startsWith("0") && css.border !== "none" ? true : undefined,
       fontSize: px(css["font-size"]), weight: px(css["font-weight"]) ?? (/^(b|strong)$/.test(tag) ? 600 : undefined),
       align: alignments[(css["align-items"] ?? css["place-items"]) as keyof typeof alignments],
       justify: css["justify-content"] === "space-between" ? "between" : (css["justify-content"] ?? css["place-items"]) === "center" ? "center" : undefined,
       wrap: css["flex-wrap"] === "wrap" || undefined,
-      tone: color.includes("muted-foreground") ? "muted" : color.includes("--foreground") ? "default" : (color.includes("brand") || color.includes("tag-blue")) ? "accent" : color.includes("red") ? "negative" : color.includes("green") ? "positive" : undefined,
+      tone: color === "inherit" ? "inherit" : color.includes("muted-foreground") ? "muted" : color.includes("--foreground") ? "default" : (color.includes("brand") || color.includes("tag-blue")) ? "accent" : color.includes("red") ? "negative" : color.includes("green") ? "positive" : undefined,
       anchor: css.position === "absolute" ? css.bottom ? (css.right ? "bottom-right" : "bottom-left") : "center" : undefined,
       fit: css["object-fit"] === "contain" ? "contain" : css["object-fit"] === "cover" ? "cover" : undefined,
       lines: px(css["-webkit-line-clamp"]),

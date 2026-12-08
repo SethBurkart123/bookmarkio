@@ -41,6 +41,10 @@ pub struct Style {
     width: Option<f32>,
     height: Option<f32>,
     max_width: Option<f32>,
+    full_width: bool,
+    scroll_x: bool,
+    monospace: bool,
+    translate_y: Option<f32>,
     max_height: Option<f32>,
     italic: bool,
     radius: Option<f32>,
@@ -92,6 +96,12 @@ impl Style {
         }
         if let Some(n) = self.padding_x {
             view = view.px(n);
+        }
+        if self.full_width {
+            view = view.w_full();
+        }
+        if let Some(y) = self.translate_y {
+            view = view.offset(0., y);
         }
         if let Some(n) = self.width {
             view = view.w(n);
@@ -152,12 +162,13 @@ struct Typography<'a> {
     line_height: f32,
     weight: f32,
     italic: bool,
+    monospace: bool,
 }
 
 impl<'a> Typography<'a> {
     fn cascade(self, style: &'a Style) -> Self {
         Self {
-            tone: if style.tone.is_empty() {
+            tone: if style.tone.is_empty() || style.tone == "inherit" {
                 self.tone
             } else {
                 &style.tone
@@ -166,6 +177,7 @@ impl<'a> Typography<'a> {
             line_height: style.line_height.unwrap_or(self.line_height),
             weight: style.weight.unwrap_or(self.weight),
             italic: self.italic || style.italic,
+            monospace: self.monospace || style.monospace,
         }
     }
 }
@@ -199,7 +211,9 @@ fn rich_text<S: 'static>(
             }) = &n.action
             {
                 if kind == "link" {
-                    span.color = Some(tone("accent"));
+                    if n.style.tone.is_empty() {
+                        span.color = Some(tone("accent"));
+                    }
                     links.push(Link::new(start..content.len(), url).href(url));
                 }
             }
@@ -230,6 +244,9 @@ fn rich_text<S: 'static>(
     let mut font = TextStyle::new(typography.size, typography.weight)
         .lh(typography.size * typography.line_height);
     font.italic = typography.italic;
+    if typography.monospace {
+        font = font.mono();
+    }
     let mut view = text(content)
         .font(font)
         .color(tone(typography.tone))
@@ -327,7 +344,11 @@ pub fn render_media<S: 'static>(
                     }
                     line = line.child(view);
                 }
-                line
+                if style.scroll_x {
+                    line.scroll_x()
+                } else {
+                    line
+                }
             }
             "overlay" => el().children(kids().enumerate().map(|(i, child)| {
                 if i == 0 {
@@ -349,7 +370,10 @@ pub fn render_media<S: 'static>(
                 let size = style.width.unwrap_or(ctx.width);
                 let mut frame = el().label(node.alt.clone());
                 if style.width.is_none() && node.kind != "svg" {
-                    frame = frame.w_full();
+                    frame = match (style.height, style.aspect) {
+                        (Some(h), Some(aspect)) => frame.w((h * aspect).min(ctx.width)),
+                        _ => frame.w_full(),
+                    };
                 }
                 let source = if node.kind == "video" {
                     node.poster.as_ref()
@@ -489,6 +513,7 @@ pub fn render_media<S: 'static>(
             line_height: 1.45,
             weight: 400.,
             italic: false,
+            monospace: false,
         },
         active,
         on_action,
