@@ -40,14 +40,14 @@ impl Writes {
     }
 }
 
-fn action(s: &State, icon: &str, key: &str, label: &str) -> El {
+fn action(icon: El, key: &str, label: &str) -> El {
     el().size(28., 28.)
         .center()
         .radius(14.)
         .key(key.to_owned())
         .focusable(true)
         .label(label.to_owned())
-        .child(icons::icon(s, icon))
+        .child(icon)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -81,10 +81,10 @@ pub fn fetch(url: Url) -> Result<Value, Error> {
 
 pub fn view(s: &State, width: f32) -> El {
     let t = tok::theme(true);
-    let mut bar =
-        row().w_full().h(48.).px(16.).gap(6.).items_center().child(
-            action(s, "ChevronsRight", "detail-close", "Close").on_press(State::close_detail),
-        );
+    let mut bar = row().w_full().h(48.).px(16.).gap(6.).items_center().child(
+        action(icons::icon(s, "ChevronsRight"), "detail-close", "Close")
+            .on_press(State::close_detail),
+    );
     let pane = col()
         .key("post-detail")
         .label("Post")
@@ -172,10 +172,16 @@ pub fn view(s: &State, width: f32) -> El {
             .any(|p| p["id"] == v["plugin"] && p["canFetch"] == true)
     {
         let id = field(v, "id").to_owned();
-        let refreshing = matches!(&s.post_route, Some((active, Status::Refreshing)) if active == &id);
+        let refreshing =
+            matches!(&s.post_route, Some((active, Status::Refreshing)) if active == &id);
+        let mut icon = icons::icon(s, "RefreshCw");
+        if refreshing {
+            icon = icon.looping(rune::LoopSpec::rotation(1.));
+        }
         bar = bar.child(
-            action(s, "RefreshCw", "detail-refresh", "Load full post").disabled(refreshing).on_press(
-                move |s: &mut State| {
+            action(icon, "detail-refresh", "Load full post")
+                .disabled(refreshing)
+                .on_press(move |s: &mut State| {
                     s.act(
                         &id,
                         cards::Action {
@@ -184,26 +190,30 @@ pub fn view(s: &State, width: f32) -> El {
                             index: None,
                         },
                     );
-                },
-            ),
+                }),
         );
     }
     bar = bar
         .child(
-            action(s, "ArrowUpRight", "detail-open", "Open original").on_press_tx(
-                move |_: &mut State, tx| {
-                    let _ = tx.open_url(&original);
-                },
-            ),
+            action(
+                icons::icon(s, "ArrowUpRight"),
+                "detail-open",
+                "Open original",
+            )
+            .on_press_tx(move |_: &mut State, tx| {
+                let _ = tx.open_url(&original);
+            }),
         )
         .child(
             action(
-                s,
-                if s.link_copied_until.is_some() {
-                    "Check"
-                } else {
-                    "Link"
-                },
+                icons::icon(
+                    s,
+                    if s.link_copied_until.is_some() {
+                        "Check"
+                    } else {
+                        "Link"
+                    },
+                ),
                 "detail-copy",
                 "Copy link",
             )
