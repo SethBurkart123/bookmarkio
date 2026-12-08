@@ -53,6 +53,9 @@ pub fn keyboard(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         _ => return false,
     };
     let (dx, dy, arrow) = direction;
+    if arrow && tx.focused().is_some() && !tx.focus_within("bookmarks") {
+        return false;
+    }
     if !arrow || s.mode == Mode::Table || at.is_none() {
         let next = at.map_or(0, |i| {
             i.saturating_add_signed(dy as isize).min(s.items.len() - 1)
