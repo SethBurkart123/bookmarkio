@@ -510,7 +510,8 @@ fn timeline(s: &State, mut list: El, width: f32) -> El {
                             item(s, &s.items[i], width)
                         }
                     },
-                ),
+                )
+                .virtual_overscan(0.6, 0.25),
         );
     }
     list
@@ -810,7 +811,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .items_center()
         .scroll(scroll)
-        .on_scroll_tail_gap_if(600., |s: &mut State, far| {
+        .on_scroll_tail_gap_if(320., |s: &mut State, far| {
             if !far && !s.note_nav.active() && s.more && !s.busy && s.note_id.is_none() {
                 s.load(s.items.len());
                 return true;
