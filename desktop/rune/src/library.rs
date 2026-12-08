@@ -1,0 +1,488 @@
+mod filters;
+use super::*;
+pub use filters::{filter_button, filters};
+use rune::prefs::Prefs;
+use rune::{Align, PopupItem, PopupMenu, SurfaceFit, TextStyle};
+use rune_kit::{ControlSize, Kit, Slider};
+use serde::{Deserialize, Serialize};
+use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
+
+const GAP: f32 = 8.;
+const SIZES: [f32; 4] = [180., 240., 320., 420.];
+const COLUMNS: [(&str, &str, f32, f32); 5] = [
+    ("author", "Author", 160., 560.),
+    ("collections", "Collections", 160., 760.),
+    ("tags", "Tags", 200., 900.),
+    ("posted", "Posted", 96., 0.),
+    ("saved", "Saved", 96., 0.),
+];
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct Layout {
+    step: usize,
+    hidden: HashSet<String>,
+}
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            step: 1,
+            hidden: HashSet::from(["saved".into()]),
+        }
+    }
+}
+pub struct Options {
+    filters: filters::Filters,
+    prefs: Prefs,
+    layout: Layout,
+    visible: HashSet<String>,
+}
+impl Default for Options {
+    fn default() -> Self {
+        let prefs = Prefs::open("Bookmarkio.Rune.Library");
+        let layout = prefs.get("layout").unwrap_or_default();
+        Self {
+            filters: Default::default(),
+            prefs,
+            layout,
+            visible: HashSet::new(),
+        }
+    }
+}
+impl Options {
+    fn save(&mut self) {
+        let _ = self.prefs.set("layout", &self.layout);
+    }
+}
+fn label(value: impl Into<String>, size: f32, weight: f32, muted: bool) -> El {
+    let theme = tok::theme(true);
+    text(value)
+        .font(TextStyle::new(size, weight))
+        .color(if muted {
+            theme.text_secondary
+        } else {
+            theme.text
+        })
+}
+fn date(iso: &str) -> String {
+    let Ok(parsed) = OffsetDateTime::parse(iso, &Rfc3339) else {
+        return iso.get(..10).unwrap_or(iso).into();
+    };
+    let offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
+    let local = parsed.to_offset(offset);
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][local.month() as usize - 1];
+    let mut result = format!("{month} {}", local.day());
+    if local.year() != OffsetDateTime::now_utc().to_offset(offset).year() {
+        result.push_str(&format!(", {}", local.year()));
+    }
+    result
+}
+fn posted(v: &Value) -> &str {
+    v["createdAt"]
+        .as_str()
+        .unwrap_or_else(|| field(v, "savedAt"))
+}
+fn classes(v: &Value) -> impl Iterator<Item = &str> {
+    field(v, "className").split_whitespace()
+}
+fn content(v: &Value) -> String {
+    let mut t = field(v, "text").to_string();
+    for c in v["children"].as_array().into_iter().flatten() {
+        t.push_str(&content(c));
+    }
+    t
+}
+fn duration(text: &str) -> bool {
+    let parts: Vec<_> = text.split(':').collect();
+    (2..=3).contains(&parts.len())
+        && parts.last().is_some_and(|s| s.len() == 2)
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+#[derive(Default)]
+struct Summary<'a> {
+    image: Option<&'a str>,
+    ratio: f32,
+    duration: Option<String>,
+    avatar: Option<&'a str>,
+    metrics: Option<(usize, &'a Value)>,
+}
+impl<'a> Summary<'a> {
+    fn of(b: &'a Value) -> Self {
+        fn walk<'a>(out: &mut Summary<'a>, v: &'a Value, parent: &'a Value, depth: usize) {
+            if field(v, "kind") == "image"
+                && classes(v).any(|s| s == "avatar" || s == "web-icon")
+                && out.avatar.is_none()
+            {
+                out.avatar = v["src"].as_str();
+            }
+            if out.image.is_none() {
+                let src = if field(v, "kind") == "image" && classes(v).next().is_none() {
+                    v["src"].as_str()
+                } else {
+                    v["poster"].as_str()
+                };
+                if let Some(src) = src {
+                    out.image = Some(src);
+                    let aspect = v["style"]["aspect"].as_f64().unwrap_or(16. / 9.) as f32;
+                    out.ratio = (1. / aspect).clamp(0.5, 4. / 3.);
+                    out.duration = parent["children"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(content)
+                        .find(|s| duration(s.trim()));
+                }
+            }
+            if classes(v).any(|s| s == "metrics") && out.metrics.is_none_or(|(d, _)| d > depth) {
+                out.metrics = Some((depth, v));
+            }
+            for c in v["children"].as_array().into_iter().flatten() {
+                walk(out, c, v, depth + 1);
+            }
+        }
+        let mut data = Self {
+            ratio: 9. / 16.,
+            ..Default::default()
+        };
+        walk(&mut data, &b["ui"], &Value::Null, 0);
+        data.avatar = data.avatar.or_else(|| b["meta"]["channelAvatar"].as_str());
+        data
+    }
+}
+
+fn picture(s: &State, url: &str, w: f32, h: f32, r: f32, load: bool) -> El {
+    let mut frame = el()
+        .size(w, h)
+        .radius(r)
+        .clip_rounded(r)
+        .fill(tok::theme(true).card);
+    if load
+        && let Some(img) = s
+            .images
+            .as_ref()
+            .and_then(|imgs| imgs.get(s.base.as_str(), url, w.max(h), 2.))
+    {
+        frame = frame.pixels_fit(img.pixels(), SurfaceFit::Fill);
+    }
+    frame
+}
+fn title(v: &Value) -> &str {
+    [field(v, "title"), field(v, "text"), field(v, "url")]
+        .into_iter()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+}
+fn openable(e: El, v: &Value) -> El {
+    let id = field(v, "id").to_owned();
+    e.key(&id)
+        .focusable(true)
+        .role("button")
+        .label(title(v).to_owned())
+        .cursor(rune::Cursor::Pointer)
+        .hover_fill(rune::color::hex("#202020").unwrap())
+        .on_press(move |s: &mut State| s.open(&id))
+}
+fn tags(v: &Value) -> El {
+    let mut line = row().items_center().gap(4.).h(24.).clip_rounded(0.);
+    for tag in v["tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let own = tag.to_string();
+        line = line.child(
+            row()
+                .role("button")
+                .focusable(true)
+                .label(format!("Filter by tag {tag}"))
+                .on_press(move |s: &mut State| filters::apply_tag(s, &own))
+                .px(7.)
+                .py(2.)
+                .radius(7.)
+                .fill(tok::theme(true).card)
+                .child(label(tag, 12., 500., false)),
+        );
+    }
+    line
+}
+
+fn tile(s: &State, v: &Value, card: &Summary<'_>, width: f32) -> El {
+    let id = field(v, "id");
+    let inside = width - 16.;
+    let visible = s.library.visible.contains(id);
+    let mut tile = col().w(width).padding(8.).gap(8.).radius(12.);
+    if let Some(src) = card.image {
+        let mut img = picture(s, src, inside, inside * card.ratio, 8., visible);
+        if let Some(duration) = &card.duration {
+            img = img.child(
+                row()
+                    .pin(None, None, Some(6.), Some(6.))
+                    .items_center()
+                    .gap(4.)
+                    .radius(5.)
+                    .px(5.)
+                    .h(19.)
+                    .fill(rune::Color::BLACK.alpha(0.7))
+                    .child(label(format!("▶ {duration}"), 12., 500., false)),
+            );
+        }
+        tile = tile.child(img);
+    }
+    let mut by = row().h(20.).items_center().gap(6.);
+    if s.scope.is_empty() {
+        by = by.child(icons::scope(s, field(v, "plugin")));
+    }
+    by = by
+        .child(
+            label(field(v, "author"), 12., 400., true)
+                .grow(1.)
+                .min_w(0.)
+                .truncate(),
+        )
+        .child(label(date(posted(v)), 12., 400., true));
+    let (font, weight, height, lines) = if card.image.is_some() {
+        (14., 500., 20., 2)
+    } else {
+        (15., 400., 24., 8)
+    };
+    let mut info = col().gap(4.).child(by).child(
+        text(title(v))
+            .font(TextStyle::new(font, weight).lh(height))
+            .color(tok::theme(true).text)
+            .wrap()
+            .max_lines(lines),
+    );
+    if let (Some((_, metrics)), Some(images)) = (card.metrics, &s.images)
+        && let Ok(mut node) = serde_json::from_value::<cards::CardNode>(metrics.clone())
+    {
+        node.children.retain(|n| n.role != "time");
+        let context = cards::CardContext {
+            base_url: s.base.as_str(),
+            images,
+            scale: 2.,
+            width: inside,
+            expanded: &s.expanded,
+            key: id,
+        };
+        let line = cards::render(&node, &context, |_: &mut State, _| {});
+        info = info.child(el().w(inside).h(20.).clip_rounded(0.).child(line));
+    }
+    tile = tile.child(info);
+    if v["tags"].as_array().is_some_and(|a| !a.is_empty()) {
+        tile = tile.child(tags(v));
+    }
+    let key = id.to_string();
+    openable(tile, v).on_visible(move |s: &mut State, visible, _| {
+        if visible {
+            s.library.visible.insert(key.clone());
+        } else {
+            s.library.visible.remove(&key);
+        }
+    })
+}
+pub fn grid(s: &State, width: f32) -> El {
+    let size = SIZES[s.library.layout.step.min(SIZES.len() - 1)];
+    let count = (((width - GAP) / (size + GAP)).floor() as usize).max(1);
+    let w = (width - GAP) / count as f32 - GAP;
+    let mut columns: Vec<_> = (0..count).map(|_| (0., col().w(w).gap(GAP))).collect();
+    for v in &s.items {
+        let data = Summary::of(v);
+        let index = columns
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| f32::total_cmp(&a.0, &b.0))
+            .unwrap()
+            .0;
+        let (height, column) = &mut columns[index];
+        let body = if data.image.is_some() {
+            (w - 16.) * data.ratio + 48.
+        } else {
+            (title(v).chars().count() as f32 * 7.5 / (w - 16.))
+                .ceil()
+                .clamp(1., 8.)
+                * 24.
+        };
+        *height += body
+            + 44.
+            + if data.metrics.is_some() { 24. } else { 0. }
+            + if v["tags"].as_array().is_some_and(|a| !a.is_empty()) {
+                32.
+            } else {
+                0.
+            };
+        *column = std::mem::replace(column, col()).child(tile(s, v, &data, w));
+    }
+    row()
+        .w(width)
+        .padding(GAP)
+        .gap(GAP)
+        .items_start()
+        .children(columns.into_iter().map(|(_, column)| column))
+}
+pub fn view_options(s: &State) -> El {
+    Slider::new("tile-size", s.library.layout.step as f32)
+        .label("Tile size")
+        .hide_label()
+        .width(76.)
+        .range(0. ..=3.)
+        .step(1.)
+        .keyboard_step(1.)
+        .control_size(ControlSize::Small)
+        .on_change(|s: &mut State, n, done| {
+            s.library.layout.step = n.round() as usize;
+            if done {
+                s.library.save();
+            }
+        })
+        .build(&Kit::neutral(true))
+}
+
+fn columns(s: &State, width: f32) -> Vec<(&'static str, &'static str, f32)> {
+    let mut fields = Vec::new();
+    if s.scope.is_empty() {
+        fields.push(("platform", "", 36.));
+    }
+    let visible = COLUMNS
+        .iter()
+        .filter(|(id, _, _, below)| width >= *below && !s.library.layout.hidden.contains(*id));
+    let fixed: f32 = visible.clone().map(|c| c.2).sum();
+    let title = (width - if fields.is_empty() { 0. } else { 36. } - fixed - 72.).max(64.);
+    fields.push(("title", "Title", title));
+    fields.extend(visible.map(|(key, label, w, _)| (*key, *label, *w)));
+    fields
+}
+pub fn table_header(s: &State, width: f32) -> El {
+    let mut header = row()
+        .w(width)
+        .h(38.)
+        .items_center()
+        .border_sides([0., 0., 1., 0.], rune::color::hex("#303030").unwrap());
+    for (key, name, w) in columns(s, width) {
+        let active = s.sort == key || s.sort.is_empty() && key == "posted";
+        let sortable = matches!(key, "title" | "author" | "posted" | "saved");
+        let mut cell = row()
+            .w(w)
+            .h_full()
+            .items_center()
+            .px(10.)
+            .gap(4.)
+            .child(label(name, 13., 500., true));
+        if active && sortable {
+            cell = cell.child(label(if s.desc { "↓" } else { "↑" }, 11., 400., true));
+        }
+        if sortable {
+            cell = cell
+                .role("button")
+                .focusable(true)
+                .label(format!("Sort by {name}"))
+                .cursor(rune::Cursor::Pointer)
+                .on_press(move |s: &mut State| {
+                    s.desc = if active {
+                        !s.desc
+                    } else {
+                        matches!(key, "posted" | "saved")
+                    };
+                    s.sort = key;
+                    s.load(0);
+                });
+        }
+        header = header.child(cell);
+    }
+    header.child(
+        el().key("table-columns")
+            .role("button")
+            .label("Columns")
+            .focusable(true)
+            .size(40., 32.)
+            .center()
+            .child(icons::icon(s, "ListFilter"))
+            .on_press_tx(|s: &mut State, tx| {
+                let menu = PopupMenu::new().items(COLUMNS.iter().map(|(key, name, _, _)| {
+                    PopupItem::new(*key, *name).checked(!s.library.layout.hidden.contains(*key))
+                }));
+                tx.popup_menu(menu, "table-columns", |s: &mut State, id, _| {
+                    if let Some(id) = id {
+                        if !s.library.layout.hidden.remove(id) {
+                            s.library.layout.hidden.insert(id.into());
+                        }
+                        s.library.save();
+                    }
+                });
+            }),
+    )
+}
+pub fn table_row(s: &State, v: &Value, width: f32) -> El {
+    let summary = Summary::of(v);
+    let mut line = row()
+        .w(width)
+        .h(38.)
+        .items_center()
+        .border_sides([0., 0., 1., 0.], rune::color::hex("#202020").unwrap());
+    for (key, _, w) in columns(s, width) {
+        let mut cell = row().w(w).px(10.).items_center().gap(8.);
+        cell = match key {
+            "platform" => cell.child(icons::scope(s, field(v, "plugin"))),
+            "title" => {
+                if let Some(src) = summary.image {
+                    cell = cell.child(picture(s, src, 32., 20., 3., true));
+                }
+                cell.child(
+                    label(title(v).lines().next().unwrap_or(""), 14., 400., false)
+                        .min_w(0.)
+                        .grow(1.)
+                        .truncate(),
+                )
+            }
+            "author" => {
+                if let Some(src) = summary.avatar {
+                    cell = cell.child(picture(s, src, 16., 16., 8., true));
+                }
+                cell.child(
+                    label(field(v, "author"), 14., 400., false)
+                        .min_w(0.)
+                        .grow(1.)
+                        .truncate(),
+                )
+            }
+            "collections" => cell.child(
+                label(
+                    v["collections"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    14.,
+                    400.,
+                    true,
+                )
+                .grow(1.)
+                .truncate(),
+            ),
+            "tags" => cell.child(tags(v)),
+            _ => cell.child(
+                label(
+                    date(if key == "posted" {
+                        posted(v)
+                    } else {
+                        field(v, "savedAt")
+                    }),
+                    13.,
+                    400.,
+                    true,
+                )
+                .w_full()
+                .align(Align::End),
+            ),
+        };
+        line = line.child(cell);
+    }
+    openable(line, v)
+}
