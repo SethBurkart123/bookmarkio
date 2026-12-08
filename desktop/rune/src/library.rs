@@ -35,7 +35,6 @@ pub struct Options {
     filters: filters::Filters,
     prefs: Prefs,
     layout: Layout,
-    visible: HashSet<String>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -45,7 +44,6 @@ impl Default for Options {
             filters: Default::default(),
             prefs,
             layout,
-            visible: HashSet::new(),
         }
     }
 }
@@ -154,17 +152,16 @@ impl<'a> Summary<'a> {
     }
 }
 
-fn picture(s: &State, url: &str, w: f32, h: f32, r: f32, load: bool) -> El {
+fn picture(s: &State, url: &str, w: f32, h: f32, r: f32) -> El {
     let mut frame = el()
         .size(w, h)
         .radius(r)
         .clip_rounded(r)
         .fill(tok::theme(true).card);
-    if load
-        && let Some(img) = s
-            .images
-            .as_ref()
-            .and_then(|imgs| imgs.get(s.base.as_str(), url, w.max(h), 2.))
+    if let Some(img) = s
+        .images
+        .as_ref()
+        .and_then(|imgs| imgs.get(s.base.as_str(), url, w.max(h), 2.))
     {
         frame = frame.pixels_fit(img.pixels(), SurfaceFit::Fill);
     }
@@ -177,8 +174,17 @@ fn title(v: &Value) -> &str {
         .find(|s| !s.is_empty())
         .unwrap_or("")
 }
-fn openable(e: El, v: &Value) -> El {
+fn openable(s: &State, e: El, v: &Value) -> El {
     let id = field(v, "id").to_owned();
+    let e = if s
+        .detail
+        .as_ref()
+        .is_some_and(|selected| field(selected, "id") == id)
+    {
+        e.fill(tok::theme(true).card)
+    } else {
+        e
+    };
     e.key(&id)
         .focusable(true)
         .role("button")
@@ -215,10 +221,9 @@ fn tags(v: &Value) -> El {
 fn tile(s: &State, v: &Value, card: &Summary<'_>, width: f32) -> El {
     let id = field(v, "id");
     let inside = width - 16.;
-    let visible = s.library.visible.contains(id);
     let mut tile = col().w(width).padding(8.).gap(8.).radius(12.);
     if let Some(src) = card.image {
-        let mut img = picture(s, src, inside, inside * card.ratio, 8., visible);
+        let mut img = picture(s, src, inside, inside * card.ratio, 8.);
         if let Some(duration) = &card.duration {
             img = img.child(
                 row()
@@ -277,54 +282,62 @@ fn tile(s: &State, v: &Value, card: &Summary<'_>, width: f32) -> El {
     if v["tags"].as_array().is_some_and(|a| !a.is_empty()) {
         tile = tile.child(tags(v));
     }
-    let key = id.to_string();
-    openable(tile, v).on_visible(move |s: &mut State, visible, _| {
-        if visible {
-            s.library.visible.insert(key.clone());
-        } else {
-            s.library.visible.remove(&key);
-        }
-    })
+    openable(s, tile, v)
 }
 pub fn grid(s: &State, width: f32) -> El {
     let size = SIZES[s.library.layout.step.min(SIZES.len() - 1)];
     let count = (((width - GAP) / (size + GAP)).floor() as usize).max(1);
     let w = (width - GAP) / count as f32 - GAP;
-    let mut columns: Vec<_> = (0..count).map(|_| (0., col().w(w).gap(GAP))).collect();
-    for v in &s.items {
-        let data = Summary::of(v);
-        let index = columns
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| f32::total_cmp(&a.0, &b.0))
-            .unwrap()
-            .0;
-        let (height, column) = &mut columns[index];
-        let body = if data.image.is_some() {
-            (w - 16.) * data.ratio + 48.
+    let mut lanes = vec![(0.0_f32, Vec::<(usize, f32)>::new()); count];
+    for (index, v) in s.items.iter().enumerate() {
+        let card = Summary::of(v);
+        let body = if card.image.is_some() {
+            (w - 16.) * card.ratio + 48.
         } else {
             (title(v).chars().count() as f32 * 7.5 / (w - 16.))
                 .ceil()
                 .clamp(1., 8.)
                 * 24.
         };
-        *height += body
-            + 44.
-            + if data.metrics.is_some() { 24. } else { 0. }
+        let height = body
+            + 40.
+            + if card.metrics.is_some() { 24. } else { 0. }
             + if v["tags"].as_array().is_some_and(|a| !a.is_empty()) {
-                32.
+                36.
             } else {
                 0.
             };
-        *column = std::mem::replace(column, col()).child(tile(s, v, &data, w));
+        let (total, items) = lanes.iter_mut().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        items.push((index, height));
+        *total += height + GAP;
     }
     row()
         .w(width)
         .padding(GAP)
         .gap(GAP)
         .items_start()
-        .children(columns.into_iter().map(|(_, column)| column))
+        .children(lanes.into_iter().enumerate().map(|(n, (_, items))| {
+            let indices = std::rc::Rc::new(items);
+            let keys = indices.clone();
+            let estimates = indices.clone();
+            col()
+                .w(w)
+                .key(format!("grid-lane-{n}"))
+                .gap(GAP)
+                .growth(rune::GrowthSpec::default())
+                .virtual_rows(
+                    indices.len(),
+                    180.,
+                    move |s: &State, i| field(&s.items[keys[i].0], "id").into(),
+                    move |s: &State, i| {
+                        let value = &s.items[indices[i].0];
+                        tile(s, value, &Summary::of(value), w)
+                    },
+                )
+                .virtual_row_estimates(move |_: &State, i| estimates[i].1)
+        }))
 }
+
 pub fn view_options(s: &State) -> El {
     Slider::new("tile-size", s.library.layout.step as f32)
         .label("Tile size")
@@ -430,7 +443,7 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
             "platform" => cell.child(icons::scope(s, field(v, "plugin"))),
             "title" => {
                 if let Some(src) = summary.image {
-                    cell = cell.child(picture(s, src, 32., 20., 3., true));
+                    cell = cell.child(picture(s, src, 32., 20., 3.));
                 }
                 cell.child(
                     label(title(v).lines().next().unwrap_or(""), 14., 400., false)
@@ -441,7 +454,7 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
             }
             "author" => {
                 if let Some(src) = summary.avatar {
-                    cell = cell.child(picture(s, src, 16., 16., 8., true));
+                    cell = cell.child(picture(s, src, 16., 16., 8.));
                 }
                 cell.child(
                     label(field(v, "author"), 14., 400., false)
@@ -484,5 +497,5 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
         };
         line = line.child(cell);
     }
-    openable(line, v)
+    openable(s, line, v)
 }
