@@ -345,6 +345,9 @@ impl State {
 fn button(label: &str, active: bool, action: impl Fn(&mut State) + 'static) -> El {
     let t = tok::theme(true);
     let item = row()
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
         .h(34.)
         .px(10.)
         .items_center()
