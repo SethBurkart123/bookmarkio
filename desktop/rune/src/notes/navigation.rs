@@ -25,9 +25,11 @@ pub struct Navigation {
     graph_current: Option<String>,
     positions: HashMap<String, [f32; 2]>,
     graph_extent: [f32; 2],
+    graph_viewport: Option<[f32; 2]>,
     bookmarks: bool,
     pan: [f32; 2],
-    zoom_log: f32,
+    graph_scale: Option<f32>,
+    graph_hover: Option<String>,
     loading: Latest<Result<(Value, HashMap<String, [f32; 2]>), String>>,
     mutation: Latest<Result<(Value, Option<Value>), String>>,
 }
@@ -64,13 +66,13 @@ impl Navigation {
         }
         self.graph_extent = [(max[0] - min[0]).max(1.), (max[1] - min[1]).max(1.)];
         self.pan = [0.; 2];
-        self.zoom_log = 0.;
+        self.graph_scale = None;
     }
-    fn zoom(&mut self, x: f32, y: f32, change: f32) {
-        let next = (self.zoom_log + change).clamp(-3., 2.1);
-        let scale = (next - self.zoom_log).exp();
+    fn zoom(&mut self, x: f32, y: f32, current: f32, factor: f32) {
+        let next = (current * factor).clamp(0.05, 8.);
+        let scale = next / current;
         self.pan = [x - (x - self.pan[0]) * scale, y - (y - self.pan[1]) * scale];
-        self.zoom_log = next;
+        self.graph_scale = Some(next);
     }
     pub fn close_panel(&mut self) {
         self.panel = Panel::Closed;
@@ -256,10 +258,14 @@ pub fn open_graph(s: &mut State) {
     s.sidebar_open = false;
     if !s.note_nav.browsing_graph() {
         s.note_nav.graph_current = s.note_id.take();
+        s.note_nav.bookmarks = rune::prefs::Prefs::open("Bookmarkio.Rune")
+            .get("graphBookmarks")
+            .unwrap_or(false);
         s.note_request.cancel();
         s.close_detail();
         s.note_nav.pan = [0.; 2];
-        s.note_nav.zoom_log = 0.;
+        s.note_nav.graph_scale = None;
+        s.note_nav.graph_hover = None;
     }
     s.note_nav.panel = Panel::Graph;
     s.note_nav.wait_for_pages = s.pages.is_null();
@@ -909,13 +915,15 @@ fn graph(s: &State, width: f32, height: f32) -> El {
     let controls = row()
         .gap(6.)
         .items_center()
-        .pin(None, Some(8.), Some(8.), None)
+        .pin(None, Some(12.), Some(12.), None)
         .child(
             rune_kit::Switch::new(n.bookmarks)
                 .flat()
                 .label("Bookmarks")
                 .on_toggle(|s: &mut State| {
                     s.note_nav.bookmarks = !s.note_nav.bookmarks;
+                    let _ = rune::prefs::Prefs::open("Bookmarkio.Rune")
+                        .set("graphBookmarks", &s.note_nav.bookmarks);
                     open_graph(s);
                 })
                 .build(&rune_kit::Kit::neutral(true)),
@@ -932,7 +940,13 @@ fn graph(s: &State, width: f32, height: f32) -> El {
                 .child(crate::icons::icon(s, "Maximize"))
                 .on_press(|s: &mut State| s.note_nav.fit_graph()),
         );
-    let shell = el().w_full().h(height);
+    let shell = el()
+        .w_full()
+        .h_full()
+        .on_layout(|s: &mut State, [_, _, width, height]| {
+            s.note_nav.graph_viewport = Some([width, height])
+        });
+    let [width, height] = n.graph_viewport.unwrap_or([width, height]);
     let mut nodes: Vec<_> = n.graph["nodes"].as_array().into_iter().flatten().collect();
     nodes.extend(pages(s).filter(|p| folder(p)));
     if nodes.is_empty() {
@@ -946,10 +960,11 @@ fn graph(s: &State, width: f32, height: f32) -> El {
             .child(controls);
     }
     let (width, height) = (width.max(140.), height.max(120.));
-    let radius = ((width - 104.) / n.graph_extent[0].max(1.))
-        .min((height - 80.) / n.graph_extent[1].max(1.))
-        .min(2.)
-        * n.zoom_log.exp();
+    let radius = n.graph_scale.unwrap_or_else(|| {
+        ((width - 96.) / n.graph_extent[0].max(1.))
+            .min((height - 96.) / n.graph_extent[1].max(1.))
+            .min(2.)
+    });
     let mut points = HashMap::new();
     for v in &nodes {
         let id = field(v, "id");
@@ -963,6 +978,23 @@ fn graph(s: &State, width: f32, height: f32) -> El {
         );
     }
     let mut canvas = el()
+        .key("graph-canvas")
+        .role("group")
+        .label("Graph of pages, folders, and references")
+        .focusable(true)
+        .on_key(move |s: &mut State, e, _| {
+            let n = &mut s.note_nav;
+            match &e.key {
+                rune::Key::Left => n.pan[0] += 60.,
+                rune::Key::Right => n.pan[0] -= 60.,
+                rune::Key::Up => n.pan[1] += 60.,
+                rune::Key::Down => n.pan[1] -= 60.,
+                rune::Key::Text(k) if k == "+" || k == "=" => n.zoom(0., 0., radius, 1.25),
+                rune::Key::Text(k) if k == "-" => n.zoom(0., 0., radius, 0.8),
+                _ => return false,
+            }
+            true
+        })
         .w_full()
         .h(height)
         .clip_rounded(0.0)
@@ -974,15 +1006,20 @@ fn graph(s: &State, width: f32, height: f32) -> El {
             s.note_nav.pan = [x + d.dx, y + d.dy];
         })
         .on_wheel(move |s: &mut State, e, _| {
-            s.note_nav
-                .zoom(e.x - width / 2., e.y - height / 2., e.dy * 0.002);
+            s.note_nav.zoom(
+                e.x - width / 2.,
+                e.y - height / 2.,
+                radius,
+                (e.dy * if e.mods.ctrl { 0.01 } else { 0.002 }).exp(),
+            );
             true
         })
         .on_magnify(move |s: &mut State, e, _| {
             s.note_nav.zoom(
                 e.x - width / 2.,
                 e.y - height / 2.,
-                (1. + e.delta).max(0.05).ln(),
+                radius,
+                (1. + e.delta).max(0.05),
             );
             true
         });
@@ -992,21 +1029,28 @@ fn graph(s: &State, width: f32, height: f32) -> El {
         .flatten()
         .map(|e| (field(e, "from"), field(e, "to"), false))
         .chain(pages(s).map(|p| (field(p, "parentId"), field(p, "id"), true)));
-    let mut degree = HashMap::<&str, usize>::new();
+    let mut neighbors = HashMap::<&str, HashSet<&str>>::new();
+    let hover = n.graph_hover.as_deref();
     for (a, b, membership) in edges {
         let (Some(&(x, y)), Some(&(u, v))) = (points.get(a), points.get(b)) else {
             continue;
         };
         let (dx, dy) = (u - x, v - y);
         let len = dx.hypot(dy);
-        *degree.entry(a).or_default() += 1;
-        *degree.entry(b).or_default() += 1;
+        neighbors.entry(a).or_default().insert(b);
+        neighbors.entry(b).or_default().insert(a);
         let edge = el()
             .absolute((x + u - len) / 2., (y + v) / 2.)
             .w(len)
             .h(1.)
             .rotate(dy.atan2(dx));
-        let stroke = theme.text_secondary.alpha(0.3);
+        let stroke = if hover == Some(a) || hover == Some(b) {
+            rune_kit::Kit::neutral(true).c.text_accent.alpha(0.9)
+        } else {
+            theme
+                .text_secondary
+                .alpha(if hover.is_some() { 0.08 } else { 0.3 })
+        };
         canvas = canvas.child(if membership {
             edge.border(1., stroke).border_dash(4., 4.)
         } else {
@@ -1019,44 +1063,89 @@ fn graph(s: &State, width: f32, height: f32) -> El {
         let bookmark = field(p, "kind") == "bookmark";
         let drag_id = id.clone();
         let is_folder = folder(p);
-        let label_opacity = if is_folder {
+        let linked = neighbors.get(id.as_str());
+        let highlighted = hover == Some(id.as_str());
+        let adjacent = hover.is_none_or(|h| highlighted || linked.is_some_and(|ns| ns.contains(h)));
+        let opacity = if adjacent { 1. } else { 0.2 };
+        let diameter = ((if is_folder || bookmark { 5. } else { 4. })
+            + (linked.map_or(0, HashSet::len) as f32).sqrt() * 1.5)
+            * 2.
+            * radius;
+        let mut dot = el()
+            .absolute(x - diameter / 2., y - diameter / 2.)
+            .size(diameter, diameter)
+            .radius(if is_folder || bookmark {
+                diameter / 6.
+            } else {
+                diameter / 2.
+            })
+            .fill(if highlighted {
+                rune_kit::Kit::neutral(true).c.text_accent
+            } else if bookmark {
+                theme.bg
+            } else if hover.is_some() {
+                theme.text
+            } else {
+                theme.text_secondary
+            });
+        if bookmark {
+            dot = dot.center().border(1., theme.text_secondary).child(
+                crate::icons::scope(s, field(p, "plugin")).scale((diameter * 0.65 / 16.).max(0.05)),
+            );
+        }
+        canvas = canvas.child(dot.opacity(opacity));
+        if n.graph_current.as_deref() == Some(&id) {
+            canvas = canvas.child(
+                el().absolute(x - diameter / 2. - 3., y - diameter / 2. - 3.)
+                    .size(diameter + 6., diameter + 6.)
+                    .radius(diameter / 2. + 3.)
+                    .border(2., rune_kit::Kit::neutral(true).c.text_accent),
+            );
+        }
+        let text_opacity = if highlighted || is_folder {
             1.
         } else {
             ((radius - 1.2) / 0.6).clamp(0., 1.)
         };
-        let neighbors = degree.get(id.as_str()).copied().unwrap_or(0) as f32;
-        let diameter =
-            ((if is_folder || bookmark { 5. } else { 4. }) + neighbors.sqrt() * 1.5) * 2. * radius;
-        let item = col()
-            .hover_group()
-            .items_center()
-            .child(
-                el().size(diameter, diameter)
-                    .radius(if is_folder || bookmark {
-                        diameter / 6.
-                    } else {
-                        diameter / 2.
-                    })
-                    .border(
-                        if n.graph_current.as_deref() == Some(&id) {
-                            2.
-                        } else {
-                            0.
-                        },
-                        rune_kit::Kit::neutral(true).c.text_accent,
-                    )
-                    .fill(tok::theme(true).text_secondary),
-            )
-            .child(
-                text(label(p))
-                    .font(tok::type_::LABEL)
+        if text_opacity > 0. {
+            let title = label(p);
+            let title = if title.chars().count() > 40 {
+                format!("{}…", title.chars().take(39).collect::<String>())
+            } else {
+                title
+            };
+            canvas = canvas.child(
+                text(title)
+                    .absolute(x - 150., y + diameter / 2. + 1.)
+                    .w(300.)
+                    .align(rune::Align::Center)
+                    .font(rune::TextStyle::new(12., 400.))
                     .truncate()
-                    .group_opacity(label_opacity, 1.)
-                    .color(theme.text_secondary),
-            )
-            .absolute(x - 82., y - diameter / 2.)
-            .w(164.)
+                    .color(if highlighted {
+                        theme.text
+                    } else {
+                        theme.text_secondary
+                    })
+                    .opacity(opacity * text_opacity),
+            );
+        }
+        let hit = diameter + 8.;
+        let hover_id = id.clone();
+        let item = el()
+            .absolute(x - hit / 2., y - hit / 2.)
+            .size(hit, hit)
+            .cursor(rune::Cursor::Pointer)
             .key(format!("graph-node-{id}"))
+            .role("button")
+            .label(label(p))
+            .focusable(true)
+            .on_hover_change(move |s: &mut State, inside, _| {
+                if inside {
+                    s.note_nav.graph_hover = Some(hover_id.clone());
+                } else if s.note_nav.graph_hover.as_ref() == Some(&hover_id) {
+                    s.note_nav.graph_hover = None;
+                }
+            })
             .drag_threshold(4.)
             .on_drag(move |s: &mut State, d, _| {
                 let pos = s.note_nav.positions.entry(drag_id.clone()).or_default();
