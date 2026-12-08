@@ -1,6 +1,7 @@
 mod add;
 mod backend;
 mod cards;
+mod detail;
 mod events;
 mod icons;
 mod library;
@@ -133,34 +134,30 @@ impl State {
         url.path_segments_mut().unwrap().pop_if_empty().push(id);
         self.note_request.request(url, get);
     }
-    fn update_post(&mut self) {
+    fn save_post_note(&mut self) {
+        if self
+            .detail
+            .as_ref()
+            .is_some_and(|v| field(v, "note") != self.post_note.text)
+        {
+            self.patch_post(serde_json::json!({"note":self.post_note.text}));
+        }
+    }
+    fn patch_post(&mut self, patch: Value) {
         let Some(v) = &self.detail else { return };
         let mut url = self.base.join("api/bookmarks/").unwrap();
         url.path_segments_mut()
             .unwrap()
             .pop_if_empty()
             .push(field(v, "id"));
-        let tags: Vec<_> = self
-            .post_tags
-            .text
-            .split(',')
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .collect();
-        self.post_update.request(
-            (
-                url,
-                serde_json::json!({"tags":tags,"note":self.post_note.text}),
-            ),
-            |(url, data)| {
-                ureq::patch(url.as_str())
-                    .send_json(data)
-                    .map_err(|e| e.to_string())?
-                    .body_mut()
-                    .read_json()
-                    .map_err(|e| e.to_string())
-            },
-        );
+        self.post_update.request((url, patch), |(url, data)| {
+            ureq::patch(url.as_str())
+                .send_json(data)
+                .map_err(|e| e.to_string())?
+                .body_mut()
+                .read_json()
+                .map_err(|e| e.to_string())
+        });
     }
     fn save(&mut self) {
         let Some(draft) = &self.add else { return };
@@ -369,12 +366,15 @@ fn item(s: &State, v: &Value, width: f32) -> El {
             let card = cards::render_media(&node, &ctx, active, move |s: &mut State, a| {
                 s.act(&target, a)
             });
+            if s.detail.as_ref().is_some_and(|d| std::ptr::eq(v, d)) {
+                return col().w(width).child(card);
+            }
             let container = col()
                 .w(width)
                 .padding(14.)
                 .border(1., rune::color::hex("#282828").unwrap())
                 .child(card);
-            return if s.detail.as_ref().is_some_and(|d| std::ptr::eq(v, d)) || s.add.is_some() {
+            return if s.add.is_some() {
                 container
             } else {
                 container.on_press(move |s: &mut State| s.open(&id))
@@ -584,12 +584,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
     }
     let available = (cx.window_size().0 - 268.).max(220.);
-    let width = if s.detail.is_some() && available > 850. {
-        available * 0.55 - 12.
-    } else if s.mode == Mode::Feed {
-        available.min(550.)
+    let pane_width = if available > 850. {
+        available * 0.55
     } else {
         available
+    };
+    let split = s.detail.is_some() && s.note_id.is_none() && available > 850.;
+    let feed_width = if split && s.mode != Mode::Table {
+        available - pane_width
+    } else {
+        available
+    };
+    let width = if s.mode == Mode::Feed {
+        feed_width.min(550.)
+    } else {
+        feed_width
     };
     let mut list = col()
         .key("bookmarks")
@@ -623,50 +632,20 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }
             },
         ));
-    } else if let Some(v) = &s.detail {
-        list = list
-            .child(button("Close", false, |s| {
-                s.detail = None;
-                s.media = None;
-                s.play_target = None;
-            }))
-            .child(item(s, v, width))
-            .children(s.pdf.view(width))
-            .child(
-                col()
-                    .w(width)
-                    .padding(16.)
-                    .gap(8.)
-                    .child(text("Tags").color(t.text_secondary))
-                    .child(
-                        text_input(&s.post_tags, tok::type_::BODY)
-                            .label("Tags")
-                            .placeholder("Add tags", t.text_secondary)
-                            .color(t.text)
-                            .on_edit(|s: &mut State| &mut s.post_tags)
-                            .on_submit(|s: &mut State, _| s.update_post()),
-                    )
-                    .child(text("Note").color(t.text_secondary))
-                    .child(
-                        text_input(&s.post_note, tok::type_::BODY)
-                            .label("Note")
-                            .color(t.text)
-                            .on_edit(|s: &mut State| &mut s.post_note)
-                            .on_submit(|s: &mut State, _| s.update_post()),
-                    )
-                    .child(button("Save", false, |s| s.update_post())),
-            );
     } else {
         list = timeline(s, list, width);
-    }
-    if s.detail.is_some() && s.note_id.is_none() && available > 850. {
-        let left = (available * 0.45).max(320.);
-        let feed = timeline(
-            s,
-            col().w(left).h_full().items_center().scroll(scroll),
-            left,
-        );
-        list = row().grow(1.).shrink().w_full().child(feed).child(list);
+        if s.mode == Mode::Table {
+            let mut table = el().grow(1.).shrink().min_h(0.).w_full().child(
+                list.pin(Some(0.),Some(0.),Some(0.),Some(0.)));
+            if let Some(v) = &s.detail {
+                table = table.child(detail::view(s,v,pane_width).pin(None,Some(0.),Some(0.),Some(0.)));
+            }
+            list = table;
+        } else if let Some(v) = &s.detail {
+            let pane = detail::view(s,v,pane_width);
+            list = if split { row().grow(1.).shrink().min_h(0.).w_full().child(list.w(feed_width)).child(pane) }
+                   else { pane.grow(1.).shrink() };
+        }
     }
     if !s.error.is_empty() {
         list = list.child(text(s.error.clone()).color(t.text));
@@ -885,8 +864,8 @@ fn main() -> Result<(), String> {
             dirty = true;
             match r {
                 Ok(v) => {
-                    if s.detail.as_ref().is_some_and(|d| d["id"] == v["id"]) {
-                        s.open(field(&v, "id"));
+                    if let Some(d) = s.detail.as_mut().filter(|d| d["id"] == v["id"]) {
+                        for key in ["tags","note"] { d[key] = v[key].clone(); }
                     }
                 }
                 Err(e) => s.error = e,
@@ -967,15 +946,7 @@ fn main() -> Result<(), String> {
                     }
                     s.pdf.open(&s.base, &v);
                     s.post_note = TextEdit::new(field(&v, "note"));
-                    s.post_tags = TextEdit::new(
-                        v["tags"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    );
+                    s.post_tags = TextEdit::new("");
                     s.detail = Some(v)
                 }
                 Err(e) => s.error = e,

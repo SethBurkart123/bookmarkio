@@ -73,7 +73,7 @@ fn label(value: impl Into<String>, size: f32, weight: f32, muted: bool) -> El {
             theme.text
         })
 }
-fn date(iso: &str) -> String {
+pub(super) fn date(iso: &str) -> String {
     let Ok(parsed) = OffsetDateTime::parse(iso, &Rfc3339) else {
         return iso.get(..10).unwrap_or(iso).into();
     };

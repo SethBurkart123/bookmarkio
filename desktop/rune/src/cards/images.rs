@@ -27,7 +27,14 @@ pub struct Images {
 impl Images {
     pub fn new(wake: Waker) -> Self {
         let changed = Arc::new(AtomicBool::new(false));
-        let cache = Arc::new(ImageCache::new(wake.clone()));
+        let cache = Arc::new(ImageCache::new({
+            let changed = changed.clone();
+            let wake = wake.clone();
+            Arc::new(move || {
+                changed.store(true, Ordering::Release);
+                wake();
+            })
+        }));
         let entries = Arc::new(Mutex::new(HashMap::new()));
         let (pending, receiver) = mpsc::sync_channel::<Request>(128);
         let receiver = Arc::new(Mutex::new(receiver));
