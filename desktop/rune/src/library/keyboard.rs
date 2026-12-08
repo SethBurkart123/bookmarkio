@@ -18,7 +18,7 @@ pub fn keyboard(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         || e.mods.ctrl
         || s.note_id.is_some()
         || s.settings.visible
-        || s.media.is_some()
+        || (s.media.is_some() && !tx.focus_within("bookmarks"))
         || s.add.is_some()
         || s.mode == Mode::Feed
         || s.items.is_empty()
