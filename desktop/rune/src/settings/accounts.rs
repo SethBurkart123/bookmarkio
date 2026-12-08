@@ -12,7 +12,48 @@ pub(super) fn account_row(state: &State, a: &Value) -> El {
     if field(a, "status") == "needs_auth" {
         controls = controls.child(action("Sign in again", "POST", format!("{path}/signin"), json!({})));
     }
+    let avatar = a["identity"]["avatar"]
+        .as_str()
+        .and_then(|url| state.images.as_ref()?.get(state.base.as_str(), url, 24., 2.))
+        .map(|img| el().size(24., 24.).clip_rounded(12.).pixels_fit(img.pixels(), rune::SurfaceFit::Fill))
+        .unwrap_or_else(|| icons::scope(state, field(a, "plugin")));
     let name = display.to_owned();
+    let edit_key = format!("rename-{id}");
+    let display_name = if state.settings.menu == edit_key {
+        let rename_path = path.clone();
+        text_input(&state.settings.input, tok::type_::BODY)
+            .key("settings-account-name")
+            .h(32.)
+            .label("Name")
+            .color(tok::theme(true).text)
+            .autofocus()
+            .on_edit(|s: &mut State| &mut s.settings.input)
+            .on_submit(move |s: &mut State, _| {
+                let label = s.settings.input.text.trim().to_owned();
+                s.settings.menu.clear();
+                send(s, "PATCH", &rename_path, json!({"label":label}));
+            })
+            .on_escape(|s: &mut State, _| s.settings.menu.clear())
+    } else {
+        let id = id.clone();
+        let key = edit_key.clone();
+        let name = name.clone();
+        row()
+            .h(32.)
+            .items_center()
+            .key(edit_key)
+            .role("button")
+            .focusable(true)
+            .label(format!("Rename {name}"))
+            .child(text(name.clone()).font(tok::type_::BODY).truncate().color(tok::theme(true).text))
+            .on_press_tx(move |s: &mut State, tx| {
+                s.settings.account_choice = id.clone();
+                s.settings.menu = key.clone();
+                s.settings.input = TextEdit::new(&name);
+                tx.focus("settings-account-name", true);
+            })
+    };
+
     let removal = if state.settings.confirm == format!("{path}null") {
         confirm(&state.settings, "Remove", path.clone(), Value::Null)
     } else {
@@ -33,13 +74,21 @@ pub(super) fn account_row(state: &State, a: &Value) -> El {
         .px(12.)
         .radius(12.)
         .border(1., rune::color::hex("#353535").unwrap())
-        .child(icons::scope(state, field(a, "plugin")))
-        .child(button(&name, false, move |s| s.settings.account_choice = id.clone()).grow(1.).shrink())
+        .child(avatar)
+        .child({
+            let row = row().grow(1.).shrink().gap(6.).items_center().child(display_name.shrink());
+            if let Some(handle) = a["identity"]["handle"].as_str() {
+                row.child(heading(handle).shrink().truncate())
+            } else {
+                row
+            }
+        })
         .child(controls)
         .child(removal)
+        .on_press(move |s: &mut State| s.settings.account_choice = id.clone())
 }
 
-fn group(title: &str, rows: Vec<El>) -> El {
+pub(super) fn group(title: &str, rows: Vec<El>) -> El {
     col().gap(8.).child(row().h(28.).items_center().pl(4.).child(heading(title))).child(
         col()
             .w_full()

@@ -92,12 +92,24 @@ pub(super) fn storage(s: &Settings) -> El {
     }
     let mut pane = col().gap(32.).child(media(s, &s.data.policy, None));
     if let Some(usage) = s.data.usage["accounts"].as_object().filter(|u| !u.is_empty()) {
-        pane = pane.child(section("Disk usage"));
+        let mut header = row().items_center().justify_between().child(section("Disk usage"));
+        if usage.values().filter(|n| n.as_u64().unwrap_or_default() > 0).count() > 1 {
+            header = header.child(confirm(s, "Delete all", "api/media".into(), Value::Null));
+        }
+        pane = pane.child(header);
         for (id, n) in usage {
-            let size = n.as_u64().unwrap_or_default() as f64 / 1_000_000.;
+            let size = n.as_u64().unwrap_or_default();
+            if size == 0 {
+                continue;
+            }
+            let label = values(&s.data.accounts)
+                .iter()
+                .find(|a| a["id"] == *id)
+                .and_then(|a| a["label"].as_str())
+                .unwrap_or(id);
             let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("account", id).finish();
             pane = pane.child(entry(
-                &format!("{id} · {size:.1} MB"),
+                &format!("{label} · {}", bytes(size)),
                 confirm(s, "Delete media", format!("api/media?{query}"), Value::Null),
             ));
         }
@@ -110,32 +122,90 @@ pub(super) fn storage(s: &Settings) -> El {
 }
 
 pub(super) fn sources(s: &Settings) -> El {
-    let mut out =
-        section("Sources").child(action("Check for updates", "POST", "api/sources/refresh".into(), json!({})));
-    for source in values(&s.data.sources) {
+    let list = values(&s.data.sources);
+    let mut entries = std::collections::BTreeMap::new();
+    for source in list {
+        for plugin in values(&source["plugins"]) {
+            let id = field(plugin, "id");
+            let status = field(plugin, "state");
+            if status != "shadowed" && !(status == "available" && entries.contains_key(id)) {
+                entries.insert(id, (plugin, source));
+            }
+        }
+    }
+    let mut items: Vec<_> =
+        entries.into_values().filter(|(p, _)| (p["kind"] == "search") == (s.page == "add-search")).collect();
+    items.sort_by_key(|(p, _)| field(p, "name").to_lowercase());
+    let query = s.catalog_query.text.to_lowercase();
+    let mut out = col().w_full().gap(8.).child(
+        text_input(&s.catalog_query, tok::type_::BODY)
+            .h(34.)
+            .px(8.)
+            .key("settings-catalog-filter")
+            .label("Filter plugins")
+            .placeholder("Filter plugins", tok::theme(true).text_secondary)
+            .color(tok::theme(true).text)
+            .on_edit(|s: &mut State| &mut s.settings.catalog_query),
+    );
+    for (p, source) in items {
+        let id = field(p, "id");
+        let name = field(p, "name");
         let location = field(source, "location");
-        let remove = if enabled(source, "removable") {
+        let loaded = values(&s.data.plugins).iter().find(|v| v["id"] == id);
+        if loaded.is_some_and(|v| v["available"] == false)
+            || !format!("{name} {}", field(p, "description")).to_lowercase().contains(&query)
+        {
+            continue;
+        }
+        let control = match field(p, "state") {
+            state @ ("available" | "update") => action(
+                if state == "update" { "Update" } else { "Install" },
+                "POST",
+                "api/plugins/install".into(),
+                json!({"location":location,"id":id}),
+            )
+            .key(format!("install-{id}")),
+            "installed" => confirm(s, "Remove", format!("api/plugins/{id}"), Value::Null),
+            _ => {
+                let key = format!("catalog-{id}");
+                let id = id.to_owned();
+                let connect = loaded.is_some_and(|p| enabled(p, "canSync") || p["loginUrl"].is_string())
+                    && !values(&s.data.accounts).iter().any(|a| a["plugin"] == id);
+                let requires_signin = loaded.is_some_and(|p| p["loginUrl"].is_string());
+                button(if connect { "Connect" } else { "Added" }, false, move |s| {
+                    s.settings.select(&id);
+                    if connect {
+                        if requires_signin {
+                            s.settings.menu = "signin".into();
+                        } else {
+                            send(s, "POST", "api/accounts", json!({"plugin": id}));
+                        }
+                    }
+                })
+                .key(key)
+            }
+        };
+        let mut item = entry(name, control);
+        if loaded.is_some() {
+            let id = id.to_owned();
+            item = item.key(format!("catalog-entry-{id}")).on_press(move |s: &mut State| s.settings.select(&id));
+        }
+        out = out.child(item);
+    }
+    out = out.child(section("Plugin sources"));
+    if list.iter().any(|src| src["kind"] == "git") {
+        out = out.child(action("Check for updates", "POST", "api/sources/refresh".into(), json!({})));
+    }
+    for source in list {
+        let location = field(source, "location");
+        let trailing = if enabled(source, "removable") {
             confirm(s, "Remove", "api/sources".into(), json!({"location":location}))
         } else {
             heading("")
         };
-        out = out.child(entry(field(source, "name"), remove));
-        for plugin in values(&source["plugins"]) {
-            if (plugin["kind"] == "search") != (s.page == "add-search") {
-                continue;
-            }
-            let id = field(plugin, "id");
-            let control = match field(plugin, "state") {
-                "available" | "update" => action(
-                    if field(plugin, "state") == "update" { "Update" } else { "Install" },
-                    "POST",
-                    "api/plugins/install".into(),
-                    json!({"location":location,"id":id}),
-                ),
-                "installed" => confirm(s, "Remove", format!("api/plugins/{id}"), Value::Null),
-                _ => continue,
-            };
-            out = out.child(entry(field(plugin, "name"), control));
+        out = out.child(entry(field(source, "name"), trailing));
+        if let Some(error) = source["error"].as_str() {
+            out = out.child(heading(error));
         }
     }
     out = out.child(

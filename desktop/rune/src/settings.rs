@@ -8,8 +8,8 @@ use rune::{El, Latest, ScrollSpec, TextEdit, Waker, col, el, row, text, text_inp
 use rune_kit::{Kit, Spinner, Switch};
 use search::search;
 use serde_json::{Value, json};
-use storage::{media, sources, storage};
 pub(crate) use storage::bytes;
+use storage::{media, sources, storage};
 use url::Url;
 
 #[derive(Default)]
@@ -32,6 +32,7 @@ pub struct Settings {
     menu: String,
     narrow_pane: bool,
     account_choice: String,
+    catalog_query: TextEdit,
     model_picker: rune_kit::ComboboxState,
     model_choice: String,
     confirm: String,
@@ -52,6 +53,7 @@ impl Default for Settings {
             menu: String::new(),
             narrow_pane: false,
             account_choice: String::new(),
+            catalog_query: TextEdit::new(""),
             model_picker: Default::default(),
             model_choice: String::new(),
             confirm: String::new(),
@@ -101,6 +103,7 @@ impl Settings {
         self.page = page.into();
         self.narrow_pane = true;
         self.account_choice.clear();
+        self.catalog_query = TextEdit::new("");
         self.model_picker = Default::default();
         self.model_choice.clear();
         self.connections = Default::default();
@@ -149,14 +152,15 @@ impl Settings {
                         return true;
                     }
                     if self.page == "connections" {
-                        self.connections.editing = None;
-                        self.connections.secret = response["key"].as_str().map(String::from);
+                        self.connections.saved(&response);
                     }
                     if let Some(added) = response["added"].as_u64() {
                         self.error =
                             format!("{added} added · {} already saved", response["existing"].as_u64().unwrap_or(0));
                     }
-                    if self.visible { self.refresh(base, false); }
+                    if self.visible {
+                        self.refresh(base, false);
+                    }
                 }
                 Err(error) => self.error = error,
             }
@@ -239,6 +243,7 @@ fn nav(state: &State, name: &str, id: &str) -> El {
     let key = format!("settings-tab-{id}");
     let icon = match id.as_str() {
         "storage" => icons::icon(state, "HardDrive"),
+        "connections" => icons::icon(state, "Bot"),
         "add-platform" | "add-search" => icons::icon(state, "Plus"),
         "semantic" => icons::icon(state, "Sparkles"),
         "search" | "keyword" | "fuzzy" | "cross-encoder" => icons::icon(state, "Search"),
@@ -316,7 +321,7 @@ fn confirm(s: &Settings, name: &str, path: String, payload: Value) -> El {
     if s.confirm == key {
         action("Confirm removal", "DELETE", path, payload)
     } else {
-        button(name, false, move |s| s.settings.confirm = key.clone())
+        button(name, false, move |s| s.settings.confirm = key.clone()).key(format!("confirm-{path}")).role("button").label(name)
     }
 }
 fn fields(s: &Settings, plugin: &Value) -> El {
@@ -433,12 +438,15 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
             navlist = navlist.child(nav(state, field(p, "name"), field(p, "id")));
         }
     }
+    let mut pane_action = None;
     let pane = if s.page == "storage" {
         name = "Storage".into();
         storage(s)
     } else if s.page == "connections" {
-        name = "AI connections".into();
-        connections::view(state)
+        let (label, action) = connections::header(s);
+        name = label;
+        pane_action = Some(action);
+        connections::view(state, narrow)
     } else if s.page == "add-platform" || s.page == "add-search" {
         name = if s.page == "add-platform" { "Add platform" } else { "Add search plugin" }.into();
         sources(s)
@@ -509,6 +517,7 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
                 .child(el().size(40., 40.).radius(12.).center().border(1., rune::color::hex("#353535").unwrap()).child(
                     match s.page.as_str() {
                         "storage" => icons::icon(state, "HardDrive"),
+                        "connections" => icons::icon(state, "Bot"),
                         "semantic" => icons::icon(state, "Sparkles"),
                         _ => icons::scope(state, &s.page),
                     },
@@ -522,6 +531,7 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
                     }
                     text
                 })
+                .children(pane_action)
                 .pr(40.),
         );
     if !s.error.is_empty() {
@@ -564,5 +574,12 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
             .on_press(|s: &mut State| s.settings.visible = false),
     );
     let panel = panel.children(overlays);
-    dialog::show("settings", "Settings", "open-settings", col().center(), panel, false, |s| s.settings.visible = false)
+    let parent = dialog::show("settings", "Settings", "open-settings", col().center(), panel, false, |s| {
+        s.settings.visible = false
+    });
+    if let Some(prompt) = connections::confirmation(s, size.0) {
+        el().pin(Some(0.), Some(0.), Some(0.), Some(0.)).child(parent.inert().a11y_hidden()).child(prompt)
+    } else {
+        parent
+    }
 }
