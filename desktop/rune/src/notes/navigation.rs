@@ -23,14 +23,15 @@ pub struct Navigation {
     graph: Value,
     wait_for_pages: bool,
     graph_current: Option<String>,
-    positions: HashMap<String, [f32; 2]>,
+    layout: GraphLayout,
+    graph_center: [f32; 2],
     graph_extent: [f32; 2],
     graph_viewport: Option<[f32; 2]>,
     bookmarks: bool,
     pan: [f32; 2],
     graph_scale: Option<f32>,
     graph_hover: Option<String>,
-    loading: Latest<Result<(Value, HashMap<String, [f32; 2]>), String>>,
+    loading: Latest<Result<Value, String>>,
     mutation: Latest<Result<(Value, Option<Value>), String>>,
 }
 impl Navigation {
@@ -51,22 +52,24 @@ impl Navigation {
         }
     }
     fn fit_graph(&mut self) {
-        let mut min = [f32::INFINITY; 2];
-        let mut max = [f32::NEG_INFINITY; 2];
-        for point in self.positions.values() {
-            for axis in 0..2 {
-                min[axis] = min[axis].min(point[axis]);
-                max[axis] = max[axis].max(point[axis]);
-            }
-        }
-        for point in self.positions.values_mut() {
-            for axis in 0..2 {
-                point[axis] -= (min[axis] + max[axis]) * 0.5;
-            }
-        }
-        self.graph_extent = [(max[0] - min[0]).max(1.), (max[1] - min[1]).max(1.)];
+        self.frame_graph();
         self.pan = [0.; 2];
         self.graph_scale = None;
+    }
+    fn frame_graph(&mut self) {
+        let mut min = [f32::INFINITY; 2];
+        let mut max = [f32::NEG_INFINITY; 2];
+        for point in &self.layout.points {
+            let point = point.map(|n| n as f32);
+            for i in 0..2 {
+                min[i] = min[i].min(point[i]);
+                max[i] = max[i].max(point[i]);
+            }
+        }
+        if !self.layout.points.is_empty() {
+            self.graph_center = [(min[0] + max[0]) / 2., (min[1] + max[1]) / 2.];
+            self.graph_extent = [(max[0] - min[0]).max(1.), (max[1] - min[1]).max(1.)];
+        }
     }
     fn zoom(&mut self, x: f32, y: f32, current: f32, factor: f32) {
         let next = (current * factor).clamp(0.05, 8.);
@@ -266,6 +269,7 @@ pub fn open_graph(s: &mut State) {
         s.note_nav.pan = [0.; 2];
         s.note_nav.graph_scale = None;
         s.note_nav.graph_hover = None;
+        s.note_nav.layout = GraphLayout::default();
     }
     s.note_nav.panel = Panel::Graph;
     s.note_nav.wait_for_pages = s.pages.is_null();
@@ -281,14 +285,9 @@ pub fn open_graph(s: &mut State) {
             "false"
         },
     );
-    let pages = s.pages.clone();
-    s.note_nav.loading.request(url, move |url| {
-        let graph = get(url)?;
-        let positions = graph_positions(&graph, &pages);
-        Ok((graph, positions))
-    });
+    s.note_nav.loading.request(url, get);
 }
-pub fn poll(s: &mut State) -> bool {
+pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if s.note_nav.browsing_graph() && s.note_nav.wait_for_pages && !s.pages.is_null() {
         open_graph(s);
     }
@@ -296,12 +295,32 @@ pub fn poll(s: &mut State) -> bool {
     if let Some(result) = s.note_nav.loading.take() {
         changed = true;
         match result {
-            Ok((graph, positions)) => {
-                s.note_nav.graph = graph;
-                s.note_nav.positions = positions;
-                s.note_nav.fit_graph();
+            Ok(graph) => {
+                let n = &mut s.note_nav;
+                n.layout = GraphLayout::new(&graph, &s.pages, &n.layout);
+                n.graph = graph;
+                if n.graph_scale.is_none() {
+                    n.frame_graph();
+                }
             }
             Err(e) => s.error = e,
+        }
+    }
+    if s.note_nav.browsing_graph() && s.note_nav.layout.heat > 0.005 {
+        let now = tx.clock();
+        let n = &mut s.note_nav;
+        if now >= n.layout.due {
+            n.layout.tick();
+            n.layout.due = n.layout.due.max(now - 0.015) + 1. / 60.;
+            if n.graph_scale.is_none() {
+                n.frame_graph();
+            }
+            changed = true;
+        }
+        if n.layout.heat > 0.005 {
+            tx.wake_after(std::time::Duration::from_secs_f64(
+                (n.layout.due - now).max(0.),
+            ));
         }
     }
     if let Some(result) = s.note_nav.mutation.take() {
@@ -833,39 +852,93 @@ pub fn panel(s: &State, width: f32, height: f32) -> Option<El> {
     }
     Some(pane.child(button("Close", false, |s| s.note_nav.close_panel())))
 }
-fn graph_positions(graph: &Value, pages: &Value) -> HashMap<String, [f32; 2]> {
-    let pages = pages.as_array().into_iter().flatten();
-    let ids: Vec<_> = graph["nodes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .chain(pages.clone().filter(|p| folder(p)))
-        .map(|n| field(n, "id"))
-        .collect();
-    let indices: HashMap<_, _> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
-    let edges: Vec<_> = graph["edges"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|e| (field(e, "from"), field(e, "to")))
-        .chain(pages.map(|p| (field(p, "parentId"), field(p, "id"))))
-        .filter_map(|(a, b)| Some((*indices.get(a)?, *indices.get(b)?)))
-        .collect();
-    let mut points: Vec<_> = (0..ids.len())
-        .map(|i| {
-            let r = 10. * (i as f32 + 0.5).sqrt();
-            let a = i as f32 * 2.39996;
-            [r * a.cos(), r * a.sin()]
-        })
-        .collect();
-    let mut velocity = vec![[0.; 2]; ids.len()];
-    let mut degree = vec![0usize; ids.len()];
-    for &(a, b) in &edges {
-        degree[a] += 1;
-        degree[b] += 1;
+#[derive(Default)]
+struct GraphLayout {
+    indices: HashMap<String, usize>,
+    points: Vec<[f64; 2]>,
+    velocity: Vec<[f64; 2]>,
+    links: Vec<(usize, usize, bool, f64)>,
+    neighbors: Vec<HashSet<usize>>,
+    held: Option<usize>,
+    heat: f64,
+    due: f64,
+}
+
+impl GraphLayout {
+    fn new(graph: &Value, pages: &Value, old: &Self) -> Self {
+        let pages = pages.as_array().into_iter().flatten();
+        let ids: Vec<_> = graph["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(pages.clone().filter(|p| folder(p)))
+            .map(|n| field(n, "id"))
+            .collect();
+        let indices: HashMap<_, _> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| (id.to_string(), i))
+            .collect();
+        let folders: HashSet<_> = pages
+            .clone()
+            .filter(|p| folder(p))
+            .map(|p| field(p, "id"))
+            .collect();
+        let edges: Vec<_> = graph["edges"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|e| (field(e, "from"), field(e, "to"), false))
+            .chain(
+                pages
+                    .filter(|p| folders.contains(field(p, "parentId")))
+                    .map(|p| (field(p, "parentId"), field(p, "id"), true)),
+            )
+            .filter_map(|(a, b, member)| Some((*indices.get(a)?, *indices.get(b)?, member)))
+            .collect();
+        let points: Vec<_> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                if let Some(&j) = old.indices.get(*id) {
+                    return old.points[j];
+                }
+                let r = 10. * (i as f64 + 0.5).sqrt();
+                let a = i as f64 * 2.39996;
+                [r * a.cos(), r * a.sin()]
+            })
+            .collect();
+        let mut near = vec![HashSet::new(); ids.len()];
+        for &(a, b, _) in &edges {
+            near[a].insert(b);
+            near[b].insert(a);
+        }
+        let links = edges
+            .into_iter()
+            .map(|(a, b, member)| (a, b, member, 0.5 / near[a].len().min(near[b].len()) as f64))
+            .collect();
+        Self {
+            indices,
+            points,
+            velocity: vec![[0.; 2]; ids.len()],
+            links,
+            neighbors: near,
+            held: None,
+            heat: if ids.is_empty() {
+                0.
+            } else if old.points.is_empty() {
+                1.
+            } else {
+                0.3
+            },
+            due: 0.,
+        }
     }
-    for step in 0..90 {
-        let heat = (1. - step as f32 / 90.).powi(2);
+    fn tick(&mut self) {
+        let heat = self.heat;
+        self.heat *= 0.98;
+        let points = &mut self.points;
+        let velocity = &mut self.velocity;
         // A node can only repel neighbors within 200 graph units.
         let mut buckets: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
         for (i, &[x, y]) in points.iter().enumerate() {
@@ -879,7 +952,7 @@ fn graph_positions(graph: &Value, pages: &Value) -> HashMap<String, [f32; 2]> {
                         if d2 > 40000. {
                             continue;
                         }
-                        let f = 400. * heat / d2.max(1.);
+                        let f = 400. * heat / if d2 == 0. { 1. } else { d2 };
                         velocity[i][0] += dx * f;
                         velocity[j][0] -= dx * f;
                         velocity[i][1] += dy * f;
@@ -889,29 +962,37 @@ fn graph_positions(graph: &Value, pages: &Value) -> HashMap<String, [f32; 2]> {
             }
             buckets.entry(cell).or_default().push(i);
         }
-        for &(i, j) in &edges {
+        for &(i, j, _, strength) in &self.links {
             let dx = points[j][0] - points[i][0];
             let dy = points[j][1] - points[i][1];
-            let d = dx.hypot(dy).max(1.);
-            let f = (d - 50.) / d * 0.5 * heat / (degree[i].min(degree[j]) as f32);
+            let d = dx.hypot(dy);
+            let d = if d == 0. { 1. } else { d };
+            let f = (d - 50.) / d * strength * heat;
             velocity[i][0] += dx * f;
             velocity[j][0] -= dx * f;
             velocity[i][1] += dy * f;
             velocity[j][1] -= dy * f;
         }
-        for (p, v) in points.iter_mut().zip(&mut velocity) {
+        for (i, (p, v)) in points.iter_mut().zip(velocity).enumerate() {
             for axis in 0..2 {
                 v[axis] = (v[axis] - p[axis] * 0.02 * heat) * 0.6;
-                p[axis] += v[axis];
+                if self.held != Some(i) {
+                    p[axis] += v[axis];
+                }
             }
         }
     }
-    ids.into_iter().map(str::to_owned).zip(points).collect()
 }
 
 fn graph(s: &State, width: f32, height: f32) -> El {
     let n = &s.note_nav;
     let theme = tok::theme(true);
+    let toggle = |s: &mut State| {
+        s.note_nav.bookmarks = !s.note_nav.bookmarks;
+        let _ = rune::prefs::Prefs::open("Bookmarkio.Rune")
+            .set("graphBookmarks", &s.note_nav.bookmarks);
+        open_graph(s);
+    };
     let controls = row()
         .gap(6.)
         .items_center()
@@ -920,13 +1001,16 @@ fn graph(s: &State, width: f32, height: f32) -> El {
             rune_kit::Switch::new(n.bookmarks)
                 .flat()
                 .label("Bookmarks")
-                .on_toggle(|s: &mut State| {
-                    s.note_nav.bookmarks = !s.note_nav.bookmarks;
-                    let _ = rune::prefs::Prefs::open("Bookmarkio.Rune")
-                        .set("graphBookmarks", &s.note_nav.bookmarks);
-                    open_graph(s);
-                })
-                .build(&rune_kit::Kit::neutral(true)),
+                .hide_label()
+                .on_toggle(toggle)
+                .build(&rune_kit::Kit::neutral(true))
+                .key("graph-bookmarks"),
+        )
+        .child(
+            text("Bookmarks")
+                .font(tok::type_::LABEL)
+                .color(theme.text_secondary)
+                .on_press(toggle),
         )
         .child(
             el().size(28., 28.)
@@ -965,18 +1049,17 @@ fn graph(s: &State, width: f32, height: f32) -> El {
             .min((height - 96.) / n.graph_extent[1].max(1.))
             .min(2.)
     });
-    let mut points = HashMap::new();
-    for v in &nodes {
-        let id = field(v, "id");
-        let [x, y] = n.positions.get(id).copied().unwrap_or_default();
-        points.insert(
-            id,
+    let points: Vec<_> = n
+        .layout
+        .points
+        .iter()
+        .map(|&[x, y]| {
             (
-                width / 2. + n.pan[0] + radius * x,
-                height / 2. + n.pan[1] + radius * y,
-            ),
-        );
-    }
+                width / 2. + n.pan[0] + radius * (x as f32 - n.graph_center[0]),
+                height / 2. + n.pan[1] + radius * (y as f32 - n.graph_center[1]),
+            )
+        })
+        .collect();
     let mut canvas = el()
         .key("graph-canvas")
         .role("group")
@@ -993,12 +1076,16 @@ fn graph(s: &State, width: f32, height: f32) -> El {
                 rune::Key::Text(k) if k == "-" => n.zoom(0., 0., radius, 0.8),
                 _ => return false,
             }
+            n.graph_scale.get_or_insert(radius);
             true
         })
         .w_full()
         .h(height)
         .clip_rounded(0.0)
-        .on_drag(|s: &mut State, d, _| {
+        .on_drag(move |s: &mut State, d, _| {
+            if matches!(d.phase, rune::Phase::Move) {
+                s.note_nav.graph_scale.get_or_insert(radius);
+            }
             if matches!(d.phase, rune::Phase::Down) {
                 d.set_data_xy(s.note_nav.pan)
             }
@@ -1023,28 +1110,18 @@ fn graph(s: &State, width: f32, height: f32) -> El {
             );
             true
         });
-    let edges = n.graph["edges"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|e| (field(e, "from"), field(e, "to"), false))
-        .chain(pages(s).map(|p| (field(p, "parentId"), field(p, "id"), true)));
-    let mut neighbors = HashMap::<&str, HashSet<&str>>::new();
     let hover = n.graph_hover.as_deref();
-    for (a, b, membership) in edges {
-        let (Some(&(x, y)), Some(&(u, v))) = (points.get(a), points.get(b)) else {
-            continue;
-        };
+    let hovered_index = hover.and_then(|id| n.layout.indices.get(id));
+    for &(a, b, membership, _) in &n.layout.links {
+        let ((x, y), (u, v)) = (points[a], points[b]);
         let (dx, dy) = (u - x, v - y);
         let len = dx.hypot(dy);
-        neighbors.entry(a).or_default().insert(b);
-        neighbors.entry(b).or_default().insert(a);
         let edge = el()
             .absolute((x + u - len) / 2., (y + v) / 2.)
             .w(len)
             .h(1.)
             .rotate(dy.atan2(dx));
-        let stroke = if hover == Some(a) || hover == Some(b) {
+        let stroke = if hovered_index == Some(&a) || hovered_index == Some(&b) {
             rune_kit::Kit::neutral(true).c.text_accent.alpha(0.9)
         } else {
             theme
@@ -1059,16 +1136,19 @@ fn graph(s: &State, width: f32, height: f32) -> El {
     }
     for p in nodes {
         let id = field(p, "id").to_owned();
-        let (x, y) = points[id.as_str()];
+        let Some(&index) = n.layout.indices.get(id.as_str()) else {
+            continue;
+        };
+        let (x, y) = points[index];
         let bookmark = field(p, "kind") == "bookmark";
         let drag_id = id.clone();
         let is_folder = folder(p);
-        let linked = neighbors.get(id.as_str());
+        let linked = &n.layout.neighbors[index];
         let highlighted = hover == Some(id.as_str());
-        let adjacent = hover.is_none_or(|h| highlighted || linked.is_some_and(|ns| ns.contains(h)));
+        let adjacent = hovered_index.is_none_or(|h| highlighted || linked.contains(h));
         let opacity = if adjacent { 1. } else { 0.2 };
         let diameter = ((if is_folder || bookmark { 5. } else { 4. })
-            + (linked.map_or(0, HashSet::len) as f32).sqrt() * 1.5)
+            + (linked.len() as f32).sqrt() * 1.5)
             * 2.
             * radius;
         let mut dot = el()
@@ -1148,12 +1228,24 @@ fn graph(s: &State, width: f32, height: f32) -> El {
             })
             .drag_threshold(4.)
             .on_drag(move |s: &mut State, d, _| {
-                let pos = s.note_nav.positions.entry(drag_id.clone()).or_default();
-                if matches!(d.phase, rune::Phase::Down) {
-                    d.set_data_xy(*pos);
+                let n = &mut s.note_nav;
+                let Some(&index) = n.layout.indices.get(&drag_id) else {
+                    return;
+                };
+                match d.phase {
+                    rune::Phase::Down => {
+                        d.set_data_xy(n.layout.points[index].map(|v| v as f32));
+                        n.layout.held = Some(index);
+                    }
+                    rune::Phase::Move => {
+                        let [x, y] = d.data_xy();
+                        n.graph_scale.get_or_insert(radius);
+                        n.layout.points[index] =
+                            [(x + d.dx / radius) as f64, (y + d.dy / radius) as f64];
+                        n.layout.heat = n.layout.heat.max(0.3);
+                    }
+                    rune::Phase::Up => n.layout.held = None,
                 }
-                let [x, y] = d.data_xy();
-                *pos = [x + d.dx / radius, y + d.dy / radius];
             })
             .on_press(move |s: &mut State| {
                 if bookmark {

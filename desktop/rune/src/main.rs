@@ -1365,7 +1365,7 @@ fn main() -> Result<(), String> {
             s.pdf.close();
         }
         dirty |= s.pdf.poll();
-        dirty |= notes::navigation::poll(s);
+        dirty |= notes::navigation::poll(s, tx);
         dirty |= s.settings.poll(&s.base);
         dirty |= s.images.as_ref().is_some_and(cards::Images::take_changed);
         dirty |= s.media.as_ref().is_some_and(|media| media.poll(tx));
