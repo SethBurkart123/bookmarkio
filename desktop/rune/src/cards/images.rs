@@ -1,3 +1,5 @@
+#[path = "http_images.rs"]
+mod http_images;
 use rune::{Image, ImageCache, Waker};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,16 +13,12 @@ enum Entry {
 }
 type ImageKey = (String, u32);
 
-struct Request {
-    key: ImageKey,
-}
-
 /// Rune loads local bytes. Use a small HTTP worker pool for server media and remote thumbnails.
 pub struct Images {
     cache: Arc<ImageCache>,
     icons: Mutex<HashMap<(String, u32), Image>>,
     entries: Arc<Mutex<HashMap<ImageKey, Entry>>>,
-    pending: mpsc::SyncSender<Request>,
+    pending: mpsc::SyncSender<String>,
     changed: Arc<AtomicBool>,
 }
 
@@ -36,13 +34,15 @@ impl Images {
             })
         }));
         let entries = Arc::new(Mutex::new(HashMap::new()));
-        let (pending, receiver) = mpsc::sync_channel::<Request>(128);
+        let (pending, receiver) = mpsc::sync_channel::<String>(128);
         let receiver = Arc::new(Mutex::new(receiver));
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(15)))
             .build()
             .into();
-        for _ in 0..4 {
+        let http = Arc::new(http_images::HttpImages::default());
+        for _ in 0..8 {
+            let http = http.clone();
             let (receiver, cache, entries, wake, agent) = (
                 receiver.clone(),
                 cache.clone(),
@@ -54,26 +54,23 @@ impl Images {
             std::thread::spawn(move || {
                 loop {
                     let request = receiver.lock().unwrap().recv();
-                    let Ok(req) = request else { return };
-                    let image = agent
-                        .get(&req.key.0)
-                        .call()
-                        .ok()
-                        .and_then(|mut response| {
-                            response
-                                .body_mut()
-                                .with_config()
-                                .limit(24 * 1024 * 1024)
-                                .read_to_vec()
-                                .ok()
-                        })
-                        .map(|bytes| cache.load_scaled(bytes, req.key.1 as f32, 1.));
-                    let now = Instant::now();
-                    let done = match image {
-                        Some(image) => Entry::Ready(now, image),
-                        None => Entry::Failed(now),
-                    };
-                    entries.lock().unwrap().insert(req.key, done);
+                    let Ok(url) = request else { return };
+                    let bytes = http.fetch(&agent, &url).map(Arc::<[u8]>::from);
+                    let mut entries = entries.lock().unwrap();
+                    // One response supplies every size requested while the download was in flight.
+                    for ((_, size), entry) in entries
+                        .iter_mut()
+                        .filter(|((key, _), e)| key == &url && matches!(e, Entry::Loading))
+                    {
+                        let now = Instant::now();
+                        *entry = match &bytes {
+                            Some(data) => {
+                                Entry::Ready(now, cache.load_scaled(data.clone(), *size as f32, 1.))
+                            }
+                            None => Entry::Failed(now),
+                        };
+                    }
+                    drop(entries);
                     changed.store(true, Ordering::Release);
                     wake();
                 }
@@ -119,7 +116,10 @@ impl Images {
                 entries.remove(&key);
             }
         }
-        if self.pending.try_send(Request { key: key.clone() }).is_ok() {
+        let in_flight = entries
+            .iter()
+            .any(|((url, _), e)| url == &key.0 && matches!(e, Entry::Loading));
+        if in_flight || self.pending.try_send(key.0.clone()).is_ok() {
             entries.insert(key, Entry::Loading);
         }
         None
