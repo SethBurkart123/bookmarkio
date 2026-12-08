@@ -460,7 +460,11 @@ impl Media {
                 } else {
                     "Enter fullscreen"
                 },
-                if full { "Minimize" } else { "Maximize" },
+                if full {
+                    "ExitFullscreen"
+                } else {
+                    "EnterFullscreen"
+                },
             )
             .on_press_tx(move |_: &mut S, tx| {
                 fs.toggle(tx);

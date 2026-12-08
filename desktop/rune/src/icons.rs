@@ -10,7 +10,14 @@ pub fn icon(s: &State, name: &str) -> El {
 pub fn glyph(images: Option<&cards::Images>, name: &str) -> El {
     let size = if matches!(
         name,
-        "Play" | "Pause" | "Replay" | "Volume1" | "Volume2" | "VolumeX"
+        "Play"
+            | "Pause"
+            | "Replay"
+            | "Volume1"
+            | "Volume2"
+            | "VolumeX"
+            | "EnterFullscreen"
+            | "ExitFullscreen"
     ) {
         18.
     } else {
