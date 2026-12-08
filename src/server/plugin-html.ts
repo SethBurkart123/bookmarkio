@@ -7,6 +7,7 @@ export function webView(node: PluginNode): Html {
   const layout = node.kind === "row" || node.kind === "column";
   const tone = { default: "foreground", muted: "muted-foreground", accent: "brand", positive: "tag-green", negative: "tag-red" };
   const styles: Record<string, string | number | undefined> = {
+    "margin-left": s.pushEnd ? "auto" : undefined, "padding-inline": s.paddingX,
     "align-self": s.anchor === "center" ? "center" : s.anchor ? "end" : undefined,
     "justify-self": s.anchor === "center" ? "center" : s.anchor === "bottom-left" ? "start" : s.anchor === "bottom-right" ? "end" : undefined,
     display: layout ? "flex" : node.kind === "overlay" ? "grid" : undefined,
@@ -15,7 +16,7 @@ export function webView(node: PluginNode): Html {
     "align-items": s.align, "justify-content": s.justify === "between" ? "space-between" : s.justify,
     "flex-wrap": s.wrap ? "wrap" : undefined, "flex-grow": s.grow ? "1" : undefined, "object-fit": s.fit,
     border: s.border ? "1px solid var(--border)" : undefined, color: s.tone && 'var(--' + tone[s.tone] + ')',
-    background: s.background === "paper" ? "white" : s.background && 'var(--' + s.background + ')', "aspect-ratio": s.aspect?.toString(),
+    background: s.background === "paper" ? "white" : s.background === "scrim" ? "rgb(0 0 0 / .65)" : s.background && 'var(--' + s.background + ')', "aspect-ratio": s.aspect?.toString(),
   };
   if (s.lines) Object.assign(styles, {display: "-webkit-box", "-webkit-line-clamp": String(s.lines), "-webkit-box-orient": "vertical", overflow: "hidden"});
   const style = Object.entries(styles).filter(([, v]) => v !== undefined).map(([k,v]) => k + ":" + v + (typeof v === "number" ? "px" : "")).join(";");

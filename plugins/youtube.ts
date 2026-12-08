@@ -446,8 +446,8 @@ button.youtube-watch { width: 100%; padding: 0; border: 0; cursor: pointer; }
       action: playable ? { kind: "play", index: at } : detail ? { kind: "link", url: b.url } : undefined,
       alt: detail ? (playable ? "Download and play " : "Watch ") + b.title : undefined,
       children: nodes(src && { kind: "image", src, style: { aspect: 16 / 9, fit: "cover" } },
-        badge && { kind: "text", text: badge, className: "youtube-badge", style: { anchor: "bottom-right", fontSize: 12 } },
-        playable && { kind: "row", className: "youtube-play", style: { anchor: "center", align: "center", gap: 8 },
+        badge && { kind: "text", text: badge, className: "youtube-badge", style: { anchor: "bottom-right", background: "scrim", paddingX: 4, radius: 4, fontSize: 12 } },
+        playable && { kind: "row", className: "youtube-play", style: { anchor: "center", align: "center", background: "scrim", paddingX: 16, radius: 20, gap: 8 },
           children: [{ kind: "svg", svg: download, style: { width: 18, height: 18 } }, caption("Download")] }),
     };
     const title: PluginNode = { kind: "text", role: "heading", text: b.title, className: "youtube-title",

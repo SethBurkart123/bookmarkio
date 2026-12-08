@@ -11,9 +11,9 @@ export interface PluginNode {
   role?: "heading" | "time";
   action?: { kind: "link" | "image" | "play" | "refresh" | "replies"; url?: string; index?: number };
   style?: {
-    gap?: number; padding?: number; width?: number; height?: number; maxWidth?: number; maxHeight?: number; italic?: boolean; radius?: number;
+    gap?: number; padding?: number; paddingX?: number; pushEnd?: boolean; width?: number; height?: number; maxWidth?: number; maxHeight?: number; italic?: boolean; radius?: number;
     border?: boolean; grow?: boolean; wrap?: boolean; align?: "start" | "center" | "end" | "stretch";
-    justify?: "start" | "center" | "end" | "between"; background?: "card" | "muted" | "accent" | "paper";
+    justify?: "start" | "center" | "end" | "between"; background?: "card" | "muted" | "accent" | "paper" | "scrim";
     tone?: "default" | "muted" | "accent" | "positive" | "negative"; fontSize?: number; weight?: number;
     anchor?: "center" | "bottom-left" | "bottom-right"; aspect?: number; fit?: "cover" | "contain"; lines?: number;
   };

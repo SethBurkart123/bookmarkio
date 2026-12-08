@@ -58,14 +58,16 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
     const color = css.color ?? "";
     const background = css.background ?? "";
     const style: Style = {
-      background: background.includes("--muted") ? "muted" : background.includes("--card") ? "card" : undefined,
+      paddingX: px(css["padding-left"]) !== px(css["padding-top"]) ? px(css["padding-left"]) : undefined,
+      pushEnd: css["margin-left"] === "auto" || undefined,
+      background: (background.includes("#000") && background.includes("transparent") || background.includes("0 0 0 /")) ? "scrim" : background.includes("--muted") ? "muted" : background.includes("--card") ? "card" : undefined,
       grow: Number(css["flex-grow"]) > 0 || undefined,
       gap: px(css.gap ?? css["column-gap"]), width: px(css.width), height: px(css.height),
       maxHeight: px(css["max-height"]), italic: css["font-style"] === "italic" || undefined, maxWidth: px(css["max-width"]), padding: px(css.padding ?? css["padding-top"]), radius: px(css["border-radius"] ?? css["border-top-left-radius"]),
       border: css.border && !css.border.startsWith("0") && css.border !== "none" ? true : undefined,
       fontSize: px(css["font-size"]), weight: px(css["font-weight"]) ?? (/^(b|strong)$/.test(tag) ? 600 : undefined),
-      align: alignments[css["align-items"] as keyof typeof alignments],
-      justify: css["justify-content"] === "space-between" ? "between" : undefined,
+      align: alignments[(css["align-items"] ?? css["place-items"]) as keyof typeof alignments],
+      justify: css["justify-content"] === "space-between" ? "between" : (css["justify-content"] ?? css["place-items"]) === "center" ? "center" : undefined,
       wrap: css["flex-wrap"] === "wrap" || undefined,
       tone: color.includes("muted-foreground") ? "muted" : (color.includes("brand") || color.includes("tag-blue")) ? "accent" : color.includes("red") ? "negative" : color.includes("green") ? "positive" : undefined,
       anchor: css.position === "absolute" ? css.bottom ? (css.right ? "bottom-right" : "bottom-left") : "center" : undefined,
