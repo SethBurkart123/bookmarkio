@@ -121,6 +121,8 @@ impl State {
         self.load(0);
     }
     fn open_note(&mut self, id: &str) {
+        self.play_request.cancel();
+        self.playing = false;
         self.selected.cancel();
         self.media = None;
         self.play_target = None;
@@ -186,7 +188,12 @@ impl State {
         }
     }
     fn act(&mut self, id: &str, a: cards::Action) {
+        if matches!(a.kind.as_str(), "play" | "image") {
+            self.play_request.cancel();
+            self.playing = false;
+        }
         if a.kind == "play" {
+            self.media = None;
             self.play_target = Some((id.to_string(), a.clone()));
         }
         match a.kind.as_str() {
@@ -281,6 +288,8 @@ impl State {
         }
     }
     fn open(&mut self, id: &str) {
+        self.play_request.cancel();
+        self.playing = false;
         self.media = None;
         self.play_target = None;
         self.note_nav.close_panel();
@@ -334,7 +343,7 @@ fn item(s: &State, v: &Value, width: f32) -> El {
     let id = field(v, "id").to_owned();
     {
         if let (Ok(node), Some(images)) = (
-            serde_json::from_value::<cards::CardNode>(v["ui"].clone()),
+            <cards::CardNode as serde::Deserialize>::deserialize(&v["ui"]),
             &s.images,
         ) {
             let ctx = cards::CardContext {
@@ -360,12 +369,16 @@ fn item(s: &State, v: &Value, width: f32) -> El {
             let card = cards::render_media(&node, &ctx, active, move |s: &mut State, a| {
                 s.act(&target, a)
             });
-            return col()
+            let container = col()
                 .w(width)
                 .padding(14.)
                 .border(1., rune::color::hex("#282828").unwrap())
-                .child(card)
-                .on_press(move |s: &mut State| s.open(&id));
+                .child(card);
+            return if s.detail.as_ref().is_some_and(|d| std::ptr::eq(v, d)) || s.add.is_some() {
+                container
+            } else {
+                container.on_press(move |s: &mut State| s.open(&id))
+            };
         }
     }
     let title = [field(v, "title"), field(v, "text"), field(v, "url")]
