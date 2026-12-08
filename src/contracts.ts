@@ -72,7 +72,7 @@ export interface Item {
   attachments?: Attachment[];
   meta?: Record<string, unknown>; // whatever render() needs
   /** A video's spoken words, start in seconds; [] when it has none. Search covers it. */
-  transcript?: { start: number; text: string }[];
+  transcript?: { start: number; end?: number; text: string }[];
   /** Set by sync when fetch would add more (the rest of a thread, a description); a fetched item clears it. */
   partial?: true;
 }
@@ -89,6 +89,8 @@ export interface Bookmark extends Item {
   savedAt: string;
   attachments: Attachment[];
   meta: Record<string, unknown>;
+  archived?: boolean;
+  customCollections?: string[];
   collections: string[]; // names of the feeds it was found in
   tags: string[]; // added by the user or an agent
   note?: string;
@@ -371,6 +373,7 @@ export interface Sync {
 // ---- HTTP API: the server implements it, the UI consumes it ----
 
 export type AppEvent =
+  | { type: "collections" }
   | { type: "tags" }
   | { type: "plugins" }
   | { type: "account"; account: Account }
@@ -381,6 +384,8 @@ export type AppEvent =
   | { type: "page.deleted"; ids: string[] }; // the page and every page under it
 
 export type RenderedBookmark = Bookmark & { html: string; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
+export type CustomCollection = { id: string; name: string; count: number };
+export type BulkEdit = { ids: string[]; addCollection?: string; removeCollection?: string; archived?: boolean; addTags?: string[]; removeTags?: string[]; delete?: boolean };
 export type BookmarkSort = "posted" | "saved" | "title" | "author";
 
 /** A note page. Pages nest to any depth through parentId. */
@@ -500,9 +505,15 @@ export interface Api {
    * (UTC), both included, either may be left out. media repeats: an attachment of any of these types.
    * The X-Total-Count header holds the number of matches before offset and limit. html is the card view.
    */
+  "GET /api/collections": { out: CustomCollection[] };
+  "POST /api/collections": { in: { name: string }; out: CustomCollection };
+  "PATCH /api/collections/:id": { in: { name: string }; out: CustomCollection };
+  "DELETE /api/collections/:id": {};
+  "POST /api/bookmarks/bulk": { in: BulkEdit; out: { count: number } };
+  "DELETE /api/bookmarks/:id": {};
   "GET /api/bookmarks": {
     query: {
-      q?: string; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; author?: string;
+      q?: string; customCollection?: string; status?: "inbox" | "archive"; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; author?: string;
       notScope?: string | string[]; notTag?: string | string[]; authorHas?: string; posted?: string; saved?: string; media?: Attachment["type"] | Attachment["type"][];
       sort?: BookmarkSort; dir?: "asc" | "desc"; offset?: number; limit?: number;
     };

@@ -1,6 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import "../src/search/cache";
-import { AutoModel, AutoTokenizer } from "@huggingface/transformers";
+import { AutoModel, AutoTokenizer } from "../src/search/transformers";
 import { createEmbedder, DEFAULT_SPEC } from "../src/search/embedding-model";
 
 test.each(["initialisation", "first inference"])("CPU embeds the same batch after WebGPU fails at %s", async (failure) => {

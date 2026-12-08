@@ -51,6 +51,16 @@ test("Keyword finds phrases and handles offline, and replaces edited text", asyn
   await index.set({ engines: ["keyword"] });
   await Promise.all(docs.map(b => index.upsert(b)));
   expect(await search("negative splits")).toEqual(["search:marathon"]);
+  expect(await search("splits, marathon!")).toEqual(["search:marathon"]);
+  expect(await search('"splits marathon"')).toEqual([]);
+  expect(await search('training "negative splits"')).toEqual(["search:marathon"]);
+  const clip = bookmark("clip", "Talk", { transcript: [
+    { start: 2, text: "Opening remarks" }, { start: 45, text: "Tuning a banjo" }, { start: 52, text: "Credits" },
+  ] });
+  await index.upsert(clip);
+  expect((await index.search("banjo tuning"))[0]).toEqual({ id: clip.id, moments: [{ start: 45, end: 52 }] });
+  await index.upsert({ ...clip, transcript: [] });
+  expect(await search("banjo")).toEqual([]);
   expect(await search("zxqv_dev")).toEqual(["search:handle"]);
   expect(await search("italian recipe")).toEqual([]);
   await index.upsert({ ...docs[3]!, text: "other" });
@@ -58,7 +68,7 @@ test("Keyword finds phrases and handles offline, and replaces edited text", asyn
 });
 
 test("semantic queries rank the matching bookmark first", async () => {
-  await index.set({ engines: ["semantic"] });
+  store.setSetting("search", { engines: ["semantic"] }); // this corpus is fed explicitly below
   const load = await timed(() => index.upsert(docs[0]!));
   console.log(`cold model load + first embedding: ${load.ms.toFixed(0)}ms`);
   const all = await timed(() => Promise.all(docs.map((d) => index.upsert(d))));

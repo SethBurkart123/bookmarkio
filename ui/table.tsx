@@ -39,7 +39,7 @@ const DATE: Partial<ColumnDef<RenderedBookmark>> = {
 const ordered = (order: ColumnOrderState, ids: string[]) => ids.reduce((o, id, i) => (o.includes(id) ? o : o.toSpliced(o.indexOf(ids[i - 1]!) + 1, 0, id)), order);
 
 /** The library as rows, a sibling of the feed's Timeline: the same loaded items, selection and paging. */
-export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, onClick, onTag, sort, onSort, children }: TimelineProps) {
+export function BookmarkTable({ t, edits, selected, picked, marks, platform, onSelect, onClick, onTag, sort, onSort, children }: TimelineProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Infinity);
   const [layout] = useState(savedLayout);
@@ -161,7 +161,8 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
       columnPinning: layout.pinning ?? { left: [], right: [] },
     },
     state: {
-      rowSelection: selected ? { [selected]: true } : {},
+      // The open row and the picked ones share the selected fill.
+      rowSelection: Object.fromEntries([...picked, ...(selected ? [selected] : [])].map((id) => [id, true])),
       columnVisibility: { ...auto, ...hidden, platform: !!platform },
       sorting,
     },

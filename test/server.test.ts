@@ -83,11 +83,11 @@ test("creating an account signs in, then goes idle and syncs", async () => {
 });
 
 test("plugins list their login URL and whether they read single posts", async () => {
-  expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srv", name: "SRV", loginUrl: "https://srv.test/login", canFetch: false });
+  expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srv", name: "SRV", loginUrl: "https://srv.test/login", canFetch: false, canSync: true, canImport: false, available: true });
 });
 
 test("plugin settings: the declaration with its values; saved by key, checked against the declaration; an engine's reindex field rebuilds its index", async () => {
-  expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srvset", name: "Set", canFetch: false, settings: fields, values: { model: "small", boost: "on" } });
+  expect(await (await api("/api/plugins")).json()).toContainEqual({ id: "srvset", name: "Set", canFetch: false, canSync: false, canImport: false, available: true, settings: fields, values: { model: "small", boost: "on" } });
   const save = async (id: string, values: unknown) => {
     const res = await put(`/api/plugins/${id}/settings`, values);
     return res.ok ? res.json() : res.status;
@@ -339,10 +339,12 @@ test("the UI cannot be framed", async () => {
 test("deleting an account removes everything; its profile goes with the last account in it", async () => {
   store.saveAccount({ id: "gone", plugin: "srv", profile: "shared", status: "idle", enabled: true });
   store.saveAccount({ id: "stays", plugin: "srvbad", profile: "shared", status: "idle", enabled: true });
-  store.saveBookmark(bookmark("gone", "srv", 1, "a"));
+  const photo = Bun.file(join(paths.media, "gone/photo.jpg"));
+  await Bun.write(photo, "fixture");
+  store.saveBookmark({ ...bookmark("gone", "srv", 1, "a"), attachments: [{ type: "image", url: "https://srv.test/photo.jpg", path: "gone/photo.jpg" }] });
   expect((await api("/api/accounts/gone", { method: "DELETE" })).status).toBe(200);
   expect(index.remove).toHaveBeenCalledWith("gone:1");
-  expect(media.delete).toHaveBeenCalledWith("gone");
+  expect(await photo.exists()).toBe(false);
   expect(access.deleteProfile).not.toHaveBeenCalled();
   expect(store.account("gone")).toBeUndefined();
   expect((await api("/api/accounts/gone", { method: "DELETE" })).status).toBe(404);

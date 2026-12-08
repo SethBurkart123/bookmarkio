@@ -235,6 +235,6 @@ function Tail({ text, className }: { text: string; className?: string }) {
   );
 }
 
-const platformPrompt = (site: string) => `Add ${site} to bookmarkest as a new platform, so my saved posts there sync into it.
+const platformPrompt = (site: string) => `Add ${site} to Bookmarkio as a new platform, so my saved posts there sync into it.
 
-Use the bookmarkest MCP server at ${location.origin}/mcp (if you are not connected to it yet, I will add it with an admin key from bookmarkest Settings > AI connections). Follow the "Add a new platform" procedure in its instructions step by step. When connect_account opens a browser window, tell me and I will sign in.`;
+Use the bookmarkio MCP server at ${location.origin}/mcp (if you are not connected to it yet, I will add it with an admin key from Bookmarkio Settings > AI connections). Follow the "Add a new platform" procedure in its instructions step by step. When connect_account opens a browser window, tell me and I will sign in.`;

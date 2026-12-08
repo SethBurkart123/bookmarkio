@@ -36,7 +36,7 @@ async function started() {
 
 function failurePage() {
   const tail = readFileSync(log, "utf8").split("\n").slice(-40).join("\n");
-  return `<meta name="color-scheme" content="light dark"><h3>The bookmarkest server did not start on ${origin}</h3><p>${log}</p><pre>${Bun.escapeHTML(tail)}</pre>`;
+  return `<meta name="color-scheme" content="light dark"><h3>The Bookmarkio server did not start on ${origin}</h3><p>${log}</p><pre>${Bun.escapeHTML(tail)}</pre>`;
 }
 
 // A server already on the port (say, one run from the repo) is used as is; the app stops only the one it started.
@@ -56,7 +56,7 @@ addEventListener("DOMContentLoaded", () => (document.documentElement.dataset.des
 function openWindow() {
   const { workArea } = Screen.getPrimaryDisplay();
   const window = new BrowserWindow({
-    title: "bookmarkest",
+    title: "Bookmarkio",
     activate: process.env.BOOKMARKEST_BACKGROUND !== "1",
     frame: { width: Math.min(1440, workArea.width), height: Math.min(900, workArea.height) },
     titleBarStyle: "hiddenInset",

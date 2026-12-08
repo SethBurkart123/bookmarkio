@@ -3,6 +3,7 @@ import { usePlayer, VideoPlayer, VideoSkin } from "@videojs/react/video";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Item, Moment } from "../src/contracts.ts";
+import { transcriptCues } from "../src/transcript";
 
 let ids = 0;
 
@@ -88,7 +89,7 @@ function Moments({ video, moments = [], transcript = [] }: { video: HTMLVideoEle
   useEffect(() => {
     if (!transcript.length) return;
     const at = (s: number) => new Date(s * 1000).toISOString().slice(11, 23);
-    const cues = transcript.map((c, i) => `${at(c.start)} --> ${at(transcript[i + 1]?.start ?? c.start + 5)}\n` +
+    const cues = transcriptCues(transcript).map(c => `${at(c.start)} --> ${at(c.end)}\n` +
       c.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replace(/\n{2,}/g, "\n")); // a blank line would end the cue
     const vtt = URL.createObjectURL(new Blob([`WEBVTT\n\n${cues.join("\n\n")}`], { type: "text/vtt" }));
     const track = Object.assign(document.createElement("track"), { kind: "captions", label: "Transcript", src: vtt });

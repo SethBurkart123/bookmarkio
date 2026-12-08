@@ -313,20 +313,9 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
 function ImportFile({ account }: { account: string }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const upload = async (file: File) => {
-    const body = new FormData();
-    body.set("file", file);
-    body.set("account", account);
+  const upload = (file: File) => {
     setBusy(true);
-    try {
-      const res = await fetch("/api/import", { method: "POST", body });
-      const out = await res.json();
-      if (!res.ok) throw new Error(out.error);
-      toastManager.add({ title: `${out.added.toLocaleString()} added`, description: out.existing ? `${out.existing.toLocaleString()} already saved` : undefined });
-    } catch (e) {
-      toastManager.add({ type: "error", title: (e as Error).message });
-    }
-    setBusy(false);
+    void importBookmarks(file, account).finally(() => setBusy(false));
   };
   return (
     <SettingRow icon={<UploadIcon />} label="Bookmarks file">
@@ -341,6 +330,21 @@ function ImportFile({ account }: { account: string }) {
       </Button>
     </SettingRow>
   );
+}
+
+/** Uploads a bookmarks file (a browser's HTML export, or the account plugin's own format) and toasts what it added. No account: Links. */
+export async function importBookmarks(file: File, account?: string) {
+  const body = new FormData();
+  body.set("file", file);
+  if (account) body.set("account", account);
+  try {
+    const res = await fetch("/api/import", { method: "POST", body });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error);
+    toastManager.add({ title: `${out.added.toLocaleString()} added`, description: out.existing ? `${out.existing.toLocaleString()} already saved` : undefined });
+  } catch (e) {
+    toastManager.add({ type: "error", title: (e as Error).message });
+  }
 }
 
 const Chip = ({ className, children }: { className?: string; children: ReactNode }) => (
@@ -421,11 +425,11 @@ export function CopyButton({ text, children, ...props }: { text(): string; child
 }
 
 export function fixPrompt(a: Account) {
-  return `My bookmarkest account "${a.id}" (plugin "${a.plugin}") is paused because its sync failed:
+  return `My Bookmarkio account "${a.id}" (plugin "${a.plugin}") is paused because its sync failed:
 
 ${a.lastError ?? "(no error recorded)"}
 
-Repair the plugin using the bookmarkest MCP server at ${location.origin}/mcp (it needs an admin key from Settings > AI connections). Follow this loop:
+Repair the plugin using the bookmarkio MCP server at ${location.origin}/mcp (it needs an admin key from Settings > AI connections). Follow this loop:
 1. inspect_account "${a.id}": read the error, the last sync log and the plugin source.
 2. capture: load the relevant page in the account's signed-in browser and look at its DOM, screenshot and JSON responses.
 3. write_plugin: rewrite the plugin to match what the platform sends now.

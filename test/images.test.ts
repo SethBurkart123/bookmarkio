@@ -65,3 +65,13 @@ test.skipIf(!Bun.which("ffmpeg"))("adjacent matching video windows merge and a l
   await semantic.index([video], ctx);
   expect((await semantic.query("a blue square", 10, ctx)).find(h => h.id === video.id)?.moments?.toSorted((a, b) => a.start - b.start)).toEqual([{ start: 0, end: 4 }, { start: 8, end: Bun.which("ffprobe") ? 9 : 10 }]);
 }, 120_000);
+
+test("a spoken topic returns the passage that discusses it", async () => {
+  const clip = { ...bookmark("talk", []), transcript: [
+    { start: 0, end: 4, text: "The chess grandmaster sacrificed his queen in the endgame." },
+    { start: 80, end: 85, text: "Water ferns twice a week and move them out of direct sun." },
+  ] };
+  await semantic.index([clip], ctx);
+  const matches = await semantic.query("watering ferns and keeping them out of direct sunlight", 10, ctx);
+  expect(matches.find(h => h.id === clip.id)?.moments?.[0]).toEqual({ start: 80, end: 85 });
+}, 120_000);

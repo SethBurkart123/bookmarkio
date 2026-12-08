@@ -101,19 +101,19 @@ test("two sources share one claimed post and its media until the last source is 
   const item = { handoff: true, url: "https://x.com/example/status/123", folder: ["Dev"] } as const;
   const post: Bookmark = { id: "x-2:123", accountId: "x-2", plugin: "x", externalId: "123", url: item.url,
     text: "from sync", savedAt: "2025-01-02", attachments: [{ type: "image", url: item.url, path: "x-2/post.jpg" }],
-    collections: ["Likes"], tags: ["keep"], meta: {} };
+    collections: ["Handoff likes"], tags: ["keep"], meta: {} };
   store.saveBookmark(post);
   const photo = Bun.file(join(paths.media, "x-2/post.jpg"));
   await Bun.write(photo, "fixture");
   const source = { id: "brave", plugin: "brave" };
   for (let i = 0; i < 2; i++)
-    await fileHandoff({ ...item, folder: [...item.folder] }, source, "Bookmarks", [web, x]);
-  expect(store.bookmarks({ scope: ["brave/Bookmarks", "x/Likes"] })).toEqual([post]);
-  expect(store.count({ scope: ["brave/Likes"] })).toBe(0);
-  expect(store.memberships(post.id)).toContainEqual({ account: "brave", plugin: "brave", collection: "Bookmarks", folder: ["Dev"] });
+    await fileHandoff({ ...item, folder: [...item.folder] }, source, "Handoff bookmarks", [web, x]);
+  expect(store.bookmarks({ scope: ["brave/Handoff bookmarks", "x/Handoff likes"] })).toEqual([post]);
+  expect(store.count({ scope: ["brave/Handoff likes"] })).toBe(0);
+  expect(store.memberships(post.id)).toContainEqual({ account: "brave", plugin: "brave", collection: "Handoff bookmarks", folder: ["Dev"] });
   await removeOrphanMedia("x-2", store.deleteAccount("x-2"));
-  expect(store.count({ scope: ["x/Likes"] })).toBe(0);
-  expect(store.count({ scope: ["brave/Bookmarks"] })).toBe(1);
+  expect(store.count({ scope: ["x/Handoff likes"] })).toBe(0);
+  expect(store.count({ scope: ["brave/Handoff bookmarks"] })).toBe(1);
   expect(existsSync(photo.name!)).toBe(true);
   await removeOrphanMedia("brave", store.deleteAccount("brave"));
   expect(store.has(post.id)).toBe(false);

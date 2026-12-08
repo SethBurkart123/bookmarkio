@@ -1,3 +1,4 @@
+import { exportLibrary } from "./export";
 import { resolve, sep } from "node:path";
 import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -14,7 +15,7 @@ import { addSource, install, refresh, removeSource, sources, uninstall } from ".
 import { routes } from "../pages";
 import { deviceSyncRoutes } from "../device-sync/routes";
 import { routes as connectionRoutes } from "../connections";
-import { store, subscribe } from "../store";
+import { db, emit, store, subscribe } from "../store";
 import { webView } from "./plugin-html";
 import { mcp } from "./mcp";
 
@@ -31,6 +32,8 @@ const BookmarksQuery = z.object({
   q: z.string().optional(),
   plugin: z.string().optional(),
   collection: z.string().optional(),
+  customCollection: z.string().optional(),
+  status: z.enum(["inbox", "archive"]).optional(),
   tag: z.array(z.string()).optional(),
   scope: z.array(z.string()).optional(),
   notTag: z.array(z.string()).optional(),
@@ -100,13 +103,7 @@ export async function signIn(deps: Deps, id: string) {
   }
 }
 
-/**
- * The one write path for tags and notes (REST and MCP): tags trimmed, de-duplicated, empties dropped; note "" removes it.
- * Tags match without regard to case, and take the spelling the tag already has.
- * addTags and removeTags apply to the stored tags, so a stale view never drops another writer's tag.
- */
-export async function edit(deps: Deps, id: string, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string }) {
-  const b = bookmark(id);
+function tagEditor() {
   const known = [...store.facets().tags.map((t) => t.name), ...Object.keys(store.setting<Record<string, TagStyle>>("tags", {}))];
   const spelling = new Map(known.map((t) => [t.toLowerCase(), t]));
   const spell = (t: string) => {
@@ -114,9 +111,16 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; add
     if (!spelling.has(key)) spelling.set(key, t.trim()); // a new tag keeps the spelling it first arrives with
     return spelling.get(key)!;
   };
-  const drop = new Set(patch.removeTags?.map((t) => spell(t)));
-  const tags = [...(patch.tags ?? b.tags), ...(patch.addTags ?? [])].map(spell);
-  b.tags = [...new Set(tags)].filter((t) => t && !drop.has(t));
+  return (b: Bookmark, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[] }) => {
+    const drop = new Set(patch.removeTags?.map(spell));
+    const tags = [...(patch.tags ?? b.tags), ...(patch.addTags ?? [])].map(spell);
+    b.tags = [...new Set(tags)].filter(t => t && !drop.has(t));
+  };
+}
+
+export async function edit(deps: Deps, id: string, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string }) {
+  const b = bookmark(id);
+  tagEditor()(b, patch);
   if (patch.note === "") delete b.note;
   else if (patch.note !== undefined) b.note = patch.note;
   store.saveBookmark(b);
@@ -273,6 +277,7 @@ export function serve(deps: Deps, port = PORT) {
   app.onError((e, c) => c.json({ error: message(e) }, e instanceof HTTPException ? e.status : 500));
   app.notFound((c) => c.json({ error: "Not found" }, 404));
 
+  app.get("/api/export", () => exportLibrary());
   app.get("/api/health", (c) => c.json({ ok: true }));
 
   app.get("/api/events", (c) =>
@@ -435,6 +440,83 @@ export function serve(deps: Deps, port = PORT) {
 
   app.post("/api/accounts/:id/resume", (c) => {
     resume(deps, account(c.req.param("id")).id);
+    return c.json({});
+  });
+
+  const collectionName = z.object({ name: z.string().trim().min(1).max(256) });
+  const requireCollection = (id: string) => {
+    if (!db.query("SELECT 1 FROM custom_collections WHERE id=?").get(id))
+      throw new HTTPException(404, { message: "Unknown collection" });
+  };
+  app.get("/api/collections", c => c.json(store.customCollections()));
+  app.post("/api/collections", async c => {
+    const { name } = await body(c, collectionName);
+    const id = crypto.randomUUID();
+    db.query("INSERT INTO custom_collections VALUES (?,?)").run(id, name);
+    emit({ type: "collections" });
+    return c.json({ id, name, count: 0 });
+  });
+  app.patch("/api/collections/:id", async c => {
+    const { name } = await body(c, collectionName);
+    const id = c.req.param("id");
+    requireCollection(id);
+    db.query("UPDATE custom_collections SET name=? WHERE id=?").run(name, id);
+    emit({ type: "collections" });
+    return c.json({ id, name, count: store.count({ customCollection: id }) });
+  });
+  app.delete("/api/collections/:id", c => {
+    const id = c.req.param("id");
+    requireCollection(id);
+    db.transaction(() => {
+      for (const b of store.bookmarks({ customCollection: id })) {
+        b.customCollections = b.customCollections!.filter(member => member !== id);
+        store.saveBookmark(b);
+      }
+      db.query("DELETE FROM custom_collections WHERE id=?").run(id);
+    }).immediate();
+    emit({ type: "collections" });
+    return c.json({});
+  });
+
+  const bulkSchema = z.object({
+    ids: z.array(z.string().min(1)).min(1), addCollection: z.string().min(1).optional(),
+    removeCollection: z.string().min(1).optional(), archived: z.boolean().optional(),
+    addTags: z.array(z.string()).optional(), removeTags: z.array(z.string()).optional(), delete: z.boolean().optional(),
+  }).strict().refine(p => p.delete || p.archived !== undefined || p.addCollection || p.removeCollection || p.addTags?.length || p.removeTags?.length, "Missing bookmark action");
+  const bulkEdit = async (patch: z.infer<typeof bulkSchema>) => {
+    const items = db.transaction(() => {
+      if (patch.addCollection) requireCollection(patch.addCollection);
+      if (patch.removeCollection) requireCollection(patch.removeCollection);
+      const items = [...new Set(patch.ids)].map(bookmark);
+      const tags = patch.addTags || patch.removeTags ? tagEditor() : undefined;
+      for (const b of items) {
+        if (patch.delete) {
+          store.deleteBookmark(b);
+          continue;
+        }
+        if (patch.addCollection || patch.removeCollection) {
+          const collections = new Set(b.customCollections);
+          if (patch.removeCollection) collections.delete(patch.removeCollection);
+          if (patch.addCollection) collections.add(patch.addCollection);
+          b.customCollections = [...collections];
+        }
+        if (patch.archived !== undefined) b.archived = patch.archived;
+        tags?.(b, patch);
+        store.saveBookmark(b);
+      }
+      return items;
+    }).immediate();
+    for (const b of items) {
+      if (patch.delete) {
+        emit({ type: "bookmark", id: b.id, accountId: b.accountId });
+        await deps.index.remove(b.id);
+      } else if (patch.addTags || patch.removeTags) await deps.index.upsert(b);
+    }
+    return { count: items.length };
+  };
+  app.post("/api/bookmarks/bulk", async c => c.json(await bulkEdit(await body(c, bulkSchema))));
+  app.delete("/api/bookmarks/:id", async c => {
+    await bulkEdit({ ids: [c.req.param("id")], delete: true });
     return c.json({});
   });
 

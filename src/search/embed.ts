@@ -1,5 +1,4 @@
-import "./cache";
-import { AutoTokenizer, EmbeddingGemma2Processor, RawImage, RawVideo, type ProgressInfo } from "@huggingface/transformers";
+import { AutoTokenizer, EmbeddingGemma2Processor, RawImage, RawVideo, type ProgressInfo } from "./transformers";
 import { createEmbedder, type Spec } from "./embedding-model";
 
 /** A worker serves one model; a text-only model answers image and video requests with null. */

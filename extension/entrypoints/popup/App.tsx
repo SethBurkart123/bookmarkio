@@ -93,7 +93,7 @@ export function App() {
       >
         <div className="flex items-center gap-2 font-medium">
           <PlugZapIcon className="size-4 text-muted-foreground" />
-          bookmarkest is not running
+          Bookmarkio is not running
         </div>
         <div className="flex gap-2">
           <input aria-label="Server address" className={`${FIELD} h-8`} value={server} onChange={(e) => setServer(e.target.value)} />

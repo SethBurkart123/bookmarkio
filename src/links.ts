@@ -280,6 +280,7 @@ export async function fileHandoff(item: Handoff, account: Pick<Account, "id" | "
     store.fileBookmark(stored, filing);
     return { bookmark: stored, fresh: false };
   }
+  if (store.deleted(bookmark.plugin, bookmark.externalId)) return { bookmark, fresh: false };
   bookmark.needsPageRead = true;
   store.saveBookmark(bookmark, filing);
   return { bookmark, fresh: true };

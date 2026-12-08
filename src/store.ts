@@ -29,6 +29,11 @@ db.run(`CREATE TABLE IF NOT EXISTS bookmarks (
   id TEXT PRIMARY KEY, account_id TEXT NOT NULL, plugin TEXT NOT NULL, saved_at TEXT NOT NULL, doc TEXT NOT NULL)`);
 db.run("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 
+db.run("CREATE TABLE IF NOT EXISTS custom_collections (id TEXT PRIMARY KEY, name TEXT NOT NULL)");
+db.run("CREATE TABLE IF NOT EXISTS deleted_bookmarks (id TEXT PRIMARY KEY, wire TEXT NOT NULL, deleted_at INTEGER NOT NULL)");
+db.run("CREATE INDEX IF NOT EXISTS deleted_bookmarks_by_wire ON deleted_bookmarks(wire)");
+db.run("CREATE INDEX IF NOT EXISTS deleted_by_wire ON deleted_bookmarks(wire)");
+
 // A bookmark can be filed by several accounts. The empty collection preserves unfiled legacy rows.
 db.transaction(() => {
   if (db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memberships'").get()) return;
@@ -76,6 +81,7 @@ const inScope = `EXISTS (SELECT 1 FROM memberships m, json_each(?) s
     (json_extract(s.value, '$[1]') = '${DOWNLOADED}' AND m.plugin = b.plugin AND ${downloaded})))`;
 
 type BookmarkQuery = {
+  customCollection?: string; status?: "inbox" | "archive";
   ownerId?: string; // the content owner, for media and signed-in reads
   accountId?: string; plugin?: string; collection?: string; tag?: string | string[]; url?: string; author?: string; ids?: string[]; sort?: BookmarkSort; dir?: "asc" | "desc"; partial?: boolean;
   /** "<plugin>" or "<plugin>/<collection>": a bookmark in any of them. */
@@ -106,6 +112,14 @@ function filter(q: BookmarkQuery) {
   const where: string[] = [];
   const params: SQLQueryBindings[] = [];
   if (q.ids) params.push(JSON.stringify(q.ids));
+  if (q.status) {
+    where.push("coalesce(json_extract(b.doc, '$.archived'),0) = ?");
+    params.push(Number(q.status === "archive"));
+  }
+  if (q.customCollection) {
+    where.push(hasValue("customCollections"));
+    params.push(q.customCollection);
+  }
   if (q.ownerId) {
     where.push("b.account_id = ?");
     params.push(q.ownerId);
@@ -177,6 +191,21 @@ function filter(q: BookmarkQuery) {
 }
 
 export const store = {
+  customCollections() {
+    return db.query<{ id: string; name: string; count: number }, []>(`SELECT c.id,c.name,coalesce(n.count,0) AS count FROM custom_collections c
+      LEFT JOIN (SELECT m.value AS id,count(*) AS count FROM bookmarks b,json_each(b.doc,'$.customCollections') m GROUP BY m.value) n
+      ON c.id=n.id ORDER BY c.name COLLATE NOCASE,c.id`).all();
+  },
+
+  deleted(plugin: string, externalId: string) {
+    return !!db.query("SELECT 1 FROM deleted_bookmarks WHERE wire=?").get("bookmark:" + JSON.stringify([plugin, externalId]));
+  },
+
+  deleteBookmark(b: Bookmark) {
+    db.query("INSERT OR REPLACE INTO deleted_bookmarks VALUES (?,?,?)").run(b.id, "bookmark:" + JSON.stringify([b.plugin, b.externalId]), Date.now());
+    db.query("DELETE FROM bookmarks WHERE id=?").run(b.id);
+  },
+
   accounts(): Account[] {
     return db.query<Doc, []>("SELECT doc FROM accounts ORDER BY id").all().map(toAccount);
   },
@@ -253,6 +282,7 @@ export const store = {
   saveBookmark(b: Bookmark, filing?: Filing): void {
     db.transaction(() => {
       const before = store.bookmark(b.id);
+      if (!before) db.query("DELETE FROM deleted_bookmarks WHERE wire=?").run("bookmark:" + JSON.stringify([b.plugin, b.externalId]));
       db.query(`INSERT INTO bookmarks (id, account_id, plugin, saved_at, doc) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET doc = excluded.doc, saved_at = excluded.saved_at`)
         .run(b.id, b.accountId, b.plugin, b.savedAt, JSON.stringify(b));
       if (filing) fileUnder(b.id, filing);

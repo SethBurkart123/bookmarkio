@@ -1,4 +1,4 @@
-import { AutoConfig, AutoModel, mean_pooling, type DataType, type ProgressCallback, type Tensor } from "@huggingface/transformers";
+import { AutoConfig, AutoModel, mean_pooling, type DataType, type ProgressCallback, type Tensor } from "./transformers";
 
 /**
  * How a semantic model embeds, resolved when it is added. media: images and video windows too (EmbeddingGemma 2 only).

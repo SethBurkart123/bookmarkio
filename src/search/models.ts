@@ -1,10 +1,9 @@
 import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { AutoConfig, env, ModelRegistry } from "@huggingface/transformers";
+import { AutoConfig, env, ModelRegistry } from "./transformers";
 import type { SearchEngine, SemanticState } from "../contracts";
 import { paths } from "../paths";
 import { store } from "../store";
-import "./cache";
 import { DEFAULT_SPEC, type Spec } from "./embedding-model";
 import { createSemantic, fileOf } from "./semantic";
 

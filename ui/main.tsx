@@ -6,6 +6,7 @@ import type { Api, AppEvent, Facets } from "../src/contracts.ts";
 import { Add } from "./add.tsx";
 import { api } from "./api.ts";
 import { BrandMark, Wordmark } from "./brand.tsx";
+import { loadCollections, useCollections } from "./collections.tsx";
 import { Feed, type Filter } from "./feed.tsx";
 import { MediaViewer } from "./media.tsx";
 import { FilterBar, useFilterBar } from "./filterbar.tsx";
@@ -13,6 +14,7 @@ import { combine, Filters, type Single } from "./filters.tsx";
 import { AddMenu } from "./notes/add.tsx";
 import { Breadcrumb, Browse, Create } from "./notes/browse.tsx";
 import { Graph } from "./notes/graph.tsx";
+import { Held } from "./notes/held.tsx";
 import { PageView } from "./notes/page.tsx";
 import { created, NEW, usePages } from "./notes/pages.ts";
 import { Pane } from "./notes/pane.tsx";
@@ -37,6 +39,8 @@ import {
 import { ToastProvider, toastManager } from "@/components/ui/toast";
 import { FluidProvider } from "@/lib/fluid-provider";
 
+const STATUS = { inbox: "Inbox", archive: "Archive" };
+
 function App() {
   const [plugins, setPlugins] = useState<Api["GET /api/plugins"]["out"]>([]);
   const [accounts, setAccounts] = useState<Api["GET /api/accounts"]["out"]>();
@@ -54,8 +58,10 @@ function App() {
   const browsing = page === "notes" || pages?.find((p) => p.id === page)?.kind === "folder";
   const [before, setBefore] = useState<string>();
   if (page && page !== "graph" && !browsing && pages && page !== before) setBefore(page);
-  const name = page ? pages?.find((p) => p.id === page)?.title : filters.map((f) => f.collection ?? f.tag ?? f.author ?? plugins.find((p) => p.id === f.plugin)?.name).filter(Boolean).join(", ");
-  useEffect(() => void (document.title = name || "bookmarkest"), [name]);
+  const collections = useCollections();
+  const label = (f: Single) => f.collection ?? f.tag ?? f.author ?? collections.find((c) => c.id === f.customCollection)?.name ?? (f.status && STATUS[f.status]) ?? plugins.find((p) => p.id === f.plugin)?.name;
+  const name = page ? pages?.find((p) => p.id === page)?.title : filters.map(label).filter(Boolean).join(", ");
+  useEffect(() => void (document.title = name || "Bookmarkio"), [name]);
   const [adding, setAdding] = useState(false);
   const { setOpenMobile } = useSidebar();
   // A new selection starts over: the page and the open post close.
@@ -98,6 +104,7 @@ function App() {
       setBookmarksChanged((n) => n + 1);
     } else if (e.type === "search") dispatchEvent(new CustomEvent("bookmarkest:engines", { detail: e.search })); // for the Search settings pane
     else if (e.type === "tags") loadFacets();
+    else if (e.type === "collections") loadCollections();
   }
 
   const openSettings = (section = "") => {
@@ -108,6 +115,7 @@ function App() {
   const loadFacets = () => api("GET /api/facets").then(setFacets);
   useEffect(() => {
     loadFacets();
+    loadCollections(); // their counts move with the posts
     if (bookmarksChanged) api("GET /api/accounts").then(setAccounts); // their saved counts moved
   }, [bookmarksChanged]);
 
@@ -143,7 +151,7 @@ function App() {
       toastManager.add({ type: "error", title: unreachable ? "Can't reach the server." : reason instanceof Error ? reason.message : String(reason) });
     };
     // Asked for by views that cannot reach this state: the empty library's "Connect", a tag's new colour.
-    const onSettings = () => openSettings();
+    const onSettings = (e: Event) => openSettings((e as CustomEvent<string | undefined>).detail);
     addEventListener("unhandledrejection", onRejection);
     addEventListener("focus", loadPlugins);
     addEventListener("bookmarkest:settings", onSettings);
@@ -229,7 +237,7 @@ function App() {
             </Pane>
           ) : accounts && (
             <FilterBar.Provider value={bar}>
-              <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} facets={facets} refresh={bookmarksChanged} view={view} />
+              <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} facets={facets} refresh={bookmarksChanged} view={view} onAdd={() => setAdding(true)} />
             </FilterBar.Provider>
           )}
         </div>
@@ -245,6 +253,7 @@ createRoot(document.getElementById("root")!).render(
       <ToastProvider>
         <SidebarProvider width="15rem" shortcut={null}>
           <App />
+          <Held />
         </SidebarProvider>
       </ToastProvider>
     </FluidProvider>

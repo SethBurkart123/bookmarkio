@@ -2,6 +2,7 @@ import { createContext, useEffect, useMemo, useState } from "react";
 import type { ColumnFiltersState } from "@tanstack/react-table";
 import type { Facets } from "../src/contracts.ts";
 import { api } from "./api.ts";
+import { useCollections } from "./collections.tsx";
 import { ownCollections, type Single } from "./filters.tsx";
 import { navigate, useNav } from "./url.ts";
 import { useDataTable, type ColumnDef, type DataTableFilterValue, type DataTableInstance } from "@/components/fluid/data-table";
@@ -24,6 +25,8 @@ function toChips(filters: Single[]): ColumnFiltersState {
   options("platform", scopeOf);
   options("tags", (f) => f.tag);
   options("media", (f) => f.media);
+  options("status", (f) => f.status);
+  options("customCollection", (f) => f.customCollection);
   const author = filters.find((f) => f.author || f.authorHas);
   if (author) chips.push({ id: "author", value: { kind: "text", op: author.author ? "is" : "contains", query: author.author ?? author.authorHas! } });
   for (const id of ["posted", "saved"] as const) {
@@ -66,6 +69,7 @@ const suggest = async (q: string) => {
 
 export function useFilterBar(facets?: Facets) {
   const { filters } = useNav();
+  const collections = useCollections();
   const at = JSON.stringify(filters);
   // Chips the address can't hold yet: one with no value, or a change waiting to be sent. They last while the address is
   // the one they were made on (or sent to), so a new pick elsewhere (the sidebar's All posts) clears them.
@@ -95,8 +99,10 @@ export function useFilterBar(facets?: Facets) {
       field("posted", "Posted", "date"),
       field("saved", "Saved", "date"),
       field("media", "Media", { type: "options", ops: ["is"], options: [{ value: "image", label: "Image" }, { value: "video", label: "Video" }] }),
+      field("status", "Status", { type: "options", ops: ["is"], options: [{ value: "inbox", label: "Inbox" }, { value: "archive", label: "Archived" }] }),
+      field("customCollection", "Collection", { type: "options", ops: ["is"], options: collections.map((c) => ({ value: c.id, label: c.name })) }),
     ],
-    [facets],
+    [facets, collections],
   );
   return useDataTable<unknown>({
     data: NONE,

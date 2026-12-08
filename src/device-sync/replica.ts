@@ -2,7 +2,7 @@ import * as Y from "yjs";
 import type { Database } from "bun:sqlite";
 import type { Attachment, Bookmark, Page, TagStyle } from "../contracts";
 
-export type Entity = "bookmark" | "page" | "tag";
+export type Entity = "bookmark" | "page" | "tag" | "collection";
 export type Change = { entity: Entity; id: string; field: string; value: unknown; stamp: string };
 type Key = Pick<Change, "entity" | "id">;
 type Fields = Record<string, unknown>;
@@ -19,6 +19,7 @@ const bookmarkFields = [
   "note",
   "partial",
   "transcript",
+  "archived",
 ];
 const pageFields = ["parentId", "kind", "title", "icon", "markdown", "position", "createdAt", "updatedAt", "private"];
 const pick = (doc: Fields, fields: string[]) => Object.fromEntries(fields.filter((k) => doc[k] != null).map((k) => [k, doc[k]]));
@@ -96,9 +97,9 @@ export class Replica {
         CREATE TABLE IF NOT EXISTS replica_fields (entity TEXT,id TEXT,field TEXT,value TEXT,stamp TEXT,pending INTEGER,
           PRIMARY KEY(entity,id,field));
         CREATE INDEX IF NOT EXISTS replica_pending ON replica_fields(pending,stamp);`);
-      if (db.query("SELECT device FROM replica_state").get()) return;
-      db.query("INSERT INTO replica_state VALUES (?,0,0)").run(crypto.randomUUID());
+
       for (const [table, entity, column] of [
+        ["custom_collections", "collection", "id"],
         ["bookmarks", "bookmark", "id"],
         ["memberships", "bookmark", "bookmark"],
         ["pages", "page", "id"],
@@ -107,11 +108,17 @@ export class Replica {
         for (const op of ["INSERT", "UPDATE", "DELETE"]) {
           const row = op === "DELETE" ? "OLD" : "NEW";
           const isTags = table === "settings";
-          db.exec(`CREATE TRIGGER replica_${table}_${op} AFTER ${op} ON ${table}
+          db.exec(`CREATE TRIGGER IF NOT EXISTS replica_${table}_${op} AFTER ${op} ON ${table}
             ${isTags ? `WHEN ${row}.key='tags'` : ""} BEGIN
             INSERT INTO replica_dirty VALUES ('${entity}',${isTags ? "''" : row + "." + column},0) ON CONFLICT(entity,id) DO UPDATE SET baseline=0; END`);
         }
       }
+      if (db.query("SELECT device FROM replica_state").get()) {
+        db.exec(`INSERT OR IGNORE INTO replica_dirty SELECT 'collection',id,0 FROM custom_collections c
+          WHERE NOT EXISTS (SELECT 1 FROM replica_shadow s WHERE s.entity='collection' AND s.id=c.id)`);
+        return;
+      }
+      db.query("INSERT INTO replica_state VALUES (?,0,0)").run(crypto.randomUUID());
       this.backfill();
     }).immediate();
   }
@@ -119,6 +126,9 @@ export class Replica {
   private backfill() {
     this.db.exec(`INSERT OR IGNORE INTO replica_ids SELECT id,${bookmarkIdentity("")} FROM bookmarks;
       INSERT OR IGNORE INTO replica_dirty SELECT 'bookmark', id,1 FROM bookmarks;
+      INSERT OR IGNORE INTO replica_ids SELECT id,wire FROM deleted_bookmarks;
+      INSERT OR IGNORE INTO replica_fields SELECT 'bookmark',wire,'$alive','false',printf('%016d',deleted_at)||'-'||device,1 FROM deleted_bookmarks,replica_state;
+      INSERT OR IGNORE INTO replica_dirty SELECT 'collection',id,1 FROM custom_collections;
       INSERT OR IGNORE INTO replica_dirty SELECT 'page', id,1 FROM pages;
       INSERT OR IGNORE INTO replica_dirty VALUES ('tag','',1);`);
   }
@@ -179,6 +189,10 @@ export class Replica {
   }
 
   private project(entity: Entity, id: string, tagStyles?: Record<string, TagStyle>): Fields {
+    if (entity === "collection") {
+      const row = this.db.query<{ name: string }, [string]>("SELECT name FROM custom_collections WHERE id=?").get(id);
+      return row ? { $alive: true, name: row.name } : {};
+    }
     if (entity === "tag") {
       const styles = tagStyles ?? this.styles();
       return Object.hasOwn(styles, id) ? { $alive: true, ...pick(styles[id]!, ["color", "icon"]) } : {};
@@ -195,6 +209,7 @@ export class Replica {
       meta: displayMetadata(b.meta ?? {}),
       attachments: b.attachments ?? [],
     };
+    for (const collection of b.customCollections ?? []) fields["custom:" + collection] = true;
     for (const tag of b.tags ?? []) fields["tag:" + tag] = true;
     for (const name of b.collections ?? []) fields["collection:" + name] = true;
     const filings = this.db
@@ -302,7 +317,7 @@ export class Replica {
         for (const { entity, id } of touched.values()) {
           const f = this.fields(entity, id);
           const local = entity === "bookmark" ? this.localId(id, typeof f.sourceId === "string") : id;
-          if (this.materialize(entity, local, f)) changes.push({ entity, id: local });
+          if (this.materialize(entity, local, f, id)) changes.push({ entity, id: local });
           this.snapshot(entity, local, this.project(entity, local));
           this.db.query("DELETE FROM replica_dirty WHERE entity=? AND id=?").run(entity, entity === "tag" ? "" : local);
         }
@@ -322,7 +337,7 @@ export class Replica {
     return Object.fromEntries(rows.filter((r) => r.value !== "null").map((r) => [r.field, JSON.parse(r.value)]));
   }
 
-  private materialize(entity: Entity, id: string, f: Fields) {
+  private materialize(entity: Entity, id: string, f: Fields, wire: string) {
     const name = entity === "page" ? "markdown" : "note";
     if (Object.keys(f).some((k) => k.startsWith(name + ":"))) {
       const doc = textDocument(f, name);
@@ -336,6 +351,22 @@ export class Replica {
       else styles.delete(id);
       this.db.query("INSERT OR REPLACE INTO settings VALUES ('tags',?)").run(JSON.stringify(Object.fromEntries(styles)));
       return true;
+    }
+    if (entity === "collection") {
+      if (!f.$alive) {
+        // Another device may have filed a bookmark here while the collection was being deleted.
+        this.db.query(`UPDATE bookmarks SET doc=json_remove(doc, '$.customCollections[' ||
+          (SELECT key FROM json_each(doc,'$.customCollections') WHERE value=?) || ']')
+          WHERE EXISTS (SELECT 1 FROM json_each(doc,'$.customCollections') WHERE value=?)`).run(id, id);
+        return !!this.db.query("DELETE FROM custom_collections WHERE id=?").run(id).changes;
+      }
+      if (typeof f.name !== "string") return false;
+      this.db.query("INSERT OR REPLACE INTO custom_collections VALUES (?,?)").run(id, f.name);
+      return true;
+    }
+    if (entity === "bookmark" && !f.$alive) {
+      const row = this.db.query<{ stamp: string }, [string]>("SELECT stamp FROM replica_fields WHERE entity='bookmark' AND id=? AND field='$alive'").get(wire)!;
+      this.db.query("INSERT OR REPLACE INTO deleted_bookmarks VALUES (?,?,?)").run(id, wire, Number(row.stamp.slice(0, 16)));
     }
     const table = entity === "page" ? "pages" : "bookmarks";
     if (!f.$alive) return !!this.db.query(`DELETE FROM ${table} WHERE id=?`).run(id).changes;
@@ -365,7 +396,10 @@ export class Replica {
     const attachments = (f.attachments ?? []) as Attachment[];
     const localMeta = Object.entries(old?.meta ?? {}).filter(([key]) => !displayKeys.has(key));
     const meta = { ...Object.fromEntries(localMeta), ...(f.meta as Fields) };
-    const b = { ...old, ...scalar, id, attachments, meta, tags: names("tag:"), collections: names("collection:") } as Bookmark;
+    this.db.query("DELETE FROM deleted_bookmarks WHERE wire=?").run(wire);
+    const deletedCollection = this.db.query("SELECT 1 FROM replica_fields WHERE entity='collection' AND id=? AND field='$alive' AND value='false'");
+    const customCollections = names("custom:").filter(collection => !deletedCollection.get(collection));
+    const b = { ...old, ...scalar, id, customCollections, attachments, meta, tags: names("tag:"), collections: names("collection:") } as Bookmark;
     for (const k of bookmarkFields) if (!(k in scalar)) delete (b as unknown as Fields)[k];
     this.db
       .query(

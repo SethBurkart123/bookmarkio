@@ -1,4 +1,4 @@
-import { HardDriveIcon, PowerIcon } from "lucide-react";
+import { DownloadIcon, HardDriveIcon, PackageIcon, PowerIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { accountName, type Account, type Api, type MediaPolicy } from "../src/contracts.ts";
 import { api, bytes } from "./api.ts";
@@ -67,6 +67,14 @@ export function Storage({ accounts, plugins }: { accounts: Account[]; plugins: P
           ))}
         </Section>
       )}
+
+      <Section title="Library">
+        <SettingRow icon={<PackageIcon />} label="Posts, tags, collections and notes">
+          <Button variant="tertiary" size="compact" leadingIcon={DownloadIcon} render={<a href="/api/export" download />}>
+            Export
+          </Button>
+        </SettingRow>
+      </Section>
 
       <AlertDialog>
         <AlertDialogTrigger render={<Button variant="ghost" size="compact" className="justify-self-start text-muted-foreground" leadingIcon={PowerIcon} />}>Stop server</AlertDialogTrigger>

@@ -88,7 +88,7 @@ export function TileSize() {
 }
 
 /** The library as a masonry of tiles, a sibling of the feed's Timeline: the same loaded items, selection and paging. */
-export function BookmarkGrid({ t, edits, selected, marks, platform, onSelect, onClick, onTag, children }: TimelineProps) {
+export function BookmarkGrid({ t, edits, selected, picked, marks, platform, onSelect, onClick, onTag, children }: TimelineProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const data = useMemo(() => t.items.map((b) => (edits[b.id] ? { ...b, ...edits[b.id] } : b)), [t.items, edits]);
@@ -202,6 +202,7 @@ export function BookmarkGrid({ t, edits, selected, marks, platform, onSelect, on
               b={data[v.index]!}
               position={v.index + 1}
               selected={data[v.index]!.id === selected}
+              picked={picked.has(data[v.index]!.id)}
               marks={marks}
               platform={platform?.(data[v.index]!.plugin)}
               onClick={onClick}
@@ -220,13 +221,14 @@ type TileProps = {
   b: RenderedBookmark;
   position: number;
   selected: boolean;
+  picked: boolean;
   marks: Record<string, Tag>;
   platform?: Plugin;
   onClick(id: string): void;
   onTag(tag: string): void;
 };
 
-const Tile = memo(function Tile({ b, position, selected, marks, platform, onClick, onTag }: TileProps) {
+const Tile = memo(function Tile({ b, position, selected, picked, marks, platform, onClick, onTag }: TileProps) {
   const c = card(b);
   const text = b.title ?? b.text.trim();
   return (
@@ -236,8 +238,9 @@ const Tile = memo(function Tile({ b, position, selected, marks, platform, onClic
       aria-posinset={position}
       aria-setsize={-1}
       aria-current={selected || undefined}
+      data-picked={picked || undefined}
       // A closed box, as tall as what it holds. The feed's row marks: the sidebar's selected surface, and half of it on hover.
-      className="flex cursor-pointer flex-col gap-2 overflow-hidden rounded-xl p-2 outline-none hover:bg-sidebar-accent/50 aria-current:bg-sidebar-accent focus-visible:not-aria-current:ring-2 focus-visible:not-aria-current:ring-ring"
+      className="flex cursor-pointer flex-col gap-2 overflow-hidden rounded-xl p-2 outline-none hover:bg-sidebar-accent/50 aria-current:bg-sidebar-accent data-picked:bg-brand/10 focus-visible:not-aria-current:ring-2 focus-visible:not-aria-current:ring-ring"
       onClick={(e) => (e.target as Element).closest("button") || onClick(b.id)}
     >
       {c.src && (

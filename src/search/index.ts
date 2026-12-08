@@ -30,6 +30,20 @@ function validMoment(m: Moment) {
   return m && Number.isFinite(m.start) && m.start >= 0 && Number.isFinite(m.end) && m.end > m.start;
 }
 
+// Join overlapping bands and short caption pauses. Each region inherits its best constituent's rank.
+function mergeMoments(moments?: Moment[]) {
+  if (!moments || moments.length < 2) return moments;
+  const regions: (Moment & { rank: number })[] = [];
+  for (const cue of moments.map((m, rank) => ({ ...m, rank })).sort((a, b) => a.start - b.start)) {
+    const last = regions.at(-1);
+    if (last && cue.start <= last.end + 0.5) {
+      last.end = Math.max(last.end, cue.end);
+      last.rank = Math.min(last.rank, cue.rank);
+    } else regions.push(cue);
+  }
+  return regions.sort((a, b) => a.rank - b.rank).map(({ start, end }) => ({ start, end }));
+}
+
 async function ranked(answer: Promise<SearchHit[]>) {
   const hits = await answer;
   if (!Array.isArray(hits) || !hits.every(h => typeof h?.id === "string")) throw new Error("Expected ranked bookmark ids");
@@ -199,7 +213,9 @@ export function createSearchIndex(library?: string[]): SearchIndex {
           if (seen.has(id) || removed.has(id)) continue;
           seen.add(id);
           scores.set(id, (scores.get(id) ?? 0) + weight / (RANK_K + seen.size));
-          if (!sections.has(id) && Array.isArray(moments) && moments.length && moments.every(validMoment)) sections.set(id, moments);
+          if (Array.isArray(moments) && moments.length && moments.every(validMoment)) {
+            sections.set(id, [...(sections.get(id) ?? []), ...moments]);
+          }
         }
       }
       let ids = [...scores].sort((a, b) => b[1] - a[1]).map(([id]) => id);
@@ -210,7 +226,7 @@ export function createSearchIndex(library?: string[]): SearchIndex {
         const best = await attempt(reranker, (ctx) => ranked(reranker.rerank(query, top, ctx)), deadline);
         if (best) ids = [...new Set([...best.map(h => h.id).filter(id => top.some(b => b.id === id)), ...ids])]; // its order, then the rest in theirs
       }
-      return ids.filter(id => !removed.has(id)).slice(0, limit).map(id => ({ id, moments: sections.get(id) }));
+      return ids.filter(id => !removed.has(id)).slice(0, limit).map(id => ({ id, moments: mergeMoments(sections.get(id)) }));
     },
 
     async state() {

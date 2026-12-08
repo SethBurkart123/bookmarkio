@@ -145,6 +145,7 @@ async function syncOverHttp(path = `/api/accounts/${ID}/sync`) {
 const timings: Record<string, number> = {};
 afterAll(async () => {
   console.log("e2e timings (ms):", timings);
+  await index.set({ engines: ["keyword"] });
   stream.abort();
   await server.stop();
   site.stop(true);
@@ -191,11 +192,12 @@ test("3. images are downloaded and served", async () => {
 });
 
 test("4. a query sharing no words with a post finds it first", async () => {
+  await index.set({ engines: ["keyword", "semantic"] });
   const t = performance.now();
   for (const b of await fixtureBookmarks()) await index.upsert(b); // resolves once each is embedded
   timings.indexWait = performance.now() - t;
   const ranked = await getJson<RenderedBookmark[]>("/api/bookmarks?plugin=e2efix&q=" + encodeURIComponent("AI image segmentation"));
-  expect(ranked[0]!.externalId).toBe("p2");
+  expect(ranked[0]?.externalId).toBe("p2");
 });
 
 test("5. tags and notes are saved, filterable and searchable", async () => {

@@ -24,6 +24,7 @@ import { AlertDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/fluid/button";
 import { DropdownContent, DropdownEmpty, DropdownMenu, DropdownSearch, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
+import { Tooltip } from "@/components/fluid/tooltip";
 import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuAction, SidebarMenuActions, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/fluid/sidebar";
 import { cn } from "@/lib/utils";
 
@@ -261,14 +262,16 @@ export function NotesTree({ selected }: { selected?: string }) {
                   <MoveTo page={p} tree={tree} onMove={(parentId) => move(p.id, parentId)} />
                 </DropdownSubContent>
               </DropdownSub>
-              <MenuItem
-                index={p.kind ? 4 : 2}
-                icon={LockIcon}
-                label="Private"
-                checked={secret.has(p.id)}
-                disabled={secret.has(p.id) && !p.private}
-                onSelect={() => api("PATCH /api/pages/:id", { id: p.id, body: { private: !p.private } })}
-              />
+              <Tooltip content="Hidden, with its subpages, from scoped AI connections. Still syncs across your devices." side="right">
+                <MenuItem
+                  index={p.kind ? 4 : 2}
+                  icon={LockIcon}
+                  label="Private"
+                  checked={secret.has(p.id)}
+                  disabled={secret.has(p.id) && !p.private}
+                  onSelect={() => api("PATCH /api/pages/:id", { id: p.id, body: { private: !p.private } })}
+                />
+              </Tooltip>
               <MenuItem index={p.kind ? 5 : 3} icon={Trash2Icon} label="Delete" destructive onSelect={() => setDeleting(p)} />
             </DropdownContent>
           </DropdownMenu>

@@ -1,4 +1,5 @@
 import {
+  ArchiveIcon,
   ArrowBigUpIcon,
   BookmarkIcon,
   ChevronDownIcon,
@@ -8,6 +9,7 @@ import {
   DownloadIcon,
   GlobeIcon,
   HeartIcon,
+  InboxIcon,
   LayersIcon,
   ListIcon,
   Repeat2Icon,
@@ -18,6 +20,7 @@ import {
 import { useState, type ReactNode } from "react";
 import type { Account, Api, Attachment, Facets } from "../src/contracts.ts";
 import type { Filter } from "./feed.tsx";
+import { CollectionsGroup } from "./collections.tsx";
 import { ShareMenu } from "./devices.tsx";
 import { TagMark } from "./tags.tsx";
 import {
@@ -37,6 +40,7 @@ import { cn } from "@/lib/utils";
 const CLOSED = "bookmarkest.closed-platforms"; // also holds TAGS when the tag list is folded
 const TAGS = "#tags";
 const number = new Intl.NumberFormat();
+const STATUSES = [["inbox", InboxIcon, "Inbox"], ["archive", ArchiveIcon, "Archive"]] as const;
 // The platforms' own collection names; anything else is a list.
 const COLLECTION_ICONS: Record<string, LucideIcon> = {
   bookmarks: BookmarkIcon,
@@ -51,7 +55,10 @@ const COLLECTION_ICONS: Record<string, LucideIcon> = {
 
 /** What one sidebar row selects: a platform, a collection or a tag; the search and the filter chips combine several, and add
  * the rest: not in a platform or without a tag, part of an author's name, days posted or saved ("<from>..<to>"), a kind of media. */
-export type Single = { plugin?: string; collection?: string; tag?: string; author?: string; not?: boolean; authorHas?: string; posted?: string; saved?: string; media?: Attachment["type"] };
+export type Single = {
+  plugin?: string; collection?: string; tag?: string; author?: string; not?: boolean; authorHas?: string; posted?: string; saved?: string; media?: Attachment["type"];
+  customCollection?: string; status?: "inbox" | "archive";
+};
 /** The selection as one query: a bookmark must be in any of the scopes (a platform, or one of its collections), carry every tag,
  * and be in none of the scopes and carry none of the tags picked with not. */
 export function combine(filters: Single[]): Filter & Omit<Api["GET /api/bookmarks"]["query"], "q" | "sort" | "dir" | "offset" | "limit"> {
@@ -61,7 +68,7 @@ export function combine(filters: Single[]): Filter & Omit<Api["GET /api/bookmark
   };
   const [not, is] = [filters.filter((f) => f.not), filters.filter((f) => !f.not)];
   const scopes = (list: Single[]) => all(list.flatMap((f) => (f.plugin ? [f.collection ? `${f.plugin}/${f.collection}` : f.plugin] : [])));
-  const one = (key: "author" | "authorHas" | "posted" | "saved") => filters.find((f) => f[key])?.[key]; // a post has one author and day, so a second would match nothing
+  const one = <K extends "author" | "authorHas" | "posted" | "saved" | "customCollection" | "status">(key: K) => filters.find((f) => f[key])?.[key]; // a post has one author and day, so a second would match nothing
   return {
     scope: scopes(is),
     notScope: scopes(not),
@@ -72,6 +79,8 @@ export function combine(filters: Single[]): Filter & Omit<Api["GET /api/bookmark
     posted: one("posted"),
     saved: one("saved"),
     media: all(filters.flatMap((f) => f.media ?? [])),
+    customCollection: one("customCollection"),
+    status: one("status"),
   };
 }
 /** children: a section shown between All posts and the platforms (the Notes tree). */
@@ -121,9 +130,17 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
               <Choice name="All posts" count={total} />
             </SidebarMenuButton>
           </SidebarMenuItem>
+          {STATUSES.map(([status, icon, name]) => (
+            <SidebarMenuItem key={status}>
+              <SidebarMenuButton icon={icon} isActive={at({ status })} aria-pressed={at({ status })} onClick={() => pick({ status })}>
+                <Choice name={name} />
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ))}
         </SidebarMenu>
       </SidebarGroup>
       {children}
+      <CollectionsGroup selected={at({ customCollection: filter.customCollection }) ? filter.customCollection : undefined} onPick={(id) => pick(id ? { customCollection: id } : {})} />
       <SidebarGroup>
         <SidebarMenu className="gap-0">
           {facets.plugins.map((p) => {
@@ -252,11 +269,11 @@ export function PlatformIcon({ plugin, className }: { plugin: Plugin; className?
   );
 }
 
-function Choice({ name, count }: { name: string; count: number }) {
+export function Choice({ name, count }: { name: string; count?: number }) {
   return (
     <>
       <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
-      <span className="text-muted-foreground text-xs tabular-nums">{number.format(count)}</span>
+      {count !== undefined && <span className="text-muted-foreground text-xs tabular-nums">{number.format(count)}</span>}
     </>
   );
 }

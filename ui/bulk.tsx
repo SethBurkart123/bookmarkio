@@ -1,0 +1,182 @@
+import { ArchiveIcon, CircleCheckIcon, FolderInputIcon, InboxIcon, LibraryIcon, TagIcon, Trash2Icon, XIcon } from "lucide-react";
+import { useEffect, useRef, useState, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
+import type { Bookmark, BulkEdit } from "../src/contracts.ts";
+import { api } from "./api.ts";
+import { CollectionItems, loadCollections, PickItems } from "./collections.tsx";
+import { ConfirmPopup } from "./controls.tsx";
+import { IconButton } from "./detail.tsx";
+import { typing } from "./keys.ts";
+import type { Tag } from "./tags.tsx";
+import { AlertDialog } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/fluid/button";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/fluid/context-menu";
+import { DropdownContent, DropdownMenu, DropdownSeparator, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from "@/components/fluid/dropdown";
+import { MenuItem } from "@/components/fluid/menu-item";
+
+export type Edit = Omit<BulkEdit, "ids">;
+
+/** Changes posts on the server, then tells the open views, which apply it to the rows they show. */
+export function bulk(edit: BulkEdit) {
+  return api("POST /api/bookmarks/bulk", { body: edit }).then(() => {
+    dispatchEvent(new CustomEvent("bookmarkest:edit", { detail: edit }));
+    dispatchEvent(new Event("bookmarkest:tags")); // the sidebar's counts moved
+    void loadCollections();
+  });
+}
+
+/** A post as it is after the edit, without asking the server again. */
+export const applyEdit = <B extends Bookmark>(b: B, e: Edit): B => ({
+  ...b,
+  tags: [...new Set([...b.tags, ...(e.addTags ?? [])])].filter((t) => !e.removeTags?.includes(t)),
+  customCollections: [...new Set([...(b.customCollections ?? []), ...(e.addCollection ? [e.addCollection] : [])])].filter((c) => c !== e.removeCollection),
+  archived: e.archived ?? b.archived,
+});
+
+/** A row of the feed, grid or table, by the element in it. */
+export const rowId = (el: EventTarget | null) => {
+  const row = (el as Element).closest?.<HTMLElement>("article[data-id], tr[data-row-id]");
+  return row?.dataset.id ?? row?.dataset.rowId;
+};
+
+type Props = {
+  /** The posts shown, by id, with their latest edits. */
+  get(id: string): Bookmark | undefined;
+  picked: Set<string>;
+  onPick(ids: string[]): void;
+  /** The open post: what the keys act on when nothing is picked. */
+  selected?: string;
+  /** The custom collection being shown, which "Move to" moves out of. */
+  from?: string;
+  tags: Tag[];
+  /** The list, which a right-click on a row opens the menu over. */
+  children: ReactElement<HTMLAttributes<HTMLElement>>;
+};
+
+/** What can be done to posts: the right-click menu on a row, the bar over a selection, and their keys (E archives, Delete deletes). */
+export function Actions({ get, picked, onPick, selected, from, tags, children }: Props) {
+  const [aimed, setAimed] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState<string[]>();
+  const posts = (ids: string[]) => ids.flatMap((id) => get(id) ?? []);
+  const shown = [...picked].filter((id) => get(id));
+  const current = () => (shown.length ? shown : selected ? [selected] : []);
+  const archive = (ids: string[]) => void bulk({ ids, archived: !posts(ids).every((b) => b.archived) });
+
+  const keys = useRef<(e: KeyboardEvent) => void>(null);
+  keys.current = (e) => {
+    if (typing(e) || e.altKey || (e.target as Element).closest?.("[role=menu]")) return;
+    const ids = current();
+    if (e.key === "e" && !e.metaKey && !e.ctrlKey && ids.length) archive(ids);
+    else if ((e.key === "Delete" || e.key === "Backspace") && ids.length) setDeleting(ids);
+    else return;
+    e.preventDefault();
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keys.current!(e);
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+
+  // A right-click on a picked row acts on every picked one; on any other row, on that row alone.
+  const aim = (e: { target: EventTarget }) => {
+    const id = rowId(e.target);
+    if (id) setAimed(picked.has(id) ? shown : [id]);
+  };
+  const one = aimed.length === 1 && aimed[0]!;
+  return (
+    <>
+      <ContextMenu>
+        <ContextMenuTrigger
+          render={children}
+          filter={(t) => !!rowId(t) && !t.closest("a[href]")}
+          onContextMenu={aim}
+          onKeyDown={(e) => (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && aim(e)}
+        />
+        <ContextMenuContent className="w-56">
+          {one && <MenuItem index={0} icon={CircleCheckIcon} label={picked.has(one) ? "Deselect" : "Select"} shortcut="X" onSelect={() => onPick(picked.has(one) ? shown.filter((id) => id !== one) : [...shown, one])} />}
+          <Menu ids={aimed} posts={posts(aimed)} from={from} tags={tags} first={one ? 1 : 0} sub onArchive={() => archive(aimed)} onDelete={() => setDeleting(aimed)} />
+        </ContextMenuContent>
+      </ContextMenu>
+
+      {shown.length > 0 && (
+        <div role="toolbar" aria-label="Selected posts" className="absolute inset-x-0 bottom-4 z-30 mx-auto flex w-fit max-w-[calc(100%-2rem)] items-center gap-0.5 rounded-full border bg-popover p-1 ps-4 shadow-lg">
+          <span className="me-2 whitespace-nowrap font-medium text-sm tabular-nums">{shown.length} selected</span>
+          <Menu ids={shown} posts={posts(shown)} from={from} tags={tags} onArchive={() => archive(shown)} onDelete={() => setDeleting(shown)} />
+          <IconButton label="Clear selection" onClick={() => onPick([])}>
+            <XIcon />
+          </IconButton>
+        </div>
+      )}
+
+      <AlertDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(undefined)}>
+        <ConfirmPopup question={deleting?.length === 1 ? "Delete this post?" : `Delete ${deleting?.length} posts?`} description="Their tags and notes go with them.">
+          <Button
+            variant="destructive"
+            onClick={() => {
+              void bulk({ ids: deleting!, delete: true });
+              setDeleting(undefined);
+            }}
+          >
+            Delete
+          </Button>
+        </ConfirmPopup>
+      </AlertDialog>
+    </>
+  );
+}
+
+type MenuProps = { ids: string[]; posts: Bookmark[]; from?: string; tags: Tag[]; onArchive(): void; onDelete(): void };
+
+/**
+ * The actions on some posts, twice over: as a context menu's items (sub, numbered from first) or as the selection bar's buttons.
+ * Tags and collections are toggles: picking one every post has takes it off them all, any other puts it on them all.
+ */
+function Menu({ ids, posts, from, tags, sub, first = 0, onArchive, onDelete }: MenuProps & { sub?: boolean; first?: number }) {
+  const every = (has: (b: Bookmark) => boolean) => posts.length > 0 && posts.every(has);
+  const edit = (e: Edit) => void bulk({ ids, ...e });
+  const inTag = (name: string) => every((b) => b.tags.includes(name));
+  const inCollection = (id: string) => every((b) => !!b.customCollections?.includes(id));
+  const archived = every((b) => !!b.archived);
+  // A list of toggles opens with checkedIndices, which makes its rows checkboxes that stay open as they toggle.
+  const lists: [icon: typeof TagIcon, label: string, items: ReactNode, toggles?: number[]][] = [
+    [TagIcon, "Tag", <PickItems options={tags.map((t) => ({ id: t.name, name: t.name }))} icon={TagIcon} checked={inTag} onPick={(t) => edit(inTag(t) ? { removeTags: [t] } : { addTags: [t] })} onCreate={(t) => edit({ addTags: [t] })} />, []],
+    [LibraryIcon, "Collection", <CollectionItems checked={inCollection} onPick={(c) => edit(inCollection(c) ? { removeCollection: c } : { addCollection: c })} />, []],
+  ];
+  if (from) lists.push([FolderInputIcon, "Move to", <CollectionItems except={from} onPick={(c) => edit({ addCollection: c, removeCollection: from })} />]);
+  const archiveLabel = archived ? "Move to Inbox" : "Archive";
+  const ArchiveGlyph = archived ? InboxIcon : ArchiveIcon;
+
+  if (sub)
+    return (
+      <>
+        <MenuItem index={first} icon={ArchiveGlyph} label={archiveLabel} shortcut="E" onSelect={onArchive} />
+        {lists.map(([icon, label, items, toggles], i) => (
+          <DropdownSub key={label}>
+            <DropdownSubTrigger index={first + 1 + i} icon={icon} label={label} />
+            <DropdownSubContent className="w-60" checkedIndices={toggles}>
+              {items}
+            </DropdownSubContent>
+          </DropdownSub>
+        ))}
+        <DropdownSeparator />
+        <MenuItem index={first + 1 + lists.length} icon={Trash2Icon} label="Delete" destructive shortcut="⌫" onSelect={onDelete} />
+      </>
+    );
+  return (
+    <>
+      {lists.map(([icon, label, items, toggles]) => (
+        <DropdownMenu key={label}>
+          <DropdownTrigger render={<Button variant="ghost" size="compact" leadingIcon={icon} className="rounded-full" />}>{label}</DropdownTrigger>
+          <DropdownContent side="top" className="w-60" checkedIndices={toggles}>
+            {items}
+          </DropdownContent>
+        </DropdownMenu>
+      ))}
+      <Button variant="ghost" size="compact" leadingIcon={ArchiveGlyph} className="rounded-full" onClick={onArchive}>
+        {archiveLabel}
+      </Button>
+      <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="rounded-full hover:text-destructive-foreground" onClick={onDelete}>
+        Delete
+      </Button>
+    </>
+  );
+}

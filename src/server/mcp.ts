@@ -21,7 +21,7 @@ Ids come from list_bookmarks and list_pages. Edit a page with the revision read_
 A page this connection may not see is referenced as [[page:private-<n>]]: keep such references as they are.
 This connection sees only what the user granted it: tools it may not use are not listed.`;
 
-const INSTRUCTIONS = `bookmarkest pulls a user's saved posts from platforms into one local database. Each platform is a plugin:
+const INSTRUCTIONS = `Bookmarkio pulls a user's saved posts from platforms into one local database. Each platform is a plugin:
 one TypeScript file that default-exports the Plugin interface, imported from "bookmarkest" (its source is ${CONTRACTS}; read it:
 Plugin, Feed, SyncContext, Item, NeedsAuth, html). Bundled plugins import it as "../src/contracts"; a plugin you write must
 import "bookmarkest", which resolves in any folder. feeds(ctx) lists the account's saved lists (Bookmarks, Likes, playlists); sync(ctx, feed) drives the
@@ -89,7 +89,7 @@ function account(id: string) {
 }
 
 function server(deps: Deps, grant: Grant) {
-  const mcp = new McpServer({ name: "bookmarkest", version: "1.0.0" }, { instructions: grant.admin ? INSTRUCTIONS : LIBRARY });
+  const mcp = new McpServer({ name: "bookmarkio", version: "1.0.0" }, { instructions: grant.admin ? INSTRUCTIONS : LIBRARY });
   // Every tool passes here, so one the grant does not name is removed before the client can list or call it.
   const register = mcp.registerTool.bind(mcp);
   mcp.registerTool = ((name: string, ...rest: [any, any]) => {
@@ -167,7 +167,7 @@ function server(deps: Deps, grant: Grant) {
   mcp.registerTool(
     "add_file",
     {
-      description: "Save a file as a bookmark (a PDF, an image, any file), read from this path on the machine the bookmarkest server runs on, not the caller's. The same bytes return the stored bookmark. Returns the bookmark.",
+      description: "Save a file as a bookmark (a PDF, an image, any file), read from this path on the machine the Bookmarkio server runs on, not the caller's. The same bytes return the stored bookmark. Returns the bookmark.",
       inputSchema: { path: z.string() },
     },
     async ({ path }) => json(await addFile(deps, Bun.file(path), basename(path))),
@@ -361,8 +361,8 @@ export async function mcp(deps: Deps, request: Request) {
   const grant = connections.authorize(request.headers.get("authorization"));
   if (!grant)
     return Response.json(
-      { error: "Missing or unknown key. Create a connection in bookmarkest Settings > AI connections and send its key as Authorization: Bearer <key>." },
-      { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="bookmarkest"' } },
+      { error: "Missing or unknown key. Create a connection in Bookmarkio Settings > AI connections and send its key as Authorization: Bearer <key>." },
+      { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="Bookmarkio"' } },
     );
   const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
   await server(deps, grant).connect(transport);

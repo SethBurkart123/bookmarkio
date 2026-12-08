@@ -341,7 +341,7 @@ async function enrich(b: Bookmark): Promise<Partial<Item> | undefined> {
   const events: Row[] = res ? ((await res.json()).events ?? []) : [];
   const transcript = events.flatMap((e) => {
     const text = e.segs?.map((s: Row) => s.utf8).join("").trim();
-    return text ? [{ start: e.tStartMs / 1000, text }] : [];
+    return text && Number.isFinite(e.tStartMs) ? [{ start: e.tStartMs / 1000, end: e.dDurationMs > 0 ? (e.tStartMs + e.dDurationMs) / 1000 : undefined, text }] : [];
   });
   return { text: info.description ?? b.text, author: info.channel ?? b.author, transcript, meta: { autoCaptions: track?.auto || undefined } };
 }

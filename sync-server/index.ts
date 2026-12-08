@@ -107,7 +107,9 @@ const fields: Record<string, Set<string>> = {
     "attachments",
     "transcript",
     "partial",
+    "archived",
   ]),
+  collection: new Set(["name"]),
   page: new Set(["parentId", "kind", "title", "icon", "markdown", "position", "createdAt", "updatedAt", "private"]),
   tag: new Set(["color", "icon"]),
 };
@@ -133,7 +135,7 @@ function validate(c: Change) {
   } else if (!fields[c.entity]!.has(c.field)) {
     if (
       c.entity !== "bookmark" ||
-      !/^(tag|collection|filing):.+/s.test(c.field) ||
+      !/^(tag|collection|custom|filing):.+/s.test(c.field) ||
       ![null, true, false].includes(c.value as boolean | null)
     )
       bad("Unknown field");

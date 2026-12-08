@@ -6,7 +6,7 @@ import { downloadAttachments, uploadAttachments } from "./blobs";
 import { Replica, type Change } from "./replica";
 
 type Session = { remote: string; email: string; token: string };
-const change = z.object({ entity: z.enum(["bookmark","page","tag"]), id: z.string().min(1), field: z.string().min(1), value: z.json(), stamp: z.string().regex(/^\d{16}-[0-9a-f-]{36}$/) });
+const change = z.object({ entity: z.enum(["bookmark","page","tag","collection"]), id: z.string().min(1), field: z.string().min(1), value: z.json(), stamp: z.string().regex(/^\d{16}-[0-9a-f-]{36}$/) });
 const result = z.object({ cursor: z.number().int().nonnegative(), more: z.boolean(), changes: z.array(change).max(256) });
 const share = z.object({ id: z.string().min(1), plugin: z.string(), collection: z.string() });
 const incomingAttachments = z.array(z.object({
@@ -53,7 +53,7 @@ export class DeviceSync {
 
   constructor(private index: SearchIndex) {
     this.unsubscribe = subscribe(event => {
-      if (["bookmark","page","page.deleted","account.deleted","tags"].includes(event.type) && this.session && !this.run && !this.failures) this.schedule(500);
+      if (["bookmark","page","page.deleted","account.deleted","tags","collections"].includes(event.type) && this.session && !this.run && !this.failures) this.schedule(500);
     });
     if (this.session) this.schedule(0);
   }
@@ -67,6 +67,7 @@ export class DeviceSync {
   private local() {
     return this.replica ??= new Replica(db, (entity, id) => {
       if (entity === "page") return notifyPage(id);
+      if (entity === "collection") { emit({ type: "collections" }); return; }
       if (entity === "tag") { emit({ type: "tags" }); return; }
       const b = store.bookmark(id);
       emit({ type: "bookmark", id, accountId: b?.accountId ?? "" });

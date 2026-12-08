@@ -141,6 +141,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
             return false;
           }
           const id = `${accountId}:${item.externalId}`;
+          if (store.deleted(account.plugin, item.externalId)) return false;
           const stored = store.bookmark(id) ?? (claimsLinks ? store.claimed(account.plugin, item.externalId) : undefined);
           const filing = { account: accountId, plugin: account.plugin, collection: feed.name };
           if (stored && store.count({ ids: [stored.id], accountId, collection: feed.name })) {

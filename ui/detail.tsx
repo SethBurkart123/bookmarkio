@@ -1,10 +1,12 @@
 import { PluginMarkup } from "./plugin-markup";
-import { ArrowUpRightIcon, CheckIcon, ChevronsRightIcon, LinkIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
+import { ArchiveIcon, ArrowUpRightIcon, CheckIcon, ChevronsRightIcon, InboxIcon, LinkIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, Moment, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
+import { applyEdit, bulk, type Edit } from "./bulk.tsx";
+import { CollectionPicker } from "./collections.tsx";
 import type { Plugin, Reach } from "./feed.tsx";
-import { SwapIcon } from "./controls.tsx";
+import { Confirm, SwapIcon } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { Backlinks } from "./notes/backlinks.tsx";
 import { Note } from "./notes/note.tsx";
@@ -102,6 +104,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
     setB((prev) => (prev?.id === next.id ? { ...prev, ...next } : prev));
     onSaved(next);
   };
+  const change = (e: Edit) => void bulk({ ids: [b.id], ...e }).then(() => saved(applyEdit(b, e)));
   const copy = () =>
     navigator.clipboard.writeText(b.url).then(() => {
       setCopied(true);
@@ -162,12 +165,16 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
                 <RefreshCwIcon className={cn(reloading === b.id && "animate-spin")} />
               </IconButton>
             )}
+            <IconButton label={b.archived ? "Move to Inbox" : "Archive"} onClick={() => change({ archived: !b.archived })}>
+              {b.archived ? <InboxIcon /> : <ArchiveIcon />}
+            </IconButton>
             <IconButton label="Open original" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
               <ArrowUpRightIcon />
             </IconButton>
             <IconButton label="Copy link" onClick={copy}>
               <SwapIcon from={LinkIcon} to={CheckIcon} copied={copied} />
             </IconButton>
+            <Confirm label="Delete" question="Delete this post?" description="Its tags and notes go with it." onConfirm={() => bulk({ ids: [b.id], delete: true })} />
           </TooltipGroup>
         </span>
       </Bar>
@@ -188,6 +195,9 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
                   void api("PATCH /api/bookmarks/:id", { id: b.id, body }).then(saved);
                 }}
               />
+            </Group>
+            <Group label="Collections">
+              <CollectionPicker value={b.customCollections ?? []} onAdd={(id) => change({ addCollection: id })} onRemove={(id) => change({ removeCollection: id })} onMove={(from, to) => change({ removeCollection: from, addCollection: to })} />
             </Group>
             <Group label="Note">
               <Note id={b.id} note={b.note ?? ""} onSaved={saved} />

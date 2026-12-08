@@ -2,7 +2,7 @@ import type { ElectrobunConfig } from "electrobun";
 
 export default {
   app: {
-    name: "bookmarkest",
+    name: "Bookmarkio",
     identifier: "dev.bookmarkest.desktop",
     version: "0.0.1",
   },

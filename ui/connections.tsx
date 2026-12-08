@@ -125,7 +125,7 @@ function Rotate({ connection, onRotated }: { connection: Connection; onRotated(o
 
 /** The key, once: copied alone or inside an MCP client's server entry. */
 function Key({ name, secret, onDone }: { name: string; secret: string; onDone(): void }) {
-  const config = () => JSON.stringify({ mcpServers: { bookmarkest: { type: "http", url: `${location.origin}/mcp`, headers: { Authorization: `Bearer ${secret}` } } } }, null, 2);
+  const config = () => JSON.stringify({ mcpServers: { bookmarkio: { type: "http", url: `${location.origin}/mcp`, headers: { Authorization: `Bearer ${secret}` } } } }, null, 2);
   return (
     <Alert variant="success">
       <KeyRoundIcon />

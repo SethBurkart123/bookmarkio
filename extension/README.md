@@ -1,4 +1,4 @@
-# bookmarkest for Chrome
+# Bookmarkio for Chrome
 
 ```sh
 cd extension
