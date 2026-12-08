@@ -105,7 +105,7 @@ function subtree(list: Page[], who: Who, op: Op, id: string): string[] {
 }
 
 /** How an id is written inside a reference, `[[bookmark:<id>]]` or `[[page:<id>]]`. */
-const encode = (id: string) => id.replace(/[\s\]%|]/g, encodeURIComponent);
+export const encode = (id: string) => id.replace(/[\s\]%|]/g, encodeURIComponent);
 /** encode's inverse; a malformed escape, typed by hand, reads as an id that matches nothing. */
 const decode = (token: string) => {
   try {

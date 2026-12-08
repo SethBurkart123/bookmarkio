@@ -71,6 +71,8 @@ export interface Item {
   savedAt?: string; // when the user saved it, if the platform says
   attachments?: Attachment[];
   meta?: Record<string, unknown>; // whatever render() needs
+  article?: { markdown: string; byline?: string; siteName?: string; wordCount: number; readingMinutes: number; archivedAt: string };
+  pdf?: { text: string; pages?: number; status: "searchable" | "no-text" | "unavailable" };
   /** A video's spoken words, start in seconds; [] when it has none. Search covers it. */
   transcript?: { start: number; end?: number; text: string }[];
   /** Set by sync when fetch would add more (the rest of a thread, a description); a fetched item clears it. */
@@ -114,6 +116,8 @@ export interface SyncContext {
 
 /** What a link's page says about itself (Open Graph, Twitter card and standard tags). URLs are absolute. */
 export interface LinkMeta {
+  isPdf?: boolean;
+  extractArticle?(): Pick<Item, "article" | "attachments">;
   hasHtml?: boolean; // a successful HTML read; handoffs can claim a URL before fetching it
   url: string; // canonical, without fragment or tracking parameters
   title: string; // the page's, else its hostname
@@ -524,13 +528,15 @@ export interface Api {
   /** html is the view asked for, detail by default. */
   "GET /api/bookmarks/:id": { query: { view?: "card" | "detail" }; out: RenderedBookmark };
   /** note "" removes it. addTags and removeTags change the stored tags; tags replaces them. */
-  "PATCH /api/bookmarks/:id": { in: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string }; out: Bookmark };
+  "PATCH /api/bookmarks/:id": { in: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string; expectedNote?: string }; out: Bookmark };
   /** What the link would be saved as, read by plugin (one that claims it; the first by default); html is the detail view. claims: every platform plugin that takes the link, when more than one does. quick: from the public page only, no signed-in read. Stores nothing. */
   "POST /api/bookmarks/preview": { in: { url: string; plugin?: string; quick?: boolean }; out: RenderedBookmark & { needsAuthenticatedPreview?: boolean; claims?: { id: string; name: string; loginUrl?: string; site?: string }[] } };
   /** Saves a link (http/https) into Added and any collections given. An already saved link comes back with the new tags and collections merged in. */
   "POST /api/bookmarks": { in: { url: string; plugin?: string; tags?: string[]; note?: string; collections?: string[] }; out: Bookmark };
   /** Re-reads the post through its plugin's fetch, keeping tags, note, collections and savedAt; html is the detail view. 400: the plugin cannot; 409: signed out; 404: gone. */
   "POST /api/bookmarks/:id/refresh": { in: { replies?: boolean }; out: RenderedBookmark };
+  /** Appends a quote (and its video time) citing the post to its note, a page, or a new page. */
+  "POST /api/bookmarks/:id/clips": { in: { text: string; seconds?: number; destination: { kind: "bookmark" } | { kind: "page"; id: string } | { kind: "new"; title: string } }; out: { bookmark: Bookmark } | { page: Page } };
   /** Saves one attachment now, whatever the media switches say (play on demand); 502 { error } when it cannot be loaded. */
   "POST /api/bookmarks/:id/media": { in: { index: number }; out: Attachment };
   /** Multipart, one `file` field per file (at most 200 MB each): each becomes a bookmark of the files plugin in Added; the same bytes return the stored one. */

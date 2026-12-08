@@ -25,8 +25,9 @@ function BookmarkNote({ id, note, onSaved }: Props) {
   }, [onSaved]);
 
   useEffect(() => {
+    if (pending(key) || (note !== shown.current && box.current?.contains(document.activeElement))) return;
     loaded(key, { note });
-    if (note === shown.current || pending(key) || box.current?.contains(document.activeElement)) return;
+    if (note === shown.current) return;
     shown.current = note;
     setDoc((d) => ({ text: note, loads: d.loads + 1 }));
   }, [note]);

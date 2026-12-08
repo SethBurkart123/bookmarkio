@@ -4,6 +4,8 @@ import { transcriptCues } from "../transcript";
 
 export const bodyOf = (b: Bookmark) => [b.author, b.text, b.transcript?.map((c) => c.text).join(" "), b.note, ...b.tags].filter(Boolean).join("\n");
 
+export const documentText = (b: Bookmark) => [b.article?.markdown, b.pdf?.text].filter(Boolean).join("\n");
+
 export function createKeyword(): SearchEngine {
   const db = new Database(":memory:");
   db.run(`CREATE VIRTUAL TABLE words USING fts5(id UNINDEXED, text, tokenize="porter unicode61 remove_diacritics 2")`);
@@ -34,7 +36,7 @@ export function createKeyword(): SearchEngine {
           first ||= last;
         }
         if (first) ranges.set(b.id, [first, last]);
-        const row = put.run(rows.get(b.id) ?? null, b.id, [b.title, bodyOf(b)].join("\n"));
+        const row = put.run(rows.get(b.id) ?? null, b.id, [b.title, bodyOf(b), documentText(b)].join("\n"));
         rows.set(b.id, Number(row.lastInsertRowid));
       }
     },

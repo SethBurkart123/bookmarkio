@@ -75,3 +75,14 @@ test("a spoken topic returns the passage that discusses it", async () => {
   const matches = await semantic.query("watering ferns and keeping them out of direct sunlight", 10, ctx);
   expect(matches.find(h => h.id === clip.id)?.moments?.[0]).toEqual({ start: 80, end: 85 });
 }, 120_000);
+
+test("semantic search finds a passage near the end of a saved PDF", async () => {
+  const pdf: Bookmark = {
+    ...bookmark("long-document", []),
+    pdf: { status: "searchable", pages: 12, text:
+      "The rehearsal schedule lists piano, strings, and brass. ".repeat(120) +
+      "Water ferns twice a week and move them out of direct sun. ".repeat(6) },
+  };
+  await semantic.index([pdf], ctx);
+  expect((await semantic.query("watering ferns and keeping them out of direct sunlight", 10, ctx)).map(hit => hit.id)).toContain(pdf.id);
+}, 120_000);

@@ -1,4 +1,5 @@
 import type { Access, Account, Attachment, Bookmark, Handoff, Item, LinkMeta, Media, Plugin, SearchIndex, SyncContext } from "./contracts";
+import { extractArticle } from "./article";
 import { fetchPublic } from "./outbound";
 import { loadPlugins, settingsOf } from "./plugins";
 import { store } from "./store";
@@ -28,11 +29,13 @@ function httpUrl(href: string, base?: string): URL | undefined {
 }
 
 /** The start of the page's HTML (empty for an error status or non-HTML) and the URL it ended up at. */
-async function fetchPage(url: URL, requireHtml: boolean): Promise<{ source: string; finalUrl: string }> {
+async function fetchPage(url: URL, requireHtml: boolean): Promise<{ source: string; finalUrl: string; isPdf: boolean }> {
   try {
     const res = await fetchPublic(url, { headers: { "User-Agent": USER_AGENT, Accept: "text/html,*/*" }, signal: AbortSignal.timeout(10_000) });
+    const mime = res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+    const isPdf = res.ok && (mime === "application/pdf" || ((!mime || mime === "application/octet-stream") && /\.pdf$/i.test(new URL(res.url).pathname)));
     let source = "";
-    if (res.ok && res.headers.get("content-type")?.includes("html")) {
+    if (res.ok && mime?.includes("html")) {
       const decoder = new TextDecoder();
       for await (const chunk of res.body!) {
         source += decoder.decode(chunk, { stream: true });
@@ -40,9 +43,9 @@ async function fetchPage(url: URL, requireHtml: boolean): Promise<{ source: stri
       }
     } else {
       await res.body?.cancel();
-      if (requireHtml) throw new Error(`HTTP ${res.status}: no HTML`);
+      if (requireHtml && !isPdf) throw new Error(`HTTP ${res.status}: no HTML`);
     }
-    return { source, finalUrl: res.url };
+    return { source, finalUrl: res.url, isPdf };
   } catch (e) {
     if (e instanceof Error && e.name === "LocalNetwork") throw e;
     throw new Error(`Could not reach ${url.hostname}: ${e instanceof Error ? e.message : e}`, { cause: e });
@@ -50,7 +53,7 @@ async function fetchPage(url: URL, requireHtml: boolean): Promise<{ source: stri
 }
 
 async function readMeta(url: URL, requireHtml = false): Promise<LinkMeta> {
-  const { source, finalUrl } = await fetchPage(url, requireHtml);
+  const { source, finalUrl, isPdf } = await fetchPage(url, requireHtml);
   const tags: Record<string, string> = {};
   const rels: Record<string, string> = {};
   let title = "";
@@ -85,6 +88,11 @@ async function readMeta(url: URL, requireHtml = false): Promise<LinkMeta> {
   const host = new URL(finalUrl).hostname.replace(/^www\./, "");
   const published = Date.parse(first("article:published_time", "datepublished", "date") ?? "");
   return {
+    extractArticle(this: LinkMeta) {
+      try { return source ? extractArticle(source, finalUrl, this) : {}; }
+      catch (e) { console.warn(`Article extraction failed for ${finalUrl}: ${e}`); return {}; }
+    },
+    isPdf,
     hasHtml: !!source,
     url: normalise(link(rels.canonical) ?? link(first("og:url")) ?? new URL(finalUrl)),
     title: first("og:title", "twitter:title") ?? (decode(title).trim() || host),
@@ -121,7 +129,7 @@ export async function fetchPost(access: Access, plugin: Plugin, account: Account
 /** A stored bookmark with a fresh read's content; the user's tags and note, its collections, savedAt and saved media stay. */
 export function merge(stored: Bookmark, item: Item): Bookmark {
   // CDN hosts and signed queries rotate, so saved files match by URL path; one the fresh read leaves out stays, after the fresh ones.
-  const key = (a: Attachment) => URL.parse(a.url)?.pathname ?? a.url;
+  const key = (a: Attachment) => stored.plugin === "web" ? a.url : URL.parse(a.url)?.pathname ?? a.url;
   const saved = new Map(stored.attachments.filter((a) => a.path).map((a) => [key(a), a]));
   const attachments = (item.attachments ?? []).map((a) => {
     const s = saved.get(key(a));
@@ -134,6 +142,7 @@ export function merge(stored: Bookmark, item: Item): Bookmark {
     externalId: stored.externalId,
     savedAt: stored.savedAt,
     attachments: [...attachments, ...saved.values()],
+    article: item.article ?? stored.article,
     transcript: item.transcript ?? stored.transcript,
     meta: { ...(!item.transcript && stored.meta.autoCaptions ? { autoCaptions: stored.meta.autoCaptions } : {}), ...item.meta },
     partial: item.partial,
@@ -162,7 +171,7 @@ function added(item: Item, plugin: string, accountId: string, fetched: boolean, 
   const id = `${accountId}:${item.externalId}`;
   const stored = store.bookmark(id) ?? store.claimed(plugin, item.externalId);
   const b = stored
-    ? fetched ? merge(stored, item) : stored
+    ? fetched || (item.article && !stored.article) ? merge(stored, item) : stored
     : { ...item, id, accountId, plugin, savedAt: new Date().toISOString(), attachments: item.attachments ?? [], meta: item.meta ?? {}, collections: [], tags: [] };
   return handoff || b.collections.includes(ADDED) ? b : { ...b, collections: [...b.collections, ADDED] };
 }
@@ -229,7 +238,7 @@ export async function resolveLink(href: string, access: Access | undefined, prev
   const claimed = await Promise.all(plugins.map((p) => (p.id === "web" ? undefined : claim(p, url, first))));
   const claims = plugins.filter((_, i) => claimed[i]);
   const chosen = choice === undefined ? claims[0] : claims.find((p) => p.id === choice);
-  if (choice !== undefined && !chosen) throw new Error(`${choice} does not take this link`);
+  if (choice !== undefined && choice !== "web" && !chosen) throw new Error(`${choice} does not take this link`);
   const account = !bulk && chosen && reader(chosen);
   if (chosen && account && access) {
     let item = reads.get(key(chosen));
@@ -251,7 +260,7 @@ export async function resolveLink(href: string, access: Access | undefined, prev
     // Under the plugin's account when there is one, so the link merges with its synced copy.
     const accountId = store.accounts().find((a) => a.plugin === plugin.id)?.id ?? plugin.id;
     const saved = bulk && plugin.fetch ? { ...item, partial: true as const } : item;
-    return { bookmark: added(saved, plugin.id, accountId, false, !!bulk), claims, unread: quick && !!account };
+    return { bookmark: added(saved, plugin.id, accountId, !bulk && plugin.id === "web" && !!item.article, !!bulk), claims, unread: quick && !!account };
   }
   throw new Error("No plugin takes links: plugins/web.ts is missing");
 }

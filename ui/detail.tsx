@@ -1,9 +1,10 @@
 import { PluginMarkup } from "./plugin-markup";
-import { ArchiveIcon, ArrowUpRightIcon, CheckIcon, ChevronsRightIcon, InboxIcon, LinkIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
+import { ArchiveIcon, ArrowUpRightIcon, CheckIcon, ChevronsRightIcon, FileSearchIcon, InboxIcon, LinkIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, Moment, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { applyEdit, bulk, type Edit } from "./bulk.tsx";
+import { SelectionBar, Transcript } from "./clip.tsx";
 import { CollectionPicker } from "./collections.tsx";
 import type { Plugin, Reach } from "./feed.tsx";
 import { Confirm, SwapIcon } from "./controls.tsx";
@@ -11,6 +12,7 @@ import { PlatformIcon } from "./filters.tsx";
 import { Backlinks } from "./notes/backlinks.tsx";
 import { Note } from "./notes/note.tsx";
 import { Players } from "./player.tsx";
+import { Reader } from "./reader.tsx";
 import { PILL, TagPicker } from "./tags.tsx";
 import { Button } from "@/components/fluid/button";
 import { Tooltip, TooltipGroup } from "@/components/fluid/tooltip";
@@ -18,6 +20,7 @@ import { toastManager } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const PDF = { searchable: "Searchable", "no-text": "No text layer", unavailable: "Text unavailable" };
 
 type Props = {
   id: string;
@@ -43,6 +46,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
   const [failed, setFailed] = useState<string>(); // the id whose load failed; the previous post stays meanwhile
   const [attempt, setAttempt] = useState(0);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
+  const [main, setMain] = useState<HTMLDivElement | null>(null);
   const shown = b?.id === id;
   const showing = useRef<string | undefined>(id); // the post on screen, cleared when the pane closes
   showing.current = id;
@@ -180,8 +184,16 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
       </Bar>
       <div className="@container">
         <div className="mx-auto grid max-w-240 gap-8 p-6 @4xl:grid-cols-[minmax(0,1fr)_15rem] @4xl:gap-12 @4xl:p-8">
-          <PluginMarkup data-plugin={b.plugin} ref={setBody} data-view="detail" data-id={b.id} className="plugin-body min-w-0" onClick={act} html={b.html} />
+          <div ref={setMain} className="grid min-w-0 content-start gap-6">
+            {b.article ? (
+              <Reader b={b} article={b.article} refreshing={reloading === b.id} onRefresh={() => void reload().catch((e: Error) => toastManager.add({ type: "error", title: e.message }))} />
+            ) : (
+              <PluginMarkup data-plugin={b.plugin} ref={setBody} data-view="detail" data-id={b.id} className="plugin-body min-w-0" onClick={act} html={b.html} />
+            )}
+            {!!b.transcript?.length && <Transcript b={b} transcript={b.transcript} body={body} onSaved={saved} />}
+          </div>
           <Players body={body} moments={moments} transcript={b.transcript} />
+          <SelectionBar root={main} b={b} onSaved={saved} />
           {/* The owner's own layer: a properties column beside the post when there is room, under it when not. */}
           <div key={b.id} className="grid content-start gap-6 border-t pt-6 @4xl:border-t-0 @4xl:pt-1">
             <Group label="Tags">
@@ -203,6 +215,12 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
               <Note id={b.id} note={b.note ?? ""} onSaved={saved} />
             </Group>
             <Backlinks id={b.id} />
+            {b.pdf && (
+              <p className="flex items-center gap-1.5 text-muted-foreground text-xs tabular-nums">
+                <FileSearchIcon className="size-3.5" />
+                {b.pdf.pages ? `${PDF[b.pdf.status]}, ${b.pdf.pages} ${b.pdf.pages === 1 ? "page" : "pages"}` : PDF[b.pdf.status]}
+              </p>
+            )}
             <p className="text-muted-foreground text-xs tabular-nums">Saved {day.format(new Date(b.savedAt))}</p>
           </div>
         </div>

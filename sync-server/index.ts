@@ -106,6 +106,8 @@ const fields: Record<string, Set<string>> = {
     "note",
     "attachments",
     "transcript",
+    "article",
+    "pdf",
     "partial",
     "archived",
   ]),

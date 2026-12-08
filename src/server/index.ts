@@ -7,12 +7,12 @@ import { z } from "zod";
 import ui from "../../ui/index.html";
 import { DEFAULT_MEDIA_POLICY, Html, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type PluginNode, type Plugin, type SearchIndex, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
 import { enrichFirst } from "../enrich";
-import { ADDED, fileHandoff, reload, resolveLink, stillOurs } from "../links";
+import { ADDED, fileHandoff, merge, readHandoff, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload, removeOrphanMedia } from "../media";
 import { PORT, paths } from "../paths";
 import { loadPlugin, loadPlugins, saveSettings, settingsOf, watchPlugins } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
-import { routes } from "../pages";
+import { encode as encodeReference, pages, routes } from "../pages";
 import { deviceSyncRoutes } from "../device-sync/routes";
 import { routes as connectionRoutes } from "../connections";
 import { db, emit, store, subscribe } from "../store";
@@ -118,12 +118,17 @@ function tagEditor() {
   };
 }
 
-export async function edit(deps: Deps, id: string, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string }) {
-  const b = bookmark(id);
-  tagEditor()(b, patch);
-  if (patch.note === "") delete b.note;
-  else if (patch.note !== undefined) b.note = patch.note;
-  store.saveBookmark(b);
+export async function edit(deps: Deps, id: string, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string; expectedNote?: string }) {
+  const b = db.transaction(() => {
+    const b = bookmark(id);
+    if (patch.expectedNote !== undefined && patch.expectedNote !== (b.note ?? ""))
+      throw new HTTPException(409, { message: "Bookmark note changed since this edit started" });
+    tagEditor()(b, patch);
+    if (patch.note === "") delete b.note;
+    else if (patch.note !== undefined) b.note = patch.note;
+    store.saveBookmark(b);
+    return b;
+  }).immediate();
   await deps.index.upsert(b); // search covers tags and notes
   return b;
 }
@@ -153,7 +158,6 @@ export async function addFile(deps: Deps, file: Blob, name: string) {
   const { sha, path } = await keepUpload(file, name);
   const stored = store.bookmark(`${FILES}:${sha}`);
   if (stored) return stored;
-  // shortcut: PDFs are found by their name only; extract their text once a PDF reader is worth a dependency.
   const text = file.type.startsWith("text/") || /\.(md|markdown|txt)$/i.test(name) ? (await file.text()).slice(0, MAX_TEXT) : "";
   const kind = PASSIVE.test(file.type) ? file.type.split("/")[0] : undefined; // an SVG is a download, not an image
   const type = kind === "image" || kind === "video" ? kind : "other";
@@ -171,6 +175,15 @@ export async function addFile(deps: Deps, file: Blob, name: string) {
 export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?: boolean }, native = false) {
   const stored = bookmark(id);
   const plugin = await loadPlugin(stored.plugin);
+  if (plugin.id === "web") {
+    const item = await readHandoff(stored, plugin).catch(e => { throw new HTTPException(502, { message: message(e) }); });
+    if (!item) throw new HTTPException(502, { message: "Could not read the page" });
+    const updated = merge(bookmark(id), item);
+    store.saveBookmark(updated);
+    void deps.media.save(updated);
+    await deps.index.upsert(updated);
+    return (await render([updated], "detail", native))[0]!;
+  }
   const owner = store.account(stored.accountId);
   if (!plugin.fetch || !owner) throw new HTTPException(400, { message: `${plugin.name} cannot reload single posts` });
   const signedOut = new HTTPException(409, { message: `${plugin.name} is signed out` });
@@ -245,7 +258,7 @@ async function render(bookmarks: Bookmark[], view: "card" | "detail", native = f
     const plugin = plugins.get(b.plugin);
     let body: { ui?: PluginNode; html?: string };
     try {
-      const rendered = plugin!.render(b, view);
+      const rendered = plugin!.render(!native && b.plugin === "youtube" && b.transcript?.length ? { ...b, transcript: undefined } : b, view);
       const markup = typeof rendered === "string" ? new Html(rendered) : rendered;
       body = adapt
         ? { ui: markup instanceof Html ? adapt(markup, b, view, plugin?.css) : markup }
@@ -254,7 +267,7 @@ async function render(bookmarks: Bookmark[], view: "card" | "detail", native = f
       const fallback = html`${b.title && html`<h3>${b.title}</h3>`}<p>${b.text}</p>`;
       body = adapt ? { ui: adapt(fallback, b, view) } : { html: String(fallback) };
     }
-    return { ...b, ...body, memberships: view === "detail" ? store.memberships(b.id) : undefined };
+    return { ...b, ...body, ...(view === "card" && { article: undefined, pdf: undefined }), memberships: view === "detail" ? store.memberships(b.id) : undefined };
   });
 }
 
@@ -546,8 +559,53 @@ export function serve(deps: Deps, port = PORT) {
 
   app.patch("/api/bookmarks/:id", async (c) => {
     const tags = z.array(z.string()).optional();
-    const patch = await body(c, z.object({ tags, addTags: tags, removeTags: tags, note: z.string().optional() }));
+    const patch = await body(c, z.object({ tags, addTags: tags, removeTags: tags, note: z.string().optional(), expectedNote: z.string().optional() }));
     return c.json(await edit(deps, c.req.param("id"), patch));
+  });
+
+  app.post("/api/bookmarks/:id/clips", async (c) => {
+    if (c.req.header("origin") === EXTENSION) throw new HTTPException(403, { message: "Forbidden origin" });
+    const { text, seconds, destination } = await body(c, z.object({
+      text: z.string().trim().min(1),
+      seconds: z.number().nonnegative().optional(),
+      destination: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("bookmark") }),
+        z.object({ kind: z.literal("page"), id: z.string().min(1) }),
+        z.object({ kind: z.literal("new"), title: z.string().max(500) }),
+      ]),
+    }));
+    const result = db.transaction(() => {
+      const b = bookmark(c.req.param("id"));
+      let citation = `[[bookmark:${encodeReference(b.id)}]]`;
+      if (seconds !== undefined) {
+        const t = Math.floor(seconds);
+        const label = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+        const url = URL.parse(b.url);
+        if (url && ["http:", "https:"].includes(url.protocol)) {
+          if (b.plugin === "youtube") url.searchParams.set("t", String(t));
+          else url.hash = `t=${t}`;
+          citation += ` [${label}](${url.href.replace(/[()]/g, c => c === "(" ? "%28" : "%29")})`;
+        } else citation += ` ${label}`;
+      }
+      const clip = `${text.replace(/\r\n?/g, "\n").replace(/^/gm, "> ")}\n\n${citation}`;
+      const append = (current: string) => current ? `${current}\n\n${clip}` : clip;
+      if (destination.kind === "new") return { page: pages.create({ title: destination.title, markdown: clip }) };
+      if (destination.kind === "page") {
+        const page = pages.get(destination.id);
+        return { page: pages.update(page.id, { markdown: append(page.markdown) }) };
+      }
+      b.note = append(b.note ?? "");
+      store.saveBookmark(b);
+      return { bookmark: b };
+    }).immediate();
+    if (result.bookmark) {
+      try {
+        await deps.index.upsert(result.bookmark);
+      } catch (e) {
+        console.warn(`Could not index saved clip on ${result.bookmark.id}: ${message(e)}`);
+      }
+    }
+    return c.json(result);
   });
 
   app.post("/api/bookmarks/preview", async (c) => {

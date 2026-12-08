@@ -19,6 +19,8 @@ const bookmarkFields = [
   "note",
   "partial",
   "transcript",
+  "article",
+  "pdf",
   "archived",
 ];
 const pageFields = ["parentId", "kind", "title", "icon", "markdown", "position", "createdAt", "updatedAt", "private"];

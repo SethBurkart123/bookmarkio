@@ -432,3 +432,26 @@ test("MCP: an agent adds a new platform end to end", async () => {
   store.deleteAccount("srvadd"); // frees "default" for e2e.test.ts
   await client.close();
 });
+
+test("clips append to the latest note and preserve a navigable source", async () => {
+  const source = { ...bookmark("clip", "youtube", 1, "Source"), id: "clip:%|]", url: "https://www.youtube.com/watch?v=one", note: "Draft" };
+  store.saveBookmark(source);
+  const clip = (text: string, destination: object) => post(`/api/bookmarks/${encodeURIComponent(source.id)}/clips`, { text, seconds: 65.5, destination });
+  const created = await clip("First\nline", { kind: "new", title: "Reading" });
+  expect(created.status).toBe(200);
+  const { page } = await created.json();
+  expect(page.markdown).toContain("> First\n> line");
+  expect(page.markdown).toContain("[[bookmark:clip:%25%7C%5D]] [1:05](https://www.youtube.com/watch?v=one&t=65)");
+  const results = await Promise.all(["Second", "Third"].map(text => clip(text, { kind: "page", id: page.id })));
+  expect(results.map(r => r.status)).toEqual([200, 200]);
+  const saved = await (await api(`/api/pages/${page.id}`)).json();
+  expect(saved.markdown).toStartWith(page.markdown);
+  expect(saved.markdown).toContain("> Second");
+  expect(saved.markdown).toContain("> Third");
+  expect((await clip("Fourth", { kind: "bookmark" })).status).toBe(200);
+  const patch = send("PATCH");
+  expect((await patch(`/api/bookmarks/${encodeURIComponent(source.id)}`, { expectedNote: "Draft", note: "Stale edit" })).status).toBe(409);
+  expect(store.bookmark(source.id)?.note).toStartWith("Draft\n\n> Fourth");
+  expect((await patch(`/api/pages/${page.id}`, { revision: page.revision, markdown: "Stale edit" })).status).toBe(409);
+  expect((await (await api(`/api/pages/${page.id}`)).json()).markdown).toBe(saved.markdown);
+});

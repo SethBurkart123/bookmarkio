@@ -1,5 +1,6 @@
-import type { Access, SearchIndex } from "./contracts";
+import type { Access, Media, SearchIndex } from "./contracts";
 import { merge, readHandoff } from "./links";
+import { readPdf, savedPdf } from "./media/pdf";
 import { capturePreview } from "./media/preview";
 import { loadPlugins } from "./plugins";
 import { store, subscribe } from "./store";
@@ -14,7 +15,7 @@ export function enrichFirst(id: string) {
 }
 
 /** One public read at a time. Each cooling host releases its waiting posts together. */
-export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_MS) {
+export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_MS, media?: Media) {
   const todo = new Set<string>();
   let first: string | undefined;
   const waiting = new Map<string, Set<string>>();
@@ -33,9 +34,10 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
         todo.delete(id);
         const b = store.bookmark(id);
         const plugin = b && plugins.get(b.plugin);
-        if (!b || !plugin || !(b.needsPageRead || plugin.enrich)) continue;
+        const pdf = b && !b.needsPageRead && !b.pdf && savedPdf(b);
+        if (!b || !plugin || !(pdf || b.needsPageRead || plugin.enrich)) continue;
         const host = URL.parse(b.url)?.hostname ?? b.plugin;
-        const pending = waiting.get(host);
+        const pending = !pdf && waiting.get(host);
         if (pending) {
           pending.add(id);
           continue;
@@ -51,12 +53,13 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
             if (!now?.needsPageRead) continue;
             const next = item ? merge(now, { ...item, partial: now.partial }) : { ...now, needsPageRead: undefined };
             store.saveBookmark(next);
+            if (next.attachments.some(a => !a.path)) void media?.save(next);
             await index.upsert(next);
           } else {
-            const patch = await plugin.enrich!(b, () => capturePreview(access, b));
+            const patch = pdf ? { pdf: await readPdf(pdf) } : await plugin.enrich!(b, () => capturePreview(access, b));
             if (!patch) continue;
             const now = store.bookmark(id);
-            if (now) {
+            if (now && (!pdf || savedPdf(now) === pdf)) {
               const next = { ...now, ...patch, meta: { ...now.meta, ...patch.meta } };
               store.saveBookmark(next);
               await index.upsert(next);
@@ -73,6 +76,7 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
             if (now?.needsPageRead) store.saveBookmark({ ...now, needsPageRead: undefined });
           }
         }
+        if (pdf) continue;
         waiting.set(host, retry);
         setTimeout(() => {
           waiting.delete(host);

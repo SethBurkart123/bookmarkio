@@ -1,3 +1,4 @@
+import { openClip } from "../clip-time";
 import { HardBreak } from "@tiptap/extension-hard-break";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { Placeholder } from "@tiptap/extensions";
@@ -96,6 +97,10 @@ export function Editor(props: {
       <EditorContent
         editor={editor}
         className={cn("notes-editor", props.className)}
+        onClickCapture={(event) => {
+          const link = (event.target as Element).closest("a");
+          if (link && openClip(link)) event.preventDefault();
+        }}
         data-compact={props.compact || undefined}
       />
       <Toolbar editor={editor} />

@@ -11,16 +11,22 @@ export default {
   id: "web",
   importFile,
   name: "Links",
-  fromUrl: (_url, page) => ({
-    externalId: page.url,
-    url: page.url,
-    title: page.title,
-    text: page.description ?? "",
-    author: page.author,
-    createdAt: page.publishedAt,
-    attachments: page.image ? [{ type: "image", url: page.image }] : [],
-    meta: { siteName: page.siteName, favicon: page.favicon, screenshotPending: page.hasHtml && !page.image ? true : undefined } satisfies Meta,
-  }),
+  fromUrl(_url, page) {
+    const { article, attachments = [] } = page.extractArticle?.() ?? {};
+    if (page.isPdf) attachments.push({ type: "other", url: page.url });
+    if (page.image && !attachments.some(a => a.url === page.image)) attachments.unshift({ type: "image", url: page.image });
+    return {
+      externalId: page.url,
+      url: page.url,
+      title: page.title,
+      text: page.description ?? "",
+      author: page.author,
+      createdAt: page.publishedAt,
+      article,
+      attachments,
+      meta: { siteName: page.siteName, favicon: page.favicon, screenshotPending: page.hasHtml && !attachments.length ? true : undefined } satisfies Meta,
+    };
+  },
   async enrich(b, screenshot) {
     if (b.meta.screenshotPending && !b.attachments.some(a => a.type === "image")) return screenshot();
   },

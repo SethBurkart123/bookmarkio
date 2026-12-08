@@ -12,6 +12,13 @@ const share = z.object({ id: z.string().min(1), plugin: z.string(), collection: 
 const incomingAttachments = z.array(z.object({
   type: z.enum(["image", "video", "other"]), url: z.string(), path: z.string().optional(), sha256: z.string().optional()
 }));
+const archiveFields = {
+  article: z.object({
+    markdown: z.string(), archivedAt: z.iso.datetime(), byline: z.string().optional(), siteName: z.string().optional(),
+    wordCount: z.number().int().nonnegative(), readingMinutes: z.number().int().positive(),
+  }),
+  pdf: z.object({ text: z.string(), status: z.enum(["searchable", "no-text", "unavailable"]), pages: z.number().int().nonnegative().optional() }),
+};
 const normalPoll = 15_000;
 const maxPushBytes = 7 * 1024 * 1024;
 
@@ -181,6 +188,10 @@ export class DeviceSync {
       const received: Change[] = [];
       for (const c of page.changes) {
         if (sent.some(local => local.entity === c.entity && local.id === c.id && local.field === c.field && local.stamp === c.stamp)) continue;
+        if (c.entity === "bookmark" && (c.field === "article" || c.field === "pdf") && c.value !== null) {
+          received.push({ ...c, value: archiveFields[c.field].parse(c.value) });
+          continue;
+        }
         received.push(c.entity === "bookmark" && c.field === "attachments" && Array.isArray(c.value)
           ? { ...c, value: await downloadAttachments(incomingAttachments.parse(c.value), this.fetch) } : c);
       }

@@ -56,11 +56,13 @@ const MB = 1024 * 1024;
 let hugeSent = 0;
 const page = (head: string) => new Response(`<!doctype html><html><head>${head}</head><body><p>body</p></body></html>`, { headers: { "content-type": "text/html; charset=utf-8" } });
 const requested: string[] = [];
+let archivedStory: string | undefined;
 const site = Bun.serve({
   port: 0,
   fetch(req) {
     const path = new URL(req.url).pathname;
     requested.push(path);
+    if (path === "/story" && archivedStory) return new Response(archivedStory, { headers: { "content-type": "text/html" } });
     if (path.startsWith("/post/")) return page('<meta property="og:title" content="Public post">');
     if (path === "/article")
       return page(`<title>Ignored title</title>
@@ -357,8 +359,29 @@ test("links from before the Added rename move once; a real collection called Lin
   expect(["mv:web", "mv:pasted", "mv:playlist", "mv:both", "mv:later"].map(collections)).toEqual([[ADDED], [ADDED], ["Links"], ["Links", "Likes"], ["Links"]]);
 });
 
-test("refresh refuses a plugin without fetch (400), a signed-out account (409) and a vanished post (404)", async () => {
-  expect(await json(await refresh(`web:${at("/article")}`))).toEqual({ status: 400, body: { error: "Links cannot reload single posts" } });
+test("a web archive survives its source vanishing after a refresh", async () => {
+  const story = (revision: string) => `<html><head><meta name="author" content="Ada"></head><body><nav>Menu</nav>
+    <article><h2>Harbor survey</h2><p>${revision}</p><img src="/img.png" alt="Tide chart"></article></body></html>`;
+  archivedStory = story("The first reading.");
+  const { id, article } = await (await post("/api/bookmarks", { url: at("/story") })).json();
+  expect(article).toMatchObject({ byline: "Ada", readingMinutes: 1 });
+  expect(article.markdown).toContain("The first reading.");
+  archivedStory = story("The corrected reading.");
+  const updated = await (await refresh(id)).json();
+  expect(updated.article.markdown).toContain("## Harbor survey");
+  expect(updated.article.markdown).toContain("The corrected reading.");
+  expect(updated.article.markdown).not.toContain("Menu");
+  expect(updated.article.markdown).toContain(`![Tide chart](${at("/img.png")})`);
+  archivedStory = undefined;
+  expect((await refresh(id)).ok).toBe(false);
+  expect(store.bookmark(id)?.article).toEqual(updated.article);
+  for (let attempt = 0; attempt < 50 && !store.bookmark(id)?.attachments[0]?.path; attempt++) await Bun.sleep(20);
+  const image = store.bookmark(id)!.attachments[0]!;
+  expect(image.url).toBe(at("/img.png"));
+  expect(new Uint8Array(await (await fetch(`${server.url}/media/${image.path}`)).arrayBuffer())).toEqual(PNG);
+});
+
+test("refresh refuses a signed-out account (409) and a vanished post (404)", async () => {
 
   postAccount();
   store.saveBookmark(synced("5"));
@@ -381,7 +404,7 @@ test("MCP refresh_bookmark", async () => {
   const call = async (args: Record<string, unknown>) => client.callTool({ name: "refresh_bookmark", arguments: args }) as Promise<any>;
   expect(JSON.parse((await call({ id: "post-acc:6", replies: true })).content[0].text)).toMatchObject({ id: "post-acc:6", text: "read by an agent", collections: ["Likes"] });
   expect(read).toHaveBeenLastCalledWith("6", { replies: true });
-  expect((await call({ id: `web:${at("/article")}` })).isError).toBe(true);
+  expect(JSON.parse((await call({ id: `web:${at("/article")}` })).content[0].text).title).toBe("Fixture & Article");
   await client.close();
 }, 60_000);
 

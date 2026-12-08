@@ -350,3 +350,29 @@
 .plugin-body [data-plugin-overlay] > * {
   grid-area: 1 / 1;
 }
+
+/* An archived article (reader.tsx): a narrow measure at a comfortable size; Tailwind's reset strips the rest. */
+.reader-body {
+  max-width: 68ch;
+  font-size: 17px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.reader-body > * + * { margin-top: 1.1em; }
+.reader-body :is(h1, h2, h3, h4) { margin-top: 1.8em; font-weight: 600; line-height: 1.3; text-wrap: balance; }
+.reader-body h1 { font-size: 1.5em; }
+.reader-body h2 { font-size: 1.3em; }
+.reader-body h3 { font-size: 1.1em; }
+.reader-body a { color: var(--brand); text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--brand) 35%, transparent); text-underline-offset: 2px; }
+.reader-body :is(ul, ol) { padding-left: 1.4em; }
+.reader-body ul { list-style: disc; }
+.reader-body ol { list-style: decimal; }
+.reader-body li + li { margin-top: 0.35em; }
+.reader-body blockquote { border-left: 3px solid var(--border); padding-left: 1em; color: var(--muted-foreground); }
+.reader-body img { display: block; max-width: 100%; height: auto; margin-inline: auto; border-radius: 8px; }
+.reader-body code { font-family: var(--font-mono); font-size: 0.88em; background: var(--muted); border-radius: 4px; padding: 0.1em 0.3em; }
+.reader-body pre { overflow-x: auto; background: var(--muted); border-radius: 8px; padding: 0.9em 1em; line-height: 1.5; }
+.reader-body pre code { background: none; padding: 0; }
+.reader-body hr { border-top: 1px solid var(--border); }
+.reader-body table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.9em; }
+.reader-body :is(th, td) { border: 1px solid var(--border); padding: 0.3em 0.6em; }

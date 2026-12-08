@@ -16,7 +16,7 @@ export default {
 .files-icon svg { margin-top: -10px; }
 .files-tile > div { min-width: 0; flex: 1; }
 .plugin-body .files-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; font-weight: 500; }
-.files-pdf { display: block; width: 100%; height: 75vh; border: 0; border-radius: 12px; background: var(--muted); }
+.files-pdf { display: block; width: 100%; margin-top: 12px; height: 75vh; border: 0; border-radius: 12px; background: var(--muted); }
 .files-text { white-space: pre-wrap; font-size: 14px; }
 .plugin-body audio { width: 100%; }
 `,
@@ -25,7 +25,7 @@ export default {
     const a = b.attachments[0]!;
     const src = mediaSrc(a);
     const ext = m.name.match(/\.([a-z0-9]{1,5})$/i)?.[1]?.toUpperCase() ?? "FILE";
-    const pdf = m.type === "application/pdf";
+    const pdf = m.type === "application/pdf" || ext === "PDF";
     const action = html`<a href="${src}" ${pdf ? "" : html`download="${m.name}"`}>${pdf ? "Open" : "Download"}</a>`;
     const tile = html`<div class="files-tile">
       <span class="files-icon">${ICON}<b>${ext}</b></span>

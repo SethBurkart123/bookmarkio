@@ -9,6 +9,7 @@ type Draft = {
   url: string;
   body: Body;
   base: Body; // per field, the server's value it was typed on
+  pageRevision?: number;
   sends: number;
   queue: Promise<unknown>;
   timer?: ReturnType<typeof setTimeout>;
@@ -20,6 +21,7 @@ const STORE = "bookmarkest:drafts";
 const written = new Map<string, string>(); // Only acknowledge the version this window recovered or wrote.
 const drafts = new Map<string, Draft>();
 const server: Record<string, Body> = {}; // the last value the server is known to have, per key and field
+const pageRevisions: Record<string, number> = {};
 const edits: Record<string, number> = {};
 let snapshot: { key: string; state: Exclude<Held, "checking">; body: Body }[] = [];
 
@@ -40,11 +42,14 @@ export const pending = (key: string) => drafts.get(key)?.body;
 /** Counts edits to key, so a response that started before one can tell it is stale. */
 export const revision = (key: string) => edits[key] ?? 0;
 /** Tells the queue what the server has, so a draft knows what it was typed on. */
-export const loaded = (key: string, values: Body) => void Object.assign((server[key] ??= {}), values);
+export function loaded(key: string, values: Body, pageRevision?: number) {
+  Object.assign((server[key] ??= {}), values);
+  if (pageRevision !== undefined) pageRevisions[key] = pageRevision;
+}
 
 /** Merges patch into key's draft and saves it after a pause. */
 export function draft(key: string, url: string, patch: Body) {
-  const d = drafts.get(key) ?? { url, body: {}, base: {}, sends: 0, queue: Promise.resolve(), retry: 0 };
+  const d = drafts.get(key) ?? { url, body: {}, base: {}, pageRevision: pageRevisions[key], sends: 0, queue: Promise.resolve(), retry: 0 };
   drafts.set(key, d);
   for (const field in patch) if (!(field in d.body)) d.base[field] = server[key]?.[field] ?? "";
   Object.assign(d.body, patch);
@@ -66,6 +71,11 @@ export function flush(key: string, keepalive = false): Promise<unknown> {
       () => void (d.retry = 0),
       (e) => {
         if (e.status === 404) return hold(d, "missing"); // deleted elsewhere: the draft waits for the user
+        if (e.status === 409) {
+          hold(d, "checking");
+          void replay(key, d);
+          return;
+        }
         const first = !d.retry;
         d.retry = Math.min(d.retry * 2 || 2000, 30_000);
         // A 400 refuses the body itself: sending it again cannot succeed, the next edit will.
@@ -89,11 +99,17 @@ export function flush(key: string, keepalive = false): Promise<unknown> {
 async function send(key: string, d: Draft, keepalive: boolean) {
   const body = { ...d.body };
   if (!Object.keys(body).length || d.held) return;
-  const json = JSON.stringify(body);
+  const json = JSON.stringify({ ...body, expectedNote: body.note !== undefined ? d.base.note : undefined, revision: d.pageRevision });
   // Browsers refuse keepalive bodies over 64 KB; a bigger one goes as an ordinary request and localStorage covers it.
   const res = await fetch(d.url, { method: "PATCH", headers: { "content-type": "application/json" }, body: json, keepalive: keepalive && json.length < 60_000 });
   const value = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(value.error || `Saving failed (${res.status})`), { status: res.status });
+  // A title save can return markdown this editor has never seen. Its next edit still needs the older revision.
+  const baseline = { ...server[key], ...body };
+  if (value.revision !== undefined && ["title", "markdown"].every(field => value[field] === baseline[field])) {
+    d.pageRevision = value.revision;
+    pageRevisions[key] = value.revision;
+  }
   loaded(key, body);
   // Only what is still the value sent counts as saved; a field typed again meanwhile is now typed on what was sent.
   for (const field in body) {
@@ -108,7 +124,7 @@ function persist(key: string) {
     const saved = JSON.parse(localStorage.getItem(STORE) ?? "{}");
     const d = drafts.get(key);
     if (d && Object.keys(d.body).length) {
-      saved[key] = { url: d.url, body: d.body, base: d.base, held: d.held === "checking" ? undefined : d.held };
+      saved[key] = { url: d.url, body: d.body, base: d.base, pageRevision: d.pageRevision, held: d.held === "checking" ? undefined : d.held };
       written.set(key, JSON.stringify(saved[key]));
     } else {
       if (JSON.stringify(saved[key]) !== written.get(key)) return;
@@ -134,9 +150,10 @@ addEventListener("online", () => drafts.forEach((_, key) => void flush(key).catc
 async function replay(key: string, d: Draft, wait = 2000) {
   if (drafts.get(key) !== d || d.held !== "checking") return;
   const res = await fetch(d.url).catch(() => undefined);
-  const now: Body | undefined = res?.ok ? await res.json().catch(() => undefined) : undefined;
+  const now: (Body & { revision?: number }) | undefined = res?.ok ? await res.json().catch(() => undefined) : undefined;
   if (drafts.get(key) !== d) return; // discarded meanwhile
   if (!res || (!now && res.status !== 404)) return void setTimeout(() => void replay(key, d, Math.min(wait * 2, 30_000)), wait);
+  if (now && key.startsWith("page:")) d.pageRevision = now.revision ?? 0;
   if (now) for (const field in d.body) if ((now[field] ?? "") === d.body[field]) delete d.body[field];
   d.held = !now ? "missing" : Object.keys(d.body).some((field) => (now[field] ?? "") !== d.base[field]) ? "conflict" : undefined;
   if (d.held === "conflict" && now) for (const field in d.body) d.base[field] = now[field] ?? "";
@@ -168,7 +185,7 @@ export function discard(key: string) {
 }
 
 try {
-  const stored: Record<string, Pick<Draft, "url" | "body" | "base" | "held">> = JSON.parse(localStorage.getItem(STORE) ?? "{}");
+  const stored: Record<string, Pick<Draft, "url" | "body" | "base" | "pageRevision" | "held">> = JSON.parse(localStorage.getItem(STORE) ?? "{}");
   for (const [key, entry] of Object.entries(stored)) {
     const d: Draft = { ...entry, held: entry.held ?? "checking", sends: 0, queue: Promise.resolve(), retry: 0 };
     drafts.set(key, d);

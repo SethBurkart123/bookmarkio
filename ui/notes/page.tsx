@@ -35,7 +35,7 @@ export function PageView({ id }: { id: string }) {
       (p) => {
         const mine = pending(key);
         if (n !== loads.current || (!fresh && (mine || revision(key) !== edit))) return;
-        loaded(key, { title: p.title, markdown: p.markdown });
+        loaded(key, { title: p.title, markdown: p.markdown }, p.revision ?? 0);
         setPage({ ...p, ...mine });
         setKnown(p.updatedAt);
         if (fresh || document.activeElement !== titleRef.current) setTitle(mine?.title ?? p.title);
@@ -46,7 +46,7 @@ export function PageView({ id }: { id: string }) {
 
   // The server's page for a NEW one is blank: it takes the id and address, and what was typed meanwhile is saved to it.
   const adopt = (p: Page) => {
-    loaded(`page:${p.id}`, { title: p.title, markdown: p.markdown });
+    loaded(`page:${p.id}`, { title: p.title, markdown: p.markdown }, p.revision ?? 0);
     if (Object.keys(typed.current).length) save(p.id, typed.current);
     setPage({ ...p, ...pending(`page:${p.id}`) });
     setKnown(p.updatedAt);

@@ -5,7 +5,7 @@ import type { Bookmark, Moment, SearchContext, SearchEngine, SearchHit } from ".
 import type { Request } from "./embed";
 import { DEFAULT_SPEC, type Spec } from "./embedding-model";
 import { transcriptCues } from "../transcript";
-import { bodyOf } from "./keyword";
+import { bodyOf, documentText } from "./keyword";
 import { workerCall } from "./rpc";
 
 type Entry = { hash: string; offsets: (Moment | number | null)[]; vectors: Float32Array };
@@ -96,24 +96,30 @@ export function createSemantic(spec: Spec, library?: string[], onProgress?: (p: 
           last.end = Math.max(last.end, cue.end);
         } else passages.push(cue);
       }
-      const hash = Bun.hash(JSON.stringify([text, media.map(a => [a.type, a.path, a.bytes]), ...(passages.length ? [passages] : [])])).toString(36);
-      return entries.get(b.id)?.hash === hash ? [] : [{ b, text: b.title || body.trim() ? text : "", hash, media, passages }];
+      // The model truncates its input. Give later paragraphs their own vectors so the last page can match.
+      const document = documentText(b);
+      const hash = Bun.hash(JSON.stringify([text, media.map(a => [a.type, a.path, a.bytes]), ...(passages.length ? [passages] : []), ...(document ? [document] : [])])).toString(36);
+      return entries.get(b.id)?.hash === hash ? [] : [{ b, text: b.title || body.trim() ? text : "", hash, media, passages, document }];
     });
     const texts = batch.map(item => item.text).filter(Boolean);
     const rows = texts.length ? await embed({ texts }, ctx) : undefined;
     const dims = rows ? rows.length / texts.length : 0;
     let row = 0;
-    for (const { b, text, hash, media, passages } of batch) {
+    for (const { b, text, hash, media, passages, document } of batch) {
       const vectors = text ? [rows!.subarray(row, row + dims)] : [];
       row += vectors.length * dims;
       const offsets: (Moment | null)[] = vectors.map(() => null);
-      for (let i = 0; i < passages.length; i += SEMANTIC_BATCH) {
-        const group = passages.slice(i, i + SEMANTIC_BATCH);
+      const chunks: {text: string; offset: Moment | null}[] = passages.map(({text, start, end}) => ({text, offset: {start, end}}));
+      for (const [part] of document.matchAll(/[\s\S]{1,1000}(?:\s|$)|[\s\S]{1,1000}/gu)) {
+        if (part.trim()) chunks.push({text: part.trim(), offset: null});
+      }
+      for (let i = 0; i < chunks.length; i += SEMANTIC_BATCH) {
+        const group = chunks.slice(i, i + SEMANTIC_BATCH);
         const packed = (await embed({ texts: group.map(c => gemma ? `title: ${b.title || "none"} | text: ${c.text}` : c.text) }, ctx))!;
         const width = packed.length / group.length;
-        group.forEach(({ start, end }, j) => {
+        group.forEach(({ offset }, j) => {
           vectors.push(packed.subarray(j * width, (j + 1) * width));
-          offsets.push({ start, end });
+          offsets.push(offset);
         });
       }
       for (const a of media) {

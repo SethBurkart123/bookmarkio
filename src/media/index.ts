@@ -30,6 +30,7 @@ export function accountDir(accountId: string): string {
 
 /** Letters and digits only, from the URL path or else the content-type. */
 function extension(url: string, contentType: string): string {
+  if (/^application\/pdf(?:;|$)/i.test(contentType)) return "pdf";
   const ext = new URL(url).pathname.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? contentType.match(/^[a-z]+\/([a-z0-9]+)/i)?.[1] ?? "bin";
   return ext.toLowerCase();
 }
@@ -112,7 +113,8 @@ export const FILES = "files";
 export async function keepUpload(file: Blob, name: string): Promise<{ sha: string; path: string }> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const sha = createHash("sha256").update(bytes).digest("hex");
-  const path = `${FILES}/${sha}.${name.match(/\.([a-z0-9]{1,5})$/i)?.[1]?.toLowerCase() ?? "bin"}`;
+  const ext = file.type === "application/pdf" ? "pdf" : name.match(/\.([a-z0-9]{1,5})$/i)?.[1]?.toLowerCase() ?? "bin";
+  const path = `${FILES}/${sha}.${ext}`;
   if (!(await Bun.file(join(paths.media, path)).exists())) await Bun.write(join(paths.media, path), bytes); // creates the folder
   return { sha, path };
 }

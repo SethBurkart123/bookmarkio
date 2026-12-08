@@ -153,7 +153,7 @@ function Mention({ node }: ReactNodeViewProps) {
     setCard(false);
   };
   return (
-    <NodeViewWrapper as="span" data-ref>
+    <NodeViewWrapper as="span" data-ref data-bookmark-ref={node.attrs.id}>
       {/* A span, not a button: a button never wraps, and the mention should flow across lines like the sentence around it. */}
       <span
         ref={chip}

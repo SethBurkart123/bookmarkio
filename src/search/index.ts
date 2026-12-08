@@ -140,8 +140,8 @@ export function createSearchIndex(library?: string[]): SearchIndex {
       const jobs = [...r.urgent.values().take(size)];
       const batch = jobs.length ? jobs.map(job => job.bookmark) : [...r.backlog.values().take(size)];
       if (engine.id === "semantic") {
-        const media = batch.findIndex(b => b.attachments.some(a => a.path && a.type !== "other"));
-        if (media >= 0) batch.length = Math.max(1, media); // give a saved video its own deadline
+        const large = batch.findIndex(b => b.article || b.pdf?.text || b.attachments.some(a => a.path && a.type !== "other"));
+        if (large >= 0) batch.length = Math.max(1, large); // document passages and saved videos get their own indexing budget
         jobs.splice(batch.length);
       }
       for (const job of jobs) r.urgent.delete(job.bookmark.id);
