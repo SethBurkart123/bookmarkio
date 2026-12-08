@@ -91,11 +91,35 @@ pub fn view(s: &State, width: f32) -> El {
         .pl(1.)
         .border_sides([0., 0., 0., 1.], t.card_border)
         .fill(rune::color::hex("#202020").unwrap());
-    if let Some((id, Status::Failed)) = &s.post_route {
+    let retry = || {
+        let (id, Status::Failed) = s.post_route.as_ref()? else {
+            return None;
+        };
         let id = id.clone();
-        bar = bar.child(button("Retry", false, move |s| s.open(&id)).key("detail-retry"));
-    }
+        Some(
+            row()
+                .key("detail-retry")
+                .role("button")
+                .label("Retry")
+                .focusable(true)
+                .h(28.)
+                .px(8.)
+                .gap(6.)
+                .items_center()
+                .radius(6.)
+                .child(icons::icon(s, "TriangleAlert"))
+                .child(
+                    text("Retry")
+                        .font(tok::type_::LABEL)
+                        .color(t.text_secondary),
+                )
+                .on_press(move |s: &mut State| s.open(&id)),
+        )
+    };
     let Some(v) = &s.detail else {
+        if let Some(retry) = retry() {
+            bar = bar.child(retry);
+        }
         let pane = pane.child(bar.border_sides([0., 0., 1., 0.], t.card_border));
         return if matches!(s.post_route, Some((_, Status::Removed))) {
             pane.child(
@@ -135,6 +159,9 @@ pub fn view(s: &State, width: f32) -> El {
         );
     }
     bar = bar.child(el().grow(1.));
+    if let Some(retry) = retry() {
+        bar = bar.child(retry);
+    }
     if v["partial"] == true
         && s.plugins
             .as_array()
