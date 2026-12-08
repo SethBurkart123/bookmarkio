@@ -2,9 +2,9 @@ mod accounts;
 mod connections;
 mod search;
 mod storage;
-use super::{State, button, field, get, icons};
+use super::{State, button, dialog, field, get, icons};
 use accounts::{account_pane, import_file};
-use rune::{El, Latest, ScrollSpec, TextEdit, Waker, col, row, text, text_input, tok};
+use rune::{El, Latest, ScrollSpec, TextEdit, Waker, col, el, row, text, text_input, tok};
 use rune_kit::{Kit, Spinner, Switch};
 use search::search;
 use serde_json::{Value, json};
@@ -301,7 +301,6 @@ fn fields(s: &Settings, plugin: &Value) -> El {
 }
 pub fn view(state: &State, size: (f32, f32)) -> El {
     let s = &state.settings;
-    let t = tok::theme(true);
     let scroll = ScrollSpec { stick_bottom: false };
     let mut navlist = col()
         .key("settings-navigation")
@@ -433,7 +432,7 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
                 .w_full()
                 .items_center()
                 .child(title(&name).grow(1.))
-                .child(button("×", false, |s| s.settings.visible = false)),
+                .child(el().key("settings-close").role("button").label("Close settings").focusable(true).size(32.,32.).radius(16.).center().child(icons::icon(state,"X")).on_press(|s:&mut State|s.settings.visible = false)),
         );
     if !s.error.is_empty() {
         body = body.child(heading(&s.error));
@@ -441,18 +440,6 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
     if s.busy {
         body = body.child(heading("Saving…"));
     }
-    col()
-        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-        .center()
-        .fill(t.bg.alpha(0.8))
-        .on_escape(|s: &mut State, _| s.settings.visible = false)
-        .child(
-            row()
-                .w((size.0 - 32.).min(880.))
-                .h((size.1 - 48.).min(640.))
-                .radius(15.)
-                .fill(rune::color::hex("#202020").unwrap())
-                .child(navlist)
-                .child(body.child(pane)),
-        )
+    let panel = row().w((size.0 - 32.).clamp(1., 896.)).h((size.1 - 32.).clamp(1., 640.)).child(navlist).child(body.child(pane));
+    dialog::show("settings", "Settings", "open-settings", col().center(), panel, false, |s| s.settings.visible = false)
 }

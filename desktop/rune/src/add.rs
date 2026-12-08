@@ -112,38 +112,87 @@ pub fn open(s: &mut State, files: &[PathBuf]) {
     let draft = s.add.get_or_insert_with(|| Draft::new(w));
     draft.files.extend_from_slice(files);
 }
-pub fn view(s: &State, d: &Draft) -> El {
+pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
     let t = tok::theme(true);
-    let mut panel = col()
-        .w(520.)
-        .max_h(600.)
-        .padding(20.)
-        .gap(12.)
-        .radius(12.)
-        .fill(t.card)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
+    let can_save = !s.saving && (!d.url.text.trim().is_empty() || !d.files.is_empty());
+    let attach = el()
+        .key("add-files")
+        .role("button")
+        .label("Attach files")
+        .focusable(true)
+        .size(32., 32.)
+        .radius(8.)
+        .center()
+        .child(icons::icon(s, "Paperclip"))
+        .on_press_tx(|_: &mut State, tx| {
+            tx.open_files(
+                rune::FileDialogOptions {
+                    title: "Attach files".into(),
+                    ..Default::default()
+                },
+                |s: &mut State, result, _| match result {
+                    Ok(Some(files)) => open(s, &files),
+                    Ok(None) => {}
+                    Err(e) => s.error = e.to_string(),
+                },
+            );
+        });
+    let save = row()
+        .key("add-save")
+        .role("button")
+        .label("Save")
+        .focusable(true)
+        .disabled(!can_save)
+        .opacity(if can_save { 1. } else { 0.45 })
+        .h(32.)
+        .px(12.)
+        .gap(6.)
+        .center()
+        .radius(16.)
+        .fill(rune::color::hex("#f5f5f5").unwrap())
         .child(
-            text_input(&d.url, tok::type_::BODY)
-                .key("add-url")
-                .h(38.)
-                .label("Link")
-                .placeholder("Paste a link", t.text_secondary)
-                .color(t.text)
-                .on_edit(|s: &mut State| &mut s.add.as_mut().unwrap().url)
-                .on_input_change(|s: &mut State, _| {
-                    let d = s.add.as_mut().unwrap();
-                    d.plugin = None;
-                    d.preview(&s.base);
-                })
-                .on_submit(|s: &mut State, _| s.save()),
-        );
+            text(if s.saving { "Saving…" } else { "Save  ↵" })
+                .font(tok::type_::BODY)
+                .color(t.bg),
+        )
+        .on_press(|s: &mut State| s.save());
+    let input = text_input(&d.url, tok::type_::BODY)
+        .key("add-url")
+        .autofocus()
+        .grow(1.)
+        .shrink()
+        .h(36.)
+        .label("Link")
+        .placeholder("Paste a link to add", t.text_secondary)
+        .color(t.text)
+        .on_edit(|s: &mut State| &mut s.add.as_mut().unwrap().url)
+        .on_input_change(|s: &mut State, _| {
+            let d = s.add.as_mut().unwrap();
+            d.plugin = None;
+            d.preview(&s.base);
+        })
+        .on_submit(|s: &mut State, _| s.save());
+    let width = (size.0 - 32.).clamp(1., 672.);
+    let mut panel = col().w(width).max_h(size.1 * 0.8).child(
+        row()
+            .w_full()
+            .items_center()
+            .gap(8.)
+            .pl(20.)
+            .pr(12.)
+            .py(12.)
+            .child(input)
+            .child(attach)
+            .child(save),
+    );
+    let mut contents = col().w_full().gap(8.).padding(12.).scroll(ScrollSpec {
+        stick_bottom: false,
+    });
     if let Some(v) = &d.post {
-        panel = panel.child(item(s, v, 470.));
+        contents = contents.child(item(s, v, width - 26.));
         for claim in v["claims"].as_array().into_iter().flatten() {
             let id = field(claim, "id").to_string();
-            panel = panel.child(button(
+            contents = contents.child(button(
                 field(claim, "name"),
                 d.plugin.as_ref() == Some(&id),
                 move |s| {
@@ -156,10 +205,10 @@ pub fn view(s: &State, d: &Draft) -> El {
         }
     }
     if !d.error.is_empty() {
-        panel = panel.child(text(d.error.clone()).color(t.text_secondary));
+        contents = contents.child(text(d.error.clone()).color(t.text_secondary));
     }
     for (i, f) in d.files.iter().enumerate() {
-        panel = panel.child(
+        contents = contents.child(
             row()
                 .items_center()
                 .child(
@@ -179,45 +228,17 @@ pub fn view(s: &State, d: &Draft) -> El {
                 })),
         );
     }
-    panel = panel.child(
-        row()
-            .items_center()
-            .gap(8.)
-            .child(
-                el().role("button")
-                    .label("Attach files")
-                    .child(text("Attach files").color(t.text))
-                    .on_press_tx(|_: &mut State, tx| {
-                        tx.open_files(
-                            rune::FileDialogOptions {
-                                title: "Attach files".into(),
-                                ..Default::default()
-                            },
-                            |s: &mut State, result, _| match result {
-                                Ok(Some(files)) => open(s, &files),
-                                Ok(None) => {}
-                                Err(e) => s.error = e.to_string(),
-                            },
-                        );
-                    }),
-            )
-            .child(el().grow(1.))
-            .child(button("Cancel", false, |s| {
-                if !s.saving {
-                    s.add = None
-                }
-            }))
-            .child(button(
-                if s.saving { "Saving…" } else { "Save" },
-                false,
-                |s| s.save(),
-            )),
-    );
-    col()
-        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
-        .role("dialog")
-        .label("Add")
-        .center()
-        .fill(t.bg.alpha(0.8))
-        .child(panel)
+
+    if d.post.is_some() || !d.error.is_empty() || !d.files.is_empty() {
+        panel = panel.child(contents);
+    }
+    dialog::show(
+        "add",
+        "Add a link",
+        "open-add",
+        col().items_center().pt(size.1 * 0.12),
+        panel,
+        s.saving,
+        |s| s.add = None,
+    )
 }
