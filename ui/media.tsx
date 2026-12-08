@@ -4,13 +4,13 @@ import { Button } from "@/components/fluid/button";
 import { Dialog, DialogContent } from "@/components/fluid/dialog";
 import { api } from "./api";
 
-const IMAGE_FILE = /\.(avif|gif|jpe?g|png|webp)$/i;
+import { linksToImage } from "../src/plugin-ui";
 
 /** A post's picture, by the contract on Plugin.render: not an avatar, icon or emoji, not a video poster, not a link to a page. */
 function viewable(img: HTMLImageElement) {
   if (img.matches(".avatar, [data-play] img") || img.width < 64) return false;
   const link = img.closest("a");
-  return !link || IMAGE_FILE.test(URL.parse(link.href)?.pathname ?? "");
+  return !link || linksToImage(link.href);
 }
 
 /** Saves an unsaved video ([data-play] in an opened post) and plays it in its place; a failure is shown on the poster. */

@@ -1,7 +1,7 @@
 import { parseHTML } from "linkedom";
 import baseStyle from "../../ui/style.css" with { type: "text" };
 import type { Html, Bookmark } from "../contracts";
-import type { PluginNode } from "../plugin-ui";
+import { linksToImage, type PluginNode } from "../plugin-ui";
 
 type Style = NonNullable<PluginNode["style"]>;
 function px(value?: string) {
@@ -107,7 +107,7 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
     if (tag === "iframe" && el.classList.contains("files-pdf")) return { ...props, kind: "pdf", src, alt: attr("title") };
     if (tag === "img") {
       const index = bookmark.attachments.findIndex(a => a.url === src || (a.path && "/media/" + a.path === src));
-      const interactive = !el.closest("a,[data-play],button") && !el.classList.contains("avatar") && (px(attr("width")) ?? 100) >= 64;
+      const interactive = !!src && !el.closest("a,[data-play],button") && !el.classList.contains("avatar") && (style.width ?? px(attr("width")) ?? 100) >= 64;
       if (!style.aspect && px(attr("width")) && px(attr("height"))) style.aspect = Number(attr("width")) / Number(attr("height"));
       return { ...props, kind: "image", src, action: interactive ? { kind: "image", url: src, index: index >= 0 ? index : undefined } : undefined };
     }
@@ -154,11 +154,15 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
     const action = attr("data-action");
     const play = attr("data-play");
     const href = tag === "a" ? attr("href") : undefined;
-    const photo = href && el.querySelector("img") ? bookmark.attachments.findIndex(a =>
+    const img = href && el.querySelector("img");
+    const picture = img && !img.matches(".avatar, [data-play] img") &&
+      (px(styles.get(img)?.width) ?? px(img.getAttribute("width") ?? undefined) ?? 100) >= 64 &&
+      linksToImage(href) ? img : undefined;
+    const photo = picture ? bookmark.attachments.findIndex(a =>
       a.type === "image" && (a.url === href || (a.path && "/media/" + a.path === href))) : -1;
     const intent: PluginNode["action"] = action === "refresh" || action === "replies" ? { kind: action }
       : play && /^\d+$/.test(play) ? { kind: "play", index: Number(play) }
-      : photo >= 0 ? { kind: "image", url: href, index: photo }
+      : picture ? { kind: "image", url: picture.getAttribute("src") ?? href, index: photo >= 0 ? photo : undefined }
       : href ? { kind: "link", url: href } : undefined;
     const layout = css.display?.includes("flex") && css["flex-direction"] !== "column" || tag === "tr" || grid && children.length > 1 ? "row"
       : Array.from(el.children).some(c => styles.get(c)?.position === "absolute") ? "overlay"
@@ -188,7 +192,7 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
       const text = summary?.textContent.trim() || summary?.querySelector("[aria-label]")?.getAttribute("aria-label") || "Details";
       return { ...props, kind: "disclosure", text, children };
     }
-    return { ...props, alt: props.alt || (photo >= 0 ? el.querySelector("img")?.getAttribute("alt") || "Open image" : undefined), kind: tag === "button" && layout !== "overlay" ? "button" : layout, action: intent, children };
+    return { ...props, alt: props.alt || (picture ? picture.getAttribute("alt") || "Open image" : undefined), kind: tag === "button" && layout !== "overlay" ? "button" : layout, action: intent, children };
   }
   const node = convert(root)!;
   if (markup.value.length < 64_000) {

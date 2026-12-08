@@ -24,3 +24,7 @@ export interface PluginNode {
 export const nodes = (...children: (PluginNode | false | "" | null | undefined)[]): PluginNode[] =>
   children.filter((child): child is PluginNode => !!child);
 export const label = (text: string, style?: PluginNode["style"]): PluginNode => ({ kind: "text", text, style });
+
+export function linksToImage(href: string) {
+  return /\.(avif|gif|jpe?g|png|webp)$/i.test(URL.parse(href, "http://localhost")?.pathname ?? "");
+}

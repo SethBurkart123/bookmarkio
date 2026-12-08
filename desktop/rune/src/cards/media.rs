@@ -152,19 +152,32 @@ impl Media {
     }
     pub fn set_gallery(&mut self, base: &url::Url, record: &serde_json::Value) {
         let Self::Image(gallery) = self else { return };
-        let urls: Vec<_> = record["attachments"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|v| v["type"] == "image")
-            .filter_map(|v| {
-                v["path"]
-                    .as_str()
+        fn collect(
+            node: &serde_json::Value,
+            record: &serde_json::Value,
+            base: &url::Url,
+            urls: &mut Vec<String>,
+        ) {
+            let action = &node["action"];
+            if action["kind"] == "image" {
+                let attachment = action["index"]
+                    .as_u64()
+                    .and_then(|i| record["attachments"].get(i as usize));
+                let source = attachment
+                    .and_then(|a| a["path"].as_str())
                     .map(|p| format!("/media/{p}"))
-                    .or_else(|| v["url"].as_str().map(String::from))
-            })
-            .filter_map(|p| base.join(&p).ok().map(String::from))
-            .collect();
+                    .or_else(|| action["url"].as_str().map(String::from));
+                if let Some(url) = source.and_then(|src| base.join(&src).ok()) {
+                    urls.push(url.into());
+                }
+            } else if let Some(children) = node["children"].as_array() {
+                for child in children {
+                    collect(child, record, base, urls);
+                }
+            }
+        }
+        let mut urls = Vec::new();
+        collect(&record["ui"], record, base, &mut urls);
         if let Some(i) = urls.iter().position(|url| url == &gallery.urls[0]) {
             gallery.urls = urls;
             gallery.at.set(i);
@@ -768,9 +781,7 @@ impl Media {
                 if let Some(image) = images.get(base, src, width.max(height))
                     && let Some([w, h]) = image.intrinsic_size()
                 {
-                    let fit = ((width - 32.) / w)
-                        .min((height - 32.) / h)
-                        .clamp(0., 1.);
+                    let fit = ((width - 32.) / w).min((height - 32.) / h).clamp(0., 1.);
                     frame = frame
                         .size(w * fit, h * fit)
                         .clip_rounded(8.)
