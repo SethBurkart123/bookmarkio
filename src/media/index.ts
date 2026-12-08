@@ -37,8 +37,14 @@ function extension(url: string, contentType: string): string {
 /** Downloads one attachment into dir and returns its file name. Throws when it fails or is too big. */
 async function download(a: Attachment, dir: string, maxBytes: number): Promise<string> {
   const res = await fetchPublic(a.url);
-  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-  if (Number(res.headers.get("content-length")) > maxBytes) throw new Error("over the size limit");
+  if (!res.ok || !res.body) {
+    await res.body?.cancel();
+    throw new Error(`HTTP ${res.status}`);
+  }
+  if (Number(res.headers.get("content-length")) > maxBytes) {
+    await res.body.cancel();
+    throw new Error("over the size limit");
+  }
   const contentType = res.headers.get("content-type") ?? "";
   const name = createHash("sha1").update(a.url).digest("hex");
   await mkdir(dir, { recursive: true });
