@@ -441,9 +441,12 @@ export function serve(deps: Deps, port = PORT) {
     const { q, offset, limit, ...where } = parse(BookmarksQuery, { ...c.req.query(), ...repeated });
     const hits = q ? await deps.index.search(q, 200) : undefined;
     const ids = hits?.map(h => h.id);
-    const moments = new Map(hits?.map(h => [h.id, h.moments]));
-    c.header("X-Total-Count", String(store.count({ ids, ...where })));
-    const cards = await render(store.bookmarks({ ids, ...where, offset, limit }), "card", c.req.query("format") === "native");
+    const bookmarks = store.bookmarks({ ids, ...where, offset, limit });
+    const lastPage = bookmarks.length < limit && (offset === 0 || bookmarks.length > 0);
+    c.header("X-Total-Count", String(lastPage ? offset + bookmarks.length : store.count({ ids, ...where })));
+    const cards = await render(bookmarks, "card", c.req.query("format") === "native");
+    if (!hits) return c.json(cards);
+    const moments = new Map(hits.map(h => [h.id, h.moments]));
     return c.json(cards.map(card => ({ ...card, moments: moments.get(card.id) })));
   });
 
