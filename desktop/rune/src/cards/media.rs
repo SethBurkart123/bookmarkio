@@ -17,6 +17,12 @@ pub struct Gallery {
     urls: Vec<String>,
     at: Rc<Cell<usize>>,
 }
+impl Gallery {
+    fn adjacent(&self, forward: bool) -> usize {
+        let n = self.urls.len();
+        (self.at.get() + if forward { 1 } else { n - 1 }) % n
+    }
+}
 pub struct Clip {
     player: Player,
     wake: Waker,
@@ -199,8 +205,8 @@ impl Media {
         }
         if let Self::Image(g) = self {
             match e.key {
-                rune::Key::Left => g.at.set(g.at.get().saturating_sub(1)),
-                rune::Key::Right => g.at.set((g.at.get() + 1).min(g.urls.len() - 1)),
+                rune::Key::Left => g.at.set(g.adjacent(false)),
+                rune::Key::Right => g.at.set(g.adjacent(true)),
                 _ => return false,
             }
             return true;
@@ -525,10 +531,11 @@ impl Media {
         &self,
         images: &Images,
         base: &str,
-        width: f32,
+        viewport: (f32, f32),
         scale: f32,
         close: impl Fn(&mut S, &mut rune::Tx) + Clone + 'static,
     ) -> El {
+        let (width, height) = viewport;
         let mut panel = col()
             .key("media-overlay")
             .transition(rune::Transition::none())
@@ -541,44 +548,64 @@ impl Media {
             Self::Clip(_) => panel.child(self.inline::<S>(images, width, true)),
             Self::Image(g) => {
                 let src = &g.urls[g.at.get()];
-                let mut frame = el()
-                    .key("gallery-image")
-                    .label(format!("Image {} of {}", g.at.get() + 1, g.urls.len()))
-                    .w_full()
-                    .grow(1.)
-                    .center();
-                if let Some(image) = images.get(base, src, width, scale) {
-                    frame = frame.pixels_fit(image.pixels(), SurfaceFit::Fit);
+                panel = panel.fill(color("#000000").alpha(0.82)).center().child(
+                    el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                        .on_press_tx(close.clone()),
+                );
+                let mut frame = el().key("gallery-image").role("image").label(format!(
+                    "Image {} of {}",
+                    g.at.get() + 1,
+                    g.urls.len()
+                ));
+                if let Some(image) = images.get(base, src, width, scale)
+                    && let Some([w, h]) = image.size()
+                {
+                    let fit = ((width - 32.) / w as f32)
+                        .min((height - 32.) / h as f32)
+                        .clamp(0., 1.);
+                    frame = frame
+                        .size(w as f32 * fit, h as f32 * fit)
+                        .clip_rounded(8.)
+                        .pixels_fit(image.pixels(), SurfaceFit::Fit)
+                        .on_press(|_: &mut S| {});
                 }
                 panel = panel.child(frame);
-                for (forward, name, glyph) in [
-                    (false, "Previous", "ChevronLeft"),
-                    (true, "Next", "ChevronRight"),
-                ] {
-                    let at = g.at.clone();
-                    let next = if forward {
-                        (at.get() + 1).min(g.urls.len() - 1)
-                    } else {
-                        at.get().saturating_sub(1)
-                    };
-                    if next != at.get() {
+                if g.urls.len() > 1 {
+                    for (forward, name, glyph) in [
+                        (false, "Previous image", "ChevronLeft"),
+                        (true, "Next image", "ChevronRight"),
+                    ] {
+                        let at = g.at.clone();
+                        let next = g.adjacent(forward);
                         panel = panel.child(
                             tool(images, name, name, glyph)
+                                .size(40., 40.)
+                                .radius(20.)
+                                .fill(color("#000000").alpha(0.5))
                                 .pin(
-                                    (!forward).then_some(12.),
+                                    (!forward).then_some(16.),
+                                    Some((height - 40.) / 2.),
+                                    forward.then_some(16.),
                                     None,
-                                    forward.then_some(12.),
-                                    Some(20.),
                                 )
                                 .on_press(move |_: &mut S| at.set(next)),
                         );
                     }
                 }
-                panel.child(
-                    tool(images, "media-close", "Close", "X")
-                        .pin(None, Some(12.), Some(12.), None)
-                        .on_press_tx(close),
-                )
+                let original = src.clone();
+                panel
+                    .child(
+                        tool(images, "gallery-original", "Open original", "ArrowUpRight")
+                            .pin(None, Some(16.), Some(54.), None)
+                            .on_press_tx(move |_: &mut S, tx| {
+                                let _ = tx.open_url(&original);
+                            }),
+                    )
+                    .child(
+                        tool(images, "media-close", "Close", "X")
+                            .pin(None, Some(16.), Some(16.), None)
+                            .on_press_tx(close),
+                    )
             }
         }
     }

@@ -83,7 +83,7 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
       fit: css["object-fit"] === "contain" ? "contain" : css["object-fit"] === "cover" ? "cover" : undefined,
       lines: px(css["-webkit-line-clamp"]),
     };
-    const [aw, ah] = (css["aspect-ratio"] ?? "").split("/").map(Number);
+    const [aw, ah = 1] = (css["aspect-ratio"] ?? "").split("/").map(Number);
     if (aw && ah) style.aspect = aw / ah;
     const props = { style, className: attr("class"), alt: attr("aria-label") ?? attr("alt") };
     if (tag === "svg") {
@@ -119,6 +119,20 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
           children: [...gutter, { kind: "column", style: { grow: true, gap: 2 }, children: content }] };
         return { ...props, kind: "column", children: [...context, row] };
       }
+    }
+    // A two-column media grid can have a tall first tile spanning both rows.
+    if (grid && grid.startsWith("repeat(2,") && items.length > 1 && (style.aspect || children.every(c => c.style?.aspect))) {
+      const span = items[0]?.css["grid-row"] === "span 2";
+      const tracks = [children.filter((_, i) => span ? i === 0 : i % 2 === 0),
+        children.filter((_, i) => span ? i > 0 : i % 2 === 1)];
+      return { ...props, kind: "row", children: tracks.map(cells => ({
+        kind: "column", style: { grow: true, gap: style.gap },
+        children: cells.map(cell => {
+          const aspect = style.aspect ? style.aspect * cells.length / 2 : cell.style?.aspect;
+          return { ...cell, style: { ...cell.style, aspect }, children: cell.children?.map(child =>
+            child.kind === "image" || child.kind === "video" ? { ...child, style: { ...child.style, aspect } } : child) };
+        }),
+      })) };
     }
     // Some plugins blur the following media behind an empty <details> until its summary is pressed.
     const reveal = items.find(i => i.node.kind === "disclosure" && !i.node.children?.length);

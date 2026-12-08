@@ -1085,7 +1085,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         let overlay = media.view(
             images,
             s.base.as_str(),
-            cx.window_size().0,
+            cx.window_size(),
             2.,
             |s: &mut State, tx| {
                 if let Some(m) = &s.media

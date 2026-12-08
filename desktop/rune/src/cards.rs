@@ -461,6 +461,9 @@ pub fn render_media<S: 'static>(
             {
                 action.url = Some(url);
             }
+            if !node.alt.is_empty() {
+                view = view.label(node.alt.clone());
+            }
             view = view
                 .role(if action.kind == "link" {
                     "link"
