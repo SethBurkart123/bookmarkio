@@ -81,15 +81,13 @@ struct State {
     pages_request: Latest<Result<Value, String>>,
     plugins_request: Latest<Result<Value, String>>,
     selected: Latest<Result<Value, String>>,
+    detail_refs: Latest<Result<Value, String>>,
     detail: Option<Value>,
     busy: bool,
-    detail_refs: Latest<Result<Value, String>>,
     more: bool,
     error: String,
 }
 impl State {
-    fn reload_navigation(&self, changed: u8) {
-        for (flag, path, request) in [
     fn refresh_detail_refs(&self) {
         if let Some(detail) = &self.detail {
             let mut url = self.base.join("api/pages").unwrap();
@@ -97,10 +95,16 @@ impl State {
             self.detail_refs.request(url, get);
         }
     }
-            (events::BOOKMARKS | events::PLUGINS, "api/facets", &self.facets_request),
+    fn reload_navigation(&self, changed: u8) {
         if changed & events::PAGES != 0 {
             self.refresh_detail_refs();
         }
+        for (flag, path, request) in [
+            (
+                events::BOOKMARKS | events::PLUGINS,
+                "api/facets",
+                &self.facets_request,
+            ),
             (events::PAGES, "api/pages", &self.pages_request),
             (events::PLUGINS, "api/plugins", &self.plugins_request),
         ] {
@@ -1199,6 +1203,7 @@ fn main() -> Result<(), String> {
             pages_request: Latest::default(),
             plugins_request: Latest::default(),
             selected: Latest::default(),
+            detail_refs: Latest::default(),
             detail: None,
             busy: false,
             more: false,
@@ -1222,10 +1227,10 @@ fn main() -> Result<(), String> {
             request.set_waker(w.clone());
         }
         s.selected.set_waker(w.clone());
+        s.detail_refs.set_waker(w.clone());
         let params: std::collections::HashMap<_, _> = s.base.query_pairs().into_owned().collect();
         s.base.set_query(None);
         if let Some(scope) = params.get("scope") {
-            detail_refs: Latest::default(),
             s.scope = scope.clone();
         }
         if let Some(view) = params.get("view") {
@@ -1250,15 +1255,14 @@ fn main() -> Result<(), String> {
                 s.open_note(id);
             }
         }
-        s.detail_refs.set_waker(w.clone());
         s.events.connect(&s.base, w.clone());
         s.reload_navigation(events::ALL);
         s.load(0);
     });
     spec.poll = Some(|s, _, tx| {
         let mut dirty = s.notes.poll();
-        dirty |= s.library.poll_filters(&s.base);
         dirty |= s.suggestions.poll(&mut s.error);
+        dirty |= s.library.poll_filters(&s.base);
         dirty |= s.add.as_mut().is_some_and(|draft| draft.poll(&s.base));
         if let Some(id) = s.notes.take_opened_page().filter(|_| s.note_id.is_some()) {
             s.open_note(&id);
@@ -1430,6 +1434,12 @@ fn main() -> Result<(), String> {
                 Err(e) => s.error = e,
             }
         }
+        if let Some(Ok(pages)) = s.detail_refs.take()
+            && let Some(v) = &mut s.detail
+        {
+            v["references"] = pages;
+            dirty = true;
+        }
         if let Some(result) = s.selected.take() {
             dirty = true;
             match result {
@@ -1459,12 +1469,6 @@ fn main() -> Result<(), String> {
             return false;
         }
         if let Some(media) = &s.media {
-        if let Some(Ok(pages)) = s.detail_refs.take()
-            && let Some(v) = &mut s.detail
-        {
-            v["references"] = pages;
-            dirty = true;
-        }
             if media.overlay() {
                 if e.key == rune::Key::Escape {
                     if media.fullscreen() {
