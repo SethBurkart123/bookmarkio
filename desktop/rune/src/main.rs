@@ -1516,19 +1516,24 @@ fn main() -> Result<(), String> {
                 _ => {}
             }
         }
+        let focus_search = match &e.key {
+            rune::Key::Command('k') => true,
+            rune::Key::Text(k) if k == "k" => e.mods.ctrl || e.mods.cmd,
+            rune::Key::Text(k) if k == "/" => !tx.text_focused() && !(e.mods.cmd || e.mods.ctrl || e.mods.alt),
+            _ => false,
+        };
+        if focus_search {
+            tx.focus("search", true);
+            s.query.set_selection(0, s.query.text.len());
+            s.search_open = true;
+            return true;
+        }
         if library::keyboard(s, e, tx) {
             return true;
         }
         match &e.key {
             rune::Key::Escape if s.media.is_some() => s.media = None,
-            rune::Key::Escape if s.add.is_some() => s.add = None,
-            rune::Key::Escape if s.settings.visible => s.settings.visible = false,
             rune::Key::Escape if s.detail.is_some() => s.close_detail(),
-            rune::Key::Text(key)
-                if key == "/" && !tx.text_focused() && !s.settings.visible && s.add.is_none() =>
-            {
-                tx.focus("search", true)
-            }
             _ => return false,
         }
         true
