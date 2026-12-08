@@ -799,20 +799,22 @@ impl Media {
                 }
                 panel = panel.child(frame);
                 if g.urls.len() > 1 {
+                    let size = if width >= 640. { 32. } else { 40. };
                     for (forward, name, glyph) in [
                         (false, "Previous image", "ChevronLeft"),
-                        (true, "Next image", "ChevronRight"),
+                        (true, "Next image", "GalleryNext"),
                     ] {
                         let at = g.at.clone();
                         let next = g.adjacent(forward);
                         panel = panel.child(
                             tool(images, name, name, glyph)
-                                .size(40., 40.)
-                                .radius(20.)
+                                .size(size, size)
+                                .radius(size / 2.)
+                                .hover_fill(color("#000000").alpha(0.7))
                                 .fill(color("#000000").alpha(0.5))
                                 .pin(
                                     (!forward).then_some(16.),
-                                    Some((height - 40.) / 2.),
+                                    Some((height - size) / 2.),
                                     forward.then_some(16.),
                                     None,
                                 )
