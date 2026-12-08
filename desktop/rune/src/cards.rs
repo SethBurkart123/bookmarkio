@@ -379,7 +379,13 @@ pub fn render_media<S: 'static>(
             })),
             "text" => rich_text(node, typography, on_action.clone()),
             "image" | "svg" | "video" | "audio" => {
-                let size = style.width.unwrap_or(ctx.width);
+                let auto_size =
+                    style.width.is_none() && style.height.is_none() && style.aspect.is_none();
+                let size = if node.kind == "svg" && auto_size {
+                    16.
+                } else {
+                    style.width.unwrap_or(ctx.width)
+                };
                 let mut frame = el().label(node.alt.clone());
                 if style.width.is_none() && node.kind != "svg" {
                     frame = match (style.height, style.aspect) {
@@ -400,9 +406,9 @@ pub fn render_media<S: 'static>(
                     )),
                     None => source.and_then(|s| ctx.images.get(ctx.base_url, s, size, ctx.scale)),
                 };
-                if style.width.is_none() && style.height.is_none() && style.aspect.is_none() {
+                if auto_size {
                     frame = match node.kind.as_str() {
-                        "svg" => frame.size(16., 16.),
+                        "svg" => frame.size(size, size),
                         "audio" => frame.h(44.),
                         _ => {
                             let ratio = image
