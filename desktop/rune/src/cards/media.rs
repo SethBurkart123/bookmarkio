@@ -770,12 +770,16 @@ impl Media {
                     panel = panel.focus_return(trigger.clone());
                 }
                 let src = &g.urls[g.at.get()];
-                panel = panel.fill(color("#000000").alpha(0.82)).center().child(
-                    el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
-                        .focusable(false)
-                        .label("Close image viewer")
-                        .on_press_tx(close.clone()),
-                );
+                panel = panel
+                    .fill(color("#000000").alpha(1. - 0.68 * 0.22))
+                    .backdrop_blur(8.)
+                    .center()
+                    .child(
+                        el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                            .focusable(false)
+                            .label("Close image viewer")
+                            .on_press_tx(close.clone()),
+                    );
                 let mut frame = el()
                     .key("gallery-image")
                     .instant_changes()
