@@ -29,6 +29,7 @@ pub struct Clip {
     hover: Rc<Cell<Option<f32>>>,
     volume_open: Rc<Cell<bool>>,
     volume_focused: Rc<Cell<bool>>,
+    show_duration: Rc<Cell<bool>>,
     frames: Rc<RefCell<Option<rune::Thumbnails>>>,
     last: Cell<Option<(u64, bool, usize, bool)>>,
     controls: Rc<Cell<Instant>>,
@@ -128,6 +129,7 @@ impl Media {
             hover: Default::default(),
             volume_open: Default::default(),
             volume_focused: Default::default(),
+            show_duration: Default::default(),
             frames: Default::default(),
             last: Default::default(),
             controls: Rc::new(Cell::new(Instant::now())),
@@ -552,6 +554,12 @@ impl Media {
                 .font(TextStyle::new(13., 600.))
                 .color(color("#ffffff"))
         };
+        let show_duration = c.show_duration.clone();
+        let (display, action) = if show_duration.get() {
+            (time(duration), "Show remaining time")
+        } else {
+            (format!("-{}", time(duration - now)), "Show duration")
+        };
         bar = bar.child(clock(time(now)));
         let scrub = p.clone();
         let step = p.clone();
@@ -658,7 +666,15 @@ impl Media {
                     })
                     .child(track),
             )
-            .child(clock(format!("-{}", time(duration - now))));
+            .child(
+                el().key("video-time-toggle")
+                    .role("button")
+                    .focusable(true)
+                    .label(format!("{action}, {display}"))
+                    .cursor(Cursor::Pointer)
+                    .child(clock(display))
+                    .on_press(move |_: &mut S| show_duration.set(!show_duration.get())),
+            );
         if !c.transcript.is_empty() {
             let cap = c.captions.clone();
             bar = bar.child(
