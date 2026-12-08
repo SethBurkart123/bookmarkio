@@ -75,7 +75,7 @@ struct State {
     pages: Value,
     plugins: Value,
     platform_icons: std::collections::HashMap<String, (String, String)>,
-    listing: Latest<Result<(usize, Vec<Value>), String>>,
+    listing: Latest<(usize, Result<Vec<Value>, String>)>,
     facets_request: Latest<Result<Value, String>>,
     pages_request: Latest<Result<Value, String>>,
     plugins_request: Latest<Result<Value, String>>,
@@ -83,6 +83,7 @@ struct State {
     detail_refs: Latest<Result<Value, String>>,
     detail: Option<Value>,
     busy: bool,
+    failed_offset: Option<usize>,
     more: bool,
     error: String,
 }
@@ -129,10 +130,10 @@ impl State {
         }
         self.library.apply_filters(&mut url);
         self.busy = true;
+        self.failed_offset = None;
         self.listing.request(url, move |url| {
-            get(url)
-                .and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
-                .map(|v| (offset, v))
+            let items = get(url).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
+            (offset, items)
         });
     }
     fn search(&mut self) {
@@ -593,7 +594,7 @@ fn item(s: &State, v: &Value, width: f32) -> El {
     content.w(width).on_press(move |s: &mut State| s.open(&id))
 }
 fn timeline(s: &State, mut list: El, width: f32) -> El {
-    if s.items.is_empty() && !s.busy && s.error.is_empty() {
+    if s.items.is_empty() && !s.busy && s.failed_offset.is_none() && s.error.is_empty() {
         return list.child(library::empty(s, width));
     }
     if s.mode == Mode::Grid {
@@ -971,7 +972,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .items_center()
         .scroll(scroll)
         .on_scroll_tail_gap_if(320., |s: &mut State, far| {
-            if !far && !s.note_nav.active() && s.more && !s.busy && s.note_id.is_none() {
+            if !far && !s.note_nav.active() && s.more && !s.busy && s.failed_offset.is_none() && s.note_id.is_none() {
                 s.load(s.items.len());
                 return true;
             }
@@ -999,6 +1000,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         ));
     } else {
         list = timeline(s, list, width);
+        if let Some(offset) = s.failed_offset {
+            let message = if offset == 0 { "Couldn’t load posts." } else { "Couldn’t load more posts." };
+            let retry = button("Retry", false, move |s| s.load(offset))
+                .key("retry-bookmarks").role("button").label("Retry").focusable(true);
+            let notice = row().w_full().items_center().justify_center().gap(12.).py(8.).role("alert")
+                .child(text(message).font(tok::type_::BODY).color(t.text_secondary)).child(retry);
+            list = col().grow(1.).shrink().min_h(0.).w_full().child(notice).child(list);
+        }
         if s.mode == Mode::Table {
             let mut table = el().grow(1.).shrink().min_h(0.).w_full().child(list.pin(
                 Some(0.),
@@ -1223,6 +1232,7 @@ fn main() -> Result<(), String> {
             detail_refs: Latest::default(),
             detail: None,
             busy: false,
+            failed_offset: None,
             more: false,
             error: String::new(),
         },
@@ -1302,7 +1312,7 @@ fn main() -> Result<(), String> {
                 dirty |= flags & events::SETTINGS != 0;
                 s.event_due = None;
                 s.reload_navigation(flags);
-                if flags & events::BOOKMARKS != 0 && !s.busy {
+                if flags & events::BOOKMARKS != 0 && !s.busy && s.failed_offset.is_none() {
                     s.load(0);
                 }
                 if flags & events::SETTINGS != 0 && s.settings.visible {
@@ -1431,19 +1441,18 @@ fn main() -> Result<(), String> {
                 Err(e) => s.error = e,
             }
         }
-        if let Some(result) = s.listing.take() {
+        if let Some((offset, result)) = s.listing.take() {
             dirty = true;
             s.busy = false;
             match result {
-                Ok((offset, items)) => {
+                Ok(items) => {
                     if offset == 0 {
                         s.items.clear();
                     }
                     s.more = items.len() == PAGE;
                     s.items.extend(items);
-                    s.error.clear();
                 }
-                Err(e) => s.error = e,
+                Err(_) => s.failed_offset = Some(offset),
             }
         }
         if let Some(Ok(pages)) = s.detail_refs.take()
