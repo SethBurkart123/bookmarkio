@@ -1,3 +1,4 @@
+import { PluginMarkup } from "./plugin-markup";
 import { ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { Account, Api, Bookmark, Facets, RenderedBookmark } from "../src/contracts.ts";
@@ -475,11 +476,10 @@ const Row = memo(function Row({ b, position, selected, marks, platform, observer
           --row-actions), or the space beside a short last line. Only a card that ends in a picture gets a line added for them. */}
       <div className="relative has-[>.plugin-body>article>:last-child:is(.media,img,video,[class$=-image])]:pb-7">
         {/* Clamped here, whatever the plugin renders; a fade marks the cut. */}
-        <div
+        <PluginMarkup
           data-view="card"
           className="plugin-body max-h-200 overflow-clip data-clamped:[mask-image:linear-gradient(#000_calc(100%-3rem),transparent)]"
-          dangerouslySetInnerHTML={{ __html: b.html }}
-        />
+          html={b.html} />
         <div className="absolute -end-1.5 bottom-0 flex h-7 items-center">
           <TooltipGroup>
             <TagPicker

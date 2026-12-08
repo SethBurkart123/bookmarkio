@@ -1,3 +1,4 @@
+import { PluginMarkup } from "./plugin-markup";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { PlayIcon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -260,10 +261,9 @@ const Tile = memo(function Tile({ b, position, selected, marks, platform, onClic
         <p className={c.src ? "line-clamp-2 font-medium text-sm leading-5" : "line-clamp-8 whitespace-pre-line text-[15px] leading-6"}>{text}</p>
         {/* The plugin's own counts line, held to one line: counts that don't fit wrap out of sight; the date is already above. */}
         {c.metrics && (
-          <div
+          <PluginMarkup
             className="plugin-body h-5 overflow-hidden [&_.metrics]:leading-5! [&_.metrics>*]:h-5! [&_.metrics_time]:hidden!"
-            dangerouslySetInnerHTML={{ __html: c.metrics }}
-          />
+            html={c.metrics} />
         )}
       </div>
       {b.tags.length > 0 && (

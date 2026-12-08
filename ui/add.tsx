@@ -1,3 +1,4 @@
+import { PluginMarkup } from "./plugin-markup";
 import { FileIcon, FileTextIcon, ImageIcon, MusicIcon, PaperclipIcon, VideoIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Bookmark, RenderedBookmark } from "../src/contracts.ts";
@@ -238,7 +239,7 @@ export function Add({ open, onOpenChange }: Props) {
                     <Skeleton className="mt-1 h-4 w-full" />
                     <Skeleton className="h-4 w-4/5" />
                   </div>
-                  {post && <div data-view="detail" className="plugin-body" dangerouslySetInnerHTML={{ __html: post.html }} />}
+                  {post && <PluginMarkup data-view="detail" className="plugin-body" html={post.html} />}
                 </div>
               )}
             </div>

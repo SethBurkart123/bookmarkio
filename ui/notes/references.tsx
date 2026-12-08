@@ -1,3 +1,4 @@
+import { PluginMarkup } from "../plugin-markup";
 import { autoUpdate, computePosition, flip, shift } from "@floating-ui/dom";
 import { Node, type Extensions, type Range, type Editor as Tiptap } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
@@ -109,7 +110,7 @@ function HoverCard({ anchor, html, hover, close, open }: CardProps) {
         className="max-h-[min(28rem,45vh)] cursor-pointer overflow-y-auto overscroll-contain rounded-xl border bg-popover p-4 text-popover-foreground shadow-lg/5"
         onClick={(e) => !(e.target as Element).closest(INTERACTIVE) && open()}
       >
-        <div data-view="card" className="plugin-body" dangerouslySetInnerHTML={{ __html: html }} />
+        <PluginMarkup data-view="card" className="plugin-body" html={html} />
       </div>
     </div>,
     document.body,
@@ -210,10 +211,9 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
         <span className="flex h-5 items-center gap-1.5 text-muted-foreground text-xs">
           <PlatformIcon plugin={plugin} className="size-3.5" />
           {metrics ? (
-            <span
+            <PluginMarkup inline
               className="plugin-body min-w-0 overflow-hidden [&_.metrics]:flex-nowrap! [&_.metrics]:text-xs! [&_.metrics]:leading-5!"
-              dangerouslySetInnerHTML={{ __html: metrics }}
-            />
+              html={metrics} />
           ) : (
             <span className="truncate">{host(b.url)}</span>
           )}
@@ -279,12 +279,11 @@ function Embed({ node }: ReactNodeViewProps) {
       ) : found && compact ? (
         <Compact {...found} />
       ) : found ? (
-        <div
+        <PluginMarkup
           ref={fitCard}
           data-view="card"
           className="plugin-body max-h-200 overflow-clip data-clamped:[mask-image:linear-gradient(#000_calc(100%-3rem),transparent)]"
-          dangerouslySetInnerHTML={{ __html: found.b.html }}
-        />
+          html={found.b.html} />
       ) : (
         <span className="flex items-center gap-2 text-muted-foreground text-sm">
           <BookmarkXIcon className="size-4 shrink-0" />
