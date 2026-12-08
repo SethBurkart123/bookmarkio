@@ -467,6 +467,9 @@ fn scope_button(s: &State, name: &str, scope: String, count: u64) -> El {
                 .pin(Some(0.), Some(0.), None, None)
                 .group_opacity(0., 1.),
             )
+            .key(format!("toggle-{id}"))
+            .role("button")
+            .expanded(!s.folded.contains(&id))
             .label(format!("Toggle {name} collections"))
             .on_press(move |s: &mut State| {
                 if !s.folded.remove(&id) {
@@ -480,6 +483,7 @@ fn scope_button(s: &State, name: &str, scope: String, count: u64) -> El {
     };
     let item = row()
         .key(format!("scope-{scope}"))
+        .role("button")
         .hover_group()
         .h(32.)
         .w_full()
@@ -625,7 +629,7 @@ fn timeline(s: &State, mut list: El, width: f32) -> El {
     list
 }
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    cx.press_on_return();
+    cx.web_focus();
     if let Some(media) = &s.media {
         media.observe_window(cx.is_full_screen());
     }
@@ -657,6 +661,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(
             row()
                 .key("open-add")
+                .role("button")
                 .label("Add")
                 .h(32.)
                 .px(10.)
