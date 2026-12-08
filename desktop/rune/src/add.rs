@@ -36,6 +36,7 @@ pub struct Draft {
     full: Latest<Result<Value, String>>,
     until: Instant,
     post: Option<Value>,
+    preview_error: String,
     pub error: String,
     pub saving: bool,
     pub saved: Latest<Result<Value, String>>,
@@ -66,6 +67,7 @@ impl Draft {
             plugin: None,
             preview,
             post: None,
+            preview_error: String::new(),
             error: String::new(),
             sent: Arc::default(),
             progress: 0,
@@ -79,6 +81,7 @@ impl Draft {
     }
     fn preview(&mut self, base: &Url) {
         self.post = None;
+        self.preview_error.clear();
         self.error.clear();
         self.preview.cancel();
         self.full.cancel();
@@ -101,7 +104,7 @@ impl Draft {
                 .map_or(true, |p| p["needsAuthenticatedPreview"] == true);
             match result {
                 Ok(v) => self.post = Some(v),
-                Err(e) => self.error = e,
+                Err(e) => self.preview_error = e,
             }
             if upgrade && Instant::now() < self.until {
                 let url = base.join("api/bookmarks/preview?format=native").unwrap();
@@ -112,7 +115,7 @@ impl Draft {
         if let Some(Ok(v)) = self.full.take()
             && Instant::now() <= self.until
         {
-            self.error.clear();
+            self.preview_error.clear();
             self.post = Some(v);
             return true;
         }
@@ -240,6 +243,7 @@ pub fn upload(
 pub fn open(s: &mut State, files: &[PathBuf]) {
     let Some(w) = &s.wake else { return };
     let draft = s.add.get_or_insert_with(|| Draft::new(w));
+    draft.error.clear();
     draft.files.extend(files.iter().map(|path| {
         let extension = path
             .extension()
@@ -259,8 +263,36 @@ pub fn open(s: &mut State, files: &[PathBuf]) {
         }
     }));
 }
+fn paste_files(s: &mut State, content: &rune::ClipboardContent) -> bool {
+    if !content.files().is_empty() {
+        open(s, content.files());
+        return true;
+    }
+    let Some(image) = content.image() else {
+        return false;
+    };
+    let bytes: Arc<[u8]> = image.png().into();
+    let thumbnail = s
+        .images
+        .as_ref()
+        .map(|images| images.png_thumbnail(bytes.clone()));
+    let draft = s.add.as_mut().unwrap();
+    draft.error.clear();
+    draft.files.push(Attachment {
+        bytes: Some(bytes.len() as u64),
+        source: FileSource::Png(bytes),
+        thumbnail,
+    });
+    true
+}
+
 pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
     let t = tok::theme(true);
+    let error = if d.files.is_empty() && d.error.is_empty() {
+        &d.preview_error
+    } else {
+        &d.error
+    };
     let can_save = !d.saving && (d.valid_link() || !d.files.is_empty());
     let attach = el()
         .key("add-files")
@@ -280,7 +312,11 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
                 |s: &mut State, result, _| match result {
                     Ok(Some(files)) => open(s, &files),
                     Ok(None) => {}
-                    Err(e) => s.error = e.to_string(),
+                    Err(e) => {
+                        if let Some(d) = &mut s.add {
+                            d.error = e.to_string();
+                        }
+                    }
                 },
             );
         });
@@ -308,33 +344,13 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         .autofocus()
         .grow(1.)
         .shrink()
-        .h(22.)
+        .h(36.)
+        .single_line()
         .label("Link")
         .placeholder("Paste a link to add", t.text_secondary.alpha(0.72))
         .color(t.text)
         .on_edit(|s: &mut State| &mut s.add.as_mut().unwrap().url)
-        .on_input_paste(|s: &mut State, content, _| {
-            if !content.files().is_empty() {
-                open(s, content.files());
-                return true;
-            }
-            let Some(image) = content.image() else {
-                return false;
-            };
-            let bytes: Arc<[u8]> = image.png().into();
-            let thumbnail = s
-                .images
-                .as_ref()
-                .map(|images| images.png_thumbnail(bytes.clone()));
-            let draft = s.add.as_mut().unwrap();
-            draft.error.clear();
-            draft.files.push(Attachment {
-                bytes: Some(bytes.len() as u64),
-                source: FileSource::Png(bytes),
-                thumbnail,
-            });
-            true
-        })
+        .on_input_paste(|s: &mut State, content, _| paste_files(s, content))
         .on_input_change(|s: &mut State, _| {
             let d = s.add.as_mut().unwrap();
             d.plugin = None;
@@ -395,7 +411,7 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
-    if d.files.is_empty() && d.error.is_empty() {
+    if d.files.is_empty() && error.is_empty() {
         let video = Url::parse(d.url.text.trim()).ok().is_some_and(|url| {
             url.host_str().is_some_and(|host| {
                 ["youtube.com", "youtu.be", "vimeo.com", "tiktok.com"]
@@ -456,19 +472,24 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
                 .gap(12.)
                 .child(thumb)
                 .child(info)
-                .child(button("Remove", false, move |s| {
-                    if let Some(d) = &mut s.add {
-                        d.files.remove(i);
-                    }
-                })),
+                .child(
+                    button("Remove", false, move |s| {
+                        if let Some(d) = &mut s.add {
+                            d.files.remove(i);
+                            d.error.clear();
+                        }
+                    })
+                    .key(format!("add-remove-{i}"))
+                    .role("button")
+                    .label("Remove attachment"),
+                ),
         );
     }
 
-    if !d.error.is_empty() {
-        contents =
-            contents.child(text(d.error.clone()).color(rune::color::hex("#ff6467").unwrap()));
+    if !error.is_empty() {
+        contents = contents.child(text(error.clone()).color(rune::color::hex("#ff6467").unwrap()));
     }
-    if d.valid_link() || !d.error.is_empty() || !d.files.is_empty() {
+    if d.valid_link() || !error.is_empty() || !d.files.is_empty() {
         let divider = if d.saving && !d.files.is_empty() {
             el().role("progressbar")
                 .label(format!("Uploading {}%", d.progress))
@@ -489,7 +510,10 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         "Add a link",
         "open-add",
         col().items_center().pt(size.1 * 0.12),
-        panel,
+        panel.on_drop_files(|s: &mut State, files, _| open(s, files))
+            .on_paste_content(|s: &mut State, content, _| {
+                paste_files(s, content);
+            }),
         false,
         |s| s.add = None,
     )
