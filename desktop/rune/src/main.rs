@@ -531,19 +531,17 @@ fn item(s: &State, v: &Value, width: f32) -> El {
             let card = cards::render_media(&node, &ctx, active, move |s: &mut State, a| {
                 s.act(&target, a)
             });
-            if s.detail.as_ref().is_some_and(|d| std::ptr::eq(v, d)) {
+            if s.detail.as_ref().is_some_and(|d| std::ptr::eq(v, d))
+                || s.add.as_ref().is_some_and(|draft| draft.is_preview(v))
+            {
                 return col().w(width).child(card);
             }
-            let container = col()
+            return col()
                 .w(width)
                 .padding(14.)
                 .border(1., rune::color::hex("#282828").unwrap())
-                .child(card);
-            return if s.add.is_some() {
-                container
-            } else {
-                container.on_press(move |s: &mut State| s.open(&id))
-            };
+                .child(card)
+                .on_press(move |s: &mut State| s.open(&id));
         }
     }
     let title = [field(v, "title"), field(v, "text"), field(v, "url")]

@@ -22,6 +22,12 @@ pub struct Draft {
     pub error: String,
 }
 impl Draft {
+    pub fn is_preview(&self, value: &Value) -> bool {
+        self.post
+            .as_ref()
+            .is_some_and(|post| std::ptr::eq(post, value))
+    }
+
     pub fn new(w: &rune::Waker) -> Self {
         let preview = Latest::default().debounce(Duration::from_millis(400));
         preview.set_waker(w.clone());
@@ -223,7 +229,7 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         .autofocus()
         .grow(1.)
         .shrink()
-        .h(36.)
+        .h(22.)
         .label("Link")
         .placeholder("Paste a link to add", t.text_secondary.alpha(0.72))
         .color(t.text)
@@ -238,10 +244,10 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
     let mut bar = row()
         .w_full()
         .items_center()
+        .h(62.)
         .gap(12.)
         .pl(20.)
         .pr(12.)
-        .py(13.)
         .child(input)
         .child(attach);
     if let Some(claims) = d
@@ -289,16 +295,30 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
             stick_bottom: false,
         });
     if d.files.is_empty() && d.error.is_empty() {
+        let video = Url::parse(d.url.text.trim()).ok().is_some_and(|url| {
+            url.host_str().is_some_and(|host| {
+                ["youtube.com", "youtu.be", "vimeo.com", "tiktok.com"]
+                    .iter()
+                    .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+            })
+        });
+        let video_height = if video { (width - 42.) * 9. / 16. } else { 0. };
         if let Some(v) = &d.post {
+            contents = contents.min_h(166. + if video { video_height + 10. } else { 0. });
             contents = contents.child(item(s, v, width - 42.));
         } else if d.valid_link() {
+            contents = contents.gap(10.);
             for (w, h) in [
                 (128., 14.),
+                (width - 42., video_height),
                 ((width - 42.) * 0.92, 20.),
                 ((width - 42.) * 0.67, 20.),
                 (width - 42., 16.),
                 ((width - 42.) * 0.8, 16.),
             ] {
+                if h == 0. {
+                    continue;
+                }
                 contents = contents.child(el().size(w, h).radius(4.).fill(t.card_border));
             }
         }
