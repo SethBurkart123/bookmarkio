@@ -27,6 +27,7 @@ pub struct Clip {
     player: Player,
     wake: Waker,
     hover: Rc<Cell<Option<f32>>>,
+    volume_open: Rc<Cell<bool>>,
     frames: Rc<RefCell<Option<rune::Thumbnails>>>,
     last: Cell<Option<(u64, bool, usize, bool)>>,
     controls: Rc<Cell<Instant>>,
@@ -75,13 +76,17 @@ fn time(seconds: f64) -> String {
         format!("{}:{:02}", n / 60, n % 60)
     }
 }
+fn set_volume(p: &Player, value: f32) {
+    p.set_muted(false);
+    p.set_volume(value.clamp(0., 1.));
+}
 fn toggle(p: &Player) {
     if p.is_playing() { p.pause() } else { p.play() }
 }
 fn tool(images: &Images, key: &str, label: &str, icon: &str) -> El {
     el().key(key.to_string())
-        .size(30., 30.)
-        .radius(15.)
+        .size(36., 36.)
+        .radius(18.)
         .center()
         .role("button")
         .label(label.to_owned())
@@ -110,6 +115,7 @@ impl Media {
             player,
             wake,
             hover: Default::default(),
+            volume_open: Default::default(),
             frames: Default::default(),
             last: Default::default(),
             controls: Rc::new(Cell::new(Instant::now())),
@@ -263,8 +269,33 @@ impl Media {
         } else {
             frame.aspect_ratio(ratio).max_h(560.)
         };
+        let compact = width < 512.;
+        let inset = if width >= 672. { 12. } else { 8. };
+        let padding = if compact { 2. } else { 4. };
+        let mute_left = inset + padding + 37.;
+        let volume_bottom = inset + padding + 48.;
         let wake = c.controls.clone();
-        frame = frame.on_pointer_move_local(move |_: &mut S, _, _| wake.set(Instant::now()));
+        let volume_open = c.volume_open.clone();
+        let leave = c.volume_open.clone();
+        frame = frame
+            .on_pointer_move_local(move |_: &mut S, e, _| {
+                wake.set(Instant::now());
+                let from_bottom = e.h - e.y;
+                let height = if volume_open.get() {
+                    volume_bottom + 96.
+                } else {
+                    inset + padding + 36.
+                };
+                volume_open.set(
+                    (mute_left..=mute_left + 36.).contains(&e.x)
+                        && (inset..=height).contains(&from_bottom),
+                );
+            })
+            .on_hover_change(move |_: &mut S, inside, _| {
+                if !inside {
+                    leave.set(false);
+                }
+            });
         if let PlayerState::Failed(message) = p.state() {
             return frame
                 .center()
@@ -312,11 +343,11 @@ impl Media {
                 .linear_gradient(
                     std::f32::consts::PI,
                     [
-                        (0., black.alpha(0.55)),
-                        (0.18, black.alpha(0.48)),
-                        (0.45, black.alpha(0.35)),
-                        (0.56, black.alpha(0.38)),
-                        (0.82, black.alpha(0.53)),
+                        (0., black.alpha(if compact { 0.55 } else { 0. })),
+                        (0.18, black.alpha(if compact { 0.48 } else { 0. })),
+                        (0.45, black.alpha(if compact { 0.35 } else { 0. })),
+                        (0.56, black.alpha(if compact { 0.38 } else { 0.03 })),
+                        (0.82, black.alpha(if compact { 0.53 } else { 0.38 })),
                         (1., black.alpha(0.60)),
                     ],
                 ),
@@ -324,17 +355,18 @@ impl Media {
         let pill = || {
             row()
                 .items_center()
-                .gap(2.)
-                .px(5.)
-                .h(40.)
+                .gap(1.)
+                .px(padding)
+                .h(36. + padding * 2.)
                 .radius(22.)
-                .fill(color("#888888").alpha(0.72))
-                .border(1., color("#ffffff").alpha(0.25))
+                .backdrop_blur(16.)
+                .fill(color("#ffffff").alpha(0.1))
+                .border(1., color("#ffffff").alpha(0.08))
         };
-        let mut top = pill().pin(None, Some(8.), Some(8.), None);
+        let mut secondary = row().items_center().gap(1.);
         if p.can_enter_picture_in_picture() {
             let pic = p.clone();
-            top = top.child(
+            secondary = secondary.child(
                 tool(
                     images,
                     "video-pip",
@@ -351,7 +383,7 @@ impl Media {
             );
         }
         let fs = c.fullscreen.clone();
-        top = top.child(
+        secondary = secondary.child(
             tool(
                 images,
                 "video-fullscreen",
@@ -369,7 +401,7 @@ impl Media {
         let player = p.clone();
         let volume = p.clone();
         let mut bar = pill()
-            .pin(Some(8.), None, Some(8.), Some(8.))
+            .pin(Some(inset), None, Some(inset), Some(inset))
             .child(
                 tool(
                     images,
@@ -525,7 +557,65 @@ impl Media {
                 },
             ),
         );
-        frame.child(top).child(bar)
+        let frame = if compact {
+            frame
+                .child(
+                    pill()
+                        .pin(None, Some(inset), Some(inset), None)
+                        .child(secondary),
+                )
+                .child(bar)
+        } else {
+            frame.child(bar.child(secondary))
+        };
+        if !c.volume_open.get() {
+            return frame;
+        }
+        let level = if p.muted() { 0. } else { p.volume() };
+        let volume = p.clone();
+        let step = p.clone();
+        let set = p.clone();
+        frame.child(
+            el().key("video-volume")
+                .role("slider")
+                .label("Volume")
+                .focusable(true)
+                .range_value(level as f64, 0., 1.)
+                .range_step(0.05)
+                .on_step(move |_: &mut S, n, _| set_volume(&step, step.volume() + n as f32 * 0.05))
+                .on_set_value(move |_: &mut S, v, _| set_volume(&set, v as f32))
+                .on_drag(move |_: &mut S, d: &mut Drag, _| {
+                    if !d.cancelled() {
+                        set_volume(&volume, 1. - (d.y - 18.) / (d.h - 36.).max(1.));
+                    }
+                })
+                .pin(Some(mute_left + 2.), None, None, Some(volume_bottom))
+                .size(32., 96.)
+                .radius(16.)
+                .backdrop_blur(16.)
+                .fill(color("#ffffff").alpha(0.1))
+                .border(1., color("#ffffff").alpha(0.08))
+                .center()
+                .child(
+                    el().w(4.)
+                        .h(72.)
+                        .radius(2.)
+                        .fill(color("#ffffff").alpha(0.3))
+                        .child(
+                            el().pin(Some(0.), None, None, Some(0.))
+                                .w(4.)
+                                .h(72. * level)
+                                .radius(2.)
+                                .fill(color("#ffffff")),
+                        ),
+                )
+                .child(
+                    el().pin(Some(10.), None, None, Some(12. + 60. * level))
+                        .size(12., 12.)
+                        .radius(6.)
+                        .fill(color("#ffffff")),
+                ),
+        )
     }
     pub fn view<S: 'static>(
         &self,
