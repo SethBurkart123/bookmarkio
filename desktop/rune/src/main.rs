@@ -1660,6 +1660,12 @@ fn main() -> Result<(), String> {
                     tx.focus("add-url", true);
                     return true;
                 }
+                rune::Key::Text(k) if (k == "n" || k == "t") && let Some((id, _)) = &s.post_route => {
+                    let field = if k == "n" { "detail-note" } else { "detail-tag-input" };
+                    tx.scroll_into_view_in(format!("detail-scroll-{id}"), field);
+                    tx.focus_when_shown(field, true);
+                    return true;
+                }
                 rune::Key::Text(k) if k == "p" => {
                     notes::navigation::create_root(s, "page");
                     return true;
@@ -1683,6 +1689,7 @@ fn main() -> Result<(), String> {
             return true;
         }
         match &e.key {
+            rune::Key::Escape if tx.focus_within("detail-note") || tx.focus_within("detail-tag-input") => tx.blur(),
             rune::Key::Escape if s.media.is_some() => s.media = None,
             rune::Key::Escape if s.post_route.is_some() => s.close_detail(),
             _ => return false,
