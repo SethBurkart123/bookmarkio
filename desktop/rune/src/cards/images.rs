@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 enum Entry {
-    Loading,
+    Queued { frame: u64, first: Instant },
+    Fetching(usize),
     Ready(Instant, Image),
     Failed(Instant),
 }
@@ -18,7 +19,8 @@ pub struct Images {
     cache: Arc<ImageCache>,
     icons: Mutex<HashMap<(String, u32), Image>>,
     entries: Arc<Mutex<HashMap<ImageKey, Entry>>>,
-    pending: mpsc::SyncSender<String>,
+    pending: mpsc::SyncSender<()>,
+    started: Instant,
     changed: Arc<AtomicBool>,
 }
 
@@ -29,19 +31,20 @@ impl Images {
             let changed = changed.clone();
             let wake = wake.clone();
             Arc::new(move || {
-                changed.store(true, Ordering::Release);
-                wake();
+                if !changed.swap(true, Ordering::AcqRel) {
+                    wake();
+                }
             })
         }));
         let entries = Arc::new(Mutex::new(HashMap::new()));
-        let (pending, receiver) = mpsc::sync_channel::<String>(128);
+        let (pending, receiver) = mpsc::sync_channel::<()>(8);
         let receiver = Arc::new(Mutex::new(receiver));
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(15)))
             .build()
             .into();
         let http = Arc::new(http_images::HttpImages::default());
-        for _ in 0..8 {
+        for worker in 0..8 {
             let http = http.clone();
             let (receiver, cache, entries, wake, agent) = (
                 receiver.clone(),
@@ -52,27 +55,53 @@ impl Images {
             );
             let changed = changed.clone();
             std::thread::spawn(move || {
-                loop {
-                    let request = receiver.lock().unwrap().recv();
-                    let Ok(url) = request else { return };
-                    let bytes = http.fetch(&agent, &url).map(Arc::<[u8]>::from);
-                    let mut entries = entries.lock().unwrap();
-                    // One response supplies every size requested while the download was in flight.
-                    for ((_, size), entry) in entries
-                        .iter_mut()
-                        .filter(|((key, _), e)| key == &url && matches!(e, Entry::Loading))
-                    {
-                        let now = Instant::now();
-                        *entry = match &bytes {
-                            Some(data) => {
-                                Entry::Ready(now, cache.load_scaled(data.clone(), *size as f32, 1.))
+                while { receiver.lock().unwrap().recv() }.is_ok() {
+                    loop {
+                        let url = {
+                            let mut entries = entries.lock().unwrap();
+                            // Finish images in the current viewport first, in original request order.
+                            let next = entries
+                                .iter()
+                                .filter_map(|((url, _), entry)| match entry {
+                                    Entry::Queued { frame, first } => {
+                                        Some((*frame, std::cmp::Reverse(*first), url))
+                                    }
+                                    _ => None,
+                                })
+                                .max()
+                                .map(|(_, _, url)| String::clone(url));
+                            let Some(url) = next else { break };
+                            for ((source, _), entry) in entries.iter_mut() {
+                                if source == &url && matches!(entry, Entry::Queued { .. }) {
+                                    *entry = Entry::Fetching(worker);
+                                }
                             }
-                            None => Entry::Failed(now),
+                            url
                         };
+                        let bytes = http.fetch(&agent, &url).map(Arc::<[u8]>::from);
+                        loop {
+                            let size = entries.lock().unwrap().iter().find_map(
+                                |((source, size), entry)| {
+                                    (source == &url && matches!(entry, Entry::Fetching(owner) if *owner == worker))
+                                        .then_some(*size)
+                                },
+                            );
+                            let Some(size) = size else { break };
+                            // Hashing large attachments in load_scaled must not hold the UI's lookup lock.
+                            let now = Instant::now();
+                            let result = match &bytes {
+                                Some(data) => Entry::Ready(
+                                    now,
+                                    cache.load_scaled(data.clone(), size as f32, 1.),
+                                ),
+                                None => Entry::Failed(now),
+                            };
+                            entries.lock().unwrap().insert((url.clone(), size), result);
+                        }
+                        if !changed.swap(true, Ordering::AcqRel) {
+                            wake();
+                        }
                     }
-                    drop(entries);
-                    changed.store(true, Ordering::Release);
-                    wake();
                 }
             });
         }
@@ -81,6 +110,7 @@ impl Images {
             icons: Mutex::default(),
             entries,
             pending,
+            started: Instant::now(),
             changed,
         }
     }
@@ -94,8 +124,14 @@ impl Images {
         let pixels = ((size * scale).ceil().clamp(1., 4096.) as u32).next_power_of_two();
         let key = (url, pixels);
         let mut entries = self.entries.lock().unwrap();
+        // Virtual rows can be rebuilt by scrolling without rebuilding the root view.
+        let frame = (self.started.elapsed().as_millis() / 16) as u64;
         match entries.get_mut(&key) {
-            Some(Entry::Loading) => return None,
+            Some(Entry::Queued { frame: last, .. }) => {
+                *last = frame;
+                return None;
+            }
+            Some(Entry::Fetching(_)) => return None,
             Some(Entry::Ready(last, image)) => {
                 *last = Instant::now();
                 return Some(image.clone());
@@ -107,20 +143,37 @@ impl Images {
             let oldest = entries
                 .iter()
                 .filter_map(|(key, entry)| match entry {
-                    Entry::Loading => None,
+                    Entry::Fetching(_) => None,
+                    Entry::Queued { frame: last, first } => {
+                        (*last < frame).then_some((key, *first))
+                    }
                     Entry::Ready(time, _) | Entry::Failed(time) => Some((key, *time)),
                 })
                 .min_by_key(|(_, time)| *time)
                 .map(|(key, _)| key.clone());
             if let Some(key) = oldest {
                 entries.remove(&key);
+            } else {
+                return None;
             }
         }
-        let in_flight = entries
-            .iter()
-            .any(|((url, _), e)| url == &key.0 && matches!(e, Entry::Loading));
-        if in_flight || self.pending.try_send(key.0.clone()).is_ok() {
-            entries.insert(key, Entry::Loading);
+        let in_flight = entries.iter().find_map(|((url, _), e)| match e {
+            Entry::Fetching(owner) if url == &key.0 => Some(*owner),
+            _ => None,
+        });
+        entries.insert(
+            key,
+            if let Some(owner) = in_flight {
+                Entry::Fetching(owner)
+            } else {
+                Entry::Queued {
+                    frame,
+                    first: Instant::now(),
+                }
+            },
+        );
+        if in_flight.is_none() {
+            let _ = self.pending.try_send(());
         }
         None
     }
