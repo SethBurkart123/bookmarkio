@@ -23,6 +23,7 @@ try {
       document.documentElement.setAttribute("data-desktop", "");
       await document.fonts.ready;
     });
+    await page.waitForFunction(() => !!document.querySelector("tbody tr[data-row-id] td:nth-child(2)")?.textContent?.trim());
     const web = await rows.evaluateAll(elements => elements.flatMap(el => {
       const { x, y, width, height, bottom } = el.getBoundingClientRect();
       return bottom <= innerHeight ? [{ id: el.getAttribute("data-row-id")!, rect: [x, y, width, height] }] : [];

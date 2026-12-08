@@ -494,7 +494,7 @@ fn scope_button(s: &State, name: &str, scope: String, count: u64) -> El {
             .color(t.text_secondary),
         );
     (if s.scope == scope && s.note_id.is_none() && !s.note_nav.active() {
-        item.fill(t.card)
+        item.fill(rune::color::hex("#1d1d1d").unwrap())
     } else {
         item
     })
@@ -644,7 +644,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .gap(8.)
                 .items_center()
                 .radius(8.)
-                .fill(rune::color::hex("#f5f5f5").unwrap())
+                .fill(rune::color::hex("#f2f2f2").unwrap())
                 .child(text("+").font(tok::type_::TITLE).color(t.bg))
                 .child(text("Add").grow(1.).font(tok::type_::BODY).color(t.bg))
                 .child(
@@ -801,7 +801,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .gap(8.)
         .items_center()
         .radius(8.)
-        .fill(t.card)
+        .fill(rune::color::hex("#1f1f1f").unwrap())
         .child(icons::icon(s, "Search"))
         .child(
             text_input(&s.query, tok::type_::BODY)
@@ -855,7 +855,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         if s.mode == Mode::Grid && !browsing_folder {
             actions = actions.child(library::view_options(s));
         }
-        let mut modes = row().gap(2.).padding(3.).radius(8.).fill(t.card);
+        let mut modes = row().gap(2.).padding(3.).radius(8.).fill(rune::color::hex("#1f1f1f").unwrap());
         for (name, mode, key) in [
             ("Feed", Mode::Feed, "LayoutList"),
             ("Table", Mode::Table, "Table2"),
@@ -869,7 +869,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(icons::icon(s, key));
             modes = modes.child(
                 (if s.mode == mode {
-                    control.fill(t.card_border)
+                    control.fill(rune::color::hex("#313131").unwrap())
                 } else {
                     control
                 })
@@ -895,7 +895,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(search)
                 .child(actions),
         )
-        .child(el().w_full().h(1.).fill(t.card_border));
+        .child(el().w_full().h(1.).fill(rune::color::hex("#282828").unwrap()));
     let available = bar_width;
     let wide = cx.window_size().0 >= 1100.;
     let column = (available - 480.).clamp(420., 680.);
@@ -1002,7 +1002,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .py(8.)
         .pr(8.)
-        .fill(rune::color::hex("#0d0d0d").unwrap());
+        .fill(rune::color::hex("#0c0c0c").unwrap());
     let mut drawer = None;
     if !compact {
         if s.sidebar_open {
@@ -1033,8 +1033,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .radius(12.)
             .clip_rounded(12.)
             .padding(border)
-            .border(border, t.card_border)
-            .fill(rune::color::hex("#171717").unwrap())
+            .border(border, rune::color::hex("#282828").unwrap())
+            .fill(rune::color::hex("#161616").unwrap())
             .child(toolbar)
             .children(
                 (s.note_id.is_none() && !s.note_nav.active())

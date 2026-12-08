@@ -423,7 +423,7 @@ pub fn table_header(s: &State, width: f32) -> El {
         .w(width)
         .h(37.)
         .items_center()
-        .border_sides([0., 0., 1., 0.], rune::color::hex("#303030").unwrap());
+        .border_sides([0., 0., 1., 0.], rune::color::hex("#1a1a1a").unwrap());
     for (key, name, w) in columns(s, width) {
         let active = s.sort == key || s.sort.is_empty() && key == "posted";
         let sortable = matches!(key, "title" | "author" | "posted" | "saved");
@@ -576,7 +576,7 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
         .min_h(37.)
         .py(6.)
         .items_center()
-        .border_sides([0., 0., 1., 0.], rune::color::hex("#202020").unwrap());
+        .border_sides([0., 0., 1., 0.], rune::color::hex("#1a1a1a").unwrap());
     for (key, _, w) in columns(s, width) {
         let mut cell = row()
             .w(w)
