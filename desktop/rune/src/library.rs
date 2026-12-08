@@ -317,6 +317,35 @@ fn tile(s: &State, v: &Value, card: &Summary<'_>, width: f32) -> El {
     }
     openable(s, tile, v).test_id("bookmark-tile")
 }
+pub fn empty(s: &State, width: f32) -> El {
+    let accounts = s.events.accounts();
+    let filtered = !s.scope.is_empty() || s.library.filter_count() > 0;
+    let query = &s.committed_query;
+    let syncing = accounts.iter().find(|a| field(a, "status") == "syncing");
+    let (icon, description, action) = if let Some(a) = syncing.filter(|_| query.is_empty()) {
+        let id = field(a, "plugin");
+        let name = s.plugins.as_array().and_then(|plugins| plugins.iter().find(|p| field(p, "id") == id))
+            .and_then(|p| p["name"].as_str()).unwrap_or(id);
+        (rune_kit::Spinner::new().size(16.).build(&Kit::neutral(true)), format!("Syncing {name}"), None)
+    } else if filtered || !query.is_empty() {
+        let title = if query.is_empty() { "No posts match".into() } else { format!("No posts match “{query}”") };
+        (icons::icon(s, "Search"), title, filtered.then(|| button("Clear filters", false, |s| {
+            s.library.clear_filters();
+            s.choose(String::new());
+        })))
+    } else if accounts.is_empty() {
+        (icons::icon(s, "Plug"), "Nothing saved yet".into(), Some(button("Connect a platform", true, |s| s.settings.open(&s.base))))
+    } else {
+        (icons::icon(s, "BookOpen"), "Nothing here yet".into(), None)
+    };
+    let theme = tok::theme(true);
+    let mut notice = col().w(width).pt(if s.mode == Mode::Grid { 64. } else { 48. }).pb(48.).gap(16.).items_center();
+    if s.mode == Mode::Table { notice = notice.grow(1.).justify_center(); }
+    notice.child(el().size(36., 36.).radius(12.).center().fill(theme.card).child(icon))
+        .child(text(description).font(TextStyle::new(14., 400.).lh(20.)).color(theme.text_secondary))
+        .children(action)
+}
+
 pub(super) fn grid_columns(s: &State, width: f32) -> usize {
     let size = SIZES[s.library.layout.step.min(SIZES.len() - 1)];
     (((width - GAP) / (size + GAP)).floor() as usize).max(1)

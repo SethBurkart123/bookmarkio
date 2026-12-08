@@ -590,6 +590,9 @@ fn item(s: &State, v: &Value, width: f32) -> El {
     content.w(width).on_press(move |s: &mut State| s.open(&id))
 }
 fn timeline(s: &State, mut list: El, width: f32) -> El {
+    if s.items.is_empty() && !s.busy && s.error.is_empty() {
+        return list.child(library::empty(s, width));
+    }
     if s.mode == Mode::Grid {
         list = list.child(library::grid(s, width));
     } else {
