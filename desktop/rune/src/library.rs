@@ -16,8 +16,8 @@ const COLUMNS: [(&str, &str, f32, f32); 5] = [
     ("author", "Author", 160., 560.),
     ("collections", "Collections", 160., 760.),
     ("tags", "Tags", 200., 900.),
-    ("posted", "Posted", 96., 0.),
-    ("saved", "Saved", 96., 0.),
+    ("posted", "Posted", 112., 0.),
+    ("saved", "Saved", 112., 0.),
 ];
 
 #[derive(Serialize, Deserialize)]
@@ -202,7 +202,13 @@ fn openable(s: &State, e: El, v: &Value) -> El {
         .label(title(v).to_owned())
         .cursor(rune::Cursor::Pointer)
         .hover_fill(rune::color::hex("#202020").unwrap())
-        .on_press(move |s: &mut State| s.open(&id))
+        .on_press(move |s: &mut State| {
+            if s.mode == Mode::Table && s.detail.as_ref().is_some_and(|v| field(v, "id") == id) {
+                s.close_detail();
+            } else {
+                s.open(&id)
+            }
+        })
 }
 fn tags(v: &Value) -> El {
     let mut line = row().items_center().gap(4.).h(24.).clip_rounded(0.);
@@ -370,7 +376,7 @@ pub fn view_options(s: &State) -> El {
 fn columns(s: &State, width: f32) -> Vec<(&'static str, &'static str, f32)> {
     let mut fields = Vec::new();
     if s.scope.is_empty() {
-        fields.push(("platform", "", 36.));
+        fields.push(("platform", "", 40.));
     }
     let layout = &s.library.layout;
     let mut visible = COLUMNS
@@ -384,7 +390,7 @@ fn columns(s: &State, width: f32) -> Vec<(&'static str, &'static str, f32)> {
             )
         })
         .collect::<Vec<_>>();
-    let available = (width - if fields.is_empty() { 0. } else { 36. } - 72.).max(64.);
+    let available = (width - if fields.is_empty() { 0. } else { 40. } - 72.).max(64.);
     let fixed: f32 = visible.iter().map(|c| c.2).sum();
     if fixed > available - 64. {
         let scale = ((available - 64.) / fixed).clamp(0., 1.);

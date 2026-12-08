@@ -2,11 +2,13 @@ mod add;
 mod backend;
 mod cards;
 mod detail;
+mod dialog;
 mod events;
 mod icons;
 mod library;
 mod notes;
 mod pdf;
+mod search_menu;
 mod settings;
 use rune::{AppSpec, Cx, El, Latest, ScrollSpec, TextEdit, col, el, row, text, text_input, tok};
 use serde_json::Value;
@@ -54,8 +56,12 @@ struct State {
     post_note: TextEdit,
     post_tags: TextEdit,
     post_update: Latest<Result<Value, String>>,
+    search_open: bool,
+    search_index: Option<usize>,
     search_at: Option<std::time::Instant>,
     images: Option<cards::Images>,
+    sidebar_open: bool,
+    folded: HashSet<String>,
     expanded: HashSet<String>,
     sort: &'static str,
     desc: bool,
@@ -108,7 +114,15 @@ impl State {
                 .map(|v| (offset, v))
         });
     }
+    fn search(&mut self) {
+        if self.note_nav.active() || self.note_id.is_some() || self.detail.is_some() {
+            self.choose(self.scope.clone());
+        } else {
+            self.load(0)
+        }
+    }
     fn choose(&mut self, scope: String) {
+        self.sidebar_open = false;
         self.play_request.cancel();
         self.playing = false;
         self.selected.cancel();
@@ -122,6 +136,7 @@ impl State {
         self.load(0);
     }
     fn open_note(&mut self, id: &str) {
+        self.sidebar_open = false;
         self.play_request.cancel();
         self.playing = false;
         self.selected.cancel();
@@ -133,6 +148,15 @@ impl State {
         let mut url = self.base.join("api/pages/").unwrap();
         url.path_segments_mut().unwrap().pop_if_empty().push(id);
         self.note_request.request(url, get);
+    }
+    fn close_detail(&mut self) {
+        self.save_post_note();
+        self.selected.cancel();
+        self.play_request.cancel();
+        self.playing = false;
+        self.media = None;
+        self.play_target = None;
+        self.detail = None;
     }
     fn save_post_note(&mut self) {
         if self
@@ -309,14 +333,55 @@ fn button(label: &str, active: bool, action: impl Fn(&mut State) + 'static) -> E
 }
 fn scope_button(s: &State, name: &str, scope: String, count: u64) -> El {
     let t = tok::theme(true);
+    let platform = s.facets["plugins"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| field(p, "id") == scope);
+    let can_fold = platform
+        .and_then(|p| {
+            p["collections"]
+                .as_array()
+                .map(|c| !c.is_empty() && !(c.len() == 1 && c[0]["count"] == p["count"]))
+        })
+        .unwrap_or(false);
+    let glyph = if can_fold {
+        let id = scope.clone();
+        el().size(16., 16.)
+            .child(icons::scope(s, &scope).group_opacity(1., 0.))
+            .child(
+                icons::icon(
+                    s,
+                    if s.folded.contains(&id) {
+                        "ChevronRight"
+                    } else {
+                        "ChevronDown"
+                    },
+                )
+                .pin(Some(0.), Some(0.), None, None)
+                .group_opacity(0., 1.),
+            )
+            .label(format!("Toggle {name} collections"))
+            .on_press(move |s: &mut State| {
+                if !s.folded.remove(&id) {
+                    s.folded.insert(id.clone());
+                }
+                let _ =
+                    rune::prefs::Prefs::open("Bookmarkio.Rune").set("foldedPlatforms", &s.folded);
+            })
+    } else {
+        icons::scope(s, &scope)
+    };
     let item = row()
+        .key(format!("scope-{scope}"))
+        .hover_group()
         .h(32.)
         .w_full()
         .items_center()
         .px(8.)
         .gap(8.)
         .radius(7.)
-        .child(icons::scope(s, &scope))
+        .child(glyph)
         .child(
             text(name.to_string())
                 .grow(1.)
@@ -324,16 +389,29 @@ fn scope_button(s: &State, name: &str, scope: String, count: u64) -> El {
                 .color(t.text),
         )
         .child(
-            text(count.to_string())
-                .font(tok::type_::LABEL)
-                .color(t.text_secondary),
+            text(
+                count
+                    .to_string()
+                    .as_bytes()
+                    .rchunks(3)
+                    .rev()
+                    .map(|v| std::str::from_utf8(v).unwrap())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+            .font(tok::type_::LABEL)
+            .color(t.text_secondary),
         );
-    (if s.scope == scope {
+    (if s.scope == scope && s.note_id.is_none() && !s.note_nav.active() {
         item.fill(t.card)
     } else {
         item
     })
-    .on_press(move |s: &mut State| s.choose(scope.clone()))
+    .hover_fill(t.card)
+    .on_press(move |s: &mut State| {
+        s.query = TextEdit::new("");
+        s.choose(scope.clone())
+    })
 }
 fn item(s: &State, v: &Value, width: f32) -> El {
     let t = tok::theme(true);
@@ -412,7 +490,7 @@ fn timeline(s: &State, mut list: El, width: f32) -> El {
         if table {
             list = list.child(library::table_header(s, width));
         }
-        if s.busy {
+        if s.busy && s.items.is_empty() {
             list = list.child(text("Loading…").color(tok::theme(true).text_secondary));
         }
         list = list.child(
@@ -444,34 +522,69 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let scroll = ScrollSpec {
         stick_bottom: false,
     };
-    let mut sidebar = col()
-        .w(232.)
-        .h_full()
-        .padding(10.)
-        .gap(4.)
-        .scroll(scroll)
+    let header = col()
+        .w_full()
+        .px(4.)
+        .pb(8.)
+        .gap(8.)
+        .pt(if cx.is_full_screen() { 0. } else { 32. })
+        .window_drag()
         .child({
             let asset = include_str!("../../../brand/final/lockup-horizontal-on-dark.svg");
-            let mut brand = el().size(145., 30.).label("Bookmarkio");
+            let mut brand = el().size(145., 25.).label("Bookmarkio");
             if let Some(images) = &s.images {
                 let image = images.svg(asset, 145., 2.);
                 brand = brand.pixels_fit(image.pixels(), rune::SurfaceFit::Fit);
             }
-            brand
+            row().h(32.).px(8.).items_center().child(brand)
         })
         .child(
             row()
-                .h(34.)
-                .items_center()
+                .key("open-add")
+                .label("Add")
+                .h(32.)
                 .px(10.)
+                .gap(8.)
+                .items_center()
                 .radius(8.)
                 .fill(rune::color::hex("#f5f5f5").unwrap())
-                .child(text("＋  Add").color(rune::color::hex("#161616").unwrap()))
-                .on_press_tx(|s: &mut State, tx| {
-                    add::open(s, &[]);
-                    tx.focus("add-url", true);
+                .child(text("+").font(tok::type_::TITLE).color(t.bg))
+                .child(text("Add").grow(1.).font(tok::type_::BODY).color(t.bg))
+                .child(
+                    text("A")
+                        .font(tok::type_::LABEL)
+                        .color(rune::color::hex("#676767").unwrap()),
+                )
+                .on_press_tx(|_: &mut State, tx| {
+                    let menu = rune::PopupMenu::new()
+                        .item(
+                            rune::PopupItem::new("link", "Link")
+                                .symbol("link")
+                                .key_equivalent("a".parse().unwrap()),
+                        )
+                        .item(
+                            rune::PopupItem::new("page", "Page")
+                                .symbol("doc.text")
+                                .key_equivalent("p".parse().unwrap()),
+                        )
+                        .item(rune::PopupItem::new("folder", "Folder").symbol("folder"));
+                    tx.popup_menu(menu, "open-add", |s: &mut State, result, tx| match result {
+                        Some("link") => {
+                            s.sidebar_open = false;
+                            add::open(s, &[]);
+                            tx.focus("add-url", true);
+                        }
+                        Some(kind) => notes::navigation::create_root(s, kind),
+                        None => {}
+                    });
                 }),
-        )
+        );
+    let mut sidebar = col()
+        .key("sidebar-scroll")
+        .w_full()
+        .px(4.)
+        .pt(8.)
+        .scroll(scroll)
         .child(scope_button(
             s,
             "All posts",
@@ -483,7 +596,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .filter_map(|p| p["count"].as_u64())
                 .sum(),
         ))
-        .child(notes::navigation::sidebar(s));
+        .child(notes::navigation::sidebar(s).key("notes-tree"));
     for p in s.facets["plugins"].as_array().into_iter().flatten() {
         let id = field(p, "id");
         sidebar = sidebar.child(scope_button(
@@ -492,90 +605,146 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             id.into(),
             p["count"].as_u64().unwrap_or(0),
         ));
-        for c in p["collections"].as_array().into_iter().flatten() {
-            sidebar = sidebar.child(el().pl(18.).child(scope_button(
-                s,
-                field(c, "name"),
-                format!("{id}/{}", field(c, "name")),
-                c["count"].as_u64().unwrap_or(0),
-            )));
+        let collections = p["collections"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if s.folded.contains(id)
+            || (collections.len() == 1 && collections[0]["count"] == p["count"])
+        {
+            continue;
+        }
+        for c in collections {
+            sidebar = sidebar.child(
+                el().key(format!("collection-{id}-{}", field(c, "name")))
+                    .pl(18.)
+                    .child(scope_button(
+                        s,
+                        field(c, "name"),
+                        format!("{id}/{}", field(c, "name")),
+                        c["count"].as_u64().unwrap_or(0),
+                    )),
+            );
         }
     }
     let sidebar = col()
         .w(232.)
         .h_full()
+        .child(header)
         .child(sidebar.grow(1.).shrink())
         .child(
             row()
+                .key("open-settings")
                 .h(42.)
                 .items_center()
                 .gap(8.)
                 .px(10.)
                 .child(icons::icon(s, "Settings"))
                 .child(text("Settings").color(t.text))
-                .on_press(|s: &mut State| s.settings.open(&s.base)),
+                .on_press(|s: &mut State| {
+                    s.sidebar_open = false;
+                    s.settings.open(&s.base)
+                }),
         );
-    let crumb = s
-        .note_id
-        .as_ref()
-        .and_then(|id| s.pages.as_array()?.iter().find(|p| field(p, "id") == id));
-    let mut toolbar =
-        row()
-            .items_center()
-            .gap(5.)
-            .h(50.)
-            .px(12.)
-            .children(crumb.map(|p| {
-                text(format!("Notes   ›   {}", field(p, "title"))).color(t.text_secondary)
-            }))
-            .child(el().grow(1.))
-            .child(
-                text_input(&s.query, tok::type_::BODY)
-                    .key("search")
-                    .label("Search")
-                    .w((cx.window_size().0 * 0.4).min(530.))
-                    .h(34.)
-                    .px(12.)
-                    .radius(8.)
-                    .fill(t.card)
-                    .color(t.text)
-                    .placeholder("Search", t.text_secondary)
-                    .on_edit(|s: &mut State| &mut s.query)
-                    .on_input_change(|s: &mut State, tx| {
-                        let delay = std::time::Duration::from_millis(220);
-                        s.search_at = Some(std::time::Instant::now() + delay);
-                        tx.wake_after(delay);
-                    })
-                    .on_submit(|s: &mut State, _| {
-                        s.search_at = None;
-                        s.load(0)
-                    }),
-            )
-            .child(el().grow(1.));
-    if s.note_id.is_none() {
-        toolbar = toolbar.child(library::filter_button(s));
-        if s.mode == Mode::Grid {
-            toolbar = toolbar.child(library::view_options(s));
+    let mut breadcrumb = row().items_center().gap(4.);
+    for (i, (id, name)) in notes::navigation::breadcrumbs(s).into_iter().enumerate() {
+        if i > 0 {
+            breadcrumb = breadcrumb.child(icons::icon(s, "ChevronRight"));
         }
-        for (name, mode) in [
-            ("Feed", Mode::Feed),
-            ("Table", Mode::Table),
-            ("Grid", Mode::Grid),
+        breadcrumb = breadcrumb.child(
+            text(name)
+                .font(tok::type_::BODY)
+                .color(t.text_secondary)
+                .on_press(move |s: &mut State| notes::navigation::open(s, &id)),
+        );
+    }
+    let compact = cx.window_size().0 < 768.;
+    let bar_width = (cx.window_size().0 - if compact { 16. } else { 248. }).max(180.);
+    if compact {
+        breadcrumb = row().child(
+            el().key("open-sidebar")
+                .label("Open sidebar")
+                .size(32., 32.)
+                .center()
+                .child(icons::icon(s, "LayoutList"))
+                .on_press(|s: &mut State| s.sidebar_open = true),
+        );
+    }
+    let field_width = (bar_width - 312.).clamp(96., 512.);
+    let side_width = ((bar_width - field_width - 48.) / 2.).max(0.);
+    let search = row()
+        .key("search-box")
+        .w(field_width)
+        .h(32.)
+        .px(8.)
+        .gap(8.)
+        .items_center()
+        .radius(8.)
+        .fill(t.card)
+        .child(icons::icon(s, "Search"))
+        .child(
+            text_input(&s.query, tok::type_::BODY)
+                .key("search")
+                .label("Search")
+                .grow(1.)
+                .shrink()
+                .h(20.)
+                .color(t.text)
+                .placeholder("Search", t.text_secondary)
+                .on_focus_change(|s: &mut State, focused, _| {
+                    if focused {
+                        s.search_open = true;
+                    }
+                    s.search_index = None;
+                })
+                .on_key_preview(search_menu::keyboard)
+                .on_edit(|s: &mut State| &mut s.query)
+                .on_input_change(|s: &mut State, tx| {
+                    s.search_open = true;
+                    s.search_index = None;
+                    let delay = std::time::Duration::from_millis(220);
+                    s.search_at = Some(std::time::Instant::now() + delay);
+                    tx.wake_after(delay);
+                })
+                .on_submit(|s: &mut State, tx| {
+                    tx.blur();
+                    s.search_open = false;
+                    s.search_at = None;
+                    s.search()
+                }),
+        )
+        .child(
+            el().size(19., 20.)
+                .radius(4.)
+                .border(1., t.card_border)
+                .center()
+                .child(text("/").font(tok::type_::LABEL).color(t.text_secondary)),
+        );
+    let mut actions = row()
+        .w(side_width)
+        .gap(8.)
+        .items_center()
+        .child(el().grow(1.));
+    if s.note_id.is_none() && !s.note_nav.browsing_graph() {
+        actions = actions.child(library::filter_button(s));
+        if s.mode == Mode::Grid {
+            actions = actions.child(library::view_options(s));
+        }
+        let mut modes = row().gap(2.).padding(3.).radius(8.).fill(t.card);
+        for (name, mode, key) in [
+            ("Feed", Mode::Feed, "LayoutList"),
+            ("Table", Mode::Table, "Table2"),
+            ("Grid", Mode::Grid, "Grid2X2"),
         ] {
-            let key = match mode {
-                Mode::Feed => "LayoutList",
-                Mode::Table => "Table2",
-                Mode::Grid => "Grid2X2",
-            };
             let control = el()
-                .size(29., 29.)
+                .size(26., 26.)
                 .radius(5.)
                 .center()
                 .label(name)
                 .child(icons::icon(s, key));
-            toolbar = toolbar.child(
+            modes = modes.child(
                 (if s.mode == mode {
-                    control.fill(t.card)
+                    control.fill(t.card_border)
                 } else {
                     control
                 })
@@ -585,39 +754,74 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }),
             );
         }
+        actions = actions.child(modes);
     }
-    let available = (cx.window_size().0 - 268.).max(220.);
-    let pane_width = if available > 850. {
-        available * 0.55
-    } else {
+    let toolbar = col()
+        .w_full()
+        .child(
+            row()
+                .window_drag()
+                .h(48.)
+                .px(12.)
+                .gap(12.)
+                .items_center()
+                .child(breadcrumb.w(side_width).shrink().clip_rounded(0.))
+                .child(search)
+                .child(actions),
+        )
+        .child(el().w_full().h(1.).fill(t.card_border));
+    let available = bar_width;
+    let wide = cx.window_size().0 >= 1100.;
+    let column = (available - 480.).clamp(420., 680.);
+    let pane_width = if wide {
+        available - column
+    } else if compact {
         available
+    } else {
+        available.min(560.)
     };
-    let split = s.detail.is_some() && s.note_id.is_none() && available > 850.;
+    let split = s.detail.is_some() && s.note_id.is_none() && wide;
     let feed_width = if split && s.mode != Mode::Table {
-        available - pane_width
+        column
     } else {
         available
     };
     let width = if s.mode == Mode::Feed {
-        feed_width.min(550.)
+        if wide { column } else { available.min(680.) }
     } else {
         feed_width
     };
     let mut list = col()
-        .key("bookmarks")
+        .key(
+            s.note_id
+                .as_deref()
+                .or_else(|| s.note_nav.folder_id())
+                .unwrap_or(if s.note_nav.browsing_graph() {
+                    "note-graph"
+                } else {
+                    "bookmarks"
+                })
+                .to_owned(),
+        )
         .grow(1.)
         .shrink()
         .w_full()
         .items_center()
         .scroll(scroll)
         .on_scroll_tail_gap_if(600., |s: &mut State, far| {
-            if !far && s.more && !s.busy && s.note_id.is_none() && s.detail.is_none() {
+            if !far
+                && !s.note_nav.active()
+                && s.more
+                && !s.busy
+                && s.note_id.is_none()
+                && s.detail.is_none()
+            {
                 s.load(s.items.len());
                 return true;
             }
             false
         });
-    if let Some(panel) = notes::navigation::panel(s, available) {
+    if let Some(panel) = notes::navigation::panel(s, available, cx.window_size().1 - 74.) {
         list = list.child(panel);
     } else if s.note_id.is_some() && s.note_request.is_pending() {
         list = list.child(text("Loading…").color(t.text_secondary));
@@ -638,46 +842,116 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         list = timeline(s, list, width);
         if s.mode == Mode::Table {
-            let mut table = el().grow(1.).shrink().min_h(0.).w_full().child(
-                list.pin(Some(0.),Some(0.),Some(0.),Some(0.)));
-            if let Some(v) = &s.detail {
-                table = table.child(detail::view(s,v,pane_width).pin(None,Some(0.),Some(0.),Some(0.)));
+            let mut table = el().grow(1.).shrink().min_h(0.).w_full().child(list.pin(
+                Some(0.),
+                Some(0.),
+                Some(0.),
+                Some(0.),
+            ));
+            if let Some(v) = &s.detail
+                && wide
+            {
+                table = table.child(detail::view(s, v, pane_width).pin(
+                    None,
+                    Some(0.),
+                    Some(0.),
+                    Some(0.),
+                ));
             }
             list = table;
-        } else if let Some(v) = &s.detail {
-            let pane = detail::view(s,v,pane_width);
-            list = if split { row().grow(1.).shrink().min_h(0.).w_full().child(list.w(feed_width)).child(pane) }
-                   else { pane.grow(1.).shrink() };
+        } else if let Some(v) = &s.detail
+            && wide
+        {
+            let pane = detail::view(s, v, pane_width);
+            list = row()
+                .grow(1.)
+                .shrink()
+                .min_h(0.)
+                .w_full()
+                .child(list.w(feed_width))
+                .child(pane);
         }
     }
     if !s.error.is_empty() {
         list = list.child(text(s.error.clone()).color(t.text));
     }
     let mut filter_layer = Vec::new();
-    let mut root = row()
+    let mut shell = row()
+        .key("app-shell")
         .w_full()
         .h_full()
         .padding(8.)
-        .fill(rune::color::hex("#0d0d0d").unwrap())
-        .child(sidebar)
-        .child(
-            col()
-                .grow(1.)
-                .shrink()
-                .h_full()
-                .radius(12.)
-                .fill(rune::color::hex("#171717").unwrap())
-                .child(toolbar)
-                .children(library::filters(s, &mut filter_layer))
-                .child(list),
+        .fill(rune::color::hex("#0d0d0d").unwrap());
+    let mut drawer = None;
+    if !compact {
+        shell = shell.child(sidebar);
+    } else if s.sidebar_open {
+        let mut layer = Vec::new();
+        rune_kit::headless::Dialog::new("sidebar")
+            .open(true)
+            .label("Sidebar")
+            .focus_return("open-sidebar")
+            .scrim(el().fill(rune::Color::BLACK.alpha(0.46)))
+            .layer_box(row())
+            .content(sidebar.fill(t.bg))
+            .on_close(|s: &mut State| s.sidebar_open = false)
+            .build(&mut layer);
+        drawer = Some(
+            el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                .children(layer),
         );
-    root = root.children(filter_layer);
-    if s.settings.visible {
-        root = root.child(settings::view(s, cx.window_size()));
     }
-    root = root.on_drop_files(|s: &mut State, files, _| add::open(s, files));
-    if let Some(draft) = &s.add {
-        root = root.child(add::view(s, draft));
+    let mut root = shell.child(
+        col()
+            .grow(1.)
+            .shrink()
+            .h_full()
+            .radius(12.)
+            .clip_rounded(12.)
+            .border(1., t.card_border)
+            .fill(rune::color::hex("#171717").unwrap())
+            .child(toolbar)
+            .children(
+                (s.note_id.is_none() && !s.note_nav.active())
+                    .then(|| library::filters(s, &mut filter_layer))
+                    .flatten(),
+            )
+            .child(list),
+    );
+    if compact && !cx.is_full_screen() {
+        // Reserve the standard title bar when the sidebar no longer sits under the traffic lights.
+        root = root.pt(cx.chrome_insets().height.max(32.));
+    }
+    if let Some(drawer) = drawer {
+        root = el()
+            .w_full()
+            .h_full()
+            .child(root.inert().a11y_hidden())
+            .child(drawer);
+    }
+    root = root
+        .children(filter_layer)
+        .children(search_menu::view(s, field_width));
+    if !wide && let Some(v) = &s.detail {
+        let mut layer = Vec::new();
+        let id = field(v, "id");
+        rune_kit::headless::Dialog::new("post-sheet")
+            .label("Post")
+            .open(true)
+            .focus_return(id)
+            .scrim(el().fill(rune::Color::BLACK.alpha(0.4)))
+            .layer_box(row().justify_end())
+            .content(detail::view(s, v, pane_width))
+            .on_close(State::close_detail)
+            .build(&mut layer);
+        root = el()
+            .w_full()
+            .h_full()
+            .child(root.inert().a11y_hidden())
+            .child(
+                el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                    .children(layer),
+            );
     }
     if s.playing {
         root = root.child(
@@ -711,7 +985,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(root.inert().a11y_hidden())
             .child(overlay);
     }
-    root
+    if s.add.is_some() || s.settings.visible {
+        let overlay = match &s.add {
+            Some(draft) => add::view(s, draft, cx.window_size())
+                .on_drop_files(|s: &mut State, files, _| add::open(s, files)),
+            None => settings::view(s, cx.window_size()),
+        };
+        return el()
+            .w_full()
+            .h_full()
+            .child(root.inert().a11y_hidden())
+            .child(overlay);
+    }
+    el().w_full()
+        .h_full()
+        .child(root.on_drop_files(|s: &mut State, files, _| add::open(s, files)))
 }
 fn main() -> Result<(), String> {
     let _backend = backend::Backend::start()?;
@@ -739,8 +1027,14 @@ fn main() -> Result<(), String> {
             post_note: TextEdit::new(""),
             post_tags: TextEdit::new(""),
             post_update: Latest::default(),
+            search_open: false,
+            search_index: None,
             search_at: None,
             images: None,
+            sidebar_open: false,
+            folded: rune::prefs::Prefs::open("Bookmarkio.Rune")
+                .get("foldedPlatforms")
+                .unwrap_or_default(),
             expanded: HashSet::new(),
             sort: "",
             desc: true,
@@ -852,7 +1146,7 @@ fn main() -> Result<(), String> {
         dirty |= s.media.as_ref().is_some_and(|media| media.poll(tx));
         if s.search_at.is_some_and(|t| t <= std::time::Instant::now()) {
             s.search_at = None;
-            s.load(0);
+            s.search();
             dirty = true;
         }
 
@@ -887,7 +1181,9 @@ fn main() -> Result<(), String> {
             match r {
                 Ok(v) => {
                     if let Some(d) = s.detail.as_mut().filter(|d| d["id"] == v["id"]) {
-                        for key in ["tags","note"] { d[key] = v[key].clone(); }
+                        for key in ["tags", "note"] {
+                            d[key] = v[key].clone();
+                        }
                     }
                 }
                 Err(e) => s.error = e,
@@ -977,6 +1273,9 @@ fn main() -> Result<(), String> {
         dirty
     });
     spec.on_key = Some(|s, e, tx| {
+        if s.settings.visible || s.add.is_some() || s.sidebar_open {
+            return false;
+        }
         if let Some(media) = &s.media {
             if media.overlay() {
                 if e.key == rune::Key::Escape {
@@ -989,8 +1288,28 @@ fn main() -> Result<(), String> {
                 }
                 return media.key(e, tx);
             }
-            if !tx.text_focused() && !s.settings.visible && s.add.is_none() && media.key(e, tx) {
+            if !tx.text_focused() && media.key(e, tx) {
                 return true;
+            }
+        }
+        if !tx.text_focused()
+            && !s.settings.visible
+            && s.add.is_none()
+            && !e.mods.cmd
+            && !e.mods.alt
+            && !e.mods.ctrl
+        {
+            match &e.key {
+                rune::Key::Text(k) if k == "a" => {
+                    add::open(s, &[]);
+                    tx.focus("add-url", true);
+                    return true;
+                }
+                rune::Key::Text(k) if k == "p" => {
+                    notes::navigation::create_root(s, "page");
+                    return true;
+                }
+                _ => {}
             }
         }
         if library::keyboard(s, e, tx) {
@@ -1000,16 +1319,9 @@ fn main() -> Result<(), String> {
             rune::Key::Escape if s.media.is_some() => s.media = None,
             rune::Key::Escape if s.add.is_some() => s.add = None,
             rune::Key::Escape if s.settings.visible => s.settings.visible = false,
-            rune::Key::Escape if s.detail.is_some() => {
-                s.selected.cancel();
-                s.detail = None;
-            }
+            rune::Key::Escape if s.detail.is_some() => s.close_detail(),
             rune::Key::Text(key)
-                if key == "/"
-                    && !tx.text_focused()
-                    && s.note_id.is_none()
-                    && !s.settings.visible
-                    && s.add.is_none() =>
+                if key == "/" && !tx.text_focused() && !s.settings.visible && s.add.is_none() =>
             {
                 tx.focus("search", true)
             }

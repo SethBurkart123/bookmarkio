@@ -116,6 +116,7 @@ pub fn create_root(s: &mut State, kind: &str) {
     mutate(s, "POST", None, body);
 }
 pub fn open(s: &mut State, id: &str) {
+    s.sidebar_open = false;
     if find(s, id).is_some_and(folder) {
         s.note_id = None;
         s.note_request.cancel();
@@ -153,6 +154,7 @@ fn mutate(s: &mut State, method: &'static str, id: Option<&str>, body: Value) {
         });
 }
 fn toggle_graph(s: &mut State) {
+    s.sidebar_open = false;
     if !s.note_nav.browsing_graph() {
         s.note_id = None;
         s.note_request.cancel();
@@ -226,6 +228,7 @@ fn page_row(s: &State, p: &Value, depth: usize, inherited: bool, has_children: b
     let expandable = folder(p) || has_children;
     let t = tok::theme(true);
     let mut line = row()
+        .key(format!("note-row-{id}"))
         .hover_group()
         .h(32.)
         .w_full()

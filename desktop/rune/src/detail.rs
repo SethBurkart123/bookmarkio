@@ -19,16 +19,7 @@ pub fn view(s: &State, v: &Value, width: f32) -> El {
         .px(16.)
         .gap(6.)
         .items_center()
-        .child(
-            action(s, "ChevronsRight", "detail-close", "Close").on_press(|s: &mut State| {
-                s.selected.cancel();
-                s.detail = None;
-                s.play_request.cancel();
-                s.playing = false;
-                s.media = None;
-                s.play_target = None;
-            }),
-        )
+        .child(action(s, "ChevronsRight", "detail-close", "Close").on_press(State::close_detail))
         .child(icons::scope(s, field(v, "plugin")));
     for c in v["collections"]
         .as_array()
@@ -160,7 +151,7 @@ pub fn view(s: &State, v: &Value, width: f32) -> El {
             "Saved {}",
             library::date(field(v, "savedAt"))
         )));
-    col()
+    let mut pane = col()
         .key("post-detail")
         .label("Post")
         .w(width)
@@ -178,5 +169,18 @@ pub fn view(s: &State, v: &Value, width: f32) -> El {
                     stick_bottom: false,
                 })
                 .child(content),
-        )
+        );
+    if s.mode == Mode::Table {
+        pane = pane.transition(
+            rune::Transition::asymmetric(
+                rune::Transition::move_edge(rune::Edge::Trailing),
+                rune::Transition::identity(),
+            )
+            .springs(rune::SpringPair::new(
+                rune::Spring::new(0.15, 0.),
+                rune::Spring::NONE,
+            )),
+        );
+    }
+    pane
 }
