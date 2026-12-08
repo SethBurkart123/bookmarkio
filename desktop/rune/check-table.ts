@@ -28,7 +28,11 @@ try {
       const { x, y, width, height, bottom } = el.getBoundingClientRect();
       return bottom <= innerHeight ? [{ id: el.getAttribute("data-row-id")!, rect: [x, y, width, height] }] : [];
     }));
-    await page.screenshot({ path: base + "-web.png" });
+    await page.evaluate(() => Promise.race([
+      Promise.allSettled([...document.images].map(image => image.decode())),
+      new Promise(resolve => setTimeout(resolve, 2000)),
+    ]));
+    await page.screenshot({ path: base + "-web.png", animations: "disabled" });
     await page.close();
     await $`desktop/rune/target/debug/bookmarkio-native --realtime --size ${width + "x800"} --scale 1 --at 2 --snap ${base + "-rune.png"} --tree ${base + ".json"}`
       .env({ ...process.env, RUNE_PREFS_DIR: join(dir, "prefs"), BOOKMARKIO_URL: address.href }).quiet();

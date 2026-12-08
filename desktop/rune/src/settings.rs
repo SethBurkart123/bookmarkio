@@ -75,6 +75,7 @@ impl Settings {
     pub fn platform(&mut self, base: &Url, id: &str) {
         self.select(id);
         self.open(base);
+        self.narrow_pane = true;
     }
     pub fn stop_sync(&mut self, base: &Url, id: &str) {
         self.send(base, "POST", &format!("api/accounts/{id}/cancel"), json!({}));
