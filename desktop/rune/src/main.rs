@@ -625,6 +625,7 @@ fn timeline(s: &State, mut list: El, width: f32) -> El {
     list
 }
 fn view(s: &State, cx: &mut Cx<State>) -> El {
+    cx.press_on_return();
     if let Some(media) = &s.media {
         media.observe_window(cx.is_full_screen());
     }
@@ -758,6 +759,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(
             row()
                 .key("open-settings")
+                .focusable(true)
                 .h(48.)
                 .items_center()
                 .gap(8.)

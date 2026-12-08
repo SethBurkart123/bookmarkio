@@ -46,7 +46,6 @@ fn action(s: &State, icon: &str, key: &str, label: &str) -> El {
         .radius(14.)
         .key(key.to_owned())
         .focusable(true)
-        .press_on_return()
         .label(label.to_owned())
         .child(icons::icon(s, icon))
 }
@@ -104,7 +103,6 @@ pub fn view(s: &State, width: f32) -> El {
                 .role("button")
                 .label("Retry")
                 .focusable(true)
-                .press_on_return()
                 .h(28.)
                 .px(8.)
                 .gap(6.)
