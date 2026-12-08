@@ -1462,10 +1462,9 @@ fn main() -> Result<(), String> {
             let refreshing = std::mem::take(&mut s.refreshing_list);
             match result {
                 Ok(items) if refreshing && items.len() == PAGE && !s.items.is_empty()
-                    && let Some(start) = items.iter().position(|post| post["id"] == s.items[0]["id"])
+                    && let Some(start) = items.iter().position(|post| s.items.iter().any(|old| post["id"] == old["id"]))
                     && s.items.len() >= PAGE - start
-                    && items[start..].iter().zip(&s.items).all(|(new, old)| new["id"] == old["id"])
-                    && items[..start].iter().all(|new| !s.items.iter().any(|old| old["id"] == new["id"])) => {
+                    && items[start..].iter().all(|new| s.items[..PAGE - start].iter().any(|old| old["id"] == new["id"])) => {
                     let mut page = items.into_iter();
                     if start > 0 {
                         s.items.splice(..0, page.by_ref().take(start));
