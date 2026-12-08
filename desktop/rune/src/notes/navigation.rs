@@ -21,10 +21,11 @@ pub struct Navigation {
     expanded: HashSet<String>,
     rename: TextEdit,
     graph: Value,
+    positions: HashMap<String, [f32; 2]>,
     bookmarks: bool,
     pan: [f32; 2],
     zoom_log: f32,
-    loading: Latest<Result<Value, String>>,
+    loading: Latest<Result<(Value, HashMap<String, [f32; 2]>), String>>,
     mutation: Latest<Result<(Value, Option<Value>), String>>,
 }
 impl Navigation {
@@ -99,14 +100,22 @@ fn toggle_graph(s: &mut State) {
             "false"
         },
     );
-    s.note_nav.loading.request(url, get);
+    let pages = s.pages.clone();
+    s.note_nav.loading.request(url, move |url| {
+        let graph = get(url)?;
+        let positions = graph_positions(&graph, &pages);
+        Ok((graph, positions))
+    });
 }
 pub fn poll(s: &mut State) -> bool {
     let mut changed = false;
     if let Some(result) = s.note_nav.loading.take() {
         changed = true;
         match result {
-            Ok(v) => s.note_nav.graph = v,
+            Ok((graph, positions)) => {
+                s.note_nav.graph = graph;
+                s.note_nav.positions = positions;
+            }
             Err(e) => s.error = e,
         }
     }
@@ -411,6 +420,99 @@ pub fn panel(s: &State, width: f32) -> Option<El> {
     }
     Some(pane.child(button("Close", false, |s| s.note_nav.close_panel())))
 }
+fn graph_positions(graph: &Value, pages: &Value) -> HashMap<String, [f32; 2]> {
+    let pages = pages.as_array().into_iter().flatten();
+    let ids: Vec<_> = graph["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(pages.clone().filter(|p| folder(p)))
+        .map(|n| field(n, "id"))
+        .collect();
+    let indices: HashMap<_, _> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let edges: Vec<_> = graph["edges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| (field(e, "from"), field(e, "to")))
+        .chain(pages.map(|p| (field(p, "parentId"), field(p, "id"))))
+        .filter_map(|(a, b)| Some((*indices.get(a)?, *indices.get(b)?)))
+        .collect();
+    let mut points: Vec<_> = (0..ids.len())
+        .map(|i| {
+            let r = 10. * (i as f32 + 0.5).sqrt();
+            let a = i as f32 * 2.39996;
+            [r * a.cos(), r * a.sin()]
+        })
+        .collect();
+    let mut velocity = vec![[0.; 2]; ids.len()];
+    let mut degree = vec![0usize; ids.len()];
+    for &(a, b) in &edges {
+        degree[a] += 1;
+        degree[b] += 1;
+    }
+    for step in 0..90 {
+        let heat = (1. - step as f32 / 90.).powi(2);
+        // A node can only repel neighbors within 200 graph units.
+        let mut buckets: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        for (i, &[x, y]) in points.iter().enumerate() {
+            let cell = ((x / 200.).floor() as i32, (y / 200.).floor() as i32);
+            for bx in cell.0 - 1..=cell.0 + 1 {
+                for by in cell.1 - 1..=cell.1 + 1 {
+                    for &j in buckets.get(&(bx, by)).into_iter().flatten() {
+                        let dx = x - points[j][0];
+                        let dy = y - points[j][1];
+                        let d2 = dx * dx + dy * dy;
+                        if d2 > 40000. {
+                            continue;
+                        }
+                        let f = 400. * heat / d2.max(1.);
+                        velocity[i][0] += dx * f;
+                        velocity[j][0] -= dx * f;
+                        velocity[i][1] += dy * f;
+                        velocity[j][1] -= dy * f;
+                    }
+                }
+            }
+            buckets.entry(cell).or_default().push(i);
+        }
+        for &(i, j) in &edges {
+            let dx = points[j][0] - points[i][0];
+            let dy = points[j][1] - points[i][1];
+            let d = dx.hypot(dy).max(1.);
+            let f = (d - 50.) / d * 0.5 * heat / (degree[i].min(degree[j]) as f32);
+            velocity[i][0] += dx * f;
+            velocity[j][0] -= dx * f;
+            velocity[i][1] += dy * f;
+            velocity[j][1] -= dy * f;
+        }
+        for (p, v) in points.iter_mut().zip(&mut velocity) {
+            for axis in 0..2 {
+                v[axis] = (v[axis] - p[axis] * 0.02 * heat) * 0.6;
+                p[axis] += v[axis];
+            }
+        }
+    }
+    let mut min = [f32::MAX; 2];
+    let mut max = [f32::MIN; 2];
+    for p in &points {
+        for axis in 0..2 {
+            min[axis] = min[axis].min(p[axis]);
+            max[axis] = max[axis].max(p[axis]);
+        }
+    }
+    let scale = ((max[0] - min[0]).max(max[1] - min[1]) * 0.5).max(1.);
+    ids.into_iter()
+        .zip(points)
+        .map(|(id, mut p)| {
+            for axis in 0..2 {
+                p[axis] = (p[axis] - (min[axis] + max[axis]) * 0.5) / scale;
+            }
+            (id.to_owned(), p)
+        })
+        .collect()
+}
+
 fn graph(s: &State, width: f32) -> El {
     let n = &s.note_nav;
     let mut shell = col().w_full().gap(8.).child(
@@ -437,14 +539,14 @@ fn graph(s: &State, width: f32) -> El {
     let (width, height) = (width.max(260.), 540.);
     let radius = f32::min(width - 120., height - 100.) * 0.42 * n.zoom_log.exp();
     let mut points = HashMap::new();
-    for (i, v) in nodes.iter().enumerate() {
-        let angle = i as f32 / nodes.len() as f32 * std::f32::consts::TAU;
-        let r = if nodes.len() == 1 { 0. } else { radius };
+    for v in &nodes {
+        let id = field(v, "id");
+        let [x, y] = n.positions.get(id).copied().unwrap_or_default();
         points.insert(
-            field(v, "id"),
+            id,
             (
-                width / 2. + n.pan[0] + r * angle.cos(),
-                height / 2. + n.pan[1] + r * angle.sin(),
+                width / 2. + n.pan[0] + radius * x,
+                height / 2. + n.pan[1] + radius * y,
             ),
         );
     }
@@ -492,6 +594,7 @@ fn graph(s: &State, width: f32) -> El {
         let id = field(p, "id").to_owned();
         let (x, y) = points[id.as_str()];
         let bookmark = field(p, "kind") == "bookmark";
+        let drag_id = id.clone();
         let item = col()
             .items_center()
             .child(
@@ -507,6 +610,16 @@ fn graph(s: &State, width: f32) -> El {
             )
             .absolute(x - 50., y - 4.)
             .w(100.)
+            .key(format!("graph-node-{id}"))
+            .drag_threshold(4.)
+            .on_drag(move |s: &mut State, d, _| {
+                let pos = s.note_nav.positions.entry(drag_id.clone()).or_default();
+                if matches!(d.phase, rune::Phase::Down) {
+                    d.set_data_xy(*pos);
+                }
+                let [x, y] = d.data_xy();
+                *pos = [x + d.dx / radius, y + d.dy / radius];
+            })
             .on_press(move |s: &mut State| {
                 if bookmark {
                     s.note_nav.close_panel();
