@@ -30,6 +30,9 @@ pub struct Navigation {
     mutation: Latest<Result<(Value, Option<Value>), String>>,
 }
 impl Navigation {
+    pub fn show_folder(&mut self, id: &str) {
+        self.panel = Panel::Folder(id.to_owned());
+    }
     pub fn browsing_graph(&self) -> bool {
         matches!(self.panel, Panel::Graph)
     }
@@ -107,23 +110,120 @@ pub fn breadcrumbs(s: &State) -> Vec<(String, String)> {
     path.reverse();
     path
 }
+pub fn breadcrumb_bar(s: &State) -> El {
+    let mut bar = row().items_center().gap(2.);
+    if s.note_id.is_none() && s.note_nav.folder_id().is_none() {
+        return bar;
+    }
+    let theme = tok::theme(true);
+    let path = breadcrumbs(s);
+    let depth = path.len();
+    for (i, (id, title)) in std::iter::once((String::new(), "Notes".to_owned()))
+        .chain(path)
+        .enumerate()
+    {
+        if depth > 3 && i > 1 && i < depth - 1 {
+            if i == 2 {
+                bar = bar.child(text("…").color(theme.text_secondary));
+            }
+            continue;
+        }
+        if i > 0 {
+            bar = bar.child(crate::icons::icon(s, "ChevronRight"));
+        }
+        let mut crumb = row()
+            .items_center()
+            .h(28.)
+            .px(4.)
+            .gap(4.)
+            .shrink()
+            .min_w(0.)
+            .radius(5.)
+            .hover_fill(theme.card);
+        if let Some(p) = find(s, &id) {
+            let icon = if let Some(icon) = p["icon"].as_str().filter(|i| !i.is_empty()) {
+                text(icon.to_owned())
+            } else {
+                crate::icons::icon(s, if folder(p) { "Folder" } else { "FileText" })
+            };
+            crumb = crumb.child(icon);
+        }
+        bar = bar.child(
+            crumb
+                .key(format!("note-crumb-{id}"))
+                .label(title.clone())
+                .role("button")
+                .focusable(true)
+                .child(
+                    text(title)
+                        .truncate()
+                        .font(tok::type_::BODY)
+                        .color(if i == depth {
+                            theme.text
+                        } else {
+                            theme.text_secondary
+                        }),
+                )
+                .on_press(move |s: &mut State| open(s, &id)),
+        );
+    }
+    bar
+}
+pub fn create_actions(s: &State, compact: bool) -> El {
+    let mut actions = row().items_center().gap(4.);
+    for (kind, label, glyph) in [
+        ("page", "New page", "Plus"),
+        ("folder", "New folder", "FolderPlus"),
+    ] {
+        let parent = s.note_nav.folder_id().map(str::to_owned);
+        let mut item = row()
+            .h(28.)
+            .px(5.)
+            .gap(4.)
+            .items_center()
+            .radius(5.)
+            .hover_fill(tok::theme(true).card)
+            .key(format!("folder-create-{kind}"))
+            .child(crate::icons::icon(s, glyph));
+        if !compact {
+            item = item.child(
+                text(label)
+                    .font(tok::type_::LABEL)
+                    .color(tok::theme(true).text),
+            );
+        }
+        actions = actions.child(
+            item.label(label)
+                .role("button")
+                .focusable(true)
+                .on_press(move |s: &mut State| create(s, parent.as_deref(), kind)),
+        );
+    }
+    actions
+}
 pub fn create_root(s: &mut State, kind: &str) {
-    let body = if kind.eq_ignore_ascii_case("folder") {
+    create(s, None, kind)
+}
+pub fn create(s: &mut State, parent: Option<&str>, kind: &str) {
+    let mut body = if kind.eq_ignore_ascii_case("folder") {
         json!({"kind":"folder","title":"New folder"})
     } else {
         json!({})
     };
+    if let Some(id) = parent.filter(|s| !s.is_empty()) {
+        body["parentId"] = json!(id);
+    }
     mutate(s, "POST", None, body);
 }
 pub fn open(s: &mut State, id: &str) {
     s.sidebar_open = false;
-    if find(s, id).is_some_and(folder) {
+    if id.is_empty() || find(s, id).is_some_and(folder) {
         s.note_id = None;
         s.note_request.cancel();
         s.selected.cancel();
         s.detail = None;
         s.media = None;
-        s.note_nav.panel = Panel::Folder(id.into());
+        s.note_nav.show_folder(id);
     } else {
         s.open_note(id)
     }
@@ -381,7 +481,7 @@ fn folder_contents(s: &State, id: &str, width: f32) -> El {
             .child(crate::icons::icon(s, "Folder"))
             .child(text("Nothing here yet").color(t.text_secondary))
             .child(button("New page", false, move |s| {
-                mutate(s, "POST", None, json!({"parentId":parent}))
+                create(s, Some(&parent), "page")
             }));
     }
     let path = breadcrumbs(s)

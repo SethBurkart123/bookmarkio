@@ -649,18 +649,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     s.settings.open(&s.base)
                 }),
         );
-    let mut breadcrumb = row().items_center().gap(4.);
-    for (i, (id, name)) in notes::navigation::breadcrumbs(s).into_iter().enumerate() {
-        if i > 0 {
-            breadcrumb = breadcrumb.child(icons::icon(s, "ChevronRight"));
-        }
-        breadcrumb = breadcrumb.child(
-            text(name)
-                .font(tok::type_::BODY)
-                .color(t.text_secondary)
-                .on_press(move |s: &mut State| notes::navigation::open(s, &id)),
-        );
-    }
+    let mut breadcrumb = notes::navigation::breadcrumb_bar(s);
     let compact = cx.window_size().0 < 768.;
     let bar_width = (cx.window_size().0 - if compact { 18. } else { 250. }).max(180.);
     if compact {
@@ -673,7 +662,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .on_press(|s: &mut State| s.sidebar_open = true),
         );
     }
-    let field_width = (bar_width - 312.).clamp(96., 512.);
+    let browsing_folder = s.note_nav.folder_id().is_some();
+    let field_width = (bar_width - if browsing_folder { 540. } else { 312. }).clamp(96., 512.);
     let side_width = ((bar_width - field_width - 48.) / 2.).max(0.);
     let search = row()
         .key("search-box")
@@ -729,8 +719,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .items_center()
         .child(el().grow(1.));
     if s.note_id.is_none() && !s.note_nav.browsing_graph() {
-        actions = actions.child(library::filter_button(s));
-        if s.mode == Mode::Grid {
+        if browsing_folder {
+            actions = actions.child(notes::navigation::create_actions(s, compact));
+        } else {
+            actions = actions.child(library::filter_button(s));
+        }
+        if s.mode == Mode::Grid && !browsing_folder {
             actions = actions.child(library::view_options(s));
         }
         let mut modes = row().gap(2.).padding(3.).radius(8.).fill(t.card);
@@ -1094,7 +1088,11 @@ fn main() -> Result<(), String> {
         if let Some(id) = params.get("post") {
             s.open(id);
         } else if let Some(id) = params.get("page") {
-            s.open_note(id);
+            if id == "notes" {
+                notes::navigation::open(s, "");
+            } else {
+                s.open_note(id);
+            }
         }
         s.events.connect(&s.base, w.clone());
         s.reload_navigation();
@@ -1206,6 +1204,13 @@ fn main() -> Result<(), String> {
         if let Some(result) = s.note_request.take() {
             dirty = true;
             match result {
+                Ok(v)
+                    if s.note_id.as_deref() == Some(field(&v, "id"))
+                        && field(&v, "kind") == "folder" =>
+                {
+                    s.note_id = None;
+                    s.note_nav.show_folder(field(&v, "id"));
+                }
                 Ok(v) if s.note_id.as_deref() == Some(field(&v, "id")) => {
                     s.notes = notes::NoteEditor::open(
                         s.base.as_str(),
