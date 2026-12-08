@@ -236,9 +236,16 @@ fn section(label: &str) -> El {
     col().gap(5.).pt(12.).child(heading(label))
 }
 fn nav_section(name: &str) -> El {
-    col().pt(18.).pb(4.).px(8.).child(heading(name))
+    row().mt(18.).h(28.).px(8.).items_center().child(heading(name))
 }
-fn nav(state: &State, name: &str, id: &str) -> El {
+fn show_tab(s: &mut State, id: &str) {
+    s.settings.select(id);
+    if matches!(id, "add-platform" | "add-search" | "connections" | "storage") {
+        s.settings.refresh(&s.base, false);
+    }
+}
+
+fn nav(state: &State, name: &str, id: &str, narrow: bool) -> El {
     let id = id.to_string();
     let key = format!("settings-tab-{id}");
     let icon = match id.as_str() {
@@ -250,25 +257,53 @@ fn nav(state: &State, name: &str, id: &str) -> El {
         _ => icons::scope(state, &id),
     };
     let t = tok::theme(true);
-    let item = row().h(32.).w_full().px(8.).gap(10.).items_center().radius(7.).child(icon).child(
-        text(name.to_string()).font(rune::TextStyle::new(13., 500.)).color(if state.settings.page == id {
-            t.text
-        } else {
-            t.text_secondary
-        }),
-    );
-    (if state.settings.page == id { item.fill(t.card).autofocus() } else { item })
+    let selected = state.settings.page == id;
+    let item =
+        row().h(if narrow { 40. } else { 32. }).w_full().px(8.).gap(10.).items_center().radius(7.).child(icon).child(
+            text(name.to_string()).font(rune::TextStyle::new(13., 500.)).color(if selected {
+                t.text
+            } else {
+                t.text_secondary
+            }),
+        );
+    (if selected { item.fill(t.card).autofocus() } else { item })
         .key(key)
         .role("tab")
+        .a11y_selected(selected)
+        .tab_index(if selected { 0 } else { -1 })
         .label(name)
         .focusable(true)
         .focus_ring(1., 0., rune::color::hex("#477fc5").unwrap())
-        .on_press(move |s: &mut State| {
-            s.settings.select(&id);
-            if matches!(id.as_str(), "add-platform" | "add-search" | "connections" | "storage") {
-                s.settings.refresh(&s.base, false);
+        .on_key_preview(move |_: &mut State, ev, tx| {
+            let key = ev.key.clone();
+            if !matches!(key, rune::Key::Down | rune::Key::Up | rune::Key::Home | rune::Key::End) {
+                return false;
             }
+            tx.read_elements(move |s: &mut State, els, tx| {
+                let tabs: Vec<_> = els
+                    .iter()
+                    .filter(|e| !e.inert && !e.exiting && e.role == "tab")
+                    .filter_map(|e| Some((e.key.as_deref()?.strip_prefix("settings-tab-")?, e.focused)))
+                    .collect();
+                let Some(index) = tabs.iter().position(|(_, focused)| *focused) else { return };
+                let index = match key {
+                    rune::Key::Down => (index + 1) % tabs.len(),
+                    rune::Key::Up => (index + tabs.len() - 1) % tabs.len(),
+                    rune::Key::Home => 0,
+                    _ => tabs.len() - 1,
+                };
+                let id = tabs[index].0;
+                show_tab(s, id);
+                if narrow {
+                    s.settings.narrow_pane = false;
+                }
+                let key = format!("settings-tab-{id}");
+                tx.scroll_into_view_in("settings-navigation", &key);
+                tx.focus(key, true);
+            });
+            true
         })
+        .on_press(move |s: &mut State| show_tab(s, &id))
 }
 fn entry(name: &str, trailing: El) -> El {
     row()
@@ -321,7 +356,10 @@ fn confirm(s: &Settings, name: &str, path: String, payload: Value) -> El {
     if s.confirm == key {
         action("Confirm removal", "DELETE", path, payload)
     } else {
-        button(name, false, move |s| s.settings.confirm = key.clone()).key(format!("confirm-{path}")).role("button").label(name)
+        button(name, false, move |s| s.settings.confirm = key.clone())
+            .key(format!("confirm-{path}"))
+            .role("button")
+            .label(name)
     }
 }
 fn fields(s: &Settings, plugin: &Value) -> El {
@@ -352,26 +390,27 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
     let mut overlays = Vec::new();
     let mut navlist = col()
         .key("settings-navigation")
-        .w(if narrow { (size.0 - 34.).max(1.) } else { 240. })
+        .w(if narrow { (size.0 - 33.).max(1.) } else { 240. })
         .h_full()
         .px(12.)
-        .pt(24.)
+        .pl(13.)
+        .pt(if narrow { 13. } else { 25. })
         .pb(12.)
         .gap(2.)
         .scroll(scroll)
         .fill(rune::color::hex("#101010").unwrap())
         .child(
             row()
-                .h(40.)
+                .h(22.)
                 .items_center()
                 .px(8.)
                 .child(text("Settings").font(rune::TextStyle::new(16., 600.)).color(tok::theme(true).text)),
         )
         .child(nav_section("App"))
-        .child(nav(state, "Storage", "storage"))
-        .child(nav(state, "AI connections", "connections"))
+        .child(nav(state, "Storage", "storage", narrow))
+        .child(nav(state, "AI connections", "connections", narrow))
         .child(nav_section("Search"))
-        .child(nav(state, "Search", "search"));
+        .child(nav(state, "Search", "search", narrow));
     let mut engines: Vec<_> = ["engines", "rerankers"]
         .into_iter()
         .flat_map(|key| values(&s.data.search[key]).iter().map(move |e| (e, key == "rerankers")))
@@ -392,13 +431,17 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
             .on_toggle(move |s: &mut State| send(s, "PUT", "api/search", change.clone()))
             .build(&switch_theme());
         navlist = navlist.child(
-            row().w_full().items_center().child(el().grow(1.).shrink().child(nav(state, title, id))).child(toggle),
+            row()
+                .w_full()
+                .items_center()
+                .child(el().grow(1.).shrink().child(nav(state, title, id, narrow)))
+                .child(toggle),
         );
         if s.page == id {
             name = title.into();
         }
     }
-    navlist = navlist.child(nav(state, "Add search plugin", "add-search"));
+    navlist = navlist.child(nav(state, "Add search plugin", "add-search", narrow));
     let accounts = values(&s.data.accounts);
     let mut plugins = values(&s.data.plugins).to_vec();
     for a in accounts {
@@ -432,10 +475,10 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
         }
         navlist = navlist.child(nav_section(group));
         if group == "Platforms" {
-            navlist = navlist.child(nav(state, "Add platform", "add-platform"));
+            navlist = navlist.child(nav(state, "Add platform", "add-platform", narrow));
         }
         for p in grouped {
-            navlist = navlist.child(nav(state, field(p, "name"), field(p, "id")));
+            navlist = navlist.child(nav(state, field(p, "name"), field(p, "id"), narrow));
         }
     }
     let mut pane_action = None;
