@@ -336,6 +336,86 @@ fn button(label: &str, active: bool, action: impl Fn(&mut State) + 'static) -> E
         .child(text(label.to_string()).font(tok::type_::BODY).color(t.text));
     (if active { item.fill(t.card) } else { item }).on_press(action)
 }
+fn sync_activity(s: &State) -> Option<El> {
+    let accounts = s.events.accounts();
+    let mut rows = Vec::new();
+    for a in accounts.iter().filter(|a| field(a, "status") == "syncing") {
+        let progress = &a["progress"];
+        let full = &progress["full"];
+        let name = if full.is_object() {
+            "Full posts"
+        } else {
+            progress["feed"]
+                .as_str()
+                .or(a["label"].as_str())
+                .or(a["identity"]["name"].as_str())
+                .unwrap_or(field(a, "id"))
+        };
+        let count = if let Some(done) = full["done"].as_u64() {
+            format!("{done} of {}", done + full["left"].as_u64().unwrap_or(0))
+        } else {
+            let seen = progress["seen"]
+                .as_u64()
+                .map(|n| n.to_string())
+                .unwrap_or_default();
+            match progress["fresh"].as_u64() {
+                Some(n) if n > 0 => format!("+{n}  {seen}"),
+                _ => seen,
+            }
+        };
+        let plugin = field(a, "plugin").to_owned();
+        let id = field(a, "id").to_owned();
+        rows.push(
+            row()
+                .h(32.)
+                .px(8.)
+                .gap(8.)
+                .items_center()
+                .hover_group()
+                .child(icons::scope(s, &plugin))
+                .child(
+                    text(name.to_owned())
+                        .grow(1.)
+                        .truncate()
+                        .on_press(move |s: &mut State| {
+                            s.sidebar_open = false;
+                            s.settings.platform(&s.base, &plugin);
+                        }),
+                )
+                .child(
+                    text(count)
+                        .group_opacity(1., 0.)
+                        .font(tok::type_::LABEL)
+                        .color(tok::theme(true).text_secondary),
+                )
+                .child(
+                    icons::icon(s, "X")
+                        .pin(None, Some(8.), Some(8.), None)
+                        .group_opacity(0., 1.)
+                        .role("button")
+                        .label("Stop sync")
+                        .focusable(true)
+                        .help("Stop sync")
+                        .on_press(move |s: &mut State| s.settings.stop_sync(&s.base, &id)),
+                ),
+        );
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        col()
+            .max_h(120.)
+            .px(8.)
+            .pt(8.)
+            .border_sides([1., 0., 0., 0.], tok::theme(true).card_border)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .children(rows),
+    )
+}
+
 fn scope_button(s: &State, name: &str, scope: String, count: u64) -> El {
     let t = tok::theme(true);
     let platform = s.facets["plugins"]
@@ -350,10 +430,16 @@ fn scope_button(s: &State, name: &str, scope: String, count: u64) -> El {
                 .map(|c| !c.is_empty() && !(c.len() == 1 && c[0]["count"] == p["count"]))
         })
         .unwrap_or(false);
+    let syncing = platform.is_some() && s.events.accounts().iter().any(|a| a["plugin"] == scope && a["status"] == "syncing");
+    let status_icon = if syncing {
+        rune_kit::Spinner::new().size(16.).build(&rune_kit::Kit::neutral(true)).label("Syncing")
+    } else {
+        icons::scope(s, &scope)
+    };
     let glyph = if can_fold {
         let id = scope.clone();
         el().size(16., 16.)
-            .child(icons::scope(s, &scope).group_opacity(1., 0.))
+            .child(status_icon.group_opacity(1., 0.))
             .child(
                 icons::icon(
                     s,
@@ -375,7 +461,7 @@ fn scope_button(s: &State, name: &str, scope: String, count: u64) -> El {
                     rune::prefs::Prefs::open("Bookmarkio.Rune").set("foldedPlatforms", &s.folded);
             })
     } else {
-        icons::scope(s, &scope)
+        status_icon
     };
     let item = row()
         .key(format!("scope-{scope}"))
@@ -643,11 +729,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
         }
     }
+    let activity = sync_activity(s);
     let sidebar = col()
         .w(if compact { 288. } else { 240. })
         .h_full()
         .child(header)
         .child(sidebar.grow(1.).shrink())
+        .children(activity)
         .child(
             row()
                 .key("open-settings")
@@ -1166,6 +1254,7 @@ fn main() -> Result<(), String> {
                 tx.wake_after(due - now)
             } else {
                 let flags = s.events.take();
+                dirty |= flags & events::SETTINGS != 0;
                 s.event_due = None;
                 s.reload_navigation(flags);
                 if flags & events::BOOKMARKS != 0 && !s.busy {

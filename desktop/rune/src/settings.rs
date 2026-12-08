@@ -154,7 +154,7 @@ impl Settings {
                         self.error =
                             format!("{added} added · {} already saved", response["existing"].as_u64().unwrap_or(0));
                     }
-                    self.refresh(base, false);
+                    if self.visible { self.refresh(base, false); }
                 }
                 Err(error) => self.error = error,
             }
