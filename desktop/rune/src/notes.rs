@@ -1077,9 +1077,9 @@ pub fn view_with<S: 'static>(
         })
         .on_input_paste(move |s: &mut S, clip, _| {
             let n = get(s);
-            let start = n.body.range().0;
+            let (start, end) = n.body.range();
             let literal = n.body.current_block() == Block::Code;
-            let value = clipboard::paste(clip, literal);
+            let value = clipboard::paste(clip, literal, &n.body.text[..start], &n.body.text[end..]);
             if value.is_empty() {
                 return false;
             }
