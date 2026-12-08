@@ -47,6 +47,7 @@ fn action(icon: El, key: &str, label: &str) -> El {
         .key(key.to_owned())
         .focusable(true)
         .label(label.to_owned())
+        .help(label)
         .child(icon)
 }
 
@@ -165,21 +166,29 @@ pub fn view(s: &State, width: f32) -> El {
         bar = bar.child(retry);
     }
     if v["partial"] == true
-        && s.plugins
+        && let Some(plugin) = s.plugins
             .as_array()
             .into_iter()
             .flatten()
-            .any(|p| p["id"] == v["plugin"] && p["canFetch"] == true)
+            .find(|p| p["id"] == v["plugin"] && p["canFetch"] == true)
     {
         let id = field(v, "id").to_owned();
         let refreshing =
             matches!(&s.post_route, Some((active, Status::Refreshing)) if active == &id);
+        let mut label = String::from("Load full post");
+        if let Some(parts) = plugin["full"].as_array() {
+            let parts = parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+            if !parts.is_empty() {
+                label.push_str(": ");
+                label.push_str(&parts);
+            }
+        }
         let mut icon = icons::icon(s, "RefreshCw");
         if refreshing {
             icon = icon.key("refreshing-icon").looping(rune::LoopSpec::rotation(1.));
         }
         bar = bar.child(
-            action(icon, "detail-refresh", "Load full post")
+            action(icon, "detail-refresh", &label)
                 .disabled(refreshing)
                 .on_press(move |s: &mut State| {
                     s.act(
