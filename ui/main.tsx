@@ -97,6 +97,7 @@ function App() {
       setAccounts((list = []) => list.filter((x) => x.id !== e.id));
       setBookmarksChanged((n) => n + 1);
     } else if (e.type === "search") dispatchEvent(new CustomEvent("bookmarkest:engines", { detail: e.search })); // for the Search settings pane
+    else if (e.type === "tags") loadFacets();
   }
 
   const openSettings = (section = "") => {

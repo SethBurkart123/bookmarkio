@@ -371,6 +371,7 @@ export interface Sync {
 // ---- HTTP API: the server implements it, the UI consumes it ----
 
 export type AppEvent =
+  | { type: "tags" }
   | { type: "plugins" }
   | { type: "account"; account: Account }
   | { type: "account.deleted"; id: string }
@@ -446,8 +447,21 @@ export interface Source {
   plugins: { id: string; name: string; kind?: "search"; description?: string; site?: string; state: "active" | "shadowed" | "available" | "installed" | "update" }[];
 }
 
+export type DeviceSyncState = {
+  remote: string | null; email: string | null; status: "disconnected" | "idle" | "syncing" | "error";
+  lastSync: number | null; error: string | null;
+};
+export type CollectionShare = { id: string; url: string; plugin: string; collection: string };
+
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp (Bearer key of a Connection). */
 export interface Api {
+  "GET /api/device-sync": { out: DeviceSyncState };
+  "POST /api/device-sync/connect": { in: { remote: string; email: string; password: string; register: boolean }; out: DeviceSyncState };
+  "POST /api/device-sync/disconnect": {};
+  "POST /api/device-sync/sync": { out: DeviceSyncState };
+  "GET /api/device-sync/shares": { out: CollectionShare[] };
+  "POST /api/device-sync/shares": { in: { plugin: string; collection: string }; out: CollectionShare };
+  "DELETE /api/device-sync/shares/:id": {};
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
   "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canSync?: boolean; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };

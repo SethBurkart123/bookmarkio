@@ -12,6 +12,7 @@ import { PORT, paths } from "../paths";
 import { loadPlugin, loadPlugins, saveSettings, settingsOf, watchPlugins } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
 import { routes } from "../pages";
+import { deviceSyncRoutes } from "../device-sync/routes";
 import { routes as connectionRoutes } from "../connections";
 import { store, subscribe } from "../store";
 import { webView } from "./plugin-html";
@@ -562,6 +563,7 @@ export function serve(deps: Deps, port = PORT) {
 
   routes(app);
   connectionRoutes(app);
+  const stopDevices = deviceSyncRoutes(app, deps.index);
 
   app.post("/mcp", (c) => mcp(deps, c.req.raw));
   // Stateless: no standalone SSE stream (GET) and no sessions to end (DELETE).
@@ -580,5 +582,5 @@ export function serve(deps: Deps, port = PORT) {
   };
   const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: process.env.NODE_ENV !== "production" && { hmr: false }, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
   const stopWatching = watchPlugins();
-  return { url: `http://127.0.0.1:${server.port}`, stop: () => { stopWatching(); return server.stop(true); } };
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => { stopDevices(); stopWatching(); return server.stop(true); } };
 }

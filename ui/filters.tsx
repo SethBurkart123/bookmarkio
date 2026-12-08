@@ -18,6 +18,7 @@ import {
 import { useState, type ReactNode } from "react";
 import type { Account, Api, Attachment, Facets } from "../src/contracts.ts";
 import type { Filter } from "./feed.tsx";
+import { ShareMenu } from "./devices.tsx";
 import { TagMark } from "./tags.tsx";
 import {
   SidebarGroup,
@@ -173,18 +174,20 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
                       const pressed = at({ plugin: p.id, collection: c.name });
                       const Icon = collectionIcon(c.name);
                       return (
-                        <SidebarMenuSubItem key={c.name}>
-                          <SidebarMenuSubButton
-                            render={<button type="button" />}
-                            className="h-8"
-                            icon={Icon}
-                            isActive={pressed}
-                            aria-pressed={pressed}
-                            onClick={() => pick({ plugin: p.id, collection: c.name })}
-                          >
-                            <Choice name={c.name} count={c.count} />
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
+                        <ShareMenu key={c.name} plugin={p.id} collection={c.name}>
+                          <SidebarMenuSubItem>
+                            <SidebarMenuSubButton
+                              render={<button type="button" />}
+                              className="h-8"
+                              icon={Icon}
+                              isActive={pressed}
+                              aria-pressed={pressed}
+                              onClick={() => pick({ plugin: p.id, collection: c.name })}
+                            >
+                              <Choice name={c.name} count={c.count} />
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        </ShareMenu>
                       );
                     })}
                   </SidebarMenuSub>

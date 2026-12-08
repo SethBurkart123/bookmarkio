@@ -1,0 +1,211 @@
+import { z } from "zod";
+import type { Attachment, CollectionShare, DeviceSyncState, SearchIndex } from "../contracts";
+import { notifyPage } from "../pages";
+import { db, emit, store, subscribe } from "../store";
+import { downloadAttachments, uploadAttachments } from "./blobs";
+import { Replica, type Change } from "./replica";
+
+type Session = { remote: string; email: string; token: string };
+const change = z.object({ entity: z.enum(["bookmark","page","tag"]), id: z.string().min(1), field: z.string().min(1), value: z.json(), stamp: z.string().regex(/^\d{16}-[0-9a-f-]{36}$/) });
+const result = z.object({ cursor: z.number().int().nonnegative(), more: z.boolean(), changes: z.array(change).max(256) });
+const share = z.object({ id: z.string().min(1), plugin: z.string(), collection: z.string() });
+const incomingAttachments = z.array(z.object({
+  type: z.enum(["image", "video", "other"]), url: z.string(), path: z.string().optional(), sha256: z.string().optional()
+}));
+const normalPoll = 15_000;
+const maxPushBytes = 7 * 1024 * 1024;
+
+export function remoteAddress(input: string) {
+  const url = new URL(input);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.username || url.password || url.search || url.hash || !(url.protocol === "https:" || local && url.protocol === "http:")) {
+    throw new Error("Use an HTTPS server address, or HTTP on localhost");
+  }
+  return url.href.replace(/\/+$/, "");
+}
+
+async function request(remote: string, path: string, init: RequestInit = {}, token?: string, signal?: AbortSignal) {
+  const headers = new Headers(init.headers);
+  if (token) headers.set("authorization", "Bearer " + token);
+  const timeout = AbortSignal.timeout(path.startsWith("/v1/blobs/") ? 180_000 : 30_000);
+  const response = await fetch(remote + path, { ...init, headers, redirect: "error", credentials: "omit", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+  if (!response.ok && !(init.method === "HEAD" && response.status === 404)) {
+    const error = await response.json().catch(() => null);
+    throw new Error(typeof error?.error === "string" ? error.error : `Sync server returned ${response.status}`);
+  }
+  return response;
+}
+
+const post = (body: unknown): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+export class DeviceSync {
+  private session = store.setting<Session | null>("deviceSync.session", null);
+  private lastSync = store.setting<number | null>("deviceSync.lastSync", null);
+  private replica?: Replica;
+  private error: string | null = null;
+  private controller = new AbortController();
+  private due = Infinity;
+  private timer?: ReturnType<typeof setTimeout>;
+  private run?: Promise<void>;
+  private unsubscribe: () => void;
+  private loginPending = false;
+  private failures = 0;
+
+  constructor(private index: SearchIndex) {
+    this.unsubscribe = subscribe(event => {
+      if (["bookmark","page","page.deleted","account.deleted","tags"].includes(event.type) && this.session && !this.run && !this.failures) this.schedule(500);
+    });
+    if (this.session) this.schedule(0);
+  }
+
+  state(): DeviceSyncState {
+    return { remote: this.session?.remote ?? null, email: this.session?.email ?? null,
+      status: !this.session ? "disconnected" : this.run ? "syncing" : this.error ? "error" : "idle",
+      lastSync: this.lastSync, error: this.error };
+  }
+
+  private local() {
+    return this.replica ??= new Replica(db, (entity, id) => {
+      if (entity === "page") return notifyPage(id);
+      if (entity === "tag") { emit({ type: "tags" }); return; }
+      const b = store.bookmark(id);
+      emit({ type: "bookmark", id, accountId: b?.accountId ?? "" });
+      void (b ? this.index.upsert(b) : this.index.remove(id)).catch(e => console.warn("Indexing synced bookmark:", e));
+    });
+  }
+
+  private schedule(delay: number) {
+    const due = Date.now() + delay;
+    if (due >= this.due) return;
+    this.due = due;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { void this.sync().catch(() => {}); }, delay);
+    this.timer.unref();
+  }
+
+  private requireSession(): Session {
+    if (!this.session) throw new Error("Connect to a sync server first");
+    return this.session;
+  }
+
+  private fetch = (path: string, init?: RequestInit) => {
+    const session = this.requireSession();
+    return request(session.remote, path, init, session.token, this.controller.signal);
+  };
+
+  async connect(remote: string, email: string, password: string, register: boolean) {
+    if (this.loginPending) throw new Error("A sign-in is already in progress");
+    remote = remoteAddress(remote);
+    if (this.session && (this.session.remote !== remote || this.session.email !== email.trim().toLowerCase())) throw new Error("Disconnect before changing sync accounts");
+    this.loginPending = true;
+    const signal = this.controller.signal;
+    try {
+      const res = await request(remote, register ? "/v1/register" : "/v1/login", post({email,password}), undefined, signal);
+      const auth = z.object({ token: z.string().min(1), email: z.email() }).parse(await res.json());
+      signal.throwIfAborted();
+      const binding = JSON.stringify([remote,auth.email]);
+      if (store.setting<string | null>("deviceSync.binding", null) !== binding) {
+        db.transaction(() => {
+          this.local().reset();
+          store.setSetting("deviceSync.binding", binding);
+          store.setSetting("deviceSync.lastSync", null);
+        })();
+        this.lastSync = null;
+      }
+      const previous = this.session;
+      this.session = { remote, ...auth };
+      store.setSetting("deviceSync.session", this.session);
+      if (previous) void request(previous.remote, "/v1/logout", post({}), previous.token).catch(() => {});
+      this.error = null;
+      this.failures = 0;
+      this.schedule(0);
+      return this.state();
+    } finally { this.loginPending = false; }
+  }
+
+  async disconnect() {
+    const previous = this.session;
+    this.session = null;
+    store.setSetting("deviceSync.session", null);
+    this.controller.abort();
+    this.due = Infinity;
+    clearTimeout(this.timer);
+    await this.run?.catch(() => {});
+    this.controller = new AbortController();
+    this.error = null;
+    this.failures = 0;
+    if (previous) await request(previous.remote, "/v1/logout", post({}), previous.token).catch(() => {});
+  }
+
+  sync(): Promise<void> {
+    this.requireSession();
+    if (this.run) return this.run;
+    clearTimeout(this.timer);
+    this.due = Infinity;
+    this.error = null;
+    const signal = this.controller.signal;
+    this.run = this.exchange(signal).then(() => {
+      this.failures = 0;
+      const now = Date.now();
+      if (!this.lastSync || now - store.setting("deviceSync.lastSync", 0) >= 60_000) store.setSetting("deviceSync.lastSync", now);
+      this.lastSync = now;
+    }).catch(e => {
+      if (!signal.aborted) { this.error = e instanceof Error ? e.message : String(e); this.failures++; }
+      throw e;
+    }).finally(() => {
+      this.run = undefined;
+      if (this.session && !signal.aborted) this.schedule(Math.min(300_000, normalPoll * 2 ** Math.min(5, this.failures)));
+    });
+    return this.run;
+  }
+
+  private async exchange(signal: AbortSignal) {
+    const replica = this.local();
+    for (;;) {
+      signal.throwIfAborted();
+      const sent: Change[] = [];
+      const wire: Change[] = [];
+      let size = 0;
+      for (const c of replica.outbound()) {
+        const item = c.entity === "bookmark" && c.field === "attachments" && Array.isArray(c.value)
+          ? { ...c, value: await uploadAttachments(c.value as Attachment[], this.fetch) } : c;
+        const bytes = Buffer.byteLength(JSON.stringify(item)) + 1;
+        if (sent.length && size + bytes > maxPushBytes) break;
+        size += bytes;
+        wire.push(item);
+        sent.push(c);
+      }
+      const page = result.parse(await (await this.fetch("/v1/exchange", post({ cursor: replica.cursor, changes: wire }))).json());
+      if (page.cursor < replica.cursor || (page.more && page.cursor === replica.cursor)) throw new Error("Sync server returned an invalid cursor");
+      const received: Change[] = [];
+      for (const c of page.changes) {
+        if (sent.some(local => local.entity === c.entity && local.id === c.id && local.field === c.field && local.stamp === c.stamp)) continue;
+        received.push(c.entity === "bookmark" && c.field === "attachments" && Array.isArray(c.value)
+          ? { ...c, value: await downloadAttachments(incomingAttachments.parse(c.value), this.fetch) } : c);
+      }
+      signal.throwIfAborted();
+      replica.apply(sent, received, page.cursor);
+      if (!page.more && !replica.pending()) return;
+      await Bun.sleep(0);
+    }
+  }
+
+  private withUrl(s: Omit<CollectionShare,"url">): CollectionShare {
+    return { ...s, url: this.requireSession().remote + "/s/" + encodeURIComponent(s.id) };
+  }
+  async shares() {
+    const data = z.object({ shares: z.array(share) }).parse(await (await this.fetch("/v1/shares")).json());
+    return data.shares.map(s => this.withUrl(s));
+  }
+  async share(plugin: string, collection: string) {
+    await this.sync();
+    return this.withUrl(share.parse(await (await this.fetch("/v1/shares", post({plugin, collection}))).json()));
+  }
+  async revoke(id: string) { await this.fetch("/v1/shares/" + encodeURIComponent(id), { method: "DELETE" }); }
+
+  stop() {
+    this.unsubscribe();
+    clearTimeout(this.timer);
+    this.controller.abort();
+  }
+}

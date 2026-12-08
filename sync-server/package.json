@@ -1,0 +1,5 @@
+{
+  "name": "bookmarkio-sync-server",
+  "private": true,
+  "scripts": { "start": "bun index.ts" }
+}

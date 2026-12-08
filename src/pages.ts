@@ -12,7 +12,36 @@ db.run("CREATE TABLE IF NOT EXISTS pages (id TEXT PRIMARY KEY, doc TEXT NOT NULL
 type Doc = { doc: string };
 
 // shortcut: every operation reads all pages into memory; move ordering and search into SQL if notes reach ~10k pages.
-const all = () => db.query<Doc, []>("SELECT doc FROM pages").all().map((r): Page => JSON.parse(r.doc));
+function all(): Page[] {
+  const list = db.query<Doc, []>("SELECT doc FROM pages").all().map((r): Page => JSON.parse(r.doc));
+  const byId = new Map(list.map(p => [p.id,p]));
+  const done = new Set<string>();
+  // Concurrent moves can form a cycle or leave a child whose parent was deleted.
+  // Expose one private root in the app until its ancestry can be established again.
+  for (const start of list) {
+    const chain = new Set<string>();
+    let page = start;
+    while (page.parentId && !done.has(page.id)) {
+      if (chain.has(page.id)) {
+        const cycle = [...chain];
+        const root = byId.get(cycle.slice(cycle.indexOf(page.id)).sort()[0]!)!;
+        root.parentId = undefined;
+        root.private = true;
+        break;
+      }
+      chain.add(page.id);
+      const parent = byId.get(page.parentId);
+      if (!parent) {
+        page.parentId = undefined;
+        page.private = true;
+        break;
+      }
+      page = parent;
+    }
+    for (const id of chain) done.add(id);
+  }
+  return list;
+}
 const invalid = (message: string) => new HTTPException(400, { message });
 const unknown = (id: string) => new HTTPException(404, { message: `Unknown page: ${id}` });
 const unknownParent = (id: string) => invalid(`Unknown parent page: ${id}`);
@@ -160,6 +189,12 @@ function save(page: Page): Page {
   db.query("INSERT OR REPLACE INTO pages (id, doc) VALUES (?, ?)").run(page.id, JSON.stringify(page));
   emit({ type: "page", page: summaries([page])[0]! });
   return page;
+}
+
+export function notifyPage(id: string) {
+  const row = db.query<Doc, [string]>("SELECT doc FROM pages WHERE id = ?").get(id);
+  if (row) emit({ type: "page", page: summaries([JSON.parse(row.doc)])[0]! });
+  else emit({ type: "page.deleted", ids: [id] });
 }
 
 export const pages = {

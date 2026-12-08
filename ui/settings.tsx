@@ -1,8 +1,9 @@
-import { BotIcon, ChevronLeftIcon, HardDriveIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { BotIcon, ChevronLeftIcon, HardDriveIcon, MonitorSmartphoneIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Connections } from "./connections.tsx";
+import { Devices } from "./devices.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
 import { EngineIcon, EnginePane, engineCue, SearchPane, useSearch } from "./search.tsx";
@@ -92,6 +93,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
             <Heading>App</Heading>
             {row("storage", <HardDriveIcon />, "Storage")}
             {row("connections", <BotIcon />, "AI connections")}
+            {row("devices", <MonitorSmartphoneIcon />, "Devices")}
           </div>
           <div className="grid grid-cols-1 gap-0.5">
             <Heading>Search</Heading>
@@ -144,6 +146,9 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         </TabsPanel>
         <TabsPanel value="connections" className={PANEL}>
           <Connections />
+        </TabsPanel>
+        <TabsPanel value="devices" className={PANEL}>
+          <Devices plugins={plugins} />
         </TabsPanel>
         <TabsPanel value="storage" className={PANEL}>
           <Storage accounts={accounts} plugins={plugins} />

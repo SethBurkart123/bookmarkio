@@ -411,8 +411,11 @@ export function CopyButton({ text, children, ...props }: { text(): string; child
     });
   return (
     <Button {...props} onClick={copy}>
-      <SwapIcon from={CopyIcon} to={CheckIcon} copied={copied} />
-      {copied ? "Copied" : children}
+      {/* The label span is inline; a flex row keeps the icon beside the text. */}
+      <span className="flex items-center gap-1.5">
+        <SwapIcon from={CopyIcon} to={CheckIcon} copied={copied} />
+        {copied ? "Copied" : children}
+      </span>
     </Button>
   );
 }
