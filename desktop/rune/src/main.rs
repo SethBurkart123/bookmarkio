@@ -80,6 +80,8 @@ struct State {
     listing: Latest<(usize, usize, Result<Vec<Value>, String>)>,
     refreshing_list: bool,
     refresh_pending: bool,
+    pending_grid: Option<Vec<Value>>,
+    grid_scrolled: std::rc::Rc<std::cell::Cell<bool>>,
     facets_request: Latest<Result<Value, String>>,
     pages_request: Latest<Result<Value, String>>,
     plugins_request: Latest<Result<Value, String>>,
@@ -144,7 +146,10 @@ impl State {
         url
     }
     fn load(&mut self, offset: usize) {
-        if offset == 0 { self.refresh_pending = false; }
+        if offset == 0 {
+            self.refresh_pending = false;
+            self.pending_grid = None;
+        }
         self.load_range(offset, Vec::new(), PAGE);
     }
     fn load_range(&mut self, offset: usize, mut items: Vec<Value>, requested: usize) {
@@ -994,11 +999,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .scroll(scroll)
         .on_scroll_tail_gap_if(320., |s: &mut State, far| {
             if !far && !s.note_nav.active() && s.more && !s.busy && s.failed_offset.is_none() && s.note_id.is_none() {
-                s.load(s.items.len());
+                s.load(s.pending_grid.as_ref().unwrap_or(&s.items).len());
                 return true;
             }
             false
         });
+    if s.mode == Mode::Grid && !s.note_nav.active() && s.note_id.is_none() {
+        let scrolled = s.grid_scrolled.clone();
+        let wake = s.wake.clone();
+        list = list.on_scroll_offset(move |pos| {
+            let off_top = pos.offset[1] >= 1.;
+            if scrolled.replace(off_top) && !off_top && let Some(wake) = &wake {
+                wake();
+            }
+        });
+    }
     if let Some(panel) = notes::navigation::panel(s, available, cx.window_size().1 - 74.) {
         list = list.child(panel);
     } else if s.note_id.is_some() && s.note_request.is_pending() {
@@ -1245,6 +1260,8 @@ fn main() -> Result<(), String> {
             listing: Latest::default(),
             refreshing_list: false,
             refresh_pending: false,
+            pending_grid: None,
+            grid_scrolled: Default::default(),
             facets_request: Latest::default(),
             pages_request: Latest::default(),
             plugins_request: Latest::default(),
@@ -1479,8 +1496,10 @@ fn main() -> Result<(), String> {
             s.busy = false;
             let refreshing = std::mem::take(&mut s.refreshing_list);
             match result {
-                Ok(items) if refreshing && items.len() == PAGE && !s.items.is_empty()
+                Ok(items) if refreshing && s.pending_grid.is_none() && items.len() == PAGE && !s.items.is_empty()
                     && let Some(start) = items.iter().position(|post| s.items.iter().any(|old| post["id"] == old["id"]))
+                    && (s.mode != Mode::Grid || !s.grid_scrolled.get()
+                        || (start == 0 && items.iter().zip(&s.items).all(|(a, b)| a["id"] == b["id"])))
                     && s.items.len() >= PAGE - start
                     && items[start..].iter().all(|new| s.items[..PAGE - start].iter().any(|old| old["id"] == new["id"])) => {
                     let mut page = items.into_iter();
@@ -1496,7 +1515,24 @@ fn main() -> Result<(), String> {
                     }
                 }
                 Ok(items) if refreshing && items.len() == PAGE && s.items.len() > PAGE => {
-                    s.load_range(0, items, s.items.len());
+                    s.load_range(0, items, s.pending_grid.as_ref().unwrap_or(&s.items).len());
+                }
+                Ok(items) if offset == 0 && (refreshing || requested > PAGE)
+                    && s.mode == Mode::Grid && s.grid_scrolled.get() => {
+                    let seen: HashSet<_> = s.items.iter().map(|p| field(p, "id")).collect();
+                    let tail = items.iter().rposition(|p| seen.contains(field(p, "id")));
+                    if let Some(index) = tail {
+                        s.items.extend_from_slice(&items[index + 1..]);
+                    }
+                    s.more = items.len() == requested;
+                    s.pending_grid = Some(items);
+                }
+                Ok(items) if offset > 0 && let Some(latest) = s.pending_grid.as_mut() => {
+                    let seen: HashSet<_> = s.items.iter().map(|p| field(p, "id")).collect();
+                    let extra: Vec<_> = items.iter().filter(|p| !seen.contains(field(p, "id"))).cloned().collect();
+                    s.items.extend(extra);
+                    s.more = items.len() == requested;
+                    latest.extend(items);
                 }
                 Ok(items) => {
                     if offset == 0 {
@@ -1509,8 +1545,14 @@ fn main() -> Result<(), String> {
                 Err(_) => s.failed_offset = Some(offset),
             }
         }
+        if (s.mode != Mode::Grid || !s.grid_scrolled.get()) && let Some(latest) = s.pending_grid.take() {
+            s.items = latest;
+            s.library.invalidate_grid_from(0);
+            dirty = true;
+        }
         if s.refresh_pending && !s.busy && s.failed_offset.is_none() {
-            s.load(0);
+            s.refresh_pending = false;
+            s.load_range(0, Vec::new(), PAGE);
             s.refreshing_list = true;
         }
         if let Some(Ok(pages)) = s.detail_refs.take() {
