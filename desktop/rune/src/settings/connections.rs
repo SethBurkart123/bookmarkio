@@ -31,14 +31,14 @@ fn switch(label: &str, on: bool, f: impl Fn(&mut State) + 'static) -> El {
 fn scopes(s: &Settings, pages: &[Value]) -> El {
     let notes = &s.connections.grant["notes"];
     let mut out = col()
-        .padding(6.)
+        .clip_rounded(12.)
         .w_full()
         .radius(12.)
         .border(1., rune::color::hex("#343434").unwrap())
         .fill(tok::theme(true).card);
-    let mut header = row().h(30.).items_center().child(heading("Page").grow(1.));
+    let mut header = row().h(36.).items_center().child(el().grow(1.));
     for title in ["Read", "Create", "Edit", "Delete"] {
-        header = header.child(heading(title).w(43.));
+        header = header.child(el().w(56.).center().child(heading(title)));
     }
     out = out.child(header);
     let mut children: HashMap<Option<&str>, Vec<&Value>> = HashMap::new();
@@ -46,7 +46,9 @@ fn scopes(s: &Settings, pages: &[Value]) -> El {
         children.entry(p["parentId"].as_str()).or_default().push(p);
     }
     for items in children.values_mut() {
-        items.sort_by_key(|v| v["position"].as_i64().unwrap_or(0));
+        items.sort_by(|a, b| {
+            a["position"].as_f64().unwrap_or_default().total_cmp(&b["position"].as_f64().unwrap_or_default())
+        });
     }
     let mut rows = vec![("All pages", None, 0, [false; 4])];
     let mut todo: Vec<_> =
@@ -61,10 +63,12 @@ fn scopes(s: &Settings, pages: &[Value]) -> El {
         let inherited = std::array::from_fn(|i| above[i] || values(&notes[OPS[i]]).iter().any(|v| v == id));
         todo.extend(children.get(&Some(id)).into_iter().flatten().rev().map(|child| (*child, depth + 1, inherited)));
     }
+    let height = (36. * rows.len() as f32 + 4.).min(284.);
+    let mut body = col().key("connection-scope-rows").w_full().h(height).scroll(ScrollSpec { stick_bottom: false });
     for (title, id, depth, inherited) in rows {
         let mut r = row().h(36.).w_full().items_center().child(
             text(title.to_owned())
-                .pl(8. + 12. * depth as f32)
+                .pl(16. + if id.is_some() { 16. * (depth + 1) as f32 } else { 0. })
                 .grow(1.)
                 .shrink()
                 .truncate()
@@ -94,11 +98,11 @@ fn scopes(s: &Settings, pages: &[Value]) -> El {
                 })
                 .build(&switch_theme())
                 .key(key);
-            r = r.child(col().w(43.).center().child(control));
+            r = r.child(col().w(56.).center().child(control));
         }
-        out = out.child(r);
+        body = body.child(r);
     }
-    col().gap(8.).child(heading("Notes")).child(out)
+    col().gap(8.).child(heading("Notes")).child(out.child(body))
 }
 fn editor(state: &State, _id: &str) -> El {
     let s = &state.settings;
@@ -116,53 +120,55 @@ fn editor(state: &State, _id: &str) -> El {
             .color(tok::theme(true).text)
             .on_edit(|s: &mut State| &mut s.settings.input),
     );
-    if !enabled(&edit.grant, "admin") {
-        let choices = row()
-            .w_full()
-            .radius(7.)
-            .fill(rune::color::hex("#282828").unwrap())
-            .gap(3.)
-            .child(
-                button("Read only", !edit.custom && edit.grant == preset(false), |s| {
-                    s.settings.connections.custom = false;
-                    s.settings.connections.grant = preset(false);
-                })
-                .grow(1.)
-                .center(),
-            )
-            .child(
-                button("Read and save", !edit.custom && edit.grant == preset(true), |s| {
-                    s.settings.connections.custom = false;
-                    s.settings.connections.grant = preset(true);
-                })
-                .grow(1.)
-                .center(),
-            )
-            .child(
-                button("Custom", edit.custom, |s| s.settings.connections.custom = true)
-                    .key("connection-custom")
-                    .grow(1.)
-                    .center(),
-            );
-        out = out.child(choices);
-        if edit.custom {
-            let mut bookmark_rows = Vec::new();
-            for (key, label) in [("read", "Read"), ("create", "Save new"), ("edit", "Edit tags and notes")] {
-                let on = enabled(&edit.grant["bookmarks"], key);
-                bookmark_rows.push(entry(
-                    label,
-                    switch(label, on, move |s| s.settings.connections.grant["bookmarks"][key] = json!(!on)),
-                ));
-            }
-            out = out.child(accounts::group("Bookmarks", bookmark_rows)).child(scopes(s, values(&state.pages)));
-        }
-    }
     let admin = enabled(&edit.grant, "admin");
+    let choices = row()
+        .w_full()
+        .radius(7.)
+        .fill(rune::color::hex("#282828").unwrap())
+        .gap(3.)
+        .child(
+            button("Read only", !edit.custom && edit.grant == preset(false), |s| {
+                s.settings.connections.custom = false;
+                s.settings.connections.grant = preset(false);
+            })
+            .grow(1.)
+            .center(),
+        )
+        .child(
+            button("Read and save", !edit.custom && edit.grant == preset(true), |s| {
+                s.settings.connections.custom = false;
+                s.settings.connections.grant = preset(true);
+            })
+            .grow(1.)
+            .center(),
+        )
+        .child(
+            button("Custom", edit.custom, |s| s.settings.connections.custom = true)
+                .key("connection-custom")
+                .grow(1.)
+                .center(),
+        );
+    out = out.child(choices.disabled(admin).opacity(if admin { 0.5 } else { 1. }));
+    if edit.custom && !admin {
+        let mut bookmark_rows = Vec::new();
+        for (key, label) in [("read", "Read"), ("create", "Save new"), ("edit", "Edit tags and notes")] {
+            let on = enabled(&edit.grant["bookmarks"], key);
+            bookmark_rows.push(entry(
+                label,
+                switch(label, on, move |s| s.settings.connections.grant["bookmarks"][key] = json!(!on)),
+            ));
+        }
+        out = out.child(accounts::group("Bookmarks", bookmark_rows)).child(scopes(s, values(&state.pages)));
+    }
+
     out = out.child(accounts::group(
         "Admin",
         vec![entry(
             "Everything, plugin code included",
-            switch("Admin", admin, move |s| s.settings.connections.grant["admin"] = json!(!admin)),
+            switch("Everything, plugin code included", admin, move |s| {
+                s.settings.connections.grant["admin"] = json!(!admin)
+            })
+            .key("connection-admin"),
         )],
     ));
     if admin {
