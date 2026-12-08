@@ -110,6 +110,11 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
         return { ...props, kind: "column", children: [...context, row] };
       }
     }
+    // Some plugins blur the following media behind an empty <details> until its summary is pressed.
+    const reveal = items.find(i => i.node.kind === "disclosure" && !i.node.children?.length);
+    if (reveal && items.some(i => i.css.filter?.startsWith("blur("))) {
+      return { ...props, kind: "disclosure", text: reveal.node.text, children: children.filter(n => n !== reveal.node) };
+    }
     const action = attr("data-action");
     const play = attr("data-play");
     const intent: PluginNode["action"] = action === "refresh" || action === "replies" ? { kind: action }
@@ -123,7 +128,11 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
     if (layout === "text" && children.length === 1 && children[0]?.text !== undefined && !children[0].style) {
       return { ...props, kind: "text", action: intent, text: children[0].text };
     }
-    if (tag === "details") return { ...props, kind: "disclosure", text: el.querySelector("summary")?.textContent ?? "Details", children };
+    if (tag === "details") {
+      const summary = el.querySelector("summary");
+      const text = summary?.textContent.trim() || summary?.querySelector("[aria-label]")?.getAttribute("aria-label") || "Details";
+      return { ...props, kind: "disclosure", text, children };
+    }
     return { ...props, kind: tag === "button" && layout !== "overlay" ? "button" : layout, action: intent, children };
   }
   return convert(root)!;
