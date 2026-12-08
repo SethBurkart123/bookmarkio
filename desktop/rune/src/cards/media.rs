@@ -756,6 +756,7 @@ impl Media {
                 );
                 let mut frame = el()
                     .key("gallery-image")
+                    .instant_changes()
                     .transition(rune::Transition::none())
                     .role("image")
                     .label(format!("Image {} of {}", g.at.get() + 1, g.urls.len()));
