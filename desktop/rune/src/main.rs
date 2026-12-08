@@ -75,7 +75,9 @@ struct State {
     plugins: Value,
     platform_icons: std::collections::HashMap<String, (String, String)>,
     listing: Latest<Result<(usize, Vec<Value>), String>>,
-    navigation: Latest<Result<(Value, Value, Value), String>>,
+    facets_request: Latest<Result<Value, String>>,
+    pages_request: Latest<Result<Value, String>>,
+    plugins_request: Latest<Result<Value, String>>,
     selected: Latest<Result<Value, String>>,
     detail: Option<Value>,
     busy: bool,
@@ -83,14 +85,16 @@ struct State {
     error: String,
 }
 impl State {
-    fn reload_navigation(&mut self) {
-        self.navigation.request(self.base.clone(), |url| {
-            Ok((
-                get(url.join("api/facets").unwrap())?,
-                get(url.join("api/pages").unwrap())?,
-                get(url.join("api/plugins").unwrap())?,
-            ))
-        });
+    fn reload_navigation(&self, changed: u8) {
+        for (flag, path, request) in [
+            (events::BOOKMARKS, "api/facets", &self.facets_request),
+            (events::PAGES, "api/pages", &self.pages_request),
+            (events::PLUGINS, "api/plugins", &self.plugins_request),
+        ] {
+            if changed & flag != 0 {
+                request.request(self.base.join(path).unwrap(), get);
+            }
+        }
     }
     fn load(&mut self, offset: usize) {
         let mut url = self.base.join("api/bookmarks").unwrap();
@@ -1085,7 +1089,9 @@ fn main() -> Result<(), String> {
             plugins: Value::Null,
             platform_icons: Default::default(),
             listing: Latest::default(),
-            navigation: Latest::default(),
+            facets_request: Latest::default(),
+            pages_request: Latest::default(),
+            plugins_request: Latest::default(),
             selected: Latest::default(),
             detail: None,
             busy: false,
@@ -1105,7 +1111,9 @@ fn main() -> Result<(), String> {
         s.note_request.set_waker(w.clone());
         s.images = Some(cards::Images::new(w.clone()));
         s.listing.set_waker(w.clone());
-        s.navigation.set_waker(w.clone());
+        for request in [&s.facets_request, &s.pages_request, &s.plugins_request] {
+            request.set_waker(w.clone());
+        }
         s.selected.set_waker(w.clone());
         let params: std::collections::HashMap<_, _> = s.base.query_pairs().into_owned().collect();
         s.base.set_query(None);
@@ -1132,7 +1140,7 @@ fn main() -> Result<(), String> {
             }
         }
         s.events.connect(&s.base, w.clone());
-        s.reload_navigation();
+        s.reload_navigation(events::ALL);
         s.load(0);
     });
     spec.poll = Some(|s, _, tx| {
@@ -1159,9 +1167,7 @@ fn main() -> Result<(), String> {
             } else {
                 let flags = s.events.take();
                 s.event_due = None;
-                if flags & (events::BOOKMARKS | events::PAGES) != 0 {
-                    s.reload_navigation();
-                }
+                s.reload_navigation(flags);
                 if flags & events::BOOKMARKS != 0 && !s.busy {
                     s.load(0);
                 }
@@ -1267,14 +1273,24 @@ fn main() -> Result<(), String> {
                 }
             }
         }
-        if let Some(result) = s.navigation.take() {
+        for (request, value) in [
+            (&s.facets_request, &mut s.facets),
+            (&s.pages_request, &mut s.pages),
+        ] {
+            if let Some(result) = request.take() {
+                dirty = true;
+                match result {
+                    Ok(next) => *value = next,
+                    Err(e) => s.error = e,
+                }
+            }
+        }
+        if let Some(result) = s.plugins_request.take() {
             dirty = true;
             match result {
-                Ok((f, p, plugins)) => {
-                    s.facets = f;
-                    s.pages = p;
+                Ok(plugins) => {
                     s.platform_icons = icons::platform_icons(&plugins);
-                    s.plugins = plugins
+                    s.plugins = plugins;
                 }
                 Err(e) => s.error = e,
             }

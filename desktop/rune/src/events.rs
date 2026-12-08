@@ -12,6 +12,8 @@ use url::Url;
 pub const BOOKMARKS: u8 = 1;
 pub const PAGES: u8 = 2;
 pub const SETTINGS: u8 = 4;
+pub const PLUGINS: u8 = 8;
+pub const ALL: u8 = BOOKMARKS | PAGES | SETTINGS | PLUGINS;
 
 /// Keep one event stream per window. Coalesce a burst of changes into one refresh.
 #[derive(Default)]
@@ -25,7 +27,7 @@ impl Events {
             while state.strong_count() > 0 {
                 if let Ok(mut response) = ureq::get(url.as_str()).call() {
                     if reconnect && let Some(flags) = state.upgrade() {
-                        flags.fetch_or(7, Ordering::Release);
+                        flags.fetch_or(ALL, Ordering::Release);
                         wake();
                     }
                     reconnect = true;
