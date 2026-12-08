@@ -77,7 +77,7 @@ struct State {
     pages: Value,
     plugins: Value,
     platform_icons: std::collections::HashMap<String, (String, String)>,
-    listing: Latest<(usize, Result<Vec<Value>, String>)>,
+    listing: Latest<(usize, usize, Result<Vec<Value>, String>)>,
     refreshing_list: bool,
     facets_request: Latest<Result<Value, String>>,
     pages_request: Latest<Result<Value, String>>,
@@ -126,12 +126,9 @@ impl State {
             }
         }
     }
-    fn load(&mut self, offset: usize) {
-        self.refreshing_list = false;
+    fn listing_url(&self) -> Url {
         let mut url = self.base.join("api/bookmarks").unwrap();
         url.query_pairs_mut()
-            .append_pair("limit", &PAGE.to_string())
-            .append_pair("offset", &offset.to_string())
             .append_pair("format", "native")
             .append_pair("q", &self.committed_query);
         if !self.sort.is_empty() {
@@ -143,11 +140,32 @@ impl State {
             url.query_pairs_mut().append_pair("scope", &self.scope);
         }
         self.library.apply_filters(&mut url);
+        url
+    }
+    fn load(&mut self, offset: usize) {
+        self.load_range(offset, Vec::new(), PAGE);
+    }
+    fn load_range(&mut self, offset: usize, mut items: Vec<Value>, requested: usize) {
+        let base = self.listing_url();
+        self.refreshing_list = false;
         self.busy = true;
         self.failed_offset = None;
-        self.listing.request(url, move |url| {
-            let items = get(url).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
-            (offset, items)
+        self.listing.request((), move |()| {
+            let result = (|| {
+                while items.len() < requested {
+                    let limit = (requested - items.len()).min(200);
+                    let mut url = base.clone();
+                    url.query_pairs_mut()
+                        .append_pair("offset", &(offset + items.len()).to_string())
+                        .append_pair("limit", &limit.to_string());
+                    let page: Vec<Value> = serde_json::from_value(get(url)?).map_err(|e| e.to_string())?;
+                    let done = page.len() < limit;
+                    items.extend(page);
+                    if done { break; }
+                }
+                Ok(items)
+            })();
+            (offset, requested, result)
         });
     }
     fn search(&mut self) {
@@ -1456,7 +1474,7 @@ fn main() -> Result<(), String> {
                 Err(e) => s.error = e,
             }
         }
-        if let Some((offset, result)) = s.listing.take() {
+        if let Some((offset, requested, result)) = s.listing.take() {
             dirty = true;
             s.busy = false;
             let refreshing = std::mem::take(&mut s.refreshing_list);
@@ -1477,12 +1495,15 @@ fn main() -> Result<(), String> {
                         }
                     }
                 }
+                Ok(items) if refreshing && items.len() == PAGE && s.items.len() > PAGE => {
+                    s.load_range(0, items, s.items.len());
+                }
                 Ok(items) => {
                     if offset == 0 {
                         s.items.clear();
                         s.library.invalidate_grid_from(0);
                     }
-                    s.more = items.len() == PAGE;
+                    s.more = items.len() == requested;
                     s.items.extend(items);
                 }
                 Err(_) => s.failed_offset = Some(offset),
