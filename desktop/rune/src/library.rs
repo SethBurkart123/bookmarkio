@@ -379,7 +379,7 @@ pub fn view_options(s: &State) -> El {
     Slider::new("tile-size", s.library.layout.step as f32)
         .label("Tile size")
         .hide_label()
-        .width(76.)
+        .width(80.)
         .range(0. ..=3.)
         .step(1.)
         .keyboard_step(1.)
@@ -391,6 +391,7 @@ pub fn view_options(s: &State) -> El {
             }
         })
         .build(&Kit::neutral(true))
+        .help("Tile size")
 }
 
 fn columns(s: &State, width: f32) -> Vec<(&'static str, &'static str, f32)> {

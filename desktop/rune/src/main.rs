@@ -798,14 +798,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         0.
     };
     let icon_only_create = cx.window_size().0 < 480.;
+    let small_controls = window_width < 640.;
+    let library_actions = if small_controls { 142. } else { 132. };
     let actions_min = if s.note_id.is_some() || s.note_nav.browsing_graph() {
         0.
     } else if browsing_folder {
         (if icon_only_create { 150. } else { 300. }) + if s.mode == Mode::Grid { 100. } else { 0. }
     } else if s.mode == Mode::Grid {
-        216.
+        library_actions + 92.
     } else {
-        132.
+        library_actions
     };
     let columns = (toolbar_width - 48.).max(0.);
     let field_width = (columns - leading_min - actions_min).clamp(48., 512.);
@@ -856,9 +858,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children((!s.search_focused).then(|| search_menu::key_cap("/")));
     let mut actions = row()
         .w(action_width)
-        .gap(8.)
+        .gap(12.)
         .items_center()
-        .child(el().grow(1.));
+        .justify_end();
     if s.note_id.is_none() && !s.note_nav.browsing_graph() {
         if browsing_folder {
             actions = actions.child(notes::navigation::create_actions(s, icon_only_create));
@@ -868,14 +870,25 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         if s.mode == Mode::Grid {
             actions = actions.child(library::view_options(s));
         }
-        let mut modes = row().gap(2.).padding(3.).radius(8.).fill(rune::color::hex("#1f1f1f").unwrap());
+        let mut modes = row()
+            .role("group")
+            .label("View")
+            .gap(2.)
+            .padding(2.)
+            .radius(8.)
+            .fill(rune::color::hex("#1f1f1f").unwrap());
         for (name, mode, key) in [
             ("Feed", Mode::Feed, "LayoutList"),
             ("Table", Mode::Table, "Table2"),
-            ("Grid", Mode::Grid, "Grid2X2"),
+            ("Grid", Mode::Grid, "LayoutGrid"),
         ] {
             let control = el()
-                .size(26., 26.)
+                .key(format!("view-{name}"))
+                .role("button")
+                .focusable(true)
+                .checked(s.mode == mode)
+                .help(name)
+                .size(if small_controls { 30. } else { 28. }, if small_controls { 30. } else { 26. })
                 .radius(5.)
                 .center()
                 .label(name)
