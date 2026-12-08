@@ -339,8 +339,10 @@ impl NoteEditor {
                 // Replace the just-typed edit so undo removes the text and its formatting together.
                 self.body.undo();
                 self.body.set_caret(start);
-                self.body.insert(&format!("{delim}{typed}{delim}"));
-                self.body.set_caret(end + delim.len());
+                self.body.undo_group(|body| {
+                    body.insert(&format!("{delim}{typed}{delim}"));
+                    body.set_caret(end + delim.len());
+                });
             }
         }
         self.href = None;
@@ -665,17 +667,23 @@ impl NoteEditor {
             return;
         }
         let content = self.body.selected().to_owned();
-        if self.body.text[..start].ends_with(delim) && self.body.text[end..].starts_with(delim) {
-            self.body
-                .set_selection(start - delim.len(), end + delim.len());
-            self.body.insert(&content);
-            self.body
-                .set_selection(start - delim.len(), end - delim.len());
+        let remove =
+            self.body.text[..start].ends_with(delim) && self.body.text[end..].starts_with(delim);
+        let inner = if remove {
+            start - delim.len()
         } else {
-            self.body.insert(&format!("{delim}{content}{delim}"));
-            self.body
-                .set_selection(start + delim.len(), end + delim.len());
-        }
+            start + delim.len()
+        };
+        self.body.undo_group(|body| {
+            if remove {
+                body.set_selection(inner, end + delim.len());
+                body.insert(&content);
+            } else {
+                body.insert(&format!("{delim}{content}{delim}"));
+            }
+            body.set_caret(inner + content.len());
+        });
+        self.body.set_selection(inner, inner + content.len());
         self.edited();
     }
     fn format_blocks(&mut self, selection: Range<usize>, delim: &str) {
@@ -994,15 +1002,19 @@ impl NoteEditor {
                         replacement.push_str(&child[indent..]);
                         end += 1 + child.len();
                     }
-                    self.body.set_selection(range.start, end);
-                    self.body.insert(&replacement);
-                    self.body.set_caret(
-                        range.start + prefix.len() + a.saturating_sub(range.start + old),
-                    );
+                    self.body.undo_group(|body| {
+                        body.set_selection(range.start, end);
+                        body.insert(&replacement);
+                        body.set_caret(
+                            range.start + prefix.len() + a.saturating_sub(range.start + old),
+                        );
+                    });
                 } else {
                     if empty {
-                        self.body.set_selection(range.start, range.end);
-                        self.body.insert("\n");
+                        self.body.undo_group(|body| {
+                            body.set_selection(range.start, range.end);
+                            body.insert("\n");
+                        });
                     } else {
                         let marker = number
                             .map(|n| format!("{}.", n.saturating_add(1)))
