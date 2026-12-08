@@ -2,9 +2,10 @@
 use http_cache_semantics::{AfterResponse, BeforeRequest, CacheOptions, CachePolicy};
 use rusqlite::{Connection, params};
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{Mutex, OnceLock},
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 use ureq::{ResponseExt, http::Request};
 
@@ -13,6 +14,7 @@ const MAX_CACHE: i64 = 256 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct HttpImages {
+    retry_after: Mutex<HashMap<String, Instant>>,
     database: OnceLock<Option<Mutex<Connection>>>,
 }
 impl HttpImages {
@@ -103,6 +105,15 @@ impl HttpImages {
             Some(BeforeRequest::Stale { request, .. }) => Request::from_parts(request, ()),
             None => original.clone(),
         };
+        if self
+            .retry_after
+            .lock()
+            .ok()?
+            .get(url)
+            .is_some_and(|until| *until > Instant::now())
+        {
+            return None;
+        }
         let mut response = agent.run(request.clone()).ok()?;
         if matches!(response.status().as_u16(), 502..=504)
             && !response.headers().contains_key("retry-after")
@@ -121,6 +132,18 @@ impl HttpImages {
                 return Some(bytes);
             }
             return None;
+        }
+        if matches!(response.status().as_u16(), 429 | 503)
+            && let Some(value) = response
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+            && let Some(delay) = retry_delay(value, now)
+            && let Some(until) = Instant::now().checked_add(delay)
+        {
+            let mut waits = self.retry_after.lock().ok()?;
+            waits.retain(|_, until| *until > Instant::now());
+            waits.insert(url.to_owned(), until);
         }
         if !response.status().is_success() {
             return None;
@@ -146,6 +169,15 @@ impl HttpImages {
         }
         Some(bytes)
     }
+}
+
+fn retry_delay(value: &str, now: SystemTime) -> Option<Duration> {
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date =
+        time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc2822).ok()?;
+    SystemTime::from(date).duration_since(now).ok()
 }
 
 fn cache_dir() -> Option<PathBuf> {
