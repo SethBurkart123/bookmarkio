@@ -30,10 +30,20 @@ const COMMANDS: &[(&str, &str)] = &[
 #[derive(Default)]
 pub struct NoteEditor {
     url: String,
+    base_title: String,
+    base_markdown: String,
+    base_icon: String,
     title: TextEdit,
     body: TextEdit,
     refs: References,
     tasks: Vec<Range<usize>>,
+    margins: Vec<usize>,
+    images: Vec<(usize, Value)>,
+    backlinks: Vec<Value>,
+    backlinks_request: rune::Latest<Vec<Value>>,
+    icon: String,
+    icons_open: bool,
+    href: Option<TextEdit>,
     embed_style: Option<bool>,
     paste: Option<(Range<usize>, String)>,
     paste_result: rune::Latest<Result<Option<(String, usize)>, String>>,
@@ -44,20 +54,42 @@ pub struct NoteEditor {
 }
 
 impl NoteEditor {
-    pub fn open(base: &str, id: &str, title: &str, markdown: &str) -> Self {
+    pub fn open(base: &str, id: &str, title: &str, markdown: &str, icon: &str) -> Self {
         let mut url = url::Url::parse(base).expect("server URL");
         url.path_segments_mut()
             .unwrap()
             .clear()
             .extend(["api", "pages", id]);
         let url = url.to_string();
+        save::recover(
+            &url,
+            &[("title", title), ("markdown", markdown), ("icon", icon)],
+        );
         let mut editor = Self {
+            base_title: title.into(),
+            base_icon: icon.to_owned(),
+            icon: save::overlay(&url, "icon", icon),
+            base_markdown: markdown.into(),
             title: TextEdit::new(save::overlay(&url, "title", title)),
-            body: TextEdit::new(save::overlay(&url, "markdown", markdown)),
+            body: TextEdit::new(save::overlay(&url, "markdown", markdown)).allow_color(true),
             url,
             ..Self::default()
         };
         editor.decorate();
+        let mut backlinks = url::Url::parse(&editor.url)
+            .unwrap()
+            .join("/api/pages")
+            .unwrap();
+        backlinks.query_pairs_mut().append_pair("page", id);
+        let id = id.to_string();
+        editor
+            .backlinks_request
+            .request(backlinks, move |url| match refs::read(url) {
+                Some(Value::Array(items)) => {
+                    items.into_iter().filter(|page| page["id"] != id).collect()
+                }
+                _ => vec![],
+            });
         editor
     }
 
@@ -68,6 +100,8 @@ impl NoteEditor {
         let mut replacements = Vec::new();
         let mut code = Vec::new();
         self.tasks.clear();
+        self.margins.clear();
+        self.images.clear();
         let mut blocks = vec![Block::Paragraph; source.bytes().filter(|&b| b == b'\n').count() + 1];
         let mut starts = vec![0];
         starts.extend(source.match_indices('\n').map(|(i, _)| i + 1));
@@ -93,6 +127,19 @@ impl NoteEditor {
                     let prefix = raw.bytes().take_while(|&b| b == b'#').count();
                     if raw.as_bytes().get(prefix) == Some(&b' ') {
                         hidden.push(span.start..span.start + prefix + 1);
+                    }
+                    None
+                }
+                Event::Start(Tag::Image { dest_url, .. }) => {
+                    if url::Url::parse(&dest_url)
+                        .is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
+                    {
+                        let alt = raw
+                            .strip_prefix("![")
+                            .and_then(|s| s.split_once("]("))
+                            .map_or("", |(v, _)| v);
+                        self.images.push((start,serde_json::json!({"noteImage":true,"title":alt,"ui":{"kind":"image","src":dest_url.as_ref(),"alt":alt,"style":{"height":216,"fit":"contain"}}})));
+                        hidden.push(span);
                     }
                     None
                 }
@@ -163,6 +210,17 @@ impl NoteEditor {
                 }
                 Event::TaskListMarker(done) => {
                     self.tasks.push(span.clone());
+                    if done {
+                        marks.push(MarkRange::new(span.clone(), Mark::Color("#51a2ff".into())));
+                        let end = source[span.end..]
+                            .find('\n')
+                            .map_or(source.len(), |n| span.end + n);
+                        if span.end < end {
+                            marks.push(MarkRange::new(span.end..end, Mark::Strike));
+                            marks
+                                .push(MarkRange::new(span.end..end, Mark::Color("#a3a3a3".into())));
+                        }
+                    }
                     replacements.push((span, if done { "☑".into() } else { "☐".into() }));
                     None
                 }
@@ -172,6 +230,12 @@ impl NoteEditor {
                 let end = start + raw.len();
                 marks.push(MarkRange::new(start + n..end - n, mark));
                 hidden.extend([start..start + n, end - n..end]);
+            }
+        }
+        for (i, _) in source.match_indices("\n\n") {
+            if !code.iter().any(|r| r.contains(&i)) {
+                hidden.push(i + 1..i + 2);
+                self.margins.push(i);
             }
         }
         self.refs.in_text = refs::references(source, &code);
@@ -201,11 +265,13 @@ impl NoteEditor {
     }
 
     fn edited(&mut self) {
+        self.href = None;
         self.paste = None;
         self.error = None;
         self.paste_result.cancel();
         self.decorate();
-        save::schedule(&self.url, "markdown", &self.body.text);
+        save::schedule(&self.url, "markdown", &self.body.text, &self.base_markdown);
+        self.base_markdown.clone_from(&self.body.text);
         self.choice = 0;
         self.dismissed = false;
         let query = self.mention().map(|(_, q)| q.to_string());
@@ -213,10 +279,15 @@ impl NoteEditor {
     }
 
     pub fn set_waker(&self, wake: rune::Waker) {
+        self.backlinks_request.set_waker(wake.clone());
         self.paste_result.set_waker(wake.clone());
         self.refs.wake(wake);
     }
     pub fn poll(&mut self) -> bool {
+        if let Some(items) = self.backlinks_request.take() {
+            self.backlinks = items;
+            return true;
+        }
         if let Some(result) = self.paste_result.take() {
             match result {
                 Ok(Some((id, choice))) => {
@@ -251,6 +322,12 @@ impl NoteEditor {
         } else {
             false
         }
+    }
+    fn choose_icon(&mut self, icon: &str) {
+        self.icon = icon.into();
+        self.icons_open = false;
+        save::schedule(&self.url, "icon", &self.icon, &self.base_icon);
+        self.base_icon.clone_from(&self.icon);
     }
     fn mention(&self) -> Option<(Range<usize>, &str)> {
         let (a, b) = self.body.range();
@@ -362,6 +439,55 @@ impl NoteEditor {
         self.edited();
     }
 
+    fn format(&mut self, delim: &str) {
+        let (start, end) = self.body.range();
+        let content = self.body.selected().to_owned();
+        if self.body.text[..start].ends_with(delim) && self.body.text[end..].starts_with(delim) {
+            self.body
+                .set_selection(start - delim.len(), end + delim.len());
+            self.body.insert(&content);
+            self.body
+                .set_selection(start - delim.len(), end - delim.len());
+        } else {
+            self.body.insert(&format!("{delim}{content}{delim}"));
+            self.body
+                .set_selection(start + delim.len(), end + delim.len());
+        }
+        self.edited();
+    }
+    fn link(&mut self) {
+        let Some(entry) = self.href.take() else {
+            return;
+        };
+        let (a, b) = self.body.range();
+        let selected = self.body.selected().to_owned();
+        let current = self
+            .body
+            .marks()
+            .iter()
+            .find(|m| m.start <= a && b <= m.end && matches!(m.mark, Mark::Link(_)))
+            .cloned();
+        let mut replace = a..b;
+        let mut label = selected;
+        if let Some(m) = current.filter(|m| {
+            m.start > 0
+                && self.body.text[..m.start].ends_with('[')
+                && self.body.text[m.end..].starts_with("](")
+        }) {
+            if let Some(end) = self.body.text[m.end + 2..].find(')') {
+                replace = m.start - 1..m.end + 3 + end;
+                label = self.body.text[m.start..m.end].to_owned();
+            }
+        }
+        let value = if entry.text.is_empty() {
+            label
+        } else {
+            format!("[{label}](<{}>)", entry.text.trim().replace('>', "%3E"))
+        };
+        self.body.set_selection(replace.start, replace.end);
+        self.body.insert(&value);
+        self.edited();
+    }
     fn key(&mut self, event: &KeyEvent) -> bool {
         let commands = self.commands();
         let menu_len = if self.paste.is_some() {
@@ -418,7 +544,7 @@ impl NoteEditor {
                     self.body.set_selection(range.start, end);
                     self.body.insert(if event.mods.shift { "" } else { "  " });
                     self.body.set_caret(if event.mods.shift {
-                        a - (end - range.start)
+                        a.saturating_sub(end - range.start).max(range.start)
                     } else {
                         a + 2
                     });
@@ -448,25 +574,98 @@ impl NoteEditor {
             .iter()
             .find_map(|(c, d)| event.is_command(*c).then_some(*d))
         {
-            let (start, end) = self.body.range();
-            let content = self.body.selected().to_owned();
-            if self.body.text[..start].ends_with(delim) && self.body.text[end..].starts_with(delim)
-            {
-                self.body
-                    .set_selection(start - delim.len(), end + delim.len());
-                self.body.insert(&content);
-                self.body
-                    .set_selection(start - delim.len(), end - delim.len());
-            } else {
-                self.body.insert(&format!("{delim}{content}{delim}"));
-                self.body
-                    .set_selection(start + delim.len(), end + delim.len());
-            }
-            self.edited();
+            self.format(delim);
             return true;
         }
         false
     }
+}
+
+pub fn embed(s: &crate::State, v: &Value, compact: bool, width: f32) -> El {
+    let theme = rune::tok::theme(true);
+    let image = |src: &str, w: f32, h: f32, fit| {
+        let mut photo = rune::el().size(w, h).radius(8.).clip_rounded(8.);
+        if let Some(bitmap) = s
+            .images
+            .as_ref()
+            .and_then(|cache| cache.get(s.base.as_str(), src, w, 2.))
+        {
+            photo = photo.pixels_fit(bitmap.pixels(), fit);
+        }
+        photo
+    };
+    if v["noteImage"] == true {
+        return image(
+            crate::field(&v["ui"], "src"),
+            width,
+            216.,
+            rune::SurfaceFit::Fit,
+        )
+        .label(crate::field(v, "title"));
+    }
+    if !compact {
+        return crate::item(s, v, width);
+    }
+    let mut line = rune::row()
+        .w(width)
+        .h(114.)
+        .padding(12.)
+        .gap(16.)
+        .items_center()
+        .fill(theme.card)
+        .radius(10.)
+        .border(1., theme.card_border);
+    if let Some(url) = v["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["type"] != "other")
+        .find_map(|a| {
+            a["thumbnail"]
+                .as_str()
+                .or(a["poster"].as_str())
+                .or_else(|| {
+                    (a["type"] == "image")
+                        .then(|| a["src"].as_str().or(a["url"].as_str()))
+                        .flatten()
+                })
+        })
+    {
+        line = line.child(image(url, 160., 90., rune::SurfaceFit::Fill));
+    }
+    let mut summary = col().min_w(0.).grow(1.).gap(4.).child(
+        rune::text(label(v))
+            .max_lines(2)
+            .font(TextStyle::new(16., 500.))
+            .color(theme.text),
+    );
+    if let Some(author) = v["author"].as_str() {
+        summary = summary.child(
+            rune::text(author.to_owned())
+                .font(TextStyle::new(14., 400.))
+                .color(theme.text_secondary),
+        );
+    }
+    let host = v["url"]
+        .as_str()
+        .and_then(|u| url::Url::parse(u).ok())
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    let id = crate::field(v, "id").to_string();
+    line.child(
+        summary.child(
+            rune::row()
+                .gap(5.)
+                .items_center()
+                .child(crate::icons::scope(s, crate::field(v, "plugin")))
+                .child(
+                    rune::text(host)
+                        .font(TextStyle::new(12., 400.))
+                        .color(theme.text_secondary),
+                ),
+        ),
+    )
+    .on_press(move |s: &mut crate::State| s.open(&id))
 }
 
 pub fn view_with<S: 'static>(
@@ -542,6 +741,64 @@ pub fn view_with<S: 'static>(
             }
             false
         });
+    let (a, b) = note.body.range();
+    if a != b
+        && (note.body.focused || note.href.is_some())
+        && !note
+            .refs
+            .in_text
+            .iter()
+            .any(|r| r.at.start == a && r.at.end == b)
+    {
+        let mut bar = rune::row().gap(2.).items_center();
+        if let Some(href) = &note.href {
+            bar = bar.child(
+                rune::text_input(href, TextStyle::new(14., 400.))
+                    .key("note-link-url")
+                    .w(232.)
+                    .single_line()
+                    .color(kit.c.text_base)
+                    .placeholder("Paste a link", kit.c.text_faint)
+                    .on_edit(move |s: &mut S| get(s).href.as_mut().unwrap())
+                    .on_submit(move |s: &mut S, tx| {
+                        get(s).link();
+                        tx.focus("note-content", false);
+                    }),
+            );
+        } else {
+            for (title, delim) in [
+                ("Bold", "**"),
+                ("Italic", "*"),
+                ("Strikethrough", "~~"),
+                ("Code", "`"),
+            ] {
+                bar = bar.child(
+                    Button::new(title)
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |s: &mut S| get(s).format(delim))
+                        .build(&kit),
+                );
+            }
+            bar = bar.child(rune::text("Link").color(kit.c.text_base).on_press_tx(
+                move |s: &mut S, tx| {
+                    let n = get(s);
+                    let url = n
+                        .body
+                        .marks()
+                        .iter()
+                        .find(|m| m.start <= a && b <= m.end && m.mark.link_url().is_some())
+                        .and_then(|m| m.mark.link_url())
+                        .unwrap_or("");
+                    n.href = Some(TextEdit::new(url));
+                    tx.focus_when_shown("note-link-url", false);
+                },
+            ));
+        }
+        body = body.line_widget(a, 32., bar);
+    }
+    for &at in &note.margins {
+        body = body.line_widget(at, 4., rune::el());
+    }
     for reference in note.refs.in_text.iter().filter(|r| r.embed) {
         let child = match note.refs.records.get(&reference.key()) {
             Some(Value::Null) => rune::text("Removed bookmark"),
@@ -550,18 +807,57 @@ pub fn view_with<S: 'static>(
         };
         body = body.line_widget(
             reference.at.start,
-            if reference.compact { 80. } else { 240. },
+            if reference.compact { 114. } else { 240. },
             child,
         );
     }
-    let mut content = col()
-        .w_full()
-        .gap(10.0)
+    for (at, image) in &note.images {
+        body = body.line_widget(*at, 216., card(image, false));
+    }
+    let mut content = col().w_full().gap(14.0).hover_group_pointer();
+    let icon_label = if note.icon.is_empty() {
+        "Add icon"
+    } else {
+        &note.icon
+    };
+    let icon_button = rune::text(icon_label.to_owned())
+        .font(TextStyle::new(
+            if note.icon.is_empty() { 14. } else { 56. },
+            400.,
+        ))
+        .color(kit.c.text_faint)
+        .on_press(move |s: &mut S| {
+            let n = get(s);
+            n.icons_open = !n.icons_open;
+        })
+        .self_start()
+        .key("page-icon");
+    content = content.child(if note.icon.is_empty() {
+        icon_button
+            .absolute(0., -26.)
+            .group_opacity(if note.icons_open { 1. } else { 0. }, 1.)
+    } else {
+        icon_button
+    });
+    if note.icons_open {
+        let mut icons = rune::row().flex_wrap().gap(4.);
+        for icon in "📄 📝 📌 📎 📚 📖 🔖 🗂️ 🗒️ 📅 ✅ ⭐ 💡 🔥 🚀 🎯 🧠 💬 ❤️ 🎨 🎵 🎬 📷 🌱 🌍 🏠 💼 💰 📈 🛠️ ⚙️ 🧪 🔬 🎓 ✏️ 🍳 ✈️ 🏃 🎮 🐛".split_whitespace().chain((!note.icon.is_empty()).then_some("")){
+            icons = icons.child(
+                Button::new(if icon.is_empty() { "Remove" } else { icon })
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut S| get(s).choose_icon(icon))
+                    .build(&kit),
+            );
+        }
+        content = content.child(icons);
+    }
+    content = content
         .child(
             rune::text_input(&note.title, TextStyle::new(40., 700.).lh(46.))
                 .w_full()
                 .h(49.)
                 .single_line()
+                .max_len(500)
                 .color(kit.c.text_base)
                 .label("Page title")
                 .placeholder("Untitled", kit.c.text_faint)
@@ -569,7 +865,8 @@ pub fn view_with<S: 'static>(
                 .on_edit(move |s: &mut S| &mut get(s).title)
                 .on_input_change(move |s: &mut S, _| {
                     let n = get(s);
-                    save::schedule(&n.url, "title", &n.title.text);
+                    save::schedule(&n.url, "title", &n.title.text, &n.base_title);
+                    n.base_title.clone_from(&n.title.text);
                 })
                 .key("note-title"),
         )
@@ -619,6 +916,25 @@ pub fn view_with<S: 'static>(
                 .on_press(move |s: &mut S| get(s).command(syntax))
                 .build(&kit),
         );
+    }
+    if !note.backlinks.is_empty() {
+        let mut linked = col()
+            .pt(48.)
+            .gap(4.)
+            .child(rune::text("Linked from").color(kit.c.text_faint));
+        for page in &note.backlinks {
+            let Some(id) = page["id"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            linked = linked.child(
+                Button::new(label(page))
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut S| open(s, true, &id))
+                    .build(&kit)
+                    .self_start(),
+            );
+        }
+        content = content.child(linked);
     }
     if let Some(error) = save::error(&note.url) {
         content = content.child(rune::text(error));

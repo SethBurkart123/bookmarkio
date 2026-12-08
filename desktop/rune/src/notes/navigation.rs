@@ -139,91 +139,135 @@ fn header(label: &str) -> El {
         .font(tok::type_::TITLE)
         .color(tok::theme(true).text)
 }
-fn page_row(s: &State, p: &Value, depth: usize, inherited: bool) -> El {
+fn page_row(s: &State, p: &Value, depth: usize, inherited: bool, has_children: bool) -> El {
     let id = field(p, "id").to_owned();
-    let expandable = folder(p) || pages(s).any(|q| field(q, "parentId") == id);
-    let mut line = row().items_center().w_full().pl(12. * depth.min(10) as f32);
+    let expandable = folder(p) || has_children;
+    let t = tok::theme(true);
+    let mut line = row()
+        .hover_group()
+        .h(32.)
+        .w_full()
+        .px(6.)
+        .pl(8. + 12. * depth.min(10) as f32)
+        .gap(6.)
+        .items_center()
+        .radius(7.)
+        .hover_fill(t.card);
+    if s.note_id.as_ref() == Some(&id) {
+        line = line.fill(t.card);
+    }
     if expandable {
         let id = id.clone();
+        let chevron = if s.note_nav.expanded.contains(&id) {
+            "ChevronDown"
+        } else {
+            "ChevronRight"
+        };
         line = line.child(
-            button(
-                if s.note_nav.expanded.contains(&id) {
-                    "⌄"
-                } else {
-                    "›"
-                },
-                false,
-                move |s| {
+            crate::icons::icon(s, chevron)
+                .on_press(move |s: &mut State| {
                     if !s.note_nav.expanded.remove(&id) {
                         s.note_nav.expanded.insert(id.clone());
                     }
-                },
-            )
-            .label("Expand or collapse"),
+                })
+                .label("Expand or collapse"),
         );
     }
-    let icon = p["icon"]
+    let glyph = p["icon"]
         .as_str()
-        .unwrap_or(if folder(p) { "▱" } else { "▤" });
-    let title = format!(
-        "{icon}  {}{}",
-        label(p),
-        if inherited || p["private"] == true {
-            "  🔒"
-        } else {
-            ""
-        }
-    );
+        .filter(|i| !i.is_empty())
+        .map(|i| text(i.to_owned()))
+        .unwrap_or_else(|| crate::icons::icon(s, if folder(p) { "Folder" } else { "FileText" }));
     let target = id.clone();
-    let menu_key = format!("page-actions-{id}");
+    line = line.child(
+        row()
+            .h(32.)
+            .grow(1.)
+            .min_w(0.)
+            .items_center()
+            .gap(8.)
+            .child(glyph)
+            .child(
+                text(label(p))
+                    .truncate()
+                    .font(tok::type_::BODY)
+                    .color(t.text),
+            )
+            .key(format!("page-{id}"))
+            .on_press(move |s: &mut State| open(s, &target)),
+    );
+    if inherited || p["private"] == true {
+        line = line.child(crate::icons::icon(s, "LockKeyhole").label("Private"));
+    }
     line.child(
-        button(&title, s.note_id.as_ref() == Some(&id), move |s| {
-            open(s, &target)
-        })
-        .key(format!("page-{id}"))
-        .grow(1.)
-        .min_w(0.),
-    )
-    .child(
-        button("⋯", false, move |s| {
-            s.note_nav.panel = Panel::Actions(id.clone())
-        })
-        .key(menu_key)
-        .label("Page actions"),
+        crate::icons::icon(s, "Ellipsis")
+            .group_opacity(0., 1.)
+            .key(format!("page-actions-{id}"))
+            .on_press(move |s: &mut State| s.note_nav.panel = Panel::Actions(id.clone()))
+            .label("Page actions"),
     )
 }
 pub fn sidebar(s: &State) -> El {
+    let t = tok::theme(true);
     let mut nav = col()
         .w_full()
         .child(
-            row().items_center().child(header("Notes").grow(1.)).child(
-                button("+", false, |s| s.note_nav.panel = Panel::Create(None))
-                    .key("add-note")
-                    .label("Add page or folder"),
-            ),
+            row()
+                .h(32.)
+                .px(8.)
+                .items_center()
+                .child(
+                    text("Notes")
+                        .grow(1.)
+                        .font(tok::type_::LABEL)
+                        .color(t.text_secondary),
+                )
+                .child(
+                    crate::icons::icon(s, "Plus")
+                        .key("add-note")
+                        .label("Add page or folder")
+                        .on_press(|s: &mut State| s.note_nav.panel = Panel::Create(None)),
+                ),
         )
         .child(
-            button(
-                "Graph",
-                matches!(s.note_nav.panel, Panel::Graph),
-                toggle_graph,
-            )
-            .key("notes-graph"),
+            row()
+                .h(32.)
+                .items_center()
+                .gap(8.)
+                .px(8.)
+                .radius(7.)
+                .hover_fill(t.card)
+                .child(crate::icons::icon(s, "Waypoints"))
+                .child(text("Graph").font(tok::type_::BODY).color(t.text))
+                .key("notes-graph")
+                .on_press(toggle_graph),
         );
-    let mut stack: Vec<_> = pages(s)
-        .filter(|p| p["parentId"].is_null())
-        .map(|p| (p, 0, false))
+    let mut children: HashMap<&str, Vec<&Value>> = HashMap::new();
+    for page in pages(s) {
+        children
+            .entry(field(page, "parentId"))
+            .or_default()
+            .push(page);
+    }
+    let mut stack: Vec<_> = children
+        .get("")
+        .into_iter()
+        .flatten()
+        .rev()
+        .map(|&p| (p, 0, false))
         .collect();
-    stack.reverse();
     while let Some((p, depth, private)) = stack.pop() {
-        nav = nav.child(page_row(s, p, depth, private));
         let id = field(p, "id");
+        nav = nav.child(page_row(s, p, depth, private, children.contains_key(id)));
         if s.note_nav.expanded.contains(id) {
-            let children: Vec<_> = pages(s)
-                .filter(|q| field(q, "parentId") == id)
-                .map(|q| (q, depth + 1, private || p["private"] == true))
-                .collect();
-            stack.extend(children.into_iter().rev());
+            stack.extend(
+                children
+                    .get(id)
+                    .into_iter()
+                    .flatten()
+                    .rev()
+                    .map(|&child| (child, depth + 1, private || p["private"] == true)),
+            );
         }
     }
     nav
@@ -241,7 +285,13 @@ pub fn panel(s: &State, width: f32) -> Option<El> {
                 s.note_nav.panel = Panel::Create(Some(parent.clone()))
             }));
             for p in pages(s).filter(|p| field(p, "parentId") == id) {
-                pane = pane.child(page_row(s, p, 0, false));
+                pane = pane.child(page_row(
+                    s,
+                    p,
+                    0,
+                    false,
+                    pages(s).any(|child| field(child, "parentId") == field(p, "id")),
+                ));
             }
         }
         Panel::Create(parent) => {
