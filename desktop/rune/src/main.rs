@@ -1523,7 +1523,11 @@ fn main() -> Result<(), String> {
         }
         true
     });
-    let result = rune::App::new(spec).try_run();
+    let mut app = rune::App::new(spec);
+    if std::env::args_os().skip(1).any(|arg| arg == "--background") {
+        app = app.open_inactive();
+    }
+    let result = app.try_run();
     notes::flush();
     result
 }
