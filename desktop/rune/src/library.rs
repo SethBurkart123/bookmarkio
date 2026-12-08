@@ -608,6 +608,11 @@ pub fn table_header(s: &State, width: f32) -> El {
                         if d.phase == rune::Phase::Up {
                             s.library.save();
                         }
+                    })
+                    .on_double_press_tx(move |s: &mut State, tx| {
+                        tx.instant();
+                        s.library.layout.widths.remove(key);
+                        s.library.save();
                     }),
             );
         }
