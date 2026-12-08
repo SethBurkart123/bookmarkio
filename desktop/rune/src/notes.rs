@@ -1,4 +1,5 @@
 //! Markdown is the editable backing store. Presentation ranges never enter the saved document.
+mod clipboard;
 pub mod navigation;
 mod refs;
 mod save;
@@ -15,6 +16,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("Mention", "@"),
     ("Compact", "@compact"),
     ("Full", "@card"),
+    ("Page", "/page"),
     ("Text", ""),
     ("Heading 1", "# "),
     ("Heading 2", "## "),
@@ -38,6 +40,7 @@ pub struct NoteEditor {
     refs: References,
     tasks: Vec<Range<usize>>,
     margins: Vec<usize>,
+    embed_heights: std::collections::HashMap<(String, bool), f32>,
     images: Vec<(usize, Value)>,
     backlinks: Vec<Value>,
     backlinks_request: rune::Latest<Vec<Value>>,
@@ -48,9 +51,29 @@ pub struct NoteEditor {
     paste: Option<(Range<usize>, String)>,
     paste_result: rune::Latest<Result<Option<(String, usize)>, String>>,
     error: Option<String>,
+    created_page: rune::Latest<Result<String, String>>,
+    create_anchor: Option<(Range<usize>, String)>,
+    open_after_create: Option<String>,
+    pub(super) open_creator: Option<(String, String)>,
 
     choice: usize,
     dismissed: bool,
+}
+
+fn encode(id: &str) -> String {
+    id.chars()
+        .map(|c| {
+            if c.is_whitespace() || matches!(c, ']' | '%' | '|') {
+                let mut buf = [0; 4];
+                c.encode_utf8(&mut buf)
+                    .bytes()
+                    .map(|b| format!("%{b:02X}"))
+                    .collect()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }
 
 impl NoteEditor {
@@ -240,15 +263,19 @@ impl NoteEditor {
         }
         self.refs.in_text = refs::references(source, &code);
         for r in &self.refs.in_text {
-            let name = match self.refs.records.get(&r.key()) {
-                Some(Value::Null) => if r.page {
-                    "Removed page"
-                } else {
-                    "Removed bookmark"
+            let name = if let Some((_, author)) = &r.creator {
+                format!("@{author}")
+            } else {
+                match self.refs.records.get(&r.key()) {
+                    Some(Value::Null) => if r.page {
+                        "Removed page"
+                    } else {
+                        "Removed bookmark"
+                    }
+                    .to_owned(),
+                    Some(record) => label(record),
+                    None => r.id.clone(),
                 }
-                .to_owned(),
-                Some(record) => label(record),
-                None => r.id.clone(),
             };
             if r.embed {
                 hidden.push(r.at.clone());
@@ -279,11 +306,33 @@ impl NoteEditor {
     }
 
     pub fn set_waker(&self, wake: rune::Waker) {
+        self.created_page.set_waker(wake.clone());
         self.backlinks_request.set_waker(wake.clone());
         self.paste_result.set_waker(wake.clone());
         self.refs.wake(wake);
     }
     pub fn poll(&mut self) -> bool {
+        if let Some(result) = self.created_page.take() {
+            match result {
+                Ok(id) => {
+                    if let Some((range, _)) = self
+                        .create_anchor
+                        .take()
+                        .filter(|(r, t)| self.body.text.get(r.clone()) == Some(t))
+                    {
+                        self.body.set_selection(range.start, range.end);
+                        self.body.insert(&format!("[[page:{id}]]"));
+                        self.edited();
+                    }
+                    self.open_after_create = Some(id);
+                }
+                Err(e) => {
+                    self.create_anchor = None;
+                    self.error = Some(e);
+                }
+            }
+            return true;
+        }
         if let Some(items) = self.backlinks_request.take() {
             self.backlinks = items;
             return true;
@@ -323,6 +372,9 @@ impl NoteEditor {
             false
         }
     }
+    pub fn take_opened_page(&mut self) -> Option<String> {
+        self.open_after_create.take()
+    }
     fn choose_icon(&mut self, icon: &str) {
         self.icon = icon.into();
         self.icons_open = false;
@@ -353,6 +405,16 @@ impl NoteEditor {
         let Some((page, v)) = self.refs.hits.get(i) else {
             return;
         };
+        if v["id"].is_null()
+            && let (Some(plugin), Some(author)) = (v["plugin"].as_str(), v["author"].as_str())
+        {
+            let author = encode(author);
+            let token = format!("[[creator:{plugin}:{author}]] ");
+            self.body.set_selection(range.start, range.end);
+            self.body.insert(&token);
+            self.edited();
+            return;
+        }
         let Some(id) = v["id"].as_str() else { return };
         let page = *page;
         let id = id.to_owned();
@@ -372,11 +434,7 @@ impl NoteEditor {
     }
     fn insert_ref(&mut self, range: Range<usize>, page: bool, id: &str, display: Option<bool>) {
         let kind = if page { "page" } else { "bookmark" };
-        let escaped = id
-            .replace('%', "%25")
-            .replace(']', "%5D")
-            .replace('|', "%7C")
-            .replace(' ', "%20");
+        let escaped = encode(id);
         let mut token = format!(
             "[[{kind}:{escaped}{}]]",
             if display == Some(true) {
@@ -386,8 +444,18 @@ impl NoteEditor {
             }
         );
         if display.is_some() {
-            token = format!("!{token}\n");
-        } else {
+            token.insert(0, '!');
+            if range.start > 0 && !self.body.text[..range.start].ends_with('\n') {
+                token.insert(0, '\n');
+            }
+            if !self.body.text[range.end..].starts_with('\n') {
+                token.push('\n');
+            }
+        } else if self.body.text[range.end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_whitespace())
+        {
             token.push(' ');
         }
         self.body.set_selection(range.start, range.end);
@@ -395,6 +463,57 @@ impl NoteEditor {
         self.edited();
     }
 
+    fn ref_at(&self, at: usize) -> Option<&refs::Reference> {
+        self.refs
+            .in_text
+            .iter()
+            .find(|r| !r.page && r.creator.is_none() && (r.at.contains(&at) || r.at.end == at))
+    }
+    fn ref_menu(r: &refs::Reference) -> rune::PopupMenu {
+        let active = if !r.embed {
+            "Mention"
+        } else if r.compact {
+            "Compact"
+        } else {
+            "Full"
+        };
+        rune::PopupMenu::new().items(
+            ["Mention", "Compact", "Full"]
+                .map(|label| rune::PopupItem::new(label, label).checked(label == active)),
+        )
+    }
+    fn switch_display(&mut self, at: usize, pick: &str) {
+        let Some(r) = self.ref_at(at).cloned() else {
+            return;
+        };
+        let mode = match pick {
+            "Mention" => None,
+            "Compact" => Some(true),
+            "Full" => Some(false),
+            _ => return,
+        };
+        if r.embed == mode.is_some() && (!r.embed || r.compact == mode.unwrap_or(false)) {
+            return;
+        }
+        self.insert_ref(r.at, false, &r.id, mode);
+    }
+    fn toggle_task(&mut self, range: Range<usize>) {
+        let next = if self
+            .body
+            .text
+            .get(range.clone())
+            .is_some_and(|s| s.eq_ignore_ascii_case("[x]"))
+        {
+            "[ ]"
+        } else {
+            "[x]"
+        };
+        let (anchor, focus) = (self.body.anchor, self.body.focus);
+        self.body.set_selection(range.start, range.end);
+        self.body.insert(next);
+        self.body.set_selection(anchor, focus);
+        self.edited();
+    }
     fn slash(&self) -> Option<(Range<usize>, &str)> {
         let (a, b) = self.body.range();
         if self.dismissed || a != b {
@@ -421,6 +540,33 @@ impl NoteEditor {
         let Some((range, _)) = self.slash() else {
             return;
         };
+        if syntax == "/page" {
+            if self.created_page.is_pending() {
+                return;
+            }
+            let Ok(base) = url::Url::parse(&self.url) else {
+                return;
+            };
+            let parent = base
+                .path_segments()
+                .and_then(|mut it| it.next_back())
+                .unwrap_or_default()
+                .to_owned();
+            self.create_anchor = Some((range.clone(), self.body.text[range].to_owned()));
+            self.dismissed = true;
+            self.created_page.request((base, parent), |(base, parent)| {
+                let url = base.join("/api/pages").map_err(|e| e.to_string())?;
+                let mut reply = ureq::post(url.as_str())
+                    .send_json(serde_json::json!({"parentId":parent}))
+                    .map_err(|e| e.to_string())?;
+                let page: Value = reply.body_mut().read_json().map_err(|e| e.to_string())?;
+                page["id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "The server returned no page ID".into())
+            });
+            return;
+        }
         let start = range.start;
         self.body.set_selection(start, range.end);
         self.embed_style = match syntax {
@@ -684,13 +830,18 @@ pub fn view_with<S: 'static>(
         .placeholder("Write, or press / for commands", kit.c.text_faint)
         .return_inserts_newline(true)
         .on_edit(move |s: &mut S| &mut get(s).body)
+        .on_input_copy(move |s: &mut S, _, _| {
+            let value = get(s).body.selected();
+            (!value.is_empty()).then(|| clipboard::copy(value))
+        })
         .on_input_paste(move |s: &mut S, clip, _| {
-            if clip.text().is_empty() {
-                return false;
-            }
             let n = get(s);
             let start = n.body.range().0;
-            let value = clip.text().replace("\r\n", "\n");
+            let literal = n.body.current_block() == Block::Code;
+            let value = clipboard::paste(clip, literal);
+            if value.is_empty() {
+                return false;
+            }
             n.body.insert(&value);
             n.edited();
             if !value.contains(char::is_whitespace)
@@ -700,6 +851,18 @@ pub fn view_with<S: 'static>(
             }
             true
         })
+        .field_menu(
+            move |s: &mut S, ctx, menu| {
+                let n = get(s);
+                match n.ref_at(ctx.hit_offset().unwrap_or(ctx.caret())) {
+                    Some(r) => menu.separator().submenu("Show as", NoteEditor::ref_menu(r)),
+                    None => menu,
+                }
+            },
+            move |s: &mut S, id, ctx, _| {
+                get(s).switch_display(ctx.hit_offset().unwrap_or(ctx.caret()), id)
+            },
+        )
         .on_key_preview(move |s: &mut S, e, _| get(s).key(e))
         .on_input_change(move |s: &mut S, _| get(s).edited())
         .on_input_press(move |s: &mut S, p, tx| {
@@ -709,20 +872,17 @@ pub fn view_with<S: 'static>(
             let n = get(s);
             n.paste = None;
             if let Some(r) = n.refs.in_text.iter().find(|r| r.at.contains(&at)) {
+                if let Some(creator) = &r.creator {
+                    n.open_creator = Some(creator.clone());
+                    return true;
+                }
                 let page = r.page;
                 let id = r.id.clone();
                 open(s, page, &id);
                 return true;
             }
             if let Some(range) = n.tasks.iter().find(|range| range.contains(&at)).cloned() {
-                let next = if n.body.text[range.clone()].eq_ignore_ascii_case("[x]") {
-                    "[ ]"
-                } else {
-                    "[x]"
-                };
-                n.body.set_selection(range.start, range.end);
-                n.body.insert(next);
-                n.edited();
+                n.toggle_task(range);
                 return true;
             }
             if let Some(url) = n
@@ -796,6 +956,48 @@ pub fn view_with<S: 'static>(
         }
         body = body.line_widget(a, 32., bar);
     }
+    for range in &note.tasks {
+        let checked = note.body.text[range.clone()].eq_ignore_ascii_case("[x]");
+        let at = range.start;
+        let r = range.clone();
+        let line = note.body.text[range.end..]
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim();
+        let name = format!("Task item checkbox for {line}");
+        let theme = rune::tok::theme(true);
+        let cb = rune::el()
+            .size(16., 16.)
+            .radius(4.)
+            .border(
+                1.5,
+                if checked {
+                    kit.c.text_accent
+                } else {
+                    theme.text_secondary
+                },
+            )
+            .fill(if checked {
+                kit.c.text_accent
+            } else {
+                theme.card
+            })
+            .center()
+            .child(
+                rune::text(if checked { "✓" } else { "" })
+                    .font(TextStyle::new(12., 700.))
+                    .color(theme.text),
+            )
+            .role("checkbox")
+            .label(name)
+            .checked(checked)
+            .focusable(true)
+            .key(format!("note-task-{at}"))
+            .focus_ring(2., 1., kit.c.text_accent)
+            .on_press(move |s: &mut S| get(s).toggle_task(r.clone()));
+        body = body.line_widget(at, 0.1, rune::el().child(cb.absolute(0., -20.)));
+    }
     for &at in &note.margins {
         body = body.line_widget(at, 4., rune::el());
     }
@@ -805,14 +1007,111 @@ pub fn view_with<S: 'static>(
             Some(record) => card(record, reference.compact),
             None => rune::text("Loading bookmark…"),
         };
-        body = body.line_widget(
-            reference.at.start,
-            if reference.compact { 114. } else { 240. },
-            child,
-        );
+        let at = reference.at.start;
+        let key = format!("note-display-{at}");
+        let r = reference.clone();
+        let switch = rune::text("⌄")
+            .label("Show as")
+            .role("button")
+            .focusable(true)
+            .center()
+            .size(26., 24.)
+            .radius(5.)
+            .fill(kit.c.layer_02)
+            .key(key.clone())
+            .group_opacity(0., 1.)
+            .on_press_tx(move |_: &mut S, tx| {
+                let menu = NoteEditor::ref_menu(&r);
+                tx.popup_menu(menu, key.clone(), move |s: &mut S, id, _| {
+                    if let Some(id) = id {
+                        get(s).switch_display(at, id);
+                    }
+                });
+            });
+        let measure_key = (reference.id.clone(), reference.compact);
+        let height = note
+            .embed_heights
+            .get(&measure_key)
+            .copied()
+            .unwrap_or(if reference.compact { 114. } else { 80. });
+        let child = child
+            .shrink_by(0.)
+            .on_layout_tx(move |s: &mut S, [_, _, _, h], tx| {
+                let height = h.clamp(24., 800.);
+                if get(s)
+                    .embed_heights
+                    .get(&measure_key)
+                    .is_some_and(|prev| (prev - height).abs() < 1.)
+                {
+                    tx.live_only();
+                } else {
+                    get(s).embed_heights.insert(measure_key.clone(), height);
+                }
+            });
+        let child = col()
+            .w_full()
+            .hover_group()
+            .child(child)
+            .child(switch.absolute(4., 4.));
+        body = body.line_widget(reference.at.start, height, child);
     }
     for (at, image) in &note.images {
         body = body.line_widget(*at, 216., card(image, false));
+    }
+    let commands = note.commands();
+    let menu_labels: Vec<_> = if note.paste.is_some() {
+        ["URL", "Mention", "Compact", "Full", "Save as bookmark"]
+            .map(str::to_owned)
+            .to_vec()
+    } else if note.mention().is_some() {
+        note.refs.hits.iter().map(|(_, v)| label(v)).collect()
+    } else {
+        commands
+            .iter()
+            .map(|(label, _)| label.to_string())
+            .collect()
+    };
+    if !menu_labels.is_empty() {
+        let h = (menu_labels.len() as f32 * 30. + 8.).min(248.);
+        let mut menu = col()
+            .w(256.)
+            .h(h)
+            .scroll(Default::default())
+            .padding(4.)
+            .radius(8.)
+            .fill(kit.c.layer_02);
+        for (i, title) in menu_labels.into_iter().enumerate() {
+            let key = format!("note-command-{i}");
+            let row = rune::row()
+                .h(30.)
+                .px(8.)
+                .items_center()
+                .radius(5.)
+                .role("option")
+                .key(key)
+                .label(title.clone())
+                .child(rune::text(title).color(kit.c.text_base));
+            let row = if i == note.choice {
+                row.fill(kit.c.layer_03)
+            } else {
+                row
+            };
+            menu = menu.child(row.on_press(move |s: &mut S| {
+                let n = get(s);
+                if n.paste.is_some() {
+                    n.paste_as(i)
+                } else if n.mention().is_some() {
+                    n.pick(i)
+                } else if let Some((_, syntax)) = n.commands().get(i) {
+                    n.command(syntax)
+                }
+            }));
+        }
+        body = body.line_widget(
+            note.body.range().1,
+            h,
+            menu.role("listbox").label("Choices"),
+        );
     }
     let mut content = col().w_full().gap(14.0).hover_group_pointer();
     let icon_label = if note.icon.is_empty() {
@@ -871,51 +1170,8 @@ pub fn view_with<S: 'static>(
                 .key("note-title"),
         )
         .child(body);
-    if note.paste.is_some() {
-        for (i, title) in ["URL", "Mention", "Compact", "Full", "Save as bookmark"]
-            .iter()
-            .enumerate()
-        {
-            content = content.child(
-                Button::new(*title)
-                    .variant(if note.choice == i {
-                        ButtonVariant::Contrast
-                    } else {
-                        ButtonVariant::Ghost
-                    })
-                    .on_press(move |s: &mut S| get(s).paste_as(i))
-                    .build(&kit),
-            )
-        }
-    }
     if let Some(error) = &note.error {
         content = content.child(rune::text(error.clone()));
-    }
-    if note.mention().is_some() {
-        for (i, (_, record)) in note.refs.hits.iter().enumerate() {
-            content = content.child(
-                Button::new(label(record))
-                    .variant(if note.choice == i {
-                        ButtonVariant::Contrast
-                    } else {
-                        ButtonVariant::Ghost
-                    })
-                    .on_press(move |s: &mut S| get(s).pick(i))
-                    .build(&kit),
-            );
-        }
-    }
-    for (i, (label, syntax)) in note.commands().into_iter().enumerate() {
-        content = content.child(
-            Button::new(label)
-                .variant(if note.choice == i {
-                    ButtonVariant::Contrast
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .on_press(move |s: &mut S| get(s).command(syntax))
-                .build(&kit),
-        );
     }
     if !note.backlinks.is_empty() {
         let mut linked = col()

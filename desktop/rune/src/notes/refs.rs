@@ -10,6 +10,7 @@ pub struct Reference {
     pub embed: bool,
     pub compact: bool,
     pub id: String,
+    pub creator: Option<(String, String)>,
 }
 
 impl Reference {
@@ -27,7 +28,7 @@ pub fn references(text: &str, code: &[Range<usize>]) -> Vec<Reference> {
         let Some((kind, tail)) = text[i + 2..].split_once(':') else {
             continue;
         };
-        if !matches!(kind, "page" | "bookmark") {
+        if !matches!(kind, "page" | "bookmark" | "creator") {
             continue;
         }
         let Some((payload, _)) = tail.split_once("]]") else {
@@ -50,6 +51,14 @@ pub fn references(text: &str, code: &[Range<usize>]) -> Vec<Reference> {
         .unwrap()
         .1
         .into_owned();
+        let creator = if kind == "creator" {
+            let Some((p, author)) = id.split_once(':') else {
+                continue;
+            };
+            Some((p.to_owned(), author.to_owned()))
+        } else {
+            None
+        };
         let embed = kind == "bookmark" && text[..i].ends_with('!');
         let end = i + 2 + kind.len() + 1 + payload.len() + 2;
         result.push(Reference {
@@ -57,6 +66,7 @@ pub fn references(text: &str, code: &[Range<usize>]) -> Vec<Reference> {
             page: kind == "page",
             embed,
             compact,
+            creator,
             id,
         });
     }
@@ -97,6 +107,7 @@ impl References {
         let missing: Vec<_> = self
             .in_text
             .iter()
+            .filter(|r| r.creator.is_none())
             .map(Reference::key)
             .filter(|key| !self.records.contains_key(key))
             .collect();
@@ -149,6 +160,16 @@ impl References {
                     hits.extend(items.into_iter().take(6).map(|v| (page, v)));
                 }
             }
+            if !q.trim().is_empty() {
+                let mut creators = base.join("/api/creators").unwrap();
+                creators
+                    .query_pairs_mut()
+                    .append_pair("q", &q)
+                    .append_pair("limit", "4");
+                if let Some(Value::Array(items)) = read(creators) {
+                    hits.extend(items.into_iter().map(|v| (false, v)));
+                }
+            }
             hits
         });
     }
@@ -167,7 +188,7 @@ impl References {
 }
 
 pub fn label(value: &Value) -> String {
-    ["title", "text", "url"]
+    ["title", "text", "url", "author"]
         .into_iter()
         .filter_map(|k| value[k].as_str())
         .find(|v| !v.is_empty())
