@@ -1470,16 +1470,21 @@ fn main() -> Result<(), String> {
                 }
             }
         }
-        for (request, value) in [
-            (&s.facets_request, &mut s.facets),
-            (&s.pages_request, &mut s.pages),
-        ] {
-            if let Some(result) = request.take() {
-                dirty = true;
-                match result {
-                    Ok(next) => *value = next,
-                    Err(e) => s.error = e,
+        if let Some(result) = s.facets_request.take() {
+            dirty = true;
+            match result {
+                Ok(next) => s.facets = next,
+                Err(e) => s.error = e,
+            }
+        }
+        if let Some(result) = s.pages_request.take() {
+            dirty = true;
+            match result {
+                Ok(next) => {
+                    s.pages = next;
+                    notes::navigation::refresh_graph(s);
                 }
+                Err(e) => s.error = e,
             }
         }
         if let Some(result) = s.plugins_request.take() {

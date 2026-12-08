@@ -21,7 +21,6 @@ pub struct Navigation {
     expanded: HashSet<String>,
     rename: TextEdit,
     graph: Value,
-    wait_for_pages: bool,
     graph_current: Option<String>,
     layout: GraphLayout,
     graph_center: [f32; 2],
@@ -272,8 +271,10 @@ pub fn open_graph(s: &mut State) {
         s.note_nav.layout = GraphLayout::default();
     }
     s.note_nav.panel = Panel::Graph;
-    s.note_nav.wait_for_pages = s.pages.is_null();
-    if s.note_nav.wait_for_pages {
+    refresh_graph(s);
+}
+pub fn refresh_graph(s: &State) {
+    if !s.note_nav.browsing_graph() || s.pages.is_null() {
         return;
     }
     let mut url = s.base.join("/api/pages/graph").unwrap();
@@ -288,9 +289,6 @@ pub fn open_graph(s: &mut State) {
     s.note_nav.loading.request(url, get);
 }
 pub fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
-    if s.note_nav.browsing_graph() && s.note_nav.wait_for_pages && !s.pages.is_null() {
-        open_graph(s);
-    }
     let mut changed = false;
     if let Some(result) = s.note_nav.loading.take() {
         changed = true;
