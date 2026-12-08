@@ -142,7 +142,8 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   );
 
   let end: ReactNode;
-  if (!t.done)
+  if (t.failed) end = null;
+  else if (!t.done)
     end = (
       <div className="reveal-items" aria-hidden>
         <SkeletonPost />
@@ -173,9 +174,15 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   else end = <Notice icon={<BookOpenIcon />} text="Nothing here yet" />;
 
   return (
-    <div className="@container h-full">
+    <div className="@container flex h-full flex-col">
+      {t.failed && (
+        <div role="alert" className="flex shrink-0 items-center justify-center gap-3 border-b px-3 py-2 text-sm text-muted-foreground">
+          {t.failed === "more" ? "Couldn’t load more posts." : "Couldn’t load posts."}
+          <Button size="compact" variant="secondary" onClick={t.retry}>Retry</Button>
+        </div>
+      )}
       {/* One column width per window size, open or not, so rows never reflow; opening only moves the column. */}
-      <div className="relative h-full [--col:clamp(420px,100cqw-480px,680px)]">
+      <div className="relative min-h-0 flex-1 [--col:clamp(420px,100cqw-480px,680px)]">
         <List
           t={t}
           edits={edits}
@@ -256,50 +263,62 @@ type List = { key?: string; items: Found; total?: number; next: number; done: bo
 function useTimeline(query: Query, scope: string, refresh: number) {
   const key = JSON.stringify([query, scope]);
   const [list, setList] = useState<List>({ items: [], next: 0, done: false, fresh: [], gap: false });
-  const latest = useRef(key);
-  const busy = useRef(false);
-  latest.current = key;
-  const get = (offset: number, limit: number) => api("GET /api/bookmarks", { query: { ...query, offset, limit } });
+  type Operation = "reset" | "more" | "refresh";
+  const request = useMemo(() => ({ busy: false, paused: false, refreshQueued: false }), [key]);
+  const current = useRef(request);
+  current.current = request;
+  const [failure, setFailure] = useState<{ request: typeof request; operation: Operation }>();
+  const failed = failure?.request === request ? failure.operation : undefined;
 
-  // Keeps the old list on screen until the new one arrives.
-  const reset = () => {
-    const limit = query.q ? MATCHES : PAGE;
-    void get(0, limit).then((items) => key === latest.current && setList({ key, items, total: totals.get(items), next: items.length, done: items.length < limit, fresh: [], gap: false }));
-  };
-  useEffect(reset, [key]);
-
-  useEffect(() => {
-    if (!list.key) return;
-    void get(0, PAGE).then((page) =>
+  async function load(operation: Operation) {
+    if (request.paused || (operation === "more" && (list.done || list.key !== key))) return;
+    if (request.busy) {
+      if (operation === "refresh") request.refreshQueued = true;
+      return;
+    }
+    request.busy = true;
+    const limit = operation === "reset" && query.q ? MATCHES : PAGE;
+    try {
+      const page = await api("GET /api/bookmarks", { query: { ...query, offset: operation === "more" ? list.next : 0, limit } });
+      if (current.current !== request) return;
       setList((prev) => {
+        if (operation === "reset")
+          return { key, items: page, total: totals.get(page), next: page.length, done: page.length < limit, fresh: [], gap: false };
         if (prev.key !== key) return prev;
         const shown = new Set(prev.items.map((b) => b.id));
-        const i = page.findIndex((b) => shown.has(b.id));
-        // No overlap with the first page means more arrived than fit in it, so merging starts over.
-        return { ...prev, fresh: i < 0 ? page : page.slice(0, i), gap: i < 0 };
-      }),
-    );
-  }, [refresh]);
+        if (operation === "refresh") {
+          const i = page.findIndex((b) => shown.has(b.id));
+          return { ...prev, fresh: i < 0 ? page : page.slice(0, i), gap: i < 0 };
+        }
+        return { ...prev, items: [...prev.items, ...page.filter((b) => !shown.has(b.id))], next: prev.next + page.length, done: page.length < limit };
+      });
+      setFailure(undefined);
+    } catch {
+      if (current.current === request) {
+        request.paused = true;
+        setFailure({ request, operation });
+      }
+    } finally {
+      request.busy = false;
+      if (request.refreshQueued && current.current === request) {
+        request.refreshQueued = false;
+        void load("refresh");
+      }
+    }
+  }
 
-  const more = () => {
-    if (busy.current || list.done || list.key !== key) return;
-    busy.current = true;
-    void get(list.next, PAGE)
-      .then((page) =>
-        setList((prev) => {
-          if (prev.key !== key) return prev;
-          // Arrivals shift every offset down, so a page can repeat rows already shown.
-          const shown = new Set(prev.items.map((b) => b.id));
-          return { ...prev, items: [...prev.items, ...page.filter((b) => !shown.has(b.id))], next: prev.next + page.length, done: page.length < PAGE };
-        }),
-      )
-      .finally(() => (busy.current = false));
-  };
+  useEffect(() => { void load("reset"); }, [key]);
+  useEffect(() => { if (list.key === key) void load("refresh"); }, [refresh]);
 
   const merge = () =>
-    list.gap ? reset() : setList((prev) => ({ ...prev, items: [...prev.fresh, ...prev.items], next: prev.next + prev.fresh.length, fresh: [] }));
+    list.gap ? void load("reset") : setList((prev) => ({ ...prev, items: [...prev.fresh, ...prev.items], next: prev.next + prev.fresh.length, fresh: [] }));
+  const retry = () => {
+    if (!failed || request.busy) return;
+    request.paused = false;
+    void load(failed);
+  };
+  return { ...list, failed, retry, loading: !failed && list.key !== key, more: () => void load("more"), merge };
 
-  return { ...list, loading: list.key !== key, more, merge };
 }
 
 export type TimelineProps = {

@@ -97,8 +97,8 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
     if (!query) return setPosts([]);
     let live = true; // keeps the last results on screen until the newest query answers
     const timer = setTimeout(() => {
-      api("GET /api/bookmarks", { query: { q: query, limit: 5, ...combine(picked) } }).then((found) => live && setPosts(found));
-      api("GET /api/pages", { query: { q: query } }).then((found) => live && setPages(found.slice(0, 5)));
+      api("GET /api/bookmarks", { query: { q: query, limit: 5, ...combine(picked) } }).then((found) => live && setPosts(found), () => live && setPosts([]));
+      api("GET /api/pages", { query: { q: query } }).then((found) => live && setPages(found.slice(0, 5)), () => live && setPages([]));
     }, 120);
     return () => {
       live = false;

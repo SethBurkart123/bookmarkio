@@ -231,7 +231,7 @@ export function BookmarkTable({ t, edits, selected, marks, platform, onSelect, o
   }, []);
 
   let body: ReactNode = children;
-  if (data.length > 0 || !t.done)
+  if (data.length > 0 || (!t.done && !t.failed))
     body = <DataTable table={table} fill resizeColumns reorderColumns loading={data.length === 0} onRowClick={(row) => onClick(row.id)} />;
   return (
     <div

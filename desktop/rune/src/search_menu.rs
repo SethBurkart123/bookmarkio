@@ -24,7 +24,7 @@ struct Entry {
 pub struct Suggestions {
     pages: Vec<Value>,
     posts: Vec<Value>,
-    lookup: Latest<Result<(Vec<Value>, Vec<Value>), String>>,
+    lookup: Latest<(Vec<Value>, Vec<Value>)>,
     sync: Latest<Result<(), String>>,
 }
 impl Suggestions {
@@ -34,15 +34,10 @@ impl Suggestions {
     }
     pub fn poll(&mut self, error: &mut String) -> bool {
         let mut changed = false;
-        if let Some(v) = self.lookup.take() {
+        if let Some((pages, posts)) = self.lookup.take() {
+            self.pages = pages;
+            self.posts = posts;
             changed = true;
-            match v {
-                Ok((p, b)) => {
-                    self.pages = p;
-                    self.posts = b
-                }
-                Err(e) => *error = e,
-            }
         }
         if let Some(r) = self.sync.take() {
             changed = true;
@@ -77,9 +72,13 @@ pub fn refresh(s: &mut State) {
     }
     s.library.apply_filters(&mut posts);
     s.suggestions.lookup.request((pages, posts), |(p, b)| {
-        let pages = serde_json::from_value(get(p)?).map_err(|e| e.to_string())?;
-        let posts = serde_json::from_value(get(b)?).map_err(|e| e.to_string())?;
-        Ok((pages, posts))
+        let matches = |url| {
+            get(url)
+                .ok()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default()
+        };
+        (matches(p), matches(b))
     });
 }
 fn entries(s: &State) -> Vec<Entry> {
