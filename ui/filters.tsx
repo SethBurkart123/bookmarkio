@@ -21,7 +21,7 @@ import { useState, type ReactNode } from "react";
 import type { Account, Api, Attachment, Facets } from "../src/contracts.ts";
 import type { Filter } from "./feed.tsx";
 import { CollectionsGroup } from "./collections.tsx";
-import { ShareMenu } from "./devices.tsx";
+import { ShareMenu } from "./share.tsx";
 import { TagMark } from "./tags.tsx";
 import {
   SidebarGroup,
@@ -191,7 +191,7 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
                       const pressed = at({ plugin: p.id, collection: c.name });
                       const Icon = collectionIcon(c.name);
                       return (
-                        <ShareMenu key={c.name} plugin={p.id} collection={c.name}>
+                        <ShareMenu key={c.name} target={{ kind: "source", plugin: p.id, collection: c.name }} name={c.name} count={c.count}>
                           <SidebarMenuSubItem>
                             <SidebarMenuSubButton
                               render={<button type="button" />}

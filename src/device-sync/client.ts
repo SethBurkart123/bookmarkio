@@ -8,7 +8,11 @@ import { Replica, type Change } from "./replica";
 type Session = { remote: string; email: string; token: string };
 const change = z.object({ entity: z.enum(["bookmark","page","tag","collection"]), id: z.string().min(1), field: z.string().min(1), value: z.json(), stamp: z.string().regex(/^\d{16}-[0-9a-f-]{36}$/) });
 const result = z.object({ cursor: z.number().int().nonnegative(), more: z.boolean(), changes: z.array(change).max(256) });
-const share = z.object({ id: z.string().min(1), plugin: z.string(), collection: z.string() });
+const share = z.object({
+  id: z.string().min(1), plugin: z.string(), collection: z.string(),
+  kind: z.enum(["source", "custom", "page"]).default("source"), targetId: z.string().default(""),
+  title: z.string().default(""), description: z.string().default(""), slug: z.string().default(""), includeNotes: z.boolean().default(false),
+});
 const incomingAttachments = z.array(z.object({
   type: z.enum(["image", "video", "other"]), url: z.string(), path: z.string().optional(), sha256: z.string().optional()
 }));
@@ -203,15 +207,19 @@ export class DeviceSync {
   }
 
   private withUrl(s: Omit<CollectionShare,"url">): CollectionShare {
-    return { ...s, url: this.requireSession().remote + "/s/" + encodeURIComponent(s.id) };
+    return { ...s, url: this.requireSession().remote + "/s/" + encodeURIComponent(s.slug || s.id) };
   }
   async shares() {
     const data = z.object({ shares: z.array(share) }).parse(await (await this.fetch("/v1/shares")).json());
     return data.shares.map(s => this.withUrl(s));
   }
-  async share(plugin: string, collection: string) {
+  async share(input: unknown) {
     await this.sync();
-    return this.withUrl(share.parse(await (await this.fetch("/v1/shares", post({plugin, collection}))).json()));
+    return this.withUrl(share.parse(await (await this.fetch("/v1/shares", post(input))).json()));
+  }
+  async updateShare(id: string, input: unknown) {
+    const response = await this.fetch("/v1/shares/" + encodeURIComponent(id), { ...post(input), method: "PATCH" });
+    return this.withUrl(share.parse(await response.json()));
   }
   async revoke(id: string) { await this.fetch("/v1/shares/" + encodeURIComponent(id), { method: "DELETE" }); }
 

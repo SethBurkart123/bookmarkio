@@ -1,9 +1,10 @@
-import { EllipsisIcon, LibraryIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon, type LucideIcon } from "lucide-react";
+import { EllipsisIcon, LibraryIcon, PencilIcon, PlusIcon, Share2Icon, Trash2Icon, XIcon, type LucideIcon } from "lucide-react";
 import { useState, useSyncExternalStore, type ReactElement } from "react";
 import type { CustomCollection } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { ConfirmPopup } from "./controls.tsx";
 import { Choice } from "./filters.tsx";
+import { ShareDialog, type ShareRequest } from "./share.tsx";
 import { PILL } from "./tags.tsx";
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/fluid/button";
@@ -103,6 +104,7 @@ export function CollectionsGroup({ selected, onPick }: { selected?: string; onPi
   const list = useCollections();
   const [naming, setNaming] = useState<string>(); // a collection's id, or NEW
   const [deleting, setDeleting] = useState<CustomCollection>();
+  const [sharing, setSharing] = useState<ShareRequest>();
   const name = (value: string, c?: CustomCollection) => {
     setNaming(undefined);
     if (!value || value === c?.name) return;
@@ -152,7 +154,8 @@ export function CollectionsGroup({ selected, onPick }: { selected?: string; onPi
                 </SidebarMenuAction>
                 <DropdownContent align="start" className="w-44">
                   <MenuItem index={0} icon={PencilIcon} label="Rename" onSelect={() => setNaming(c.id)} />
-                  <MenuItem index={1} icon={Trash2Icon} label="Delete" destructive onSelect={() => setDeleting(c)} />
+                  <MenuItem index={1} icon={Share2Icon} label="Share…" onSelect={() => setSharing({ target: { kind: "custom", targetId: c.id }, name: c.name, count: c.count })} />
+                  <MenuItem index={2} icon={Trash2Icon} label="Delete" destructive onSelect={() => setDeleting(c)} />
                 </DropdownContent>
               </DropdownMenu>
             </SidebarMenuItem>
@@ -160,6 +163,7 @@ export function CollectionsGroup({ selected, onPick }: { selected?: string; onPi
         )}
         {naming === NEW && field()}
       </SidebarMenu>
+      <ShareDialog request={sharing} onClose={() => setSharing(undefined)} />
       <AlertDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(undefined)}>
         <ConfirmPopup question={`Delete “${deleting?.name}”?`} description="Its posts stay in your library.">
           <Button

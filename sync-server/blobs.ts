@@ -45,10 +45,11 @@ function mediaType(head: Buffer) {
 }
 
 /** Serve untrusted uploads from a narrow inline type list. Unknown formats download as attachments. */
-export async function browserBlob(req: Request, directory: string, digest: string) {
+export async function browserBlob(req: Request, directory: string, digest: string, imageOnly = false) {
   const file = Bun.file(join(directory, digest));
   if (!await file.exists()) return new Response(null, { status: 404 });
   const mime = mediaType(Buffer.from(await file.slice(0, 32).arrayBuffer()));
+  if (imageOnly && !mime.startsWith("image/")) return new Response(null, { status: 404 });
   const headers = new Headers({ "Content-Type": mime, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'self'",
     "Cross-Origin-Resource-Policy": "same-origin", "Content-Disposition": mime === "application/octet-stream" ? "attachment" : "inline" });

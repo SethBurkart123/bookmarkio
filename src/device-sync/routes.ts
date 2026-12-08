@@ -16,10 +16,8 @@ export function deviceSyncRoutes(app: Hono, index: SearchIndex) {
   api.post("/disconnect", async c => { await devices.disconnect(); return c.json({}); });
   api.post("/sync", async c => { await devices.sync(); return c.json(devices.state()); });
   api.get("/shares", async c => c.json(await devices.shares()));
-  api.post("/shares", async c => {
-    const {plugin,collection} = z.object({plugin:z.string().min(1).max(256),collection:z.string().min(1).max(1024)}).parse(await c.req.json());
-    return c.json(await devices.share(plugin,collection));
-  });
+  api.post("/shares", async c => c.json(await devices.share(await c.req.json())));
+  api.patch("/shares/:id", async c => c.json(await devices.updateShare(c.req.param("id"), await c.req.json())));
   api.delete("/shares/:id", async c => { await devices.revoke(c.req.param("id")); return c.json({}); });
   app.route("/api/device-sync", api);
   return () => devices.stop();

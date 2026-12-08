@@ -460,7 +460,14 @@ export type DeviceSyncState = {
   remote: string | null; email: string | null; status: "disconnected" | "idle" | "syncing" | "error";
   lastSync: number | null; error: string | null;
 };
-export type CollectionShare = { id: string; url: string; plugin: string; collection: string };
+export type ShareOptions = { title?: string; description?: string; slug?: string; includeNotes?: boolean };
+export type ShareInput = ShareOptions & (
+  | { kind?: "source"; plugin: string; collection: string }
+  | { kind: "custom" | "page"; targetId: string }
+);
+export type CollectionShare = Required<ShareOptions> & {
+  id: string; url: string; kind: "source" | "custom" | "page"; plugin: string; collection: string; targetId: string;
+};
 
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp (Bearer key of a Connection). */
 export interface Api {
@@ -469,7 +476,8 @@ export interface Api {
   "POST /api/device-sync/disconnect": {};
   "POST /api/device-sync/sync": { out: DeviceSyncState };
   "GET /api/device-sync/shares": { out: CollectionShare[] };
-  "POST /api/device-sync/shares": { in: { plugin: string; collection: string }; out: CollectionShare };
+  "POST /api/device-sync/shares": { in: ShareInput; out: CollectionShare };
+  "PATCH /api/device-sync/shares/:id": { in: ShareOptions; out: CollectionShare };
   "DELETE /api/device-sync/shares/:id": {};
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */

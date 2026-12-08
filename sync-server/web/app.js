@@ -269,6 +269,7 @@ function account() {
     h("h3", {}, "Save from any browser"),
     h("p", { className: "muted" }, "Drag to your bookmarks bar, or copy and paste it as a bookmark's address."),
     h("div", { className: "row" }, h("a", { className: "chip bookmarklet", href: bookmarklet, onclick: (e) => e.preventDefault() }, "Save to Bookmarkio"), h("button", { type: "button", className: "ghost", onclick: () => navigator.clipboard.writeText(bookmarklet).then(() => toast("Copied")) }, "Copy")),
+    sharedList(),
     h("button", { type: "button", className: "ghost danger", onclick: () => call("POST", "/web/logout", {}).then(() => (saveDialog.close(), boot()), fail) }, "Sign out"),
   );
 }
@@ -316,6 +317,72 @@ function openSave(prefill = {}) {
       h("button", { className: "primary", type: "submit" }, "Save"),
     ),
   );
+}
+
+// ---- Sharing ----
+
+const shareUrl = (s) => new URL(s.url, location.origin).href;
+const shareName = (s) =>
+  s.title || (s.kind === "source" ? s.collection : s.kind === "custom" ? collectionName(s.targetId) : titles.get(`page:${s.targetId}`) || "Page");
+const sameShare = (s, t) => (t.kind === "source" ? s.kind === "source" && s.plugin === t.plugin && s.collection === t.collection : s.kind === t.kind && s.targetId === t.targetId);
+// Private by its own flag or a parent folder's, the same rule as the desktop.
+const isPrivate = (id) => {
+  for (let p = pages.find((x) => x.id === id); p; p = pages.find((x) => x.id === p.parentId)) if (p.private) return true;
+  return false;
+};
+
+function sharedList() {
+  const list = h("div", { className: "stack" });
+  call("GET", "/v1/shares")
+    .then(({ shares }) => list.replaceChildren(...(shares.length ? [h("h3", {}, "Shared")] : []), ...shares.map((s) => h("div", { className: "row" }, h("span", { className: "grow" }, shareName(s)), h("button", { type: "button", className: "chip", onclick: () => openShare({ kind: s.kind, plugin: s.plugin, collection: s.collection, targetId: s.targetId }, shareName(s)).catch(fail) }, "Edit")))))
+    .catch(fail);
+  return list;
+}
+
+// Share…: what goes public, its page details, and publishing or revoking the link.
+async function openShare(target, name, count) {
+  const { shares } = await call("GET", "/v1/shares");
+  let share = shares.find((s) => sameShare(s, target));
+  const error = h("p", { className: "error", role: "alert" });
+  const field = (key, label, props = {}) => h("label", { className: "field" }, label, h(props.rows ? "textarea" : "input", { name: key, value: share?.[key] || "", ...props }));
+  const notes = h("input", { type: "checkbox", name: "includeNotes", checked: !!share?.includeNotes });
+  const actions = h("div", { className: "row end" });
+  const form = h(
+    "form",
+    { className: "stack", onsubmit: (e) => (e.preventDefault(), send(share ? "PATCH" : "POST")) },
+    field("title", "Title", { placeholder: name, maxLength: 256 }),
+    field("description", "Description", { rows: 3, maxLength: 2048, placeholder: "A line about what this is" }),
+    field("slug", "Address", { placeholder: "random", pattern: "[a-z0-9]+(-[a-z0-9]+)*", title: "Lowercase letters, numbers and hyphens", maxLength: 80, autocapitalize: "none" }),
+    h("label", { className: "check" }, notes, "Include my bookmark notes"),
+    error,
+    actions,
+  );
+  const paint = () => {
+    const what = target.kind === "page" ? "This page and the bookmarks it embeds" : `${count ?? "All"} ${count === 1 ? "bookmark" : "bookmarks"}, with titles, links, previews and excerpts`;
+    sheet(
+      `Share “${name}”`,
+      h("p", { className: "muted" }, `${what} will be public to anyone with the link. Bookmark notes are ${notes.checked ? "included" : "left out"}${target.kind === "page" ? "; private pages stay hidden" : ""}.`),
+      share && h("div", { className: "row" }, h("a", { className: "chip grow", href: shareUrl(share), target: "_blank", rel: "noreferrer noopener" }, shareUrl(share).replace(/^https?:\/\//, "")), h("button", { type: "button", className: "chip", onclick: () => navigator.clipboard.writeText(shareUrl(share)).then(() => toast("Copied"), fail) }, "Copy")),
+      form,
+    );
+    actions.replaceChildren(share ? h("button", { type: "button", className: "ghost danger", onclick: () => send("DELETE") }, "Stop sharing") : "", h("button", { type: "submit", className: "primary" }, share ? "Save" : "Publish"));
+  };
+  notes.addEventListener("change", paint);
+  const send = async (method) => {
+    const body = { ...Object.fromEntries(new FormData(form)), includeNotes: notes.checked };
+    error.textContent = "";
+    for (const b of saveDialog.querySelectorAll("button")) b.disabled = true;
+    try {
+      if (method === "POST") share = await call("POST", "/v1/shares", { ...target, ...body });
+      else if (method === "PATCH") share = await call("PATCH", "/v1/shares/" + encodeURIComponent(share.id), body);
+      else share = void (await call("DELETE", "/v1/shares/" + encodeURIComponent(share.id)));
+      toast(method === "DELETE" ? "Link stopped working" : method === "POST" ? "Published" : "Saved");
+    } catch (e) {
+      error.textContent = e.message;
+    }
+    paint();
+  };
+  paint();
 }
 
 // ---- Library ----
@@ -376,12 +443,24 @@ async function libraryView(show) {
         state.facets.collections.length > 0 && select("collection", "Collection", state.facets.collections.map((c) => [c.id, c.name])),
         state.facets.tags.length > 0 && select("tag", "Tag", state.facets.tags.map((t) => [t, "#" + t])),
       ),
-      count,
+      h("div", { className: "row" }, count, shareTarget() && h("button", { type: "button", className: "chip", onclick: () => shareView().catch(fail) }, "Share…")),
       library.items.length ? list : h("p", { className: "empty" }, f.q ? "Nothing matches." : "Nothing here yet."),
       more,
     ),
     fab(),
   );
+}
+// A custom collection is shared by id; a source collection needs its platform too.
+function shareTarget() {
+  const { plugin, collection } = state.filters;
+  const c = state.facets.collections.find((x) => x.id === collection);
+  if (c?.custom) return { kind: "custom", targetId: c.id };
+  if (c && plugin) return { kind: "source", plugin, collection };
+}
+async function shareView() {
+  const target = shareTarget();
+  const { total } = await call("GET", "/v1/library/bookmarks?" + query({ plugin: target.plugin, collection: state.filters.collection, limit: 1 }));
+  await openShare(target, collectionName(state.filters.collection), total);
 }
 const fetchPage = (offset) => call("GET", "/v1/library/bookmarks?" + query({ ...state.filters, offset: offset || null }));
 
@@ -614,7 +693,8 @@ async function pageView(arg, show) {
       "article",
       { className: "page detail" },
       title,
-      h("div", { className: "row" }, p.kind !== "folder" && toggle, p.kind !== "folder" && save, h("button", { type: "button", className: "chip", onclick: () => newPage(id) }, "Add sub-note"), status),
+      h("div", { className: "row" }, p.kind !== "folder" && toggle, p.kind !== "folder" && save, h("button", { type: "button", className: "chip", onclick: () => newPage(id) }, "Add sub-note"), h("button", { type: "button", className: "chip", disabled: isPrivate(id), onclick: () => openShare({ kind: "page", targetId: id }, p.title || "Untitled").catch(fail) }, "Share…"), status),
+      isPrivate(id) && h("p", { className: "muted small" }, "Private pages can't be shared. Turn off Private on it and its folders first."),
       p.kind !== "folder" && area,
       p.kind !== "folder" && preview,
       children && h("section", {}, h("h2", {}, "Inside"), children),

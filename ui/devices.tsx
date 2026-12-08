@@ -1,24 +1,28 @@
-import { ExternalLinkIcon, GlobeIcon, LinkIcon, MonitorSmartphoneIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useState, type FormEvent, type HTMLAttributes, type ReactElement } from "react";
+import { ExternalLinkIcon, FileTextIcon, GlobeIcon, LibraryIcon, MonitorSmartphoneIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { CollectionShare, DeviceSyncState } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
+import { useCollections } from "./collections.tsx";
 import { Confirm, Pane, Section, SettingRow } from "./controls.tsx";
 import { collectionIcon } from "./filters.tsx";
 import { CopyButton, type Plugin } from "./integrations.tsx";
+import { pageTitle, usePages } from "./notes/pages.ts";
+import { ShareDialog, targetOf, type ShareRequest } from "./share.tsx";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/fluid/button";
-import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/fluid/context-menu";
 import { Input } from "@/components/fluid/input";
-import { MenuItem } from "@/components/fluid/menu-item";
 import { toastManager } from "@/components/ui/toast";
 
 const fail = (e: Error) => void toastManager.add({ type: "error", title: e.message });
 
-/** Sign in to a sync server, then sync and manage the collections shared as public links. */
+/** Sign in to a sync server, then sync and manage what is shared as public links. */
 export function Devices({ plugins }: { plugins: Plugin[] }) {
   const [sync, setSync] = useState<DeviceSyncState>();
   const [loadError, setLoadError] = useState<string>();
   const [shares, setShares] = useState<CollectionShare[]>([]);
+  const [sharing, setSharing] = useState<ShareRequest>();
+  const collections = useCollections();
+  const pages = usePages() ?? [];
   const load = () => api("GET /api/device-sync").then(state => { setLoadError(undefined); setSync(state); }, (e: Error) => setLoadError(e.message));
   const loadShares = () => api("GET /api/device-sync/shares").then(setShares, fail);
   useEffect(() => void load(), []);
@@ -80,16 +84,21 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
       {shares.length > 0 && (
         <Section title="Shared">
           {shares.map((s) => {
-            const Icon = collectionIcon(s.collection);
+            const [name, detail, Icon] =
+              s.kind === "source" ? [s.collection, nameOf(s.plugin), collectionIcon(s.collection)]
+              : s.kind === "custom" ? [collections.find((c) => c.id === s.targetId)?.name ?? "Collection", "Collection", LibraryIcon]
+              : [pageTitle(pages.find((p) => p.id === s.targetId) ?? { title: "" }), "Page", FileTextIcon];
             return (
-              <SettingRow key={s.id} icon={<Icon />} label={<>{s.collection} <span className="text-muted-foreground">{nameOf(s.plugin)}</span></>}>
+              <SettingRow key={s.id} icon={<Icon />} label={<>{s.title || name} <span className="text-muted-foreground">{detail}</span></>}>
                 <CopyButton size="compact" variant="ghost" text={() => s.url}>Copy link</CopyButton>
-                <Confirm label={`Stop sharing ${s.collection}`} question={`Stop sharing ${s.collection}?`} description="Its link stops working now." onConfirm={() => api("DELETE /api/device-sync/shares/:id", { id: s.id }).then(loadShares, fail)} />
+                <Button size="compact" variant="ghost" onClick={() => setSharing({ target: targetOf(s), name })}>Edit</Button>
+                <Confirm label={`Stop sharing ${name}`} question={`Stop sharing ${name}?`} description="Its link stops working now." onConfirm={() => api("DELETE /api/device-sync/shares/:id", { id: s.id }).then(loadShares, fail)} />
               </SettingRow>
             );
           })}
         </Section>
       )}
+      <ShareDialog request={sharing} onClose={() => (setSharing(undefined), void loadShares())} />
     </Pane>
   );
 }
@@ -119,23 +128,5 @@ function SignIn({ onDone }: { onDone(): void }) {
         </div>
       </form>
     </Pane>
-  );
-}
-
-/** Right-click a collection to copy its public link, shared on first use. */
-export function ShareMenu({ plugin, collection, children }: { plugin: string; collection: string; children: ReactElement<HTMLAttributes<HTMLElement>> }) {
-  const share = async () => {
-    const shared = (await api("GET /api/device-sync/shares")).find((s) => s.plugin === plugin && s.collection === collection);
-    const { url } = shared ?? (await api("POST /api/device-sync/shares", { body: { plugin, collection } }));
-    await navigator.clipboard.writeText(url);
-    toastManager.add({ title: "Link copied" });
-  };
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger render={children} />
-      <ContextMenuContent>
-        <MenuItem index={0} icon={LinkIcon} label="Copy public link" onSelect={() => void share().catch(fail)} />
-      </ContextMenuContent>
-    </ContextMenu>
   );
 }

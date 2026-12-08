@@ -1,0 +1,121 @@
+import type { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import { textDocument } from "./text";
+
+export type ShareTarget = { kind: "source"; plugin: string; collection: string } | { kind: "custom" | "page"; id: string };
+export type PublicItem = {
+  id: string; title: string; url: string; text: string; author: string; plugin: string;
+  tags: string[]; savedAt: string; images: string[]; note?: string;
+};
+export type PublicData = { kind: ShareTarget["kind"]; title: string; items: PublicItem[]; markdown?: string };
+type Fields = Record<string, unknown>;
+const str = (value: unknown) => typeof value === "string" ? value : "";
+
+function safeUrl(value: unknown) {
+  const url = URL.parse(str(value));
+  return url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : "";
+}
+
+function body(fields: Fields, name: string) {
+  if (!Object.keys(fields).some(k => k.startsWith(name + ":"))) return str(fields[name]);
+  const doc = textDocument(fields, name);
+  try { return doc.getText("body").toString(); } finally { doc.destroy(); }
+}
+
+const reference = /(!?)\[\[(page|bookmark|creator):([^\]|]+)(?:\|[^\]]*)?\]\]/g;
+
+export function projectShare(db: Database, owner: number, target: ShareTarget, includeNotes = false) {
+  function fields(entity: string, id: string, filter: string): Fields {
+    const rows = db.query<{ field: string; value: string }, [number, string, string]>(
+      "SELECT field,value FROM changes WHERE owner=? AND entity=? AND id=? AND (" + filter + ")",
+    ).all(owner, entity, id);
+    return Object.fromEntries(rows.map(r => [r.field, JSON.parse(r.value)]));
+  }
+  const pageInfo = new Map<string, Fields>();
+  function visiblePage(id: string) {
+    const seen = new Set<string>();
+    let cursor = id;
+    while (!seen.has(cursor)) {
+      seen.add(cursor);
+      let page = pageInfo.get(cursor);
+      if (!page) {
+        page = fields("page", cursor, "field IN ('$alive','private','title','parentId','kind')");
+        pageInfo.set(cursor, page);
+      }
+      if (page.$alive !== true || (page.private != null && page.private !== false)) return;
+      if (page.parentId == null) return pageInfo.get(id);
+      if (typeof page.parentId !== "string" || !page.parentId) return;
+      cursor = page.parentId;
+    }
+  }
+
+  const items: PublicItem[] = [], hashes = new Set<string>();
+  const indices = new Map<string, number>(), notes = new Map<number, string>();
+  function addBookmark(id: string) {
+    if (indices.has(id)) return indices.get(id);
+    const f = fields("bookmark", id, "field IN ('$alive','title','text','url','author','plugin','savedAt','attachments') OR field GLOB 'tag:*'" +
+      (includeNotes ? " OR field='note' OR field GLOB 'note:*'" : ""));
+    if (f.$alive !== true) return;
+    const images: string[] = [];
+    for (const a of Array.isArray(f.attachments) ? f.attachments : []) {
+      if (a?.type === "image" && typeof a.sha256 === "string" && /^[a-f0-9]{64}$/.test(a.sha256)) {
+        images.push(a.sha256);
+        hashes.add(a.sha256);
+      }
+    }
+    const url = safeUrl(f.url);
+    const text = str(f.text).trim().slice(0, 800) || db.query<{ excerpt: string }, [number, string]>(
+      "SELECT substr(value->>'$.markdown',1,800) AS excerpt FROM changes WHERE owner=? AND entity='bookmark' AND id=? AND field='article'",
+    ).get(owner, id)?.excerpt || "";
+    const index = items.length;
+    items.push({
+      id: createHash("sha256").update(JSON.stringify([owner,id])).digest("hex"), title: str(f.title) || text.slice(0,240) || url || "Untitled bookmark",
+      text, url, author: str(f.author), plugin: str(f.plugin), savedAt: str(f.savedAt), images,
+      tags: Object.keys(f).filter(k => k.startsWith("tag:") && f[k] === true).map(k => k.slice(4)),
+    });
+    indices.set(id, index);
+    if (includeNotes) notes.set(index, body(f, "note"));
+    return index;
+  }
+
+  function resolve(text: string, embed: boolean) {
+    return text.replace(reference, (match: string, bang: string, kind: string, token: string) => {
+      let id: string;
+      try { id = decodeURIComponent(token); } catch { return "Unavailable"; }
+      if (kind === "page") {
+        const page = visiblePage(id);
+        return page ? str(page.title) || "Untitled page" : "Private page";
+      }
+      if (kind === "creator") return embed ? match : "@" + id.slice(id.indexOf(":") + 1);
+      const index = embed ? addBookmark(id) : indices.get(id);
+      return index === undefined ? "Unavailable bookmark" : embed ? bang + "[[item:" + index + (match.endsWith("|compact]]") ? "|compact]]" : "]]") : items[index]!.title;
+    });
+  }
+
+  let title: string, markdown: string | undefined;
+  if (target.kind === "page") {
+    const page = visiblePage(target.id);
+    if (!page || page.kind === "folder") return null;
+    title = str(page.title) || "Untitled page";
+    markdown = resolve(body(fields("page", target.id, "field='markdown' OR field GLOB 'markdown:*'"), "markdown"), true);
+  } else {
+    const memberQuery = "SELECT DISTINCT id FROM changes WHERE owner=? AND entity='bookmark' AND value='true' AND ";
+    let ids: {id: string}[];
+    if (target.kind === "source") {
+      title = target.collection;
+      ids = db.query<{id:string}, [number,string,string]>(memberQuery +
+        "CASE WHEN field GLOB 'filing:*' THEN json_extract(substr(field,8),'$[1]')=? AND json_extract(substr(field,8),'$[2]')=? END ORDER BY id",
+      ).all(owner, target.plugin, target.collection);
+    } else {
+      const collection = fields("collection", target.id, "field IN ('$alive','name')");
+      if (collection.$alive !== true) return null;
+      title = str(collection.name) || "Untitled collection";
+      ids = db.query<{id:string}, [number,string]>(memberQuery + "field=? ORDER BY id").all(owner, "custom:" + target.id);
+    }
+    for (const {id} of ids) addBookmark(id);
+  }
+  for (const [index, note] of notes) if (note) items[index]!.note = resolve(note, false);
+  if (target.kind !== "page") items.sort((a,b) => b.savedAt.localeCompare(a.savedAt) || a.title.localeCompare(b.title));
+  const data: PublicData = {kind: target.kind, title, items, ...(markdown === undefined ? {} : {markdown})};
+  return {data, hashes};
+}

@@ -3,6 +3,10 @@ import { join } from "node:path";
 import { browserBlob, serveBlob } from "./blobs";
 import { createHash, randomBytes } from "node:crypto";
 
+import { shareStore, shareTarget } from "./shares";
+import { projectShare } from "./public-data";
+import { renderShowcase } from "./showcase";
+import { collectionFeed } from "./rss";
 import { createLibrary } from "./library";
 import { createWriter, WriteError } from "./writes";
 import { webAsset, browserOrigin, sessionCookie } from "./web";
@@ -165,57 +169,41 @@ function validate(c: Change) {
   if (Buffer.byteLength(JSON.stringify(c.value)) > 4 * 1024 * 1024) throw new Failure(413, "Sync field exceeds 4 MiB");
 }
 
-type Share = { id: string; plugin: string; collection: string; owner: number };
-const publicRows = db.query<{ title: string | null; author: string | null; url: string | null }, [number, string, string]>(`
-  WITH members AS (
-    SELECT DISTINCT f.owner,f.id FROM changes f
-    WHERE f.owner=? AND f.entity='bookmark' AND f.value='true' AND f.field GLOB 'filing:*'
-      AND json_extract(substr(f.field,8),'$[1]')=? AND json_extract(substr(f.field,8),'$[2]')=?
-  )
-  SELECT coalesce(max(CASE c.field WHEN 'title' THEN nullif(json_extract(c.value,'$'),'') END),
-           max(CASE c.field WHEN 'text' THEN substr(json_extract(c.value,'$'),1,240) END)) AS title,
-         max(CASE c.field WHEN 'url' THEN json_extract(c.value,'$') END) AS url,
-         max(CASE c.field WHEN 'author' THEN json_extract(c.value,'$') END) AS author
-  FROM members JOIN changes c USING(owner,id)
-  WHERE c.entity='bookmark' AND c.field IN ('title','text','author','url','$alive')
-  GROUP BY c.id HAVING max(c.field='$alive' AND c.value='true') ORDER BY title,c.id`);
-const esc = (v: unknown) => Bun.escapeHTML(typeof v === "string" ? v : "");
-function publicShare(id: string) {
-  const share = db.query<Share, [string]>("SELECT * FROM shares WHERE id=?").get(id);
+const shares = shareStore(db);
+const ownerVersion = db.query<{ seq: number }, [number]>("SELECT coalesce(max(seq),0) AS seq FROM changes WHERE owner=?");
+// Reuse a projection while a visitor loads its thumbnails. Any library change invalidates it.
+const projections = new Map<string, {version: number; notes: boolean; result: ReturnType<typeof projectShare>}>();
+const shareHeaders = {
+  "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY", "X-Robots-Tag": "noindex, nofollow",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+};
+function blobDirectory(owner: number) { return join(process.env.SYNC_BLOBS || db.filename + ".blobs", String(owner)); }
+
+function publicShare(req: Request, path: string) {
+  const route = /^\/s\/([\w-]+)(?:\/(rss\.xml|blob\/([a-f0-9]{64})))?\/?$/.exec(path);
+  const share = route && shares.lookup(route[1]!);
   if (!share) throw new Failure(404, "Share unavailable");
-  const items = publicRows.all(share.owner, share.plugin, share.collection).map((row) => {
-    let href = "";
-    try {
-      const u = new URL(row.url || "");
-      if (["http:", "https:"].includes(u.protocol) && !u.username && !u.password) href = u.href;
-    } catch {}
-    const title = esc(row.title || href || "Untitled bookmark");
-    return (
-      "<li>" +
-      (href ? '<a rel="noreferrer" href="' + esc(href) + '">' + title + "</a>" : title) +
-      (row.author ? " — " + esc(row.author) : "") +
-      "</li>"
-    );
-  });
-  const title = esc(share.collection);
-  return new Response(
-    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
-      title +
-      "</title><main><h1>" +
-      title +
-      "</h1><ul>" +
-      items.join("") +
-      "</ul></main></html>",
-    {
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-        "X-Robots-Tag": "noindex, nofollow",
-      },
-    },
-  );
+  const { seq } = ownerVersion.get(share.owner)!;
+  let cached = projections.get(share.id);
+  if (!cached || cached.version !== seq || cached.notes !== !!share.includeNotes) {
+    cached = {version: seq, notes: !!share.includeNotes, result: projectShare(db, share.owner, shareTarget(share), !!share.includeNotes)};
+    if (projections.size >= 8) projections.delete(projections.keys().next().value!);
+    projections.set(share.id, cached);
+  }
+  const projection = cached.result;
+  if (!projection) throw new Failure(404, "Share unavailable");
+  const hash = route[3];
+  if (hash) {
+    if (!projection.hashes.has(hash)) throw new Failure(404, "Image unavailable");
+    return browserBlob(req, blobDirectory(share.owner), hash, true);
+  }
+  const data = { ...projection.data, title: share.title || projection.data.title, description: share.description || "" };
+  const base = browserOrigin(req) + "/s/" + (share.slug || share.id);
+  const feed = route[2] === "rss.xml";
+  if (feed && data.kind === "page") throw new Failure(404, "Feed unavailable");
+  const content = req.method === "HEAD" ? null : feed ? collectionFeed(data, data.description, base) : renderShowcase(data, base);
+  return new Response(content, {headers: {...shareHeaders, "Content-Type": feed ? "application/rss+xml; charset=utf-8" : "text/html; charset=utf-8"}});
 }
 async function body(req: Request) {
   const reader = req.body?.getReader();
@@ -256,12 +244,12 @@ const server = Bun.serve({
         const asset = webAsset(path);
         if (asset) return asset;
       }
-      if (req.method === "GET" && /^\/s\/[\w-]+$/.test(path)) return publicShare(path.slice(3));
+      if (safe && path.startsWith("/s/")) return await publicShare(req, path);
       if (req.method === "POST" && ["/v1/login", "/v1/register"].includes(path)) {
         return json(await authenticate(path.endsWith("/register"), await body(req), server.requestIP(req)?.address || "local"));
       }
       const bearer = req.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
-      const browser = path.startsWith("/web/") || path.startsWith("/media/") || path.startsWith("/v1/library/");
+      const browser = path.startsWith("/web/") || path.startsWith("/media/") || path.startsWith("/v1/library/") || path === "/v1/shares" || path.startsWith("/v1/shares/");
       if (browser && !safe && (!bearer || path.startsWith("/web/"))) {
         if (req.headers.get("origin") !== browserOrigin(req) || req.headers.get("sec-fetch-site") === "cross-site")
           throw new Failure(403, "Request must come from this app");
@@ -280,7 +268,7 @@ const server = Bun.serve({
       if (req.method === "GET" && path === "/web/session") return json({ email: session?.email ?? null, registrationOpen: process.env.SYNC_REGISTRATION !== "closed" });
       if (!session || !token) throw new Failure(401, "Sign in required");
       const { owner } = session;
-      const directory = join(process.env.SYNC_BLOBS || db.filename + ".blobs", String(owner));
+      const directory = blobDirectory(owner);
       if (safe && /^\/media\/[a-f0-9]{64}$/.test(path)) return await browserBlob(req, directory, path.slice(7));
       if (req.method === "GET") {
         const res = library.handle(owner, url);
@@ -314,23 +302,14 @@ const server = Bun.serve({
         return json(exchange.immediate(owner, cursor, changes));
       }
       if (path === "/v1/shares") {
-        if (req.method === "GET")
-          return json({
-            shares: db.query("SELECT id,plugin,collection FROM shares WHERE owner=? ORDER BY plugin,collection").all(owner),
-          });
-        if (req.method === "POST") {
-          const { plugin, collection } = await body(req);
-          if (!label(plugin, 512) || !label(collection, 2048)) bad("Expected plugin and collection");
-          db.query("INSERT OR IGNORE INTO shares VALUES(?,?,?,?)").run(secret(), owner, plugin, collection);
-          return json(
-            db
-              .query("SELECT id,plugin,collection FROM shares WHERE owner=? AND plugin=? AND collection=?")
-              .get(owner, plugin, collection),
-          );
-        }
+        if (req.method === "GET") return json({ shares: shares.list(owner) });
+        if (req.method === "POST") return json(shares.create(owner, await body(req)));
       }
-      if (req.method === "DELETE" && /^\/v1\/shares\/[\w-]+$/.test(path)) {
-        db.query("DELETE FROM shares WHERE owner=? AND id=?").run(owner, path.slice(11));
+      const shareId = path.match(/^\/v1\/shares\/([\w-]+)$/)?.[1];
+      if (shareId && req.method === "PATCH") return json(shares.update(owner, shareId, await body(req)));
+      if (shareId && req.method === "DELETE") {
+        shares.revoke(owner, shareId);
+        projections.delete(shareId);
         return new Response(null, { status: 204 });
       }
       throw new Failure(404, "Route unavailable");

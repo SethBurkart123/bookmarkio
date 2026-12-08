@@ -12,6 +12,7 @@ import {
   NotebookTextIcon,
   PencilIcon,
   PlusIcon,
+  Share2Icon,
   Trash2Icon,
   WaypointsIcon,
 } from "lucide-react";
@@ -19,6 +20,7 @@ import { type DragEvent, useEffect, useState } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { ConfirmPopup } from "../controls.tsx";
+import { ShareDialog, type ShareRequest } from "../share.tsx";
 import { createPage, openPage, pageTitle, usePages } from "./pages.ts";
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/fluid/button";
@@ -61,6 +63,7 @@ export function NotesTree({ selected }: { selected?: string }) {
   const { setOpenMobile } = useSidebar();
   const [opened, setOpened] = useState(read);
   const [deleting, setDeleting] = useState<PageSummary>();
+  const [sharing, setSharing] = useState<ShareRequest>();
   const [renaming, setRenaming] = useState<string>();
   const [dragging, setDragging] = useState<string>();
   const [drop, setDrop] = useState<Drop>();
@@ -272,7 +275,14 @@ export function NotesTree({ selected }: { selected?: string }) {
                   onSelect={() => api("PATCH /api/pages/:id", { id: p.id, body: { private: !p.private } })}
                 />
               </Tooltip>
-              <MenuItem index={p.kind ? 5 : 3} icon={Trash2Icon} label="Delete" destructive onSelect={() => setDeleting(p)} />
+              {secret.has(p.id) ? (
+                <Tooltip content="Private pages can't be shared. Turn off Private on it and its folders first." side="right">
+                  <MenuItem index={p.kind ? 5 : 3} icon={Share2Icon} label="Share…" disabled />
+                </Tooltip>
+              ) : (
+                <MenuItem index={p.kind ? 5 : 3} icon={Share2Icon} label="Share…" onSelect={() => setSharing({ target: { kind: "page", targetId: p.id }, name: pageTitle(p) })} />
+              )}
+              <MenuItem index={p.kind ? 6 : 4} icon={Trash2Icon} label="Delete" destructive onSelect={() => setDeleting(p)} />
             </DropdownContent>
           </DropdownMenu>
           <SidebarMenuAction aria-label={`New page in ${pageTitle(p)}`} title="New page inside" onClick={() => add(p.id)}>
@@ -331,6 +341,7 @@ export function NotesTree({ selected }: { selected?: string }) {
           {items}
         </SidebarMenu>
       )}
+      <ShareDialog request={sharing} onClose={() => setSharing(undefined)} />
       <AlertDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(undefined)}>
         <ConfirmPopup
           question={`Delete “${deleting ? pageTitle(deleting) : ""}”?`}
