@@ -12,7 +12,11 @@ fn action(s: &State, icon: &str, key: &str, label: &str) -> El {
 pub fn view(s: &State, v: &Value, width: f32) -> El {
     let t = tok::theme(true);
     let url = field(v, "url").to_owned();
-    let original = url.clone();
+    let original = s
+        .base
+        .join(&url)
+        .map(String::from)
+        .unwrap_or_else(|_| url.clone());
     let mut bar = row()
         .w_full()
         .h(48.)
@@ -78,7 +82,15 @@ pub fn view(s: &State, v: &Value, width: f32) -> El {
             action(s, "Link", "detail-copy", "Copy link")
                 .on_press_tx(move |_: &mut State, tx| tx.copy(url.clone())),
         );
-    let w = (width - 48.).max(1.);
+    let content_width = (width - 1.).min(960.);
+    let side_properties = width - 1. >= 896.;
+    let w = (content_width
+        - if side_properties {
+            64. + 48. + 240.
+        } else {
+            48.
+        })
+    .max(1.);
     let hint = |s: &str| {
         text(s.to_owned())
             .font(tok::type_::LABEL)
@@ -138,27 +150,79 @@ pub fn view(s: &State, v: &Value, width: f32) -> El {
                 s.save_post_note();
             }
         });
-    let content = col()
-        .w_full()
-        .padding(24.)
+    let references = v["references"]
+        .as_array()
+        .filter(|pages| !pages.is_empty())
+        .map(|pages| {
+            let mut links = col().gap(4.).child(hint("Referenced in"));
+            for page in pages {
+                let id = field(page, "id").to_owned();
+                let title = field(page, "title");
+                let title = if title.is_empty() { "Untitled" } else { title };
+                let icon = page["icon"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(text)
+                    .unwrap_or_else(|| {
+                        icons::icon(
+                            s,
+                            if field(page, "kind") == "folder" {
+                                "Folder"
+                            } else {
+                                "FileText"
+                            },
+                        )
+                    });
+                links = links.child(
+                    row()
+                        .h(32.)
+                        .gap(8.)
+                        .items_center()
+                        .role("button")
+                        .focusable(true)
+                        .label(title.to_owned())
+                        .child(icon)
+                        .child(text(title).truncate())
+                        .on_press(move |s: &mut State| notes::navigation::open(s, &id)),
+                );
+            }
+            links
+        });
+    let properties = col()
         .gap(24.)
-        .child(item(s, v, w))
-        .children(s.pdf.view(w))
-        .child(el().w_full().h(1.).fill(t.card_border))
         .child(col().gap(8.).child(hint("Tags")).child(tags))
         .child(col().gap(8.).child(hint("Note")).child(note))
+        .children(references)
         .child(hint(&format!(
             "Saved {}",
             library::date(field(v, "savedAt"))
         )));
+    let post = col().w(w).child(item(s, v, w)).children(s.pdf.view(w));
+    let content = if side_properties {
+        row()
+            .padding(32.)
+            .gap(48.)
+            .items_start()
+            .child(post)
+            .child(properties.w(240.).pt(4.))
+    } else {
+        col().padding(24.).gap(32.).child(post).child(
+            properties
+                .w_full()
+                .pt(24.)
+                .border_sides([1., 0., 0., 0.], t.card_border),
+        )
+    }
+    .w(content_width);
     let mut pane = col()
         .key("post-detail")
         .label("Post")
         .w(width)
         .h_full()
+        .pl(1.)
+        .border_sides([0., 0., 0., 1.], t.card_border)
         .fill(rune::color::hex("#202020").unwrap())
-        .child(bar)
-        .child(el().h(1.).w_full().fill(t.card_border))
+        .child(bar.border_sides([0., 0., 1., 0.], t.card_border))
         .child(
             col()
                 .key(format!("detail-scroll-{}", field(v, "id")))
@@ -168,7 +232,7 @@ pub fn view(s: &State, v: &Value, width: f32) -> El {
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(content),
+                .child(row().w_full().justify_center().child(content)),
         );
     if s.mode == Mode::Table {
         pane = pane

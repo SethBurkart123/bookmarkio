@@ -81,13 +81,24 @@ struct State {
     selected: Latest<Result<Value, String>>,
     detail: Option<Value>,
     busy: bool,
+    detail_refs: Latest<Result<Value, String>>,
     more: bool,
     error: String,
 }
 impl State {
     fn reload_navigation(&self, changed: u8) {
         for (flag, path, request) in [
+    fn refresh_detail_refs(&self) {
+        if let Some(detail) = &self.detail {
+            let mut url = self.base.join("api/pages").unwrap();
+            url.query_pairs_mut().append_pair("bookmark", field(detail, "id"));
+            self.detail_refs.request(url, get);
+        }
+    }
             (events::BOOKMARKS | events::PLUGINS, "api/facets", &self.facets_request),
+        if changed & events::PAGES != 0 {
+            self.refresh_detail_refs();
+        }
             (events::PAGES, "api/pages", &self.pages_request),
             (events::PLUGINS, "api/plugins", &self.plugins_request),
         ] {
@@ -901,13 +912,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if compact {
         available
     } else {
-        available.min(560.)
+        560.
     };
     let split = s.detail.is_some() && s.note_id.is_none() && wide;
     let feed_width = if split && s.mode != Mode::Table {
         column
     } else {
-        available
+        window_width
     };
     let width = if s.mode == Mode::Feed {
         if wide { column } else { available.min(680.) }
@@ -1205,6 +1216,7 @@ fn main() -> Result<(), String> {
         let params: std::collections::HashMap<_, _> = s.base.query_pairs().into_owned().collect();
         s.base.set_query(None);
         if let Some(scope) = params.get("scope") {
+            detail_refs: Latest::default(),
             s.scope = scope.clone();
         }
         if let Some(view) = params.get("view") {
@@ -1228,6 +1240,7 @@ fn main() -> Result<(), String> {
                 s.open_note(id);
             }
         }
+        s.detail_refs.set_waker(w.clone());
         s.events.connect(&s.base, w.clone());
         s.reload_navigation(events::ALL);
         s.load(0);
@@ -1422,7 +1435,8 @@ fn main() -> Result<(), String> {
                     if s.detail.is_none() && s.mode == Mode::Table {
                         tx.animated();
                     }
-                    s.detail = Some(v)
+                    s.detail = Some(v);
+                    s.refresh_detail_refs();
                 }
                 Err(e) => s.error = e,
             }
@@ -1434,6 +1448,12 @@ fn main() -> Result<(), String> {
             return false;
         }
         if let Some(media) = &s.media {
+        if let Some(Ok(pages)) = s.detail_refs.take()
+            && let Some(v) = &mut s.detail
+        {
+            v["references"] = pages;
+            dirty = true;
+        }
             if media.overlay() {
                 if e.key == rune::Key::Escape {
                     if media.fullscreen() {
