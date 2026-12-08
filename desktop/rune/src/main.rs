@@ -42,8 +42,6 @@ struct State {
     pdf: pdf::PdfViewer,
     settings: settings::Settings,
     add: Option<add::Draft>,
-    saving: bool,
-    saved: Latest<Result<Value, String>>,
     media: Option<cards::Media>,
     play_target: Option<(String, cards::Action)>,
     wake: Option<rune::Waker>,
@@ -208,22 +206,23 @@ impl State {
     }
     fn save(&mut self) {
         let Some(draft) = &mut self.add else { return };
-        if self.saving || (!draft.valid_link() && draft.files.is_empty()) {
+        if draft.saving || (!draft.valid_link() && draft.files.is_empty()) {
             return;
         }
-        self.saving = true;
+        draft.saving = true;
         if !draft.files.is_empty() {
-            self.saved.request(
+            let sent = draft.begin_upload();
+            draft.saved.request(
                 (
                     self.base.join("api/files").unwrap(),
                     draft.files.iter().map(|f| f.path.clone()).collect(),
-                    draft.begin_upload(),
+                    sent,
                     self.wake.as_ref().unwrap().clone(),
                 ),
                 |(url, files, sent, wake)| add::upload(url, files, sent, wake),
             );
         } else {
-            self.saved.request(
+            draft.saved.request(
                 (self.base.join("api/bookmarks").unwrap(), draft.bookmark()),
                 add::post_json,
             );
@@ -1154,8 +1153,6 @@ fn main() -> Result<(), String> {
             pdf: Default::default(),
             settings: Default::default(),
             add: None,
-            saving: false,
-            saved: Latest::default(),
             media: None,
             play_target: None,
             wake: None,
@@ -1214,12 +1211,11 @@ fn main() -> Result<(), String> {
     spec.setup = Some(|s, w| {
         s.pdf.set_waker(w.clone());
         s.settings.set_waker(w.clone());
-        s.suggestions.set_waker(w.clone());
         s.note_nav.set_waker(w.clone());
+        s.suggestions.set_waker(w.clone());
         s.play_request.set_waker(w.clone());
         s.post_update.set_waker(w.clone());
         s.wake = Some(w.clone());
-        s.saved.set_waker(w.clone());
         s.note_request.set_waker(w.clone());
         s.images = Some(cards::Images::new(w.clone()));
         s.listing.set_waker(w.clone());
@@ -1347,9 +1343,11 @@ fn main() -> Result<(), String> {
                 Err(e) => s.error = e,
             }
         }
-        if let Some(r) = s.saved.take() {
+        if let Some(draft) = &mut s.add
+            && let Some(r) = draft.saved.take()
+        {
             dirty = true;
-            s.saving = false;
+            draft.saving = false;
             match r {
                 Ok(v) => {
                     s.add = None;
@@ -1358,13 +1356,7 @@ fn main() -> Result<(), String> {
                         s.open(id)
                     }
                 }
-                Err(e) => {
-                    if let Some(draft) = &mut s.add {
-                        draft.error = e
-                    } else {
-                        s.error = e
-                    }
-                }
+                Err(e) => draft.error = e,
             }
         }
 

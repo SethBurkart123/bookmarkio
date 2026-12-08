@@ -24,6 +24,8 @@ pub struct Draft {
     until: Instant,
     post: Option<Value>,
     pub error: String,
+    pub saving: bool,
+    pub saved: Latest<Result<Value, String>>,
     sent: Arc<AtomicU8>,
     progress: u8,
 }
@@ -39,7 +41,11 @@ impl Draft {
         preview.set_waker(w.clone());
         let full = Latest::default();
         full.set_waker(w.clone());
+        let saved = Latest::default();
+        saved.set_waker(w.clone());
         Self {
+            saving: false,
+            saved,
             full,
             until: Instant::now(),
             url: TextEdit::new(""),
@@ -233,7 +239,7 @@ pub fn open(s: &mut State, files: &[PathBuf]) {
 }
 pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
     let t = tok::theme(true);
-    let can_save = !s.saving && (d.valid_link() || !d.files.is_empty());
+    let can_save = !d.saving && (d.valid_link() || !d.files.is_empty());
     let attach = el()
         .key("add-files")
         .role("button")
@@ -270,7 +276,7 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         .radius(16.)
         .fill(rune::color::hex("#f5f5f5").unwrap())
         .child(
-            text(if s.saving { "Saving…" } else { "Save  ↵" })
+            text(if d.saving { "Saving…" } else { "Save  ↵" })
                 .font(tok::type_::BODY)
                 .color(t.bg),
         )
@@ -424,7 +430,7 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
             contents.child(text(d.error.clone()).color(rune::color::hex("#ff6467").unwrap()));
     }
     if d.valid_link() || !d.error.is_empty() || !d.files.is_empty() {
-        let divider = if s.saving && !d.files.is_empty() {
+        let divider = if d.saving && !d.files.is_empty() {
             el().role("progressbar")
                 .label(format!("Uploading {}%", d.progress))
                 .w_full()
@@ -445,7 +451,7 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         "open-add",
         col().items_center().pt(size.1 * 0.12),
         panel,
-        s.saving,
+        false,
         |s| s.add = None,
     )
 }

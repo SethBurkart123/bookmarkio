@@ -132,7 +132,8 @@ export function Add({ open, onOpenChange }: Props) {
     const at = session.current;
     try {
       const saved = files.length ? (await upload(files, (done) => at === session.current && setProgress(done)))[0]! : await api("POST /api/bookmarks", { body: { url: url!, plugin } });
-      if (at === session.current) close(false);
+      if (at !== session.current) return;
+      close(false);
       dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: saved.id }));
     } catch (e) {
       if (at !== session.current) return;
