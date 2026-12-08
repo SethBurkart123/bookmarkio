@@ -2,22 +2,34 @@ use super::*;
 use std::{
     io::{Cursor, Read},
     path::PathBuf,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+pub struct Attachment {
+    pub path: PathBuf,
+    bytes: Option<u64>,
+    thumbnail: Option<rune::Image>,
+}
 
 pub struct Draft {
     pub url: TextEdit,
-    pub files: Vec<PathBuf>,
+    pub files: Vec<Attachment>,
     plugin: Option<String>,
     preview: Latest<Result<Value, String>>,
+    full: Latest<Result<Value, String>>,
+    until: Instant,
     post: Option<Value>,
-    error: String,
+    pub error: String,
 }
 impl Draft {
     pub fn new(w: &rune::Waker) -> Self {
         let preview = Latest::default().debounce(Duration::from_millis(400));
         preview.set_waker(w.clone());
+        let full = Latest::default();
+        full.set_waker(w.clone());
         Self {
+            full,
+            until: Instant::now(),
             url: TextEdit::new(""),
             files: vec![],
             plugin: None,
@@ -26,11 +38,19 @@ impl Draft {
             error: String::new(),
         }
     }
+    pub fn valid_link(&self) -> bool {
+        let input = self.url.text.trim();
+        (input.starts_with("https://") || input.starts_with("http://"))
+            && !input.chars().any(char::is_whitespace)
+            && Url::parse(input).is_ok_and(|url| url.has_host())
+    }
     fn preview(&mut self, base: &Url) {
         self.post = None;
         self.error.clear();
         self.preview.cancel();
-        if Url::parse(self.url.text.trim()).is_err() {
+        self.full.cancel();
+        self.until = Instant::now() + Duration::from_secs(20);
+        if !self.valid_link() {
             return;
         }
         let mut url = base.join("api/bookmarks/preview").unwrap();
@@ -39,24 +59,31 @@ impl Draft {
         if let Some(id) = &self.plugin {
             input["plugin"] = id.clone().into();
         }
-        self.preview.request((url, input), |(url, input)| {
-            ureq::post(url.as_str())
-                .send_json(input)
-                .map_err(|e| e.to_string())?
-                .body_mut()
-                .read_json()
-                .map_err(|e| e.to_string())
-        });
+        self.preview.request((url, input), post_json);
     }
-    pub fn poll(&mut self) -> bool {
-        let Some(result) = self.preview.take() else {
-            return false;
-        };
-        match result {
-            Ok(v) => self.post = Some(v),
-            Err(e) => self.error = e,
+    pub fn poll(&mut self, base: &Url) -> bool {
+        if let Some(result) = self.preview.take() {
+            let upgrade = result
+                .as_ref()
+                .map_or(true, |p| p["needsAuthenticatedPreview"] == true);
+            match result {
+                Ok(v) => self.post = Some(v),
+                Err(e) => self.error = e,
+            }
+            if upgrade && Instant::now() < self.until {
+                let url = base.join("api/bookmarks/preview?format=native").unwrap();
+                self.full.request((url, self.bookmark()), post_json);
+            }
+            return true;
         }
-        true
+        if let Some(Ok(v)) = self.full.take()
+            && Instant::now() <= self.until
+        {
+            self.error.clear();
+            self.post = Some(v);
+            return true;
+        }
+        false
     }
     pub fn bookmark(&self) -> Value {
         let mut input = serde_json::json!({"url":self.url.text.trim()});
@@ -64,6 +91,24 @@ impl Draft {
             input["plugin"] = id.clone().into();
         }
         input
+    }
+}
+pub fn post_json((url, input): (Url, Value)) -> Result<Value, String> {
+    let mut response = ureq::post(url.as_str())
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .send_json(input)
+        .map_err(|e| e.to_string())?;
+    let status = response.status();
+    let value: Value = response.body_mut().read_json().map_err(|e| e.to_string())?;
+    if status.is_success() {
+        Ok(value)
+    } else {
+        Err(value["error"]
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| status.to_string()))
     }
 }
 pub fn upload(url: Url, files: Vec<PathBuf>) -> Result<Value, String> {
@@ -110,11 +155,28 @@ pub fn upload(url: Url, files: Vec<PathBuf>) -> Result<Value, String> {
 pub fn open(s: &mut State, files: &[PathBuf]) {
     let Some(w) = &s.wake else { return };
     let draft = s.add.get_or_insert_with(|| Draft::new(w));
-    draft.files.extend_from_slice(files);
+    draft.files.extend(files.iter().map(|path| {
+        let extension = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let thumbnail = matches!(
+            extension.as_str(),
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "svg"
+        )
+        .then(|| s.images.as_ref().map(|images| images.file_thumbnail(path)))
+        .flatten();
+        Attachment {
+            path: path.clone(),
+            bytes: path.metadata().ok().map(|m| m.len()),
+            thumbnail,
+        }
+    }));
 }
 pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
     let t = tok::theme(true);
-    let can_save = !s.saving && (!d.url.text.trim().is_empty() || !d.files.is_empty());
+    let can_save = !s.saving && (d.valid_link() || !d.files.is_empty());
     let attach = el()
         .key("add-files")
         .role("button")
@@ -156,14 +218,14 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
                 .color(t.bg),
         )
         .on_press(|s: &mut State| s.save());
-    let input = text_input(&d.url, tok::type_::BODY)
+    let input = text_input(&d.url, rune::TextStyle::new(16., 500.))
         .key("add-url")
         .autofocus()
         .grow(1.)
         .shrink()
         .h(36.)
         .label("Link")
-        .placeholder("Paste a link to add", t.text_secondary)
+        .placeholder("Paste a link to add", t.text_secondary.alpha(0.72))
         .color(t.text)
         .on_edit(|s: &mut State| &mut s.add.as_mut().unwrap().url)
         .on_input_change(|s: &mut State, _| {
@@ -173,54 +235,114 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         })
         .on_submit(|s: &mut State, _| s.save());
     let width = (size.0 - 32.).clamp(1., 672.);
-    let mut panel = col().w(width).max_h(size.1 * 0.8).child(
-        row()
-            .w_full()
-            .items_center()
-            .gap(8.)
-            .pl(20.)
-            .pr(12.)
-            .py(13.)
-            .child(input)
-            .child(attach)
-            .child(save),
-    );
-    let mut contents = col().w_full().gap(8.).padding(12.).scroll(ScrollSpec {
-        stick_bottom: false,
-    });
-    if let Some(v) = &d.post {
-        contents = contents.child(item(s, v, width - 26.));
-        for claim in v["claims"].as_array().into_iter().flatten() {
-            let id = field(claim, "id").to_string();
-            contents = contents.child(button(
-                field(claim, "name"),
-                d.plugin.as_ref() == Some(&id),
-                move |s| {
-                    if let Some(d) = &mut s.add {
-                        d.plugin = Some(id.clone());
-                        d.preview(&s.base);
-                    }
-                },
-            ));
+    let mut bar = row()
+        .w_full()
+        .items_center()
+        .gap(12.)
+        .pl(20.)
+        .pr(12.)
+        .py(13.)
+        .child(input)
+        .child(attach);
+    if let Some(claims) = d
+        .post
+        .as_ref()
+        .and_then(|p| p["claims"].as_array())
+        .filter(|claims| !claims.is_empty())
+    {
+        let picked = claims
+            .iter()
+            .find(|c| Some(field(c, "id")) == d.plugin.as_deref())
+            .unwrap_or(&claims[0]);
+        let options = rune::PopupMenu::new().items(claims.iter().map(|c| {
+            rune::PopupItem::new(field(c, "id"), field(c, "name")).checked(c["id"] == picked["id"])
+        }));
+        bar = bar.child(
+            row()
+                .key("add-claim")
+                .role("button")
+                .label("Save with")
+                .focusable(true)
+                .items_center()
+                .gap(4.)
+                .child(icons::scope(s, field(picked, "id")))
+                .child(text(field(picked, "name").to_owned()).font(tok::type_::BODY))
+                .child(icons::icon(s, "ChevronDown"))
+                .on_press_tx(move |_: &mut State, tx| {
+                    tx.popup_menu(options.clone(), "add-claim", |s: &mut State, id, _| {
+                        if let (Some(id), Some(draft)) = (id, &mut s.add) {
+                            draft.plugin = Some(id.to_owned());
+                            draft.preview(&s.base);
+                        }
+                    })
+                }),
+        );
+    }
+    let mut panel = col().w(width).max_h(size.1 * 0.8).child(bar.child(save));
+    let mut contents = col()
+        .w_full()
+        .gap(12.)
+        .px(20.)
+        .pt(20.)
+        .pb(16.)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
+    if d.files.is_empty() && d.error.is_empty() {
+        if let Some(v) = &d.post {
+            contents = contents.child(item(s, v, width - 42.));
+        } else if d.valid_link() {
+            for (w, h) in [
+                (128., 14.),
+                ((width - 42.) * 0.92, 20.),
+                ((width - 42.) * 0.67, 20.),
+                (width - 42., 16.),
+                ((width - 42.) * 0.8, 16.),
+            ] {
+                contents = contents.child(el().size(w, h).radius(4.).fill(t.card_border));
+            }
         }
     }
     if !d.error.is_empty() {
         contents = contents.child(text(d.error.clone()).color(t.text_secondary));
     }
     for (i, f) in d.files.iter().enumerate() {
+        let thumb = el()
+            .size(40., 40.)
+            .radius(8.)
+            .clip_rounded(8.)
+            .fill(t.card)
+            .center();
+        let thumb = if let Some(image) = &f.thumbnail {
+            thumb.pixels_fit(image.pixels(), rune::SurfaceFit::Fill)
+        } else {
+            thumb.child(icons::icon(s, "FileText"))
+        };
+        let name = f
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let mut info = col().grow(1.).shrink().child(
+            text(name)
+                .truncate()
+                .font(rune::TextStyle::new(14., 500.))
+                .color(t.text),
+        );
+        if let Some(bytes) = f.bytes {
+            info = info.child(
+                text(settings::bytes(bytes))
+                    .font(tok::type_::LABEL)
+                    .color(t.text_secondary),
+            );
+        }
         contents = contents.child(
             row()
                 .items_center()
-                .child(
-                    text(
-                        f.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned(),
-                    )
-                    .grow(1.)
-                    .color(t.text),
-                )
+                .gap(12.)
+                .child(thumb)
+                .child(info)
                 .child(button("Remove", false, move |s| {
                     if let Some(d) = &mut s.add {
                         d.files.remove(i);
@@ -229,8 +351,10 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         );
     }
 
-    if d.post.is_some() || !d.error.is_empty() || !d.files.is_empty() {
-        panel = panel.child(contents);
+    if d.valid_link() || !d.error.is_empty() || !d.files.is_empty() {
+        panel = panel
+            .child(el().w_full().h(1.).fill(t.card_border))
+            .child(contents);
     }
     dialog::show(
         "add",

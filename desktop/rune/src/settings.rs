@@ -9,6 +9,7 @@ use rune_kit::{Kit, Spinner, Switch};
 use search::search;
 use serde_json::{Value, json};
 use storage::{media, sources, storage};
+pub(crate) use storage::bytes;
 use url::Url;
 
 #[derive(Default)]

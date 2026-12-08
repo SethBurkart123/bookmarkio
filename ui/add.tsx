@@ -91,21 +91,22 @@ export function Add({ open, onOpenChange }: Props) {
     if (!url) return;
     let live = true; // only the newest link's answers are shown
     // The public page answers in about a second; the signed-in read replaces it if it lands within 20 s, and fails silently.
-    let full = false;
-    const timer = setTimeout(() => {
+    const timer = setTimeout(async () => {
       const until = Date.now() + 20_000;
-      api("POST /api/bookmarks/preview", { body: { url, plugin, quick: true } }).then(
-        (post) => live && !full && setPreview({ url, post }),
-        (e: Error) => live && !full && setPreview({ url, error: plain(e) }),
-      );
-      api("POST /api/bookmarks/preview", { body: { url, plugin } }).then(
-        (post) => {
-          if (!live || Date.now() > until) return;
-          full = true;
-          setPreview({ url, post });
-        },
-        () => {},
-      );
+      try {
+        const post = await api("POST /api/bookmarks/preview", { body: { url, plugin, quick: true } });
+        if (!live) return;
+        setPreview({ url, post });
+        if (!post.needsAuthenticatedPreview) return;
+      } catch (e) {
+        if (!live) return;
+        setPreview({ url, error: plain(e as Error) });
+      }
+      if (Date.now() > until) return;
+      try {
+        const post = await api("POST /api/bookmarks/preview", { body: { url, plugin } });
+        if (live && Date.now() <= until) setPreview({ url, post });
+      } catch { /* Keep the public preview. */ }
     }, pasted.current ? 0 : 400);
     return () => {
       clearTimeout(timer);

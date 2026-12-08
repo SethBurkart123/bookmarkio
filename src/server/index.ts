@@ -468,9 +468,9 @@ export function serve(deps: Deps, port = PORT) {
 
   app.post("/api/bookmarks/preview", async (c) => {
     const { url, plugin, quick } = await body(c, z.object({ url: z.string(), plugin: z.string().optional(), quick: z.boolean().optional() }));
-    const { bookmark, claims } = await link(deps, url, true, plugin, quick);
+    const { bookmark, claims, unread } = await link(deps, url, true, plugin, quick);
     const [rendered] = await render([bookmark], "detail", c.req.query("format") === "native");
-    return c.json(claims.length > 1 ? { ...rendered, claims: claims.map(({ id, name, loginUrl, site }) => ({ id, name, loginUrl, site })) } : rendered);
+    return c.json({ ...rendered, needsAuthenticatedPreview: unread || undefined, claims: claims.length > 1 ? claims.map(({ id, name, loginUrl, site }) => ({ id, name, loginUrl, site })) : undefined });
   });
 
   app.post("/api/bookmarks/:id/media", async (c) => {

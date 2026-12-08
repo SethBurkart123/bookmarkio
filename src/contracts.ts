@@ -501,7 +501,7 @@ export interface Api {
   /** note "" removes it. addTags and removeTags change the stored tags; tags replaces them. */
   "PATCH /api/bookmarks/:id": { in: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string }; out: Bookmark };
   /** What the link would be saved as, read by plugin (one that claims it; the first by default); html is the detail view. claims: every platform plugin that takes the link, when more than one does. quick: from the public page only, no signed-in read. Stores nothing. */
-  "POST /api/bookmarks/preview": { in: { url: string; plugin?: string; quick?: boolean }; out: RenderedBookmark & { claims?: { id: string; name: string; loginUrl?: string; site?: string }[] } };
+  "POST /api/bookmarks/preview": { in: { url: string; plugin?: string; quick?: boolean }; out: RenderedBookmark & { needsAuthenticatedPreview?: boolean; claims?: { id: string; name: string; loginUrl?: string; site?: string }[] } };
   /** Saves a link (http/https) into Added and any collections given. An already saved link comes back with the new tags and collections merged in. */
   "POST /api/bookmarks": { in: { url: string; plugin?: string; tags?: string[]; note?: string; collections?: string[] }; out: Bookmark };
   /** Re-reads the post through its plugin's fetch, keeping tags, note, collections and savedAt; html is the detail view. 400: the plugin cannot; 409: signed out; 404: gone. */

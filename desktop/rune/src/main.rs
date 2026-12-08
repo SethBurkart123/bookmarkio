@@ -190,26 +190,22 @@ impl State {
     }
     fn save(&mut self) {
         let Some(draft) = &self.add else { return };
-        if self.saving || (draft.url.text.trim().is_empty() && draft.files.is_empty()) {
+        if self.saving || (!draft.valid_link() && draft.files.is_empty()) {
             return;
         }
         self.saving = true;
         if !draft.files.is_empty() {
             self.saved.request(
-                (self.base.join("api/files").unwrap(), draft.files.clone()),
+                (
+                    self.base.join("api/files").unwrap(),
+                    draft.files.iter().map(|f| f.path.clone()).collect(),
+                ),
                 |(url, files)| add::upload(url, files),
             );
         } else {
             self.saved.request(
                 (self.base.join("api/bookmarks").unwrap(), draft.bookmark()),
-                |(url, input)| {
-                    ureq::post(url.as_str())
-                        .send_json(input)
-                        .map_err(|e| e.to_string())?
-                        .body_mut()
-                        .read_json()
-                        .map_err(|e| e.to_string())
-                },
+                add::post_json,
             );
         }
     }
@@ -1239,7 +1235,7 @@ fn main() -> Result<(), String> {
     spec.poll = Some(|s, _, tx| {
         let mut dirty = s.notes.poll();
         dirty |= s.library.poll_filters(&s.base);
-        dirty |= s.add.as_mut().is_some_and(add::Draft::poll);
+        dirty |= s.add.as_mut().is_some_and(|draft| draft.poll(&s.base));
         if let Some(id) = s.notes.take_opened_page().filter(|_| s.note_id.is_some()) {
             s.open_note(&id);
             dirty = true;
@@ -1334,7 +1330,13 @@ fn main() -> Result<(), String> {
                         s.open(id)
                     }
                 }
-                Err(e) => s.error = e,
+                Err(e) => {
+                    if let Some(draft) = &mut s.add {
+                        draft.error = e
+                    } else {
+                        s.error = e
+                    }
+                }
             }
         }
 

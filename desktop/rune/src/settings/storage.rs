@@ -75,7 +75,7 @@ pub(super) fn media(s: &Settings, policy: &Value, account: Option<&str>) -> El {
     );
     col().gap(8.).child(row().h(28.).items_center().pl(4.).child(heading("Media"))).child(out)
 }
-pub(super) fn bytes(n: u64) -> String {
+pub(crate) fn bytes(n: u64) -> String {
     let mut v = n as f64;
     for unit in ["B", "KB", "MB", "GB"] {
         if v < 1024. || unit == "GB" {

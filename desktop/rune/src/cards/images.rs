@@ -190,6 +190,10 @@ pub(super) fn http_url(base: &str, src: &str) -> Option<String> {
 }
 
 impl Images {
+    pub(crate) fn file_thumbnail(&self, path: &std::path::Path) -> Image {
+        self.cache.file_scaled(path, 40., 2.)
+    }
+
     pub(crate) fn svg(&self, svg: &str, size: f32, scale: f32) -> Image {
         let key = (svg.to_owned(), (size * scale).ceil() as u32);
         let mut icons = self.icons.lock().unwrap();
