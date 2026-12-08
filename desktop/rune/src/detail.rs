@@ -176,7 +176,7 @@ pub fn view(s: &State, width: f32) -> El {
             matches!(&s.post_route, Some((active, Status::Refreshing)) if active == &id);
         let mut icon = icons::icon(s, "RefreshCw");
         if refreshing {
-            icon = icon.looping(rune::LoopSpec::rotation(1.));
+            icon = icon.key("refreshing-icon").looping(rune::LoopSpec::rotation(1.));
         }
         bar = bar.child(
             action(icon, "detail-refresh", "Load full post")
