@@ -4,6 +4,7 @@ use rune_kit::{DateField, DateFieldState, DateValue};
 #[derive(Default)]
 pub(super) struct Filters {
     values: Vec<(String, String)>,
+    show_all_tags: bool,
     edit: Option<Editor>,
 }
 
@@ -34,6 +35,21 @@ impl Filters {
 }
 
 impl Options {
+    pub(crate) fn clear_filters(&mut self) {
+        self.filters.values.clear();
+    }
+    pub(crate) fn filter_count(&self) -> usize {
+        self.filters.values.len()
+    }
+    pub(crate) fn has_filter(&self, key: &str, value: &str) -> bool {
+        self.filters.contains(key, value)
+    }
+    pub(crate) fn pick_filter(&mut self, key: &str, value: &str) {
+        if !self.has_filter(key, value) {
+            self.filters.toggle(key, value);
+        }
+    }
+
     pub fn filter_creator(&mut self, author: &str) {
         self.filters
             .values
@@ -368,4 +384,135 @@ pub(super) fn apply_tag(s: &mut State, tag: &str) {
         s.library.filters.toggle("tag", tag);
     }
     s.load(0);
+}
+
+pub fn tag_mark(tag: &Value) -> El {
+    let tint = match field(tag, "color") {
+        "red" => "#fb2c36",
+        "orange" => "#ff6900",
+        "yellow" => "#ffb900",
+        "green" => "#00c950",
+        "teal" => "#00bba7",
+        "blue" => "#2b7fff",
+        "purple" => "#8e51ff",
+        "pink" => "#f6339a",
+        "gray" => "#a1a1a1",
+        _ => "#646464",
+    };
+    row().size(16., 16.).items_center().justify_center().child(
+        el().size(8., 8.)
+            .radius(4.)
+            .fill(rune::color::hex(tint).unwrap()),
+    )
+}
+
+pub fn sidebar_tags(s: &State) -> Option<El> {
+    let tags = s.facets["tags"].as_array()?;
+    let tags = tags
+        .iter()
+        .filter(|v| {
+            v["count"].as_u64().unwrap_or(0) > 0 || s.library.has_filter("tag", field(v, "name"))
+        })
+        .collect::<Vec<_>>();
+    if tags.is_empty() {
+        return None;
+    }
+    let theme = tok::theme(true);
+    let mut group = col().pt(16.).child(
+        row()
+            .key("tags-heading")
+            .h(32.)
+            .px(8.)
+            .items_center()
+            .gap(6.)
+            .role("button")
+            .label("Tags")
+            .child(
+                text("Tags")
+                    .font(tok::type_::LABEL)
+                    .color(theme.text_secondary),
+            )
+            .child(icons::icon(
+                s,
+                if s.folded.contains("__tags") {
+                    "ChevronRight"
+                } else {
+                    "ChevronDown"
+                },
+            ))
+            .on_press(|s: &mut State| {
+                if !s.folded.remove("__tags") {
+                    s.folded.insert("__tags".into());
+                }
+                let _ =
+                    rune::prefs::Prefs::open("Bookmarkio.Rune").set("foldedPlatforms", &s.folded);
+            }),
+    );
+    if s.folded.contains("__tags") {
+        return Some(group);
+    }
+    for (i, tag) in tags.iter().enumerate() {
+        let name = field(tag, "name").to_owned();
+        let selected = s.library.has_filter("tag", &name);
+        if i >= 8 && !selected && !s.library.filters.show_all_tags {
+            continue;
+        }
+        let mut item = row()
+            .key(format!("sidebar-tag-{name}"))
+            .h(32.)
+            .px(8.)
+            .items_center()
+            .gap(8.)
+            .radius(7.)
+            .role("button")
+            .label(name.clone())
+            .child(tag_mark(tag))
+            .child(
+                text(name.clone())
+                    .grow(1.)
+                    .truncate()
+                    .font(tok::type_::BODY)
+                    .color(theme.text),
+            )
+            .child(
+                text(tag["count"].to_string())
+                    .font(tok::type_::LABEL)
+                    .color(theme.text_secondary),
+            );
+        if selected
+            && s.scope.is_empty()
+            && s.library.filter_count() == 1
+            && s.note_id.is_none()
+            && !s.note_nav.active()
+        {
+            item = item.fill(rune::color::hex("#1d1d1d").unwrap());
+        }
+        group = group.child(item.hover_fill(theme.card).on_press(move |s: &mut State| {
+            s.library.clear_filters();
+            s.library.pick_filter("tag", &name);
+            s.query = TextEdit::new("");
+            s.committed_query.clear();
+            s.choose(String::new());
+        }));
+    }
+    if tags.len() > 8 {
+        let title = if s.library.filters.show_all_tags {
+            "Show fewer".into()
+        } else {
+            format!("Show all {}", tags.len())
+        };
+        group = group.child(
+            row()
+                .h(32.)
+                .px(8.)
+                .items_center()
+                .role("button")
+                .label(title.clone())
+                .child(text(title).font(tok::type_::BODY))
+                .on_press(|s: &mut State| {
+                    s.library.filters.show_all_tags = !s.library.filters.show_all_tags
+                }),
+        );
+    }
+    Some(group)
 }

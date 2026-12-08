@@ -58,6 +58,8 @@ struct State {
     post_update: Latest<Result<Value, String>>,
     search_open: bool,
     search_index: Option<usize>,
+    committed_query: String,
+    suggestions: search_menu::Suggestions,
     search_at: Option<std::time::Instant>,
     images: Option<cards::Images>,
     sidebar_open: bool,
@@ -113,7 +115,7 @@ impl State {
             .append_pair("limit", &PAGE.to_string())
             .append_pair("offset", &offset.to_string())
             .append_pair("format", "native")
-            .append_pair("q", self.query.text.trim());
+            .append_pair("q", &self.committed_query);
         if !self.sort.is_empty() {
             url.query_pairs_mut()
                 .append_pair("sort", self.sort)
@@ -131,6 +133,7 @@ impl State {
         });
     }
     fn search(&mut self) {
+        self.committed_query = self.query.text.trim().to_owned();
         if self.note_nav.active() || self.note_id.is_some() || self.detail.is_some() {
             self.choose(self.scope.clone());
         } else {
@@ -502,7 +505,7 @@ fn scope_button(s: &State, name: &str, scope: String, count: u64) -> El {
             .font(tok::type_::LABEL)
             .color(t.text_secondary),
         );
-    (if s.scope == scope && s.note_id.is_none() && !s.note_nav.active() {
+    (if s.scope == scope && s.library.filter_count() == 0 && s.note_id.is_none() && !s.note_nav.active() {
         item.fill(rune::color::hex("#1d1d1d").unwrap())
     } else {
         item
@@ -510,6 +513,8 @@ fn scope_button(s: &State, name: &str, scope: String, count: u64) -> El {
     .hover_fill(t.card)
     .on_press(move |s: &mut State| {
         s.query = TextEdit::new("");
+        s.committed_query.clear();
+        s.library.clear_filters();
         s.choose(scope.clone())
     })
 }
@@ -736,6 +741,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
         }
     }
+    sidebar = sidebar.children(library::sidebar_tags(s));
     let activity = sync_activity(s);
     let sidebar = col()
         .w(if compact { 288. } else { 240. })
@@ -831,7 +837,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .on_input_change(|s: &mut State, tx| {
                     s.search_open = true;
                     s.search_index = None;
-                    let delay = std::time::Duration::from_millis(220);
+                    let delay = std::time::Duration::from_millis(120);
                     s.search_at = Some(std::time::Instant::now() + delay);
                     tx.wake_after(delay);
                 })
@@ -1160,6 +1166,8 @@ fn main() -> Result<(), String> {
             post_update: Latest::default(),
             search_open: false,
             search_index: None,
+            committed_query: String::new(),
+            suggestions: Default::default(),
             search_at: None,
             images: None,
             sidebar_open: false,
@@ -1201,6 +1209,7 @@ fn main() -> Result<(), String> {
     spec.setup = Some(|s, w| {
         s.pdf.set_waker(w.clone());
         s.settings.set_waker(w.clone());
+        s.suggestions.set_waker(w.clone());
         s.note_nav.set_waker(w.clone());
         s.play_request.set_waker(w.clone());
         s.post_update.set_waker(w.clone());
@@ -1228,6 +1237,7 @@ fn main() -> Result<(), String> {
         }
         if let Some(q) = params.get("q") {
             s.query = TextEdit::new(q);
+            s.committed_query = q.clone();
         }
         if let Some(id) = params.get("post") {
             s.open(id);
@@ -1248,6 +1258,7 @@ fn main() -> Result<(), String> {
     spec.poll = Some(|s, _, tx| {
         let mut dirty = s.notes.poll();
         dirty |= s.library.poll_filters(&s.base);
+        dirty |= s.suggestions.poll(&mut s.error);
         dirty |= s.add.as_mut().is_some_and(|draft| draft.poll(&s.base));
         if let Some(id) = s.notes.take_opened_page().filter(|_| s.note_id.is_some()) {
             s.open_note(&id);
@@ -1289,7 +1300,7 @@ fn main() -> Result<(), String> {
         dirty |= s.media.as_ref().is_some_and(|media| media.poll(tx));
         if s.search_at.is_some_and(|t| t <= std::time::Instant::now()) {
             s.search_at = None;
-            s.search();
+            search_menu::refresh(s);
             dirty = true;
         }
 

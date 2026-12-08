@@ -1,7 +1,7 @@
 mod filters;
 mod keyboard;
 use super::*;
-pub use filters::{filter_button, filters};
+pub use filters::{filter_button, filters, sidebar_tags, tag_mark};
 pub use keyboard::keyboard;
 use rune::prefs::Prefs;
 use rune::{Align, PopupItem, PopupMenu, SurfaceFit, TextStyle};
@@ -583,6 +583,7 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
     for (key, _, w) in columns(s, width) {
         let mut cell = row()
             .w(w)
+            .clip_rounded(0.)
             .px(12.)
             .items_center()
             .gap(if key == "title" { 10. } else { 8. });
