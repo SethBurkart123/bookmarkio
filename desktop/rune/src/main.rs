@@ -1220,6 +1220,7 @@ fn main() -> Result<(), String> {
             pages_request: Latest::default(),
             plugins_request: Latest::default(),
             selected: Latest::default(),
+            post_route: None,
             detail_refs: Latest::default(),
             detail: None,
             busy: false,
@@ -1227,7 +1228,6 @@ fn main() -> Result<(), String> {
             more: false,
             error: String::new(),
         },
-            post_route: None,
         view,
     );
     spec.setup = Some(|s, w| {
@@ -1477,6 +1477,7 @@ fn main() -> Result<(), String> {
                     if s.detail.is_none() && s.mode == Mode::Table {
                         tx.animated();
                     }
+                    s.post_route = Some((field(&v, "id").to_owned(), detail::Status::Ready));
                     s.detail = Some(v);
                     s.refresh_detail_refs();
                 }
@@ -1496,7 +1497,6 @@ fn main() -> Result<(), String> {
             }
         }
         dirty
-                    s.post_route = Some((field(&v, "id").to_owned(), detail::Status::Ready));
     });
     spec.on_key = Some(|s, e, tx| {
         if s.settings.visible || s.add.is_some() || s.sidebar_open {
