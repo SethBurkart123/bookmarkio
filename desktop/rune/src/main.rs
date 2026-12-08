@@ -501,7 +501,7 @@ fn timeline(s: &State, mut list: El, width: f32) -> El {
                 .growth(rune::GrowthSpec::default())
                 .virtual_rows(
                     s.items.len(),
-                    if table { 38. } else { 240. },
+                    if table { 37. } else { 240. },
                     |s: &State, i| field(&s.items[i], "id").into(),
                     move |s: &State, i| {
                         if table {
@@ -662,7 +662,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         );
     }
     let compact = cx.window_size().0 < 768.;
-    let bar_width = (cx.window_size().0 - if compact { 16. } else { 248. }).max(180.);
+    let bar_width = (cx.window_size().0 - if compact { 18. } else { 250. }).max(180.);
     if compact {
         breadcrumb = row().child(
             el().key("open-sidebar")
@@ -905,6 +905,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .h_full()
             .radius(12.)
             .clip_rounded(12.)
+            .padding(1.)
             .border(1., t.card_border)
             .fill(rune::color::hex("#171717").unwrap())
             .child(toolbar)

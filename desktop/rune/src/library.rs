@@ -421,7 +421,7 @@ fn columns(s: &State, width: f32) -> Vec<(&'static str, &'static str, f32)> {
 pub fn table_header(s: &State, width: f32) -> El {
     let mut header = row()
         .w(width)
-        .h(38.)
+        .h(37.)
         .items_center()
         .border_sides([0., 0., 1., 0.], rune::color::hex("#303030").unwrap());
     for (key, name, w) in columns(s, width) {
@@ -572,7 +572,7 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
     let summary = Summary::of(v);
     let mut line = row()
         .w(width)
-        .min_h(38.)
+        .min_h(37.)
         .py(6.)
         .items_center()
         .border_sides([0., 0., 1., 0.], rune::color::hex("#202020").unwrap());
