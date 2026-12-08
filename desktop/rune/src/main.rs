@@ -315,6 +315,9 @@ impl State {
                             "video"
                         };
                         let mut media = cards::Media::new(kind, url.to_string(), w.clone());
+                        if let cards::Media::Image(gallery) = &mut media {
+                            gallery.trigger = a.trigger;
+                        }
                         if let Some(v) = bookmark {
                             media.set_gallery(&self.base, v);
                             media.annotate(v);
@@ -557,13 +560,16 @@ fn item(s: &State, v: &Value, width: f32) -> El {
             <cards::CardNode as serde::Deserialize>::deserialize(&v["ui"]),
             &s.images,
         ) {
+            let in_detail = s.detail.as_ref().is_some_and(|d| std::ptr::eq(v, d));
+            let surface = if in_detail { "detail" } else { "list" };
+            let card_key = format!("{surface}-{id}");
             let ctx = cards::CardContext {
                 base_url: s.base.as_str().trim_end_matches('/'),
                 images,
                 scale: 2.,
                 width,
                 expanded: &s.expanded,
-                key: &id,
+                key: &card_key,
             };
             let target = id.clone();
             let active = s
@@ -580,7 +586,7 @@ fn item(s: &State, v: &Value, width: f32) -> El {
             let card = cards::render_media(&node, &ctx, active, move |s: &mut State, a| {
                 s.act(&target, a)
             });
-            if s.detail.as_ref().is_some_and(|d| std::ptr::eq(v, d))
+            if in_detail
                 || s.add.as_ref().is_some_and(|draft| draft.is_preview(v))
             {
                 return col().w(width).child(card);

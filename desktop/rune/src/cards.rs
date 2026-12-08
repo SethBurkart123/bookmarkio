@@ -14,6 +14,8 @@ pub struct Action {
     pub kind: String,
     pub url: Option<String>,
     pub index: Option<usize>,
+    #[serde(skip)]
+    pub trigger: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -277,6 +279,7 @@ fn rich_text<S: 'static>(
                     kind: "link".into(),
                     url: Some(url.into()),
                     index: None,
+                    trigger: None,
                 },
             )
         });
@@ -449,6 +452,7 @@ pub fn render_media<S: 'static>(
                             kind: "play".into(),
                             url: Some(src.clone()),
                             index: None,
+                            trigger: None,
                         });
                     }
                 }
@@ -473,6 +477,7 @@ pub fn render_media<S: 'static>(
                     kind: "disclosure".into(),
                     url: Some(key.into()),
                     index: None,
+                    trigger: None,
                 };
                 let emit = on_action.clone();
                 let mut group = col().gap(6.).child(
@@ -505,6 +510,11 @@ pub fn render_media<S: 'static>(
             }
             if !node.alt.is_empty() {
                 view = view.label(node.alt.clone());
+            }
+            if action.kind == "image" {
+                let trigger = format!("photo-{key}");
+                view = view.key(trigger.clone()).press_on_return();
+                action.trigger = Some(trigger);
             }
             view = view
                 .role(if action.kind == "link" {

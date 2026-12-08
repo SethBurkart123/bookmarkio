@@ -14,6 +14,7 @@ pub enum Media {
     Clip(Clip),
 }
 pub struct Gallery {
+    pub trigger: Option<String>,
     urls: Vec<String>,
     at: Rc<Cell<usize>>,
 }
@@ -111,6 +112,7 @@ impl Media {
     pub fn new(kind: &str, url: String, wake: Waker) -> Self {
         if kind == "image" {
             return Self::Image(Gallery {
+                trigger: None,
                 urls: vec![url],
                 at: Default::default(),
             });
@@ -748,9 +750,13 @@ impl Media {
         match self {
             Self::Clip(_) => panel.child(self.inline::<S>(images, width, true)),
             Self::Image(g) => {
+                if let Some(trigger) = &g.trigger {
+                    panel = panel.focus_return(trigger.clone());
+                }
                 let src = &g.urls[g.at.get()];
                 panel = panel.fill(color("#000000").alpha(0.82)).center().child(
                     el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                        .focusable(false)
                         .label("Close image viewer")
                         .on_press_tx(close.clone()),
                 );
@@ -770,6 +776,7 @@ impl Media {
                         .size(w as f32 * fit, h as f32 * fit)
                         .clip_rounded(8.)
                         .pixels_fit(image.pixels(), SurfaceFit::Fit)
+                        .focusable(false)
                         .on_press(|_: &mut S| {});
                 }
                 panel = panel.child(frame);

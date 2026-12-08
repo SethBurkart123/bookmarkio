@@ -216,6 +216,7 @@ pub fn view(s: &State, width: f32) -> El {
                             kind: "refresh".into(),
                             url: None,
                             index: None,
+                            trigger: None,
                         },
                     );
                 }),
