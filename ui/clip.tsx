@@ -15,7 +15,7 @@ import { toastManager } from "@/components/ui/toast";
 type Destination = Api["POST /api/bookmarks/:id/clips"]["in"]["destination"];
 
 /** Appends a quote to the post's note or a page, once that document's own unsaved typing is in: the server appends to what it has. */
-async function clip(b: Bookmark, text: string, destination: Destination, onSaved: (b: Bookmark) => void, seconds?: number) {
+export async function clip(b: Pick<Bookmark, "id">, text: string, destination: Destination, onSaved: (b: Bookmark) => void, seconds?: number) {
   const key = destination.kind === "bookmark" ? `note:${b.id}` : destination.kind === "page" ? `page:${destination.id}` : undefined;
   try {
     if (key) await flush(key);
@@ -93,7 +93,7 @@ export function SelectionBar({ root, b, onSaved }: { root: HTMLElement | null; b
   );
 }
 
-function PagePicker({ title, onPick }: { title: string; onPick(d: Destination): void }) {
+export function PagePicker({ title, onPick }: { title: string; onPick(d: Destination): void }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const shown = (usePages() ?? []).filter((p) => !p.kind && pageTitle(p).toLowerCase().includes(q)).slice(0, 30);

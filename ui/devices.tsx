@@ -1,6 +1,6 @@
-import { ExternalLinkIcon, FileTextIcon, GlobeIcon, LibraryIcon, MonitorSmartphoneIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
-import type { CollectionShare, DeviceSyncState } from "../src/contracts.ts";
+import { CreditCardIcon, ExternalLinkIcon, FileTextIcon, GlobeIcon, HardDriveIcon, KeyRoundIcon, LibraryIcon, Link2Icon, MonitorSmartphoneIcon, RefreshCwIcon, TriangleAlertIcon, UserXIcon } from "lucide-react";
+import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
+import type { CollectionShare, DeviceSyncState, SyncAccount } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
 import { useCollections } from "./collections.tsx";
 import { Confirm, Pane, Section, SettingRow } from "./controls.tsx";
@@ -10,6 +10,7 @@ import { pageTitle, usePages } from "./notes/pages.ts";
 import { ShareDialog, targetOf, type ShareRequest } from "./share.tsx";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/fluid/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/fluid/dialog";
 import { Input } from "@/components/fluid/input";
 import { toastManager } from "@/components/ui/toast";
 
@@ -98,13 +99,105 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
           })}
         </Section>
       )}
+      <Account key={`${sync.remote} ${sync.email}`} onDeleted={load} />
       <ShareDialog request={sharing} onClose={() => (setSharing(undefined), void loadShares())} />
     </Pane>
   );
 }
 
+const PLANS = { free: "Free", pro: "Pro", pro_plus: "Pro+" };
+const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(bytes / 1e6)} MB`);
+const usage = (used: string | number, limit: string | number | null) => (limit === null ? `${used}` : `${used} of ${limit}`);
+
+/** Plan, usage and account controls; hidden on a server too old to report them. */
+function Account({ onDeleted }: { onDeleted(): void }) {
+  const [account, setAccount] = useState<SyncAccount>();
+  const [dialog, setDialog] = useState<"password" | "delete">();
+  const [billing, setBilling] = useState(false);
+  useEffect(() => void api("GET /api/device-sync/account").then(setAccount, () => {}), []);
+  if (!account) return null;
+  const paid = account.plan !== "free";
+  const openBilling = () => {
+    setBilling(true);
+    api("POST /api/device-sync/billing/:id", { id: paid ? "portal" : "checkout" })
+      .then(({ url }) => void window.open(url, "_blank"), fail)
+      .finally(() => setBilling(false));
+  };
+  const trial = account.trialEndsAt && account.trialEndsAt > Date.now() ? new Date(account.trialEndsAt).toLocaleDateString() : null;
+  const canBill = paid ? account.portalEnabled : account.checkoutEnabled;
+  const full = account.storageLimitBytes !== null && account.storageBytes >= account.storageLimitBytes;
+  return (
+    <>
+      <Section title={account.billingEnabled ? "Plan" : "Usage"}>
+        {account.billingEnabled && (
+          <SettingRow icon={<CreditCardIcon />} label={<>{PLANS[account.plan]} {trial && <span className="text-muted-foreground">Trial until {trial}</span>}</>}>
+            {canBill && <Button size="compact" variant={paid ? "ghost" : "primary"} leadingIcon={ExternalLinkIcon} loading={billing} onClick={openBilling}>{paid ? "Manage billing" : "Upgrade"}</Button>}
+          </SettingRow>
+        )}
+        <SettingRow icon={<HardDriveIcon />} label="Storage">
+          <span className={full ? "text-destructive-foreground text-sm" : "text-muted-foreground text-sm tabular-nums"}>
+            {usage(size(account.storageBytes), account.storageLimitBytes === null ? null : size(account.storageLimitBytes))}
+          </span>
+        </SettingRow>
+        <SettingRow icon={<Link2Icon />} label="Public links">
+          <span className="text-muted-foreground text-sm tabular-nums">{usage(account.shareCount, account.shareLimit)}</span>
+        </SettingRow>
+      </Section>
+      <Section title="Account">
+        <SettingRow icon={<KeyRoundIcon />} label="Password">
+          <Button size="compact" variant="ghost" onClick={() => setDialog("password")}>Change</Button>
+        </SettingRow>
+        <SettingRow icon={<UserXIcon />} label="Delete account">
+          <Button size="compact" variant="ghost" className="hover:text-destructive-foreground" onClick={() => setDialog("delete")}>Delete</Button>
+        </SettingRow>
+      </Section>
+      <Dialog open={!!dialog} onOpenChange={(open) => !open && setDialog(undefined)}>
+        <DialogContent>
+          {dialog === "password" ? (
+            <PasswordForm title="Change password" action="Change password" fresh onSubmit={(body) => api("POST /api/device-sync/password", { body }).then(() => toastManager.add({ type: "success", title: "Password changed" }))} onDone={() => setDialog(undefined)} />
+          ) : (
+            dialog === "delete" && (
+              <PasswordForm title={`Delete ${account.email}?`} description="Everything on the sync server goes now: synced bookmarks, notes, files and public links. This device keeps its library." action="Delete account" destructive onSubmit={(body) => api("DELETE /api/device-sync/account", { body })} onDone={onDeleted} />
+            )
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function PasswordForm({ title, description, action, fresh, destructive, onSubmit, onDone }: {
+  title: string; description?: string; action: string; fresh?: boolean; destructive?: boolean;
+  onSubmit(body: { password: string; newPassword: string }): Promise<unknown>; onDone(): void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    setBusy(true);
+    onSubmit({ password: String(form.get("password")), newPassword: String(form.get("newPassword") ?? "") })
+      .then(onDone, fail)
+      .finally(() => setBusy(false));
+  };
+  return (
+    <form onSubmit={submit}>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        {description && <DialogDescription>{description}</DialogDescription>}
+      </DialogHeader>
+      <div className="grid gap-3">
+        <Input name="password" type="password" required aria-label="Current password" placeholder="Current password" autoComplete="current-password" autoFocus />
+        {fresh && <Input name="newPassword" type="password" required minLength={10} aria-label="New password" placeholder="New password" autoComplete="new-password" />}
+      </div>
+      <DialogFooter>
+        <Button type="submit" size="compact" variant={destructive ? "destructive" : "primary"} loading={busy} disabled={busy}>{action}</Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
 function SignIn({ onDone }: { onDone(): void }) {
-  const [busy, setBusy] = useState<"in" | "up">();
+  const [busy, setBusy] = useState<"in" | "up" | "reset">();
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const register = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "up";
@@ -115,6 +208,17 @@ function SignIn({ onDone }: { onDone(): void }) {
       .then(onDone, fail)
       .finally(() => setBusy(undefined));
   };
+  // Only server and email are needed, so this skips the password field's validation.
+  const forgot = (e: MouseEvent<HTMLButtonElement>) => {
+    const form = e.currentTarget.form!;
+    const remote = form.elements.namedItem("remote") as HTMLInputElement;
+    const email = form.elements.namedItem("email") as HTMLInputElement;
+    if (!remote.reportValidity() || !email.reportValidity()) return;
+    setBusy("reset");
+    api("POST /api/device-sync/password-reset", { body: { remote: remote.value.trim(), email: email.value.trim() } })
+      .then(() => toastManager.add({ type: "success", title: "Check your email", description: "If that account exists, a reset link is on its way." }), fail)
+      .finally(() => setBusy(undefined));
+  };
   return (
     <Pane icon={<MonitorSmartphoneIcon />} title="Devices">
       <form className="grid gap-3" onSubmit={submit}>
@@ -123,6 +227,7 @@ function SignIn({ onDone }: { onDone(): void }) {
         <Input name="email" type="email" required aria-label="Email" placeholder="Email" autoComplete="username" />
         <Input name="password" type="password" required aria-label="Password" placeholder="Password" autoComplete="current-password" />
         <div className="flex justify-end gap-2">
+          <Button type="button" size="compact" variant="ghost" className="me-auto" loading={busy === "reset"} disabled={!!busy} onClick={forgot}>Forgot password?</Button>
           <Button type="submit" value="up" size="compact" variant="ghost" loading={busy === "up"} disabled={!!busy}>Create account</Button>
           <Button type="submit" value="in" size="compact" loading={busy === "in"} disabled={!!busy}>Sign in</Button>
         </div>

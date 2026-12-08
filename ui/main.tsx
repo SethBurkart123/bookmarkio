@@ -20,9 +20,11 @@ import { created, NEW, usePages } from "./notes/pages.ts";
 import { Pane } from "./notes/pane.tsx";
 import { NotesTree } from "./notes/tree.tsx";
 import { Settings } from "./settings.tsx";
+import { RediscoverGroup } from "./rediscover.tsx";
 import { Syncing } from "./syncing.tsx";
 import { TopBar } from "./topbar.tsx";
 import { leave, navigate, useNav } from "./url.ts";
+import { loadViews, ViewsGroup } from "./views.tsx";
 import { DataTableFilterChips } from "@/components/fluid/data-table";
 import {
   Sidebar,
@@ -105,6 +107,7 @@ function App() {
     } else if (e.type === "search") dispatchEvent(new CustomEvent("bookmarkest:engines", { detail: e.search })); // for the Search settings pane
     else if (e.type === "tags") loadFacets();
     else if (e.type === "collections") loadCollections();
+    else if (e.type === "views") loadViews();
   }
 
   const openSettings = (section = "") => {
@@ -116,6 +119,7 @@ function App() {
   useEffect(() => {
     loadFacets();
     loadCollections(); // their counts move with the posts
+    loadViews();
     if (bookmarksChanged) api("GET /api/accounts").then(setAccounts); // their saved counts moved
   }, [bookmarksChanged]);
 
@@ -187,7 +191,9 @@ function App() {
           {/* While notes are open, or the search combined several, no library row is the selection. */}
           {facets && (
             <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter}>
+              <ViewsGroup />
               <NotesTree selected={page} />
+              <RediscoverGroup plugins={plugins} />
             </Filters>
           )}
         </SidebarContent>

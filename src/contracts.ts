@@ -348,6 +348,7 @@ export interface SearchIndex {
    * then the enabled reranker over the top 50. An engine that throws is left out; the others answer.
    */
   search(query: string, limit?: number): Promise<SearchHit[]>;
+  semanticMatches?(query: string, limit: number): Promise<SearchHit[]>;
   state(): Promise<SearchState>;
   /** engines: the enabled ids in the order they are asked; a newly enabled one indexes the library in the background. reranker null: none. Unknown ids throw. */
   set(change: SearchSelection): Promise<SearchState>;
@@ -377,6 +378,7 @@ export interface Sync {
 // ---- HTTP API: the server implements it, the UI consumes it ----
 
 export type AppEvent =
+  | { type: "views" }
   | { type: "collections" }
   | { type: "tags" }
   | { type: "plugins" }
@@ -388,6 +390,8 @@ export type AppEvent =
   | { type: "page.deleted"; ids: string[] }; // the page and every page under it
 
 export type RenderedBookmark = Bookmark & { html: string; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
+export type SmartView = { id: string; name: string; query: string; count: number };
+export type Rediscovered = Pick<Bookmark, "id" | "url" | "title" | "plugin">;
 export type CustomCollection = { id: string; name: string; count: number };
 export type BulkEdit = { ids: string[]; addCollection?: string; removeCollection?: string; archived?: boolean; addTags?: string[]; removeTags?: string[]; delete?: boolean };
 export type BookmarkSort = "posted" | "saved" | "title" | "author";
@@ -460,6 +464,12 @@ export type DeviceSyncState = {
   remote: string | null; email: string | null; status: "disconnected" | "idle" | "syncing" | "error";
   lastSync: number | null; error: string | null;
 };
+/** A null limit is unlimited (self-hosted). */
+export type SyncAccount = {
+  email: string; plan: "free" | "pro" | "pro_plus"; trialEndsAt: number | null;
+  storageBytes: number; storageLimitBytes: number | null; shareCount: number; shareLimit: number | null;
+  billingEnabled: boolean; checkoutEnabled: boolean; portalEnabled: boolean; passwordResetEnabled: boolean;
+};
 export type ShareOptions = { title?: string; description?: string; slug?: string; includeNotes?: boolean };
 export type ShareInput = ShareOptions & (
   | { kind?: "source"; plugin: string; collection: string }
@@ -475,6 +485,14 @@ export interface Api {
   "POST /api/device-sync/connect": { in: { remote: string; email: string; password: string; register: boolean }; out: DeviceSyncState };
   "POST /api/device-sync/disconnect": {};
   "POST /api/device-sync/sync": { out: DeviceSyncState };
+  "GET /api/device-sync/account": { out: SyncAccount };
+  /** The server signs every session out, so this device signs back in with the new password. */
+  "POST /api/device-sync/password": { in: { password: string; newPassword: string } };
+  /** Deletes the account and everything on the server, then signs this device out; the local library stays. */
+  "DELETE /api/device-sync/account": { in: { password: string } };
+  /** Works signed out: the server emails a reset link that opens its web app. */
+  "POST /api/device-sync/password-reset": { in: { remote: string; email: string } };
+  "POST /api/device-sync/billing/:id": { out: { url: string } };
   "GET /api/device-sync/shares": { out: CollectionShare[] };
   "POST /api/device-sync/shares": { in: ShareInput; out: CollectionShare };
   "PATCH /api/device-sync/shares/:id": { in: ShareOptions; out: CollectionShare };
@@ -517,10 +535,19 @@ export interface Api {
    * (UTC), both included, either may be left out. media repeats: an attachment of any of these types.
    * The X-Total-Count header holds the number of matches before offset and limit. html is the card view.
    */
+  "GET /api/views": { out: SmartView[] };
+  "POST /api/views": { in: { name: string; query: string }; out: SmartView };
+  "PATCH /api/views/:id": { in: { name: string }; out: SmartView };
+  "DELETE /api/views/:id": {};
   "GET /api/collections": { out: CustomCollection[] };
   "POST /api/collections": { in: { name: string }; out: CustomCollection };
   "PATCH /api/collections/:id": { in: { name: string }; out: CustomCollection };
   "DELETE /api/collections/:id": {};
+  /** Untagged bookmarks with the existing tag that fits each best. */
+  "GET /api/auto-tags": { out: { id: string; title: string; tag: string; score: number }[] };
+  "POST /api/auto-tags": { in: { suggestions: { id: string; tag: string }[] }; out: { applied: number } };
+  /** A handful of older, forgotten saves; the same seed gives the same handful. */
+  "GET /api/rediscover": { query: { seed?: string }; out: Rediscovered[] };
   "POST /api/bookmarks/bulk": { in: BulkEdit; out: { count: number } };
   "DELETE /api/bookmarks/:id": {};
   "GET /api/bookmarks": {

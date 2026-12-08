@@ -12,6 +12,7 @@ export async function exportLibrary() {
   const library = db.transaction(() => ({
     version: 1,
     bookmarks: store.bookmarks(),
+    views: db.query("SELECT id,name,query FROM smart_views ORDER BY id").all(),
     collections: db.query("SELECT id,name FROM custom_collections ORDER BY id").all(),
     memberships: db.query<{bookmark:string;account:string;plugin:string;collection:string;folder:string}, []>(
       "SELECT * FROM memberships ORDER BY bookmark,account,collection,folder"

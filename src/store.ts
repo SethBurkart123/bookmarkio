@@ -29,6 +29,7 @@ db.run(`CREATE TABLE IF NOT EXISTS bookmarks (
   id TEXT PRIMARY KEY, account_id TEXT NOT NULL, plugin TEXT NOT NULL, saved_at TEXT NOT NULL, doc TEXT NOT NULL)`);
 db.run("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 
+db.run("CREATE TABLE IF NOT EXISTS smart_views (id TEXT PRIMARY KEY, name TEXT NOT NULL, query TEXT NOT NULL)");
 db.run("CREATE TABLE IF NOT EXISTS custom_collections (id TEXT PRIMARY KEY, name TEXT NOT NULL)");
 db.run("CREATE TABLE IF NOT EXISTS deleted_bookmarks (id TEXT PRIMARY KEY, wire TEXT NOT NULL, deleted_at INTEGER NOT NULL)");
 db.run("CREATE INDEX IF NOT EXISTS deleted_bookmarks_by_wire ON deleted_bookmarks(wire)");

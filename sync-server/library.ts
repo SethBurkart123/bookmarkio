@@ -1,4 +1,5 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite";
+import { viewParams } from "./view-query";
 import { textDocument } from "./text";
 
 type Fields = Record<string, unknown>;
@@ -36,7 +37,7 @@ function queryTerms(q: string) {
 
 export function createLibrary(db: Database) {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS library_cursor(owner INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS library_cursor_v2(owner INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS library_items(
       row INTEGER PRIMARY KEY, owner INTEGER NOT NULL, entity TEXT NOT NULL, id TEXT NOT NULL,
       summary TEXT NOT NULL, sort TEXT NOT NULL, first_cue INTEGER, last_cue INTEGER, UNIQUE(owner,entity,id));
@@ -84,8 +85,11 @@ export function createLibrary(db: Database) {
     const tags = members(f, "tag:");
     const customCollections = members(f, "custom:").filter((c) => !collectionRemoved.get(owner, c));
     const collections = new Set(members(f, "collection:"));
+    const scopes = new Set<string>();
     for (const filing of members(f, "filing:")) {
-      const [, , collection] = JSON.parse(filing);
+      const [, plugin, collection] = JSON.parse(filing);
+      scopes.add(plugin);
+      scopes.add(plugin + "/" + collection);
       collections.add(collection);
     }
     const transcript = cues(f.transcript);
@@ -99,9 +103,17 @@ export function createLibrary(db: Database) {
           };
         })
       : [];
+    if (!scopes.size) {
+      scopes.add(string(f.plugin));
+      for (const collection of collections) scopes.add(f.plugin + "/" + collection);
+    }
+    if (attachments.some(a => a.type === "video" && a.href)) scopes.add(f.plugin + "/Downloaded");
     const summary = {
       id,
       revision,
+      scopes: [...scopes],
+      media: [...new Set(attachments.map(a => a.type))],
+      createdAt: string(f.createdAt) || string(f.savedAt),
       title: string(f.title),
       text: string(f.text).slice(0, 320),
       author: string(f.author),
@@ -138,7 +150,7 @@ export function createLibrary(db: Database) {
   }
 
   const refresh = db.transaction((owner: number) => {
-    const cursor = db.query<{ seq: number }, [number]>("SELECT seq FROM library_cursor WHERE owner=?").get(owner)?.seq ?? 0;
+    const cursor = db.query<{ seq: number }, [number]>("SELECT seq FROM library_cursor_v2 WHERE owner=?").get(owner)?.seq ?? 0;
     const last =
       db.query<{ seq: number | null }, [number]>("SELECT max(seq) AS seq FROM changes WHERE owner=?").get(owner)?.seq ?? 0;
     if (cursor === last) return;
@@ -175,20 +187,16 @@ export function createLibrary(db: Database) {
         .run(owner, entity, id, JSON.stringify(item.summary), item.sort, first, end).lastInsertRowid;
       db.query("INSERT INTO library_words(rowid,body) VALUES(?,?)").run(row, item.body);
     }
-    db.query("INSERT OR REPLACE INTO library_cursor VALUES(?,?)").run(owner, last);
+    db.query("INSERT OR REPLACE INTO library_cursor_v2 VALUES(?,?)").run(owner, last);
   });
 
-  function list(owner: number, entity: string, p: URLSearchParams) {
-    const offset = Number(p.get("offset") ?? 0),
-      limit = Number(p.get("limit") ?? 50);
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200)
-      return json({ error: "Invalid page bounds" }, 400);
+  function matches(owner: number, entity: string, p: URLSearchParams) {
     const q = p.get("q")?.trim() ?? "";
-    if (q.length > 2048) return json({ error: "Search exceeds 2048 characters" }, 400);
     const terms = queryTerms(q);
-    if (q && !terms) return json({ items: [], total: 0 });
+
     const where = ["owner=?", "entity=?"],
       args: SQLQueryBindings[] = [owner, entity];
+    if (q && !terms) where.push("0");
     if (terms) {
       where.push("library_words MATCH ?");
       args.push(terms);
@@ -199,16 +207,35 @@ export function createLibrary(db: Database) {
         where.push("summary->>'$.archived'=?");
         args.push(Number(status === "archive"));
       }
-      for (const key of ["plugin", "tag", "collection"]) {
-        const value = p.get(key);
-        if (!value) continue;
-        if (key === "plugin") where.push("summary->>'$.plugin'=?");
-        if (key === "tag") where.push("EXISTS(SELECT 1 FROM json_each(summary,'$.tags') WHERE value=?)");
-        if (key === "collection")
-          where.push(
-            "? IN (SELECT value FROM json_each(summary,'$.collections') UNION ALL SELECT value FROM json_each(summary,'$.customCollections'))",
-          );
-        args.push(value);
+      for (const field of ["plugin", "author", "url"]) {
+        if (p.get(field)) {
+          where.push(`summary->>'$.${field}'=?`);
+          args.push(p.get(field));
+        }
+      }
+      if (p.get("authorHas")) {
+        where.push("instr(lower(summary->>'$.author'),lower(?))>0");
+        args.push(p.get("authorHas"));
+      }
+      for (const [key, field] of [["tag","tags"],["notTag","tags"],["customCollection","customCollections"]] as const) {
+        for (const value of p.getAll(key)) {
+          where.push(`${key === "notTag" ? "NOT " : ""}EXISTS(SELECT 1 FROM json_each(summary,'$.${field}') WHERE value=?)`);
+          args.push(value);
+        }
+      }
+      for (const [key, field] of [["scope","scopes"],["notScope","scopes"],["media","media"]] as const) {
+        if (!p.has(key)) continue;
+        where.push(`${key === "notScope" ? "NOT " : ""}EXISTS(SELECT 1 FROM json_each(summary,'$.${field}') WHERE value IN (SELECT value FROM json_each(?)))`);
+        args.push(JSON.stringify(p.getAll(key)));
+      }
+      if (p.get("collection")) {
+        where.push("? IN (SELECT value FROM json_each(summary,'$.collections') UNION ALL SELECT value FROM json_each(summary,'$.customCollections'))");
+        args.push(p.get("collection"));
+      }
+      for (const [key, field] of [["posted","createdAt"],["saved","savedAt"]] as const) {
+        const [start, end] = p.get(key)?.split("..") ?? [];
+        if (start) { where.push(`summary->>'$.${field}'>=?`); args.push(start); }
+        if (end) { where.push(`summary->>'$.${field}'<date(?,'+1 day')`); args.push(end); }
       }
     }
     const from =
@@ -217,9 +244,25 @@ export function createLibrary(db: Database) {
       "WHERE " +
       where.join(" AND ");
     const total = db.query<{ n: number }, SQLQueryBindings[]>("SELECT count(*) AS n" + from).get(...args)!.n;
+    return { terms, from, args, total };
+  }
+
+  function list(owner: number, entity: string, p: URLSearchParams) {
+    const offset = Number(p.get("offset") ?? 0),
+      limit = Number(p.get("limit") ?? 50);
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200)
+      return json({ error: "Invalid page bounds" }, 400);
+    if ((p.get("q")?.length ?? 0) > 2048) return json({ error: "Search exceeds 2048 characters" }, 400);
+    const { terms, from, args, total } = matches(owner, entity, p);
+    const sorts: Record<string,string> = { posted: "summary->>'$.createdAt'", saved: "sort", author: "summary->>'$.author' COLLATE NOCASE",
+      title: "coalesce(nullif(summary->>'$.title',''),summary->>'$.text') COLLATE NOCASE" };
+    const key = p.get("sort") ?? "";
+    const sort = Object.hasOwn(sorts, key) ? sorts[key] : undefined;
+    const dir = p.get("dir") === "asc" ? " ASC" : " DESC";
+    const order = sort ? sort + dir + ",id" + dir : (terms ? "rank, " : "") + "sort DESC,id";
     const rows = db
       .query<{ summary: string; first_cue: number | null; last_cue: number | null }, SQLQueryBindings[]>(
-        "SELECT summary,first_cue,last_cue" + from + " ORDER BY " + (terms ? "rank, " : "") + "sort DESC,id LIMIT ? OFFSET ?",
+        "SELECT summary,first_cue,last_cue" + from + " ORDER BY " + order + " LIMIT ? OFFSET ?",
       )
       .all(...args, limit, offset);
     return json({
@@ -238,9 +281,28 @@ export function createLibrary(db: Database) {
   }
 
   function handle(owner: number, url: URL): Response | undefined {
+    const views = (id: string | null = null) => db.query<{id: string; name: string; query: string}, [number,string | null,string | null]>(
+      `SELECT a.id,n.value->>'$' AS name,q.value->>'$' AS query FROM changes a
+       JOIN changes n USING(owner,entity,id) JOIN changes q USING(owner,entity,id)
+       WHERE a.owner=? AND a.entity='view' AND a.field='$alive' AND a.value='true'
+       AND n.field='name' AND q.field='query' AND json_type(q.value)='text' AND json_type(n.value)='text'
+       AND (? IS NULL OR a.id=?) ORDER BY name COLLATE NOCASE,a.id`
+    ).all(owner,id,id);
+    if (url.pathname === "/v1/views") {
+      refresh.immediate(owner);
+      return json(views().map(v => ({ ...v, count: matches(owner, "bookmark", viewParams(v.query)).total })));
+    }
     const route = url.pathname.slice("/v1/library/".length);
     if (!url.pathname.startsWith("/v1/library/") || !["bookmarks", "pages", "bookmark", "page", "facets"].includes(route)) return;
     refresh.immediate(owner);
+    if (route === "bookmarks" && url.searchParams.has("view")) {
+      const [view] = views(url.searchParams.get("view"));
+      if (!view) return json({ error: "Unknown view" }, 404);
+      const params = viewParams(view.query);
+      if (!params.has("sort") && !params.get("q")) params.set("sort", "posted");
+      for (const key of ["offset","limit"]) if (url.searchParams.has(key)) params.set(key, url.searchParams.get(key)!);
+      return list(owner, "bookmark", params);
+    }
     if (route === "bookmarks" || route === "pages") return list(owner, route.slice(0, -1), url.searchParams);
     if (route !== "facets") {
       const item = document(owner, route, url.searchParams.get("id") ?? "");

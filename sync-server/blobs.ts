@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, rm, utimes } from "node:fs/promises";
+import { WriteError } from "./writes";
 import { join } from "node:path";
 
-export async function serveBlob(req: Request, userBlobDirectory: string, digest: string): Promise<Response> {
+export async function serveBlob(req: Request, userBlobDirectory: string, digest: string, publish: (part:string,path:string,bytes:number) => void, limit: number|null = null): Promise<Response> {
   if (digest.length !== 64 || !/^[0-9a-f]+$/.test(digest)) return new Response(null, { status: 400 });
   const path = join(userBlobDirectory, digest);
   const file = Bun.file(path);
@@ -10,20 +11,28 @@ export async function serveBlob(req: Request, userBlobDirectory: string, digest:
     case "HEAD":
     case "GET":
       if (!(await file.exists())) return new Response(null, { status: 404 });
+      if (req.method === "HEAD") await utimes(path,new Date(),new Date());
       return new Response(req.method === "HEAD" ? null : file, {
         headers: { "content-length": String(file.size), "content-type": "application/octet-stream", "cache-control": "private, no-store" },
       });
     case "PUT": {
       await mkdir(userBlobDirectory, { recursive: true });
+      if (limit !== null && await file.exists()) limit = Math.max(limit,file.size);
       const part = join(userBlobDirectory, crypto.randomUUID() + ".part");
       try {
+        let bytes = 0;
         const hash = createHash("sha256");
         const stream = req.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-          transform(chunk, controller) { hash.update(chunk); controller.enqueue(chunk); },
+          transform(chunk, controller) {
+            bytes += chunk.byteLength;
+            if (limit !== null && bytes > limit) throw new WriteError(413,"Storage limit reached");
+            hash.update(chunk);
+            controller.enqueue(chunk);
+          },
         }));
         await Bun.write(part, new Response(stream));
         if (hash.digest("hex") !== digest) return new Response(null, { status: 422 });
-        await rename(part, path);
+        publish(part,path,bytes);
         return new Response(null, { status: 204 });
       } finally { await rm(part, { force: true }); }
     }

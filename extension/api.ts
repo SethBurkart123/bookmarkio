@@ -1,4 +1,5 @@
-export interface Bookmark { id: string; url: string; tags: string[]; note?: string; collections: string[] }
+export interface Bookmark { id: string; url: string; tags: string[]; note?: string; collections: string[]; customCollections?: string[] }
+export interface Collection { id: string; name: string }
 export interface Facets {
   plugins: { id: string; collections: { name: string }[] }[];
   tags: { name: string; color?: string }[];
@@ -14,3 +15,7 @@ export async function api<T>(path: string, init?: { method: string; body: unknow
 
 export const save = (url: string, input: { tags?: string[]; note?: string; collections?: string[] } = {}) =>
   api<Bookmark>("/api/bookmarks", { method: "POST", body: { url, ...input } });
+
+/** Appends a highlight to the bookmark's note on the server, in one transaction, so a note edited elsewhere is kept. */
+export const appendHighlight = (id: string, text: string) =>
+  api<{ bookmark: Bookmark }>(`/api/bookmarks/${encodeURIComponent(id)}/clips`, { method: "POST", body: { text, destination: { kind: "bookmark" } } });

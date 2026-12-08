@@ -6,7 +6,7 @@ import { downloadAttachments, uploadAttachments } from "./blobs";
 import { Replica, type Change } from "./replica";
 
 type Session = { remote: string; email: string; token: string };
-const change = z.object({ entity: z.enum(["bookmark","page","tag","collection"]), id: z.string().min(1), field: z.string().min(1), value: z.json(), stamp: z.string().regex(/^\d{16}-[0-9a-f-]{36}$/) });
+const change = z.object({ entity: z.enum(["bookmark","page","tag","collection","view"]), id: z.string().min(1), field: z.string().min(1), value: z.json(), stamp: z.string().regex(/^\d{16}-[0-9a-f-]{36}$/) });
 const result = z.object({ cursor: z.number().int().nonnegative(), more: z.boolean(), changes: z.array(change).max(256) });
 const share = z.object({
   id: z.string().min(1), plugin: z.string(), collection: z.string(),
@@ -48,6 +48,15 @@ async function request(remote: string, path: string, init: RequestInit = {}, tok
 }
 
 const post = (body: unknown): RequestInit => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const account = z.object({
+  email: z.string(), plan: z.enum(["free", "pro", "pro_plus"]), trialEndsAt: z.number().nullable(),
+  storageBytes: z.number(), storageLimitBytes: z.number().nullable(), shareCount: z.number(), shareLimit: z.number().nullable(),
+  billingEnabled: z.boolean(), checkoutEnabled: z.boolean(), portalEnabled: z.boolean(), passwordResetEnabled: z.boolean(),
+});
+
+export async function requestReset(remote: string, email: string) {
+  await request(remoteAddress(remote), "/v1/password-reset/request", post({ email }));
+}
 
 export class DeviceSync {
   private session = store.setting<Session | null>("deviceSync.session", null);
@@ -78,6 +87,7 @@ export class DeviceSync {
   private local() {
     return this.replica ??= new Replica(db, (entity, id) => {
       if (entity === "page") return notifyPage(id);
+      if (entity === "view") { emit({ type: "views" }); return; }
       if (entity === "collection") { emit({ type: "collections" }); return; }
       if (entity === "tag") { emit({ type: "tags" }); return; }
       const b = store.bookmark(id);
@@ -204,6 +214,22 @@ export class DeviceSync {
       if (!page.more && !replica.pending()) return;
       await Bun.sleep(0);
     }
+  }
+
+  async account() { return account.parse(await (await this.fetch("/v1/account")).json()); }
+  async changePassword(password: string, newPassword: string) {
+    const { remote, email } = this.requireSession();
+    await this.fetch("/v1/password", post({ password, newPassword }));
+    await this.connect(remote, email, newPassword, false);
+  }
+  async billing(kind: "checkout" | "portal") {
+    return z.object({ url: z.url({ protocol: /^https?$/ }) }).parse(await (await this.fetch("/v1/billing/" + kind, post({ plan: "pro" }))).json());
+  }
+  async deleteAccount(password: string) {
+    await this.fetch("/v1/account", { ...post({ password }), method: "DELETE" });
+    // A new account under the same address starts empty, so the next sign-in re-sends this library.
+    store.setSetting("deviceSync.binding", null);
+    await this.disconnect();
   }
 
   private withUrl(s: Omit<CollectionShare,"url">): CollectionShare {

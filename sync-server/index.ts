@@ -1,7 +1,10 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { browserBlob, serveBlob } from "./blobs";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { existsSync, renameSync } from "node:fs";
+import { accountStore, digest, secret } from "./accounts";
+import { createBilling } from "./billing";
 
 import { shareStore, shareTarget } from "./shares";
 import { projectShare } from "./public-data";
@@ -25,8 +28,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS shares (id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users,
     plugin TEXT NOT NULL, collection TEXT NOT NULL, UNIQUE(owner,plugin,collection));
 `);
-const digest = (token: string) => createHash("sha256").update(token).digest("hex");
-const secret = () => randomBytes(32).toString("base64url");
+const accounts = accountStore(db, blobDirectory);
+const billing = createBilling(db);
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 class Failure extends Error {
   constructor(
@@ -70,11 +73,14 @@ const exchange = db.transaction((owner: number, cursor: number, changes: Change[
 const dummy = await Bun.password.hash(secret(), "argon2id");
 const attempts = new Map<string, number>();
 setInterval(() => attempts.clear(), 60_000).unref();
-async function authenticate(register: boolean, data: any, ip: string) {
-  if (register && process.env.SYNC_REGISTRATION === "closed") throw new Failure(403, "Registration is closed on this server");
+function limitAttempts(ip:string) {
   const count = attempts.get(ip) || 0;
   if (count >= 30) throw new Failure(429, "Try again in a minute");
   attempts.set(ip, count + 1);
+}
+async function authenticate(register: boolean, data: any, ip: string) {
+  if (register && process.env.SYNC_REGISTRATION === "closed") throw new Failure(403, "Registration is closed on this server");
+  limitAttempts(ip);
   if (
     !label(data.email, 254) ||
     !/^\S+@\S+\.\S+$/.test(data.email.trim()) ||
@@ -86,7 +92,7 @@ async function authenticate(register: boolean, data: any, ip: string) {
   let user = db.query<{ id: number; password: string }, [string]>("SELECT id,password FROM users WHERE email=?").get(email);
   if (register) {
     const password = await Bun.password.hash(data.password, "argon2id");
-    const added = db.query("INSERT INTO users(email,password) VALUES(?,?) ON CONFLICT(email) DO NOTHING").run(email, password);
+    const added = db.query("INSERT INTO users(id,email,password,trialEndsAt) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING").run(randomBytes(6).readUIntBE(0,6), email, password, accounts.trial());
     if (!added.changes) throw new Failure(409, "Email already registered");
     user = { id: Number(added.lastInsertRowid), password };
   } else if (!(await Bun.password.verify(data.password, user?.password ?? dummy)) || !user) {
@@ -94,7 +100,7 @@ async function authenticate(register: boolean, data: any, ip: string) {
   }
   const token = secret();
   db.query("DELETE FROM sessions WHERE expires<=?").run(Date.now());
-  db.query("INSERT INTO sessions VALUES(?,?,?)").run(digest(token), user!.id, Date.now() + 90 * 86400_000);
+  if (!db.query("INSERT INTO sessions SELECT ?,id,? FROM users WHERE id=? AND password=?").run(digest(token), Date.now() + 90 * 86400_000, user!.id, user!.password).changes) throw new Failure(401,"Sign in again");
   return { email, token };
 }
 
@@ -119,6 +125,7 @@ const fields: Record<string, Set<string>> = {
     "partial",
     "archived",
   ]),
+  view: new Set(["name", "query"]),
   collection: new Set(["name"]),
   page: new Set(["parentId", "kind", "title", "icon", "markdown", "position", "createdAt", "updatedAt", "private"]),
   tag: new Set(["color", "icon"]),
@@ -169,7 +176,7 @@ function validate(c: Change) {
   if (Buffer.byteLength(JSON.stringify(c.value)) > 4 * 1024 * 1024) throw new Failure(413, "Sync field exceeds 4 MiB");
 }
 
-const shares = shareStore(db);
+const shares = shareStore(db, accounts.share);
 const ownerVersion = db.query<{ seq: number }, [number]>("SELECT coalesce(max(seq),0) AS seq FROM changes WHERE owner=?");
 // Reuse a projection while a visitor loads its thumbnails. Any library change invalidates it.
 const projections = new Map<string, {version: number; notes: boolean; result: ReturnType<typeof projectShare>}>();
@@ -205,7 +212,7 @@ function publicShare(req: Request, path: string) {
   const content = req.method === "HEAD" ? null : feed ? collectionFeed(data, data.description, base) : renderShowcase(data, base);
   return new Response(content, {headers: {...shareHeaders, "Content-Type": feed ? "application/rss+xml; charset=utf-8" : "text/html; charset=utf-8"}});
 }
-async function body(req: Request) {
+async function rawBody(req: Request) {
   const reader = req.body?.getReader();
   if (!reader) return bad("Expected JSON object");
   const chunks: Uint8Array[] = [];
@@ -220,8 +227,12 @@ async function body(req: Request) {
     }
     chunks.push(value);
   }
+  return Buffer.concat(chunks).toString("utf8");
+}
+async function body(req: Request) {
+  const raw = await rawBody(req);
   try {
-    const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const data = JSON.parse(raw);
     if (data && typeof data === "object" && !Array.isArray(data)) return data;
   } catch {}
   return bad("Expected JSON object");
@@ -231,6 +242,16 @@ const mutate = createWriter(db, validate, (owner, c) => write.run(owner, c.entit
 const findSession = db.query<{ owner: number; email: string }, [string, number]>(
   "SELECT owner,email FROM sessions JOIN users ON users.id=sessions.owner WHERE digest=? AND expires>?",
 );
+function collectBlobs() {
+  for (const {id} of db.query<{id:number},[]>("SELECT id FROM users").all())
+    db.transaction(() => accounts.collect(id)).immediate();
+}
+collectBlobs();
+setInterval(collectBlobs, 24*60*60_000).unref();
+const publishBlob = db.transaction((owner:number,part:string,path:string,bytes:number) => {
+  accounts.blob(owner, existsSync(path) ? 0 : bytes);
+  renameSync(part,path);
+}).immediate;
 const server = Bun.serve({
   hostname: process.env.HOST || "127.0.0.1",
   port: Number(process.env.PORT || 4786),
@@ -248,13 +269,24 @@ const server = Bun.serve({
       if (req.method === "POST" && ["/v1/login", "/v1/register"].includes(path)) {
         return json(await authenticate(path.endsWith("/register"), await body(req), server.requestIP(req)?.address || "local"));
       }
+      if (path === "/v1/billing/webhook" && req.method === "POST") return await billing.webhook(req, await rawBody(req));
+      const accountRoute = ["/v1/account","/v1/password","/v1/billing/checkout","/v1/billing/portal"].includes(path);
+      const resetRoute = ["/v1/password-reset/request","/v1/password-reset/confirm"].includes(path);
       const bearer = req.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
-      const browser = path.startsWith("/web/") || path.startsWith("/media/") || path.startsWith("/v1/library/") || path === "/v1/shares" || path.startsWith("/v1/shares/");
+      const browser = accountRoute || resetRoute || path === "/v1/views" || path.startsWith("/web/") || path.startsWith("/media/") || path.startsWith("/v1/library/") || path === "/v1/shares" || path.startsWith("/v1/shares/");
       if (browser && !safe && (!bearer || path.startsWith("/web/"))) {
-        if (req.headers.get("origin") !== browserOrigin(req) || req.headers.get("sec-fetch-site") === "cross-site")
+        const nativeReset = resetRoute && !["origin","cookie","sec-fetch-site"].some(name => req.headers.has(name));
+        if (!nativeReset && (req.headers.get("origin") !== browserOrigin(req) || req.headers.get("sec-fetch-site") === "cross-site"))
           throw new Failure(403, "Request must come from this app");
         if (req.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
           throw new Failure(415, "Expected application/json");
+      }
+      if (resetRoute && req.method === "POST") {
+        limitAttempts(server.requestIP(req)?.address || "local");
+        const data = await body(req);
+        if (path.endsWith("/request")) await accounts.request(data.email);
+        else await accounts.confirm(data.token,data.newPassword);
+        return new Response(null,{status:204});
       }
       if (req.method === "POST" && ["/web/login", "/web/register"].includes(path)) {
         const { email, token } = await authenticate(path === "/web/register", await body(req), server.requestIP(req)?.address || "local");
@@ -265,10 +297,21 @@ const server = Bun.serve({
       const cookie = browser && req.headers.get("cookie")?.match(/(?:^|;\s*)bookmarkio_session=([\w-]{43})(?:;|$)/)?.[1];
       const token = bearer || cookie;
       const session = token ? findSession.get(digest(token), Date.now()) : undefined;
-      if (req.method === "GET" && path === "/web/session") return json({ email: session?.email ?? null, registrationOpen: process.env.SYNC_REGISTRATION !== "closed" });
+      if (req.method === "GET" && path === "/web/session") return json({ email: session?.email ?? null, registrationOpen: process.env.SYNC_REGISTRATION !== "closed", passwordResetEnabled: Boolean(process.env.SYNC_MAIL_WEBHOOK) });
       if (!session || !token) throw new Failure(401, "Sign in required");
       const { owner } = session;
       const directory = blobDirectory(owner);
+      if (accountRoute) {
+        if (req.method === "GET" && path === "/v1/account") return json({...accounts.info(owner),...billing.status(owner)});
+        if (req.method === "POST" && path === "/v1/billing/checkout") return await billing.session(owner,"checkout",(await body(req)).plan);
+        if (req.method === "POST" && path === "/v1/billing/portal") return await billing.session(owner,"portal");
+        if ((req.method === "DELETE" && path === "/v1/account") || (req.method === "POST" && path === "/v1/password")) {
+          const data = await body(req);
+          if (path === "/v1/password") await accounts.change(owner,data.password,data.newPassword);
+          else await accounts.remove(owner,data.password,billing.close);
+          return new Response(null,{status:204,headers:{"Set-Cookie":sessionCookie(req,"")}});
+        }
+      }
       if (safe && /^\/media\/[a-f0-9]{64}$/.test(path)) return await browserBlob(req, directory, path.slice(7));
       if (req.method === "GET") {
         const res = library.handle(owner, url);
@@ -289,7 +332,11 @@ const server = Bun.serve({
         return json(await mutate(owner, path.endsWith("/bookmark") ? "bookmark" : "page", id, await body(req)));
       }
       const blob = path.match(/^\/v1\/blobs\/([a-f0-9]{64})$/);
-      if (blob) return await serveBlob(req, directory, blob[1]!);
+      if (blob) {
+        const {storageBytes,storageLimitBytes} = accounts.limits(owner);
+        const remaining = storageLimitBytes === null ? null : Math.max(0,storageLimitBytes-storageBytes);
+        return await serveBlob(req, directory, blob[1]!, (part,path,bytes) => publishBlob(owner,part,path,bytes), remaining);
+      }
       if (req.method === "POST" && path === "/v1/logout") {
         db.query("DELETE FROM sessions WHERE digest=?").run(digest(token!));
         return new Response(null, { status: 204 });

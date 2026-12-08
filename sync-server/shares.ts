@@ -26,7 +26,7 @@ function options(body: Body, prior?: Row) {
   return { title, description, slug, includeNotes: Number(includeNotes) };
 }
 
-export function shareStore(db: Database) {
+export function shareStore(db: Database, checkLimit?: (owner:number) => void) {
   db.transaction(() => {
     if (db.query("SELECT 1 FROM pragma_table_info('shares') WHERE name='kind'").get()) return;
     db.exec(`
@@ -63,6 +63,7 @@ export function shareStore(db: Database) {
       if (!projectShare(db,owner,target,false)) throw new WriteError(404,"Share target unavailable");
       const prior = db.query<Row,[number,string,string,string,string]>("SELECT * FROM shares WHERE owner=? AND kind=? AND plugin=? AND collection=? AND targetId=?").get(owner,kind,plugin,collection,targetId);
       if (prior) return dto(prior);
+      checkLimit?.(owner);
       const id = randomBytes(32).toString("base64url");
       const opts = options(body);
       ensureSlug(opts.slug,id);

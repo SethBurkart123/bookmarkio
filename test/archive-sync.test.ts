@@ -118,6 +118,8 @@ test("desktop and web libraries sync edits and open archived content after its o
       ),
     ).toBe("searchable");
     const collection = await json(first + "/api/collections", { name: "Expedition" });
+    const view = await json(first + "/api/views", { name: "Expedition inbox", query: "status=inbox&notTag=hidden&customCollection=" + collection.id });
+    expect(view.count).toBe(0);
     const login = {
       remote,
       email: "reader@example.test",
@@ -144,6 +146,7 @@ test("desktop and web libraries sync edits and open archived content after its o
         ),
       ).toContain(id);
     }
+    expect(await json(second + "/api/views")).toContainEqual(view);
     const saved = await detail(second, article.id);
     expect(saved.article).toEqual(article.article);
     expect(await (await fetch(second + "/media/" + saved.attachments[0]!.path)).bytes()).toEqual(new Uint8Array(image));
@@ -194,9 +197,21 @@ test("desktop and web libraries sync edits and open archived content after its o
     const mobileURL = "https://example.test/mobile";
     for (let i = 0; i < 2; i++) await library("bookmarks", "POST", { url: mobileURL, title: "Mobile capture", collection: collection.id });
     expect((await library("bookmarks?collection=" + encodeURIComponent(collection.id))).items.map((b:Bookmark) => b.url)).toEqual([mobileURL]);
+    expect(await (await web("/v1/views", reader)).json()).toContainEqual({ ...view, count: 1 });
+    expect(await (await web("/v1/views", other)).json()).toEqual([]);
+    expect((await library("bookmarks?view=" + view.id)).items.map((b: Bookmark) => b.url)).toEqual([mobileURL]);
     const mobilePage = await library("pages", "POST", { title: "Field log", markdown: "Notes from mobile" });
     await json(first + "/api/device-sync/connect", { ...login, register: false });
     await json(first + "/api/device-sync/sync", {});
+    const rename = await fetch(first + "/api/views/" + view.id, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Mobile captures" }),
+    });
+    expect(await rename.json()).toEqual({ ...view, name: "Mobile captures", count: 1 });
+    await json(first + "/api/device-sync/sync", {});
+    expect(await (await web("/v1/views", reader)).json()).toContainEqual({ ...view, name: "Mobile captures", count: 1 });
+    expect((await fetch(first + "/api/views/" + view.id, { method: "DELETE" })).ok).toBe(true);
+    await json(first + "/api/device-sync/sync", {});
+    expect(await (await web("/v1/views", reader)).json()).toEqual([]);
     const merged = await detail(first, article.id);
     expect(merged.archived).toBe(true);
     expect(merged.tags).toContain("mobile");

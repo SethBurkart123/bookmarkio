@@ -54,7 +54,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
 
   useEffect(() => {
     let current = true;
-    api("GET /api/bookmarks/:id", { id }).then(
+    api("GET /api/bookmarks/:id", { id, query: { view: "detail" } }).then(
       (next) => {
         if (!current) return;
         setB(next);

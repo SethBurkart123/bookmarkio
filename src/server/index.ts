@@ -1,3 +1,6 @@
+import { viewParams } from "../../sync-server/view-query";
+import type { SmartView } from "../contracts";
+import { rediscover, suggestions, visit } from "../retention";
 import { exportLibrary } from "./export";
 import { resolve, sep } from "node:path";
 import { Hono, type Context } from "hono";
@@ -49,6 +52,11 @@ const BookmarksQuery = z.object({
   offset: z.coerce.number().int().min(0).default(0),
   limit: z.coerce.number().int().min(1).default(50).transform((n) => Math.min(n, 200)),
 });
+
+function bookmarkQuery(params: URLSearchParams) {
+  const repeated = ["tag", "scope", "notTag", "notScope", "media"].map(key => [key, params.getAll(key)]);
+  return parse(BookmarksQuery, { ...Object.fromEntries(params), ...Object.fromEntries(repeated) });
+}
 
 // What the UI and plugins show from saved media; SVG can run script, so it is not here. PDFs open in the browser's own viewer.
 const PASSIVE = /^(image\/(jpeg|png|gif|webp|avif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm)|application\/pdf|text\/plain)(;|$)/;
@@ -281,8 +289,13 @@ export function serve(deps: Deps, port = PORT) {
     const host = c.req.header("host");
     const origin = c.req.header("origin");
     if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) return c.json({ error: "Forbidden host" }, 403);
-    // The extension saves and tags bookmarks; it never needs MCP, plugins or accounts.
-    const extension = origin === EXTENSION && /^\/api\/(bookmarks|facets)(\/|$)/.test(c.req.path);
+    // The extension saves, tags and files bookmarks; it never needs MCP, plugins or accounts.
+    const { method, path } = c.req;
+    const extension = origin === EXTENSION && (
+      (method === "GET" && ["/api/facets", "/api/collections", "/api/bookmarks"].includes(path)) ||
+      (method === "POST" && (path === "/api/bookmarks" || path === "/api/bookmarks/bulk" || /^\/api\/bookmarks\/[^/]+\/clips$/.test(path))) ||
+      (method === "PATCH" && /^\/api\/bookmarks\/[^/]+$/.test(path))
+    );
     if (origin !== undefined && origin !== `http://${host}` && !extension) return c.json({ error: "Forbidden origin" }, 403);
     await next();
   });
@@ -457,6 +470,34 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   const collectionName = z.object({ name: z.string().trim().min(1).max(256) });
+  type ViewRow = Omit<SmartView, "count">;
+  const counted = async (row: ViewRow) => {
+    const { q, ...where } = bookmarkQuery(viewParams(row.query));
+    const ids = q ? (await deps.index.search(q, 200)).map(hit => hit.id) : undefined;
+    return { ...row, count: store.count({ ...where, ids }) };
+  };
+  app.get("/api/views", async c => c.json(await Promise.all(db.query<ViewRow, []>(
+    "SELECT * FROM smart_views ORDER BY name COLLATE NOCASE,id").all().map(counted))));
+  app.post("/api/views", async c => {
+    const { name, query } = await body(c, collectionName.extend({ query: z.string().max(8192) }));
+    const view = await counted({ id: crypto.randomUUID(), name, query });
+    db.query("INSERT INTO smart_views VALUES (?,?,?)").run(view.id, name, query);
+    emit({ type: "views" });
+    return c.json(view);
+  });
+  app.patch("/api/views/:id", async c => {
+    const { name } = await body(c, collectionName);
+    const row = db.query<ViewRow, [string,string]>("UPDATE smart_views SET name=? WHERE id=? RETURNING *").get(name, c.req.param("id"));
+    if (!row) throw new HTTPException(404, { message: "Unknown view" });
+    emit({ type: "views" });
+    return c.json(await counted(row));
+  });
+  app.delete("/api/views/:id", c => {
+    if (!db.query("DELETE FROM smart_views WHERE id=?").run(c.req.param("id")).changes)
+      throw new HTTPException(404, { message: "Unknown view" });
+    emit({ type: "views" });
+    return c.json({});
+  });
   const requireCollection = (id: string) => {
     if (!db.query("SELECT 1 FROM custom_collections WHERE id=?").get(id))
       throw new HTTPException(404, { message: "Unknown collection" });
@@ -527,15 +568,34 @@ export function serve(deps: Deps, port = PORT) {
     }
     return { count: items.length };
   };
-  app.post("/api/bookmarks/bulk", async c => c.json(await bulkEdit(await body(c, bulkSchema))));
+  app.get("/api/rediscover", c => c.json(rediscover(c.req.query("seed") || new Date().toISOString().slice(0, 10))));
+  app.get("/api/auto-tags", async c => c.json(await suggestions(deps.index)));
+  app.post("/api/auto-tags", async c => {
+    const input = await body(c, z.object({ suggestions: z.array(z.object({id: z.string(), tag: z.string().min(1)})).max(100) }));
+    const known = new Set([...store.facets().tags.map(t => t.name), ...Object.keys(store.setting("tags", {}))]);
+    const changed = db.transaction(() => input.suggestions.flatMap(({id,tag}) => {
+      const b = store.bookmark(id);
+      if (!b || b.tags.length || !known.has(tag)) return [];
+      b.tags = [tag];
+      store.saveBookmark(b);
+      return [b];
+    })).immediate();
+    for (const b of changed) await deps.index.upsert(b);
+    return c.json({ applied: changed.length });
+  });
+  app.post("/api/bookmarks/bulk", async c => {
+    const patch = await body(c, bulkSchema);
+    if (c.req.header("origin") === EXTENSION && (patch.ids.length !== 1 || !(patch.addCollection || patch.removeCollection) || Object.keys(patch).length !== 2))
+      throw new HTTPException(403, { message: "The extension can only file one bookmark" });
+    return c.json(await bulkEdit(patch));
+  });
   app.delete("/api/bookmarks/:id", async c => {
     await bulkEdit({ ids: [c.req.param("id")], delete: true });
     return c.json({});
   });
 
   app.get("/api/bookmarks", async (c) => {
-    const repeated = Object.fromEntries(["tag", "scope", "notTag", "notScope", "media"].map((key) => [key, c.req.queries(key)]));
-    const { q, offset, limit, ...where } = parse(BookmarksQuery, { ...c.req.query(), ...repeated });
+    const { q, offset, limit, ...where } = bookmarkQuery(new URL(c.req.url).searchParams);
     const hits = q ? await deps.index.search(q, 200) : undefined;
     const ids = hits?.map(h => h.id);
     const bookmarks = store.bookmarks({ ids, ...where, offset, limit });
@@ -553,6 +613,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/bookmarks/:id", async (c) => {
+    if (c.req.query("view") === "detail") visit(c.req.param("id"));
     if (c.req.query("view") !== "card") enrichFirst(c.req.param("id"));
     return c.json((await render([bookmark(c.req.param("id"))], c.req.query("view") === "card" ? "card" : "detail", c.req.query("format") === "native"))[0]);
   });
@@ -564,7 +625,6 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.post("/api/bookmarks/:id/clips", async (c) => {
-    if (c.req.header("origin") === EXTENSION) throw new HTTPException(403, { message: "Forbidden origin" });
     const { text, seconds, destination } = await body(c, z.object({
       text: z.string().trim().min(1),
       seconds: z.number().nonnegative().optional(),
@@ -574,6 +634,8 @@ export function serve(deps: Deps, port = PORT) {
         z.object({ kind: z.literal("new"), title: z.string().max(500) }),
       ]),
     }));
+    const extension = c.req.header("origin") === EXTENSION;
+    if (extension && destination.kind !== "bookmark") throw new HTTPException(403, { message: "The extension can only clip to the bookmark note" });
     const result = db.transaction(() => {
       const b = bookmark(c.req.param("id"));
       let citation = `[[bookmark:${encodeReference(b.id)}]]`;
@@ -594,6 +656,7 @@ export function serve(deps: Deps, port = PORT) {
         const page = pages.get(destination.id);
         return { page: pages.update(page.id, { markdown: append(page.markdown) }) };
       }
+      if (extension && ("\n\n" + (b.note ?? "") + "\n\n").includes("\n\n" + clip + "\n\n")) return { bookmark: b };
       b.note = append(b.note ?? "");
       store.saveBookmark(b);
       return { bookmark: b };

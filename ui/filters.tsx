@@ -12,6 +12,7 @@ import {
   InboxIcon,
   LayersIcon,
   ListIcon,
+  SparklesIcon,
   Repeat2Icon,
   ThumbsUpIcon,
   TriangleAlertIcon,
@@ -20,11 +21,13 @@ import {
 import { useState, type ReactNode } from "react";
 import type { Account, Api, Attachment, Facets } from "../src/contracts.ts";
 import type { Filter } from "./feed.tsx";
+import { AutoTagDialog } from "./autotag.tsx";
 import { CollectionsGroup } from "./collections.tsx";
 import { ShareMenu } from "./share.tsx";
 import { TagMark } from "./tags.tsx";
 import {
   SidebarGroup,
+  SidebarGroupAction,
   SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
@@ -102,6 +105,7 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
     }
   });
   const [allTags, setAllTags] = useState(false);
+  const [tagging, setTagging] = useState(false);
   const pick = (next: Single) => {
     onFilter(next);
     setOpenMobile(false);
@@ -217,6 +221,9 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
       {tags.length > 0 && (
         <SidebarGroup collapsible open={tagsOpen} onOpenChange={() => toggle(TAGS)}>
           <SidebarGroupLabel>Tags</SidebarGroupLabel>
+          <SidebarGroupAction aria-label="Auto-tag untagged" title="Auto-tag untagged" onClick={() => setTagging(true)}>
+            <SparklesIcon />
+          </SidebarGroupAction>
           <SidebarMenu className="gap-0">
             {tags
               .filter((t, i) => allTags || i < 8 || t.name === tag)
@@ -244,6 +251,7 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
           </SidebarMenu>
         </SidebarGroup>
       )}
+      <AutoTagDialog open={tagging} onOpenChange={setTagging} />
     </>
   );
 }

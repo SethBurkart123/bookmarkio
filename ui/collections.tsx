@@ -97,7 +97,31 @@ export function CollectionPicker({ value, onAdd, onRemove, onMove }: { value: st
   );
 }
 
-const NEW = "#new";
+export const NEW = "#new";
+
+/** A sidebar row being named in place: Enter or leaving it keeps the name, Escape puts the old one back. */
+export function NameRow({ icon: Icon, label, value, onDone }: { icon: LucideIcon; label: string; value?: string; onDone(value: string): void }) {
+  return (
+    <SidebarMenuItem>
+      <div className="flex h-8 items-center gap-2 rounded-lg bg-sidebar-accent px-2 text-sm">
+        <Icon className="size-4 shrink-0 text-muted-foreground" />
+        <input
+          autoFocus
+          aria-label={label}
+          placeholder={label}
+          defaultValue={value}
+          className="min-w-0 flex-1 bg-transparent outline-hidden placeholder:text-muted-foreground"
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={(e) => onDone(e.currentTarget.value.trim())}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") e.currentTarget.value = value ?? "";
+            if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+          }}
+        />
+      </div>
+    </SidebarMenuItem>
+  );
+}
 
 /** The sidebar's "Collections": each one to open, rename or delete, and a "+" that names a new one in place. */
 export function CollectionsGroup({ selected, onPick }: { selected?: string; onPick(id: string): void }) {
@@ -111,26 +135,7 @@ export function CollectionsGroup({ selected, onPick }: { selected?: string; onPi
     if (c) void api("PATCH /api/collections/:id", { id: c.id, body: { name: value } }).then(loadCollections);
     else void create(value).then((c) => onPick(c.id));
   };
-  const field = (c?: CustomCollection) => (
-    <SidebarMenuItem key={c?.id ?? NEW}>
-      <div className="flex h-8 items-center gap-2 rounded-lg bg-sidebar-accent px-2 text-sm">
-        <LibraryIcon className="size-4 shrink-0 text-muted-foreground" />
-        <input
-          autoFocus
-          aria-label="Collection name"
-          placeholder="Collection name"
-          defaultValue={c?.name}
-          className="min-w-0 flex-1 bg-transparent outline-hidden placeholder:text-muted-foreground"
-          onFocus={(e) => e.currentTarget.select()}
-          onBlur={(e) => name(e.currentTarget.value.trim(), c)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") e.currentTarget.value = c?.name ?? "";
-            if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
-          }}
-        />
-      </div>
-    </SidebarMenuItem>
-  );
+  const field = (c?: CustomCollection) => <NameRow key={c?.id ?? NEW} icon={LibraryIcon} label="Collection name" value={c?.name} onDone={(value) => name(value, c)} />;
   return (
     <SidebarGroup>
       <div className="flex items-center">

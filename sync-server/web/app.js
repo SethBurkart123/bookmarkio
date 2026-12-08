@@ -186,7 +186,7 @@ function moment(url, m, video) {
 
 // ---- State and routing ----
 
-const state = { session: null, facets: { plugins: [], tags: [], collections: [] }, filters: { q: "", status: "inbox", plugin: "", collection: "", tag: "" }, pending: null };
+const state = { session: null, facets: { plugins: [], tags: [], collections: [] }, filters: { q: "", status: "inbox", plugin: "", collection: "", tag: "", view: "" }, views: [], pending: null };
 const custom = () => state.facets.collections.filter((c) => c.custom);
 const collectionName = (id) => state.facets.collections.find((c) => c.id === id)?.name || id;
 
@@ -211,6 +211,7 @@ let renderId = 0;
 async function route() {
   const id = ++renderId;
   const show = (...nodes) => id === renderId && app.replaceChildren(...nodes);
+  if (location.hash.startsWith("#/reset/")) return show(resetPassword(location.hash.slice(8)));
   if (!state.session?.email) return show(signIn());
   const [, view, arg] = location.hash.match(/^#\/(\w*)\/?(.*)$/) || [];
   try {
@@ -257,7 +258,38 @@ function signIn() {
       error,
       h("button", { className: "primary", type: "submit", value: "login" }, "Sign in"),
       state.session?.registrationOpen && h("button", { className: "ghost", type: "submit", value: "register" }, "Create account"),
+      state.session?.passwordResetEnabled && h("button", { className: "ghost", type: "button", onclick: forgot }, "Forgot password?"),
     ),
+  );
+}
+
+async function forgot(e) {
+  const email = e.currentTarget.form.elements.email;
+  if (!email.reportValidity()) return;
+  await call("POST", "/v1/password-reset/request", { email: email.value.trim() })
+    .then(() => toast("If that account exists, a reset link is on its way."), fail);
+}
+
+function resetPassword(token) {
+  const error = h("p", { className: "error", role: "alert" });
+  const submit = async (e) => {
+    e.preventDefault();
+    const button = e.currentTarget.querySelector("button");
+    button.disabled = true;
+    try {
+      await call("POST", "/v1/password-reset/confirm", { token: decodeRef(token), newPassword: e.currentTarget.elements.password.value });
+      toast("Password changed. Sign in with it.");
+      location.hash = "#/";
+    } catch (err) {
+      error.textContent = err.message;
+      button.disabled = false;
+    }
+  };
+  return h(
+    "section",
+    { className: "auth" },
+    h("h1", {}, "New password"),
+    h("form", { className: "stack", onsubmit: submit }, h("input", { name: "password", type: "password", required: true, minLength: 10, placeholder: "New password", autocomplete: "new-password", "aria-label": "New password" }), error, h("button", { className: "primary", type: "submit" }, "Set password")),
   );
 }
 
@@ -270,8 +302,68 @@ function account() {
     h("p", { className: "muted" }, "Drag to your bookmarks bar, or copy and paste it as a bookmark's address."),
     h("div", { className: "row" }, h("a", { className: "chip bookmarklet", href: bookmarklet, onclick: (e) => e.preventDefault() }, "Save to Bookmarkio"), h("button", { type: "button", className: "ghost", onclick: () => navigator.clipboard.writeText(bookmarklet).then(() => toast("Copied")) }, "Copy")),
     sharedList(),
+    accountPanel(),
     h("button", { type: "button", className: "ghost danger", onclick: () => call("POST", "/web/logout", {}).then(() => (saveDialog.close(), boot()), fail) }, "Sign out"),
   );
+}
+
+const PLANS = { free: "Free", pro: "Pro", pro_plus: "Pro+" };
+const size = (bytes) => (bytes >= 2 ** 30 ? `${+(bytes / 2 ** 30).toFixed(1)} GB` : `${Math.ceil(bytes / 2 ** 20)} MB`);
+const usage = (used, limit) => (limit == null ? `${used}` : `${used} of ${limit}`);
+
+// A password form folded into a disclosure; the server checks the current password.
+function passwordAction(label, button, fields, send, className = "") {
+  const error = h("p", { className: "error", role: "alert" });
+  const submit = async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    form.querySelector("button").disabled = true;
+    error.textContent = "";
+    try {
+      await send(Object.fromEntries(new FormData(form)));
+      form.reset();
+      form.parentElement.open = false;
+    } catch (err) {
+      error.textContent = err.message;
+    }
+    form.querySelector("button").disabled = false;
+  };
+  return h("details", {}, h("summary", { className }, label), h("form", { className: "stack", onsubmit: submit }, fields, error, h("button", { className: className ? "ghost danger" : "primary", type: "submit" }, button)));
+}
+
+// Plan, usage and account controls; empty on a server too old to report them.
+function accountPanel() {
+  const panel = h("div", { className: "stack" });
+  const password = (name, placeholder, autocomplete) => h("input", { name, type: "password", required: true, minLength: name === "newPassword" ? 10 : null, placeholder, autocomplete, "aria-label": placeholder });
+  call("GET", "/v1/account")
+    .then((a) => {
+      const paid = a.plan !== "free";
+      const trial = a.trialEndsAt > Date.now() && `Trial until ${day(a.trialEndsAt)}`;
+      const canBill = paid ? a.portalEnabled : a.checkoutEnabled;
+      const billing = (e) => {
+        e.currentTarget.disabled = true;
+        call("POST", `/v1/billing/${paid ? "portal" : "checkout"}`, { plan: "pro" })
+          .then(({ url }) => (safeUrl(url) ? location.assign(safeUrl(url)) : fail(new Error("Billing is unavailable"))), fail)
+          .finally(() => (e.target.disabled = false));
+      };
+      const line = (label, value) => h("div", { className: "row" }, h("span", { className: "grow" }, label), h("span", { className: "muted" }, value));
+      panel.replaceChildren(...[
+        h("h3", {}, a.billingEnabled ? "Plan" : "Usage"),
+        a.billingEnabled && h("div", { className: "row" }, h("span", { className: "grow" }, PLANS[a.plan], trial && h("span", { className: "muted" }, " " + trial)), canBill && h("button", { type: "button", className: paid ? "ghost small" : "primary small", onclick: billing }, paid ? "Manage billing" : "Upgrade")),
+        line("Storage", usage(size(a.storageBytes), a.storageLimitBytes == null ? null : size(a.storageLimitBytes))),
+        line("Public links", usage(a.shareCount, a.shareLimit)),
+        passwordAction("Change password", "Change password", [password("password", "Current password", "current-password"), password("newPassword", "New password", "new-password")], (body) => call("POST", "/v1/password", body).then(() => call("POST", "/web/login", { email: state.session.email, password: body.newPassword })).then(() => toast("Password changed"))),
+        passwordAction(
+          "Delete account",
+          "Delete everything",
+          [h("p", { className: "muted" }, "Deletes your synced bookmarks, notes, files and public links from this server. Devices keep their own copies."), password("password", "Current password", "current-password")],
+          (body) => call("DELETE", "/v1/account", body).then(() => (saveDialog.close(), boot())),
+          "danger",
+        ),
+      ].filter(Boolean));
+    })
+    .catch(() => {});
+  return panel;
 }
 
 // ---- Sheet (save, account) ----
@@ -433,8 +525,11 @@ async function libraryView(show) {
     h(
       "div",
       { className: "page" },
-      search,
-      h(
+      state.views.length > 0 && h("div", { className: "filters", role: "group", "aria-label": "Smart views" }, state.views.map((v) =>
+        h("button", { type: "button", className: f.view === v.id ? "chip active" : "chip", "aria-pressed": String(f.view === v.id), onclick: () => ((f.view = f.view === v.id ? "" : v.id), route()) }, v.name, h("span", { className: "muted" }, ` ${v.count}`)),
+      )),
+      !f.view && search,
+      !f.view && h(
         "div",
         { className: "filters" },
         h("div", { className: "seg", role: "group", "aria-label": "Status" }, [["inbox", "Inbox"], ["archive", "Archive"], ["", "All"]].map(([v, t]) => h("button", { type: "button", "aria-pressed": String(f.status === v), onclick: () => ((f.status = v), route()) }, t))),
@@ -442,7 +537,7 @@ async function libraryView(show) {
         state.facets.collections.length > 0 && select("collection", "Collection", state.facets.collections.map((c) => [c.id, c.name])),
         state.facets.tags.length > 0 && select("tag", "Tag", state.facets.tags.map((t) => [t, "#" + t])),
       ),
-      h("div", { className: "row" }, count, shareTarget() && h("button", { type: "button", className: "chip", onclick: () => shareView().catch(fail) }, "Share…")),
+      h("div", { className: "row" }, count, !f.view && shareTarget() && h("button", { type: "button", className: "chip", onclick: () => shareView().catch(fail) }, "Share…")),
       library.items.length ? list : h("p", { className: "empty" }, f.q ? "Nothing matches." : "Nothing here yet."),
       more,
     ),
@@ -461,7 +556,8 @@ async function shareView() {
   const { total } = await call("GET", "/v1/library/bookmarks?" + query({ plugin: target.plugin, collection: state.filters.collection, limit: 1 }));
   await openShare(target, collectionName(state.filters.collection), total);
 }
-const fetchPage = (offset) => call("GET", "/v1/library/bookmarks?" + query({ ...state.filters, offset: offset || null }));
+// A smart view is the desktop's saved search, run by the server; the filters here don't add to it.
+const fetchPage = (offset) => call("GET", "/v1/library/bookmarks?" + query({ ...(state.filters.view ? { view: state.filters.view } : state.filters), offset: offset || null }));
 
 function row(b) {
   return h(
@@ -704,7 +800,7 @@ async function pageView(arg, show) {
 // ---- Boot ----
 
 async function loadFacets() {
-  state.facets = await call("GET", "/v1/library/facets");
+  [state.facets, state.views] = await Promise.all([call("GET", "/v1/library/facets"), call("GET", "/v1/views")]);
 }
 async function boot() {
   const previous = state.session?.email;
@@ -715,7 +811,8 @@ async function boot() {
     titles.clear();
     localMedia.clear();
     state.facets = { plugins: [], tags: [], collections: [] };
-    state.filters = { q: "", status: "inbox", plugin: "", collection: "", tag: "" };
+    state.filters = { q: "", status: "inbox", plugin: "", collection: "", tag: "", view: "" };
+    state.views = [];
   }
   if (state.session.email) await loadFacets().catch(fail);
   library.key = "";

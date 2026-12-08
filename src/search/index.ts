@@ -196,6 +196,10 @@ export function createSearchIndex(library?: string[]): SearchIndex {
       await Promise.all(engines.map((engine) => attempt(engine, (ctx) => engine.remove([id], ctx))));
     },
 
+    async semanticMatches(query, limit) {
+      if (!config().engines.includes("semantic")) return [];
+      return await attempt(semantic.engine, ctx => semantic.engine.query(query, limit, ctx)) ?? [];
+    },
     async search(query, limit = 50) {
       await ready;
       const deadline = AbortSignal.timeout(5_000);

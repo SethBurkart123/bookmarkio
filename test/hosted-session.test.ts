@@ -25,7 +25,10 @@ test("the hosted browser session is same-origin, revocable and separate from des
     for (const attr of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/"]) expect(attributes).toContain(attr);
     const cookie = attributes.split(";")[0]!;
     const session = () => fetch(base + "/web/session", {headers:{cookie}}).then(res => res.json());
-    expect((await session()).email).toBe(account.email);
+    expect(await session()).toMatchObject({email:account.email,passwordResetEnabled:false});
+    const details = await fetch(base + "/v1/account",{headers:{cookie}});
+    expect(await details.json()).toMatchObject({email:account.email,storageLimitBytes:null,shareLimit:null});
+    expect((await post("/v1/password", {}, {cookie,origin:"https://other.example"})).status).toBe(403);
     const foreign: Record<string,string>[] = [{origin: ""}, {origin: "https://other.example"}, {"sec-fetch-site": "cross-site"}];
     for (const headers of foreign)
       expect((await post("/v1/library/pages", {title:"Unwanted"}, {cookie, ...headers})).status).toBe(403);
