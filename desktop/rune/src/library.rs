@@ -622,7 +622,7 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
                     .join(", "),
                 false,
             )),
-            "tags" => cell.child(tags(v)),
+            "tags" => cell.child(tags(v).w((w - 24.).max(0.))),
             _ => cell.child(
                 label(
                     date(if key == "posted" {
