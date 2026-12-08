@@ -327,7 +327,7 @@ pub fn view(s: &State, width: f32) -> El {
                 s.save_post_note();
             }
         });
-    let references = v["references"]
+    let references = s.referenced_in
         .as_array()
         .filter(|pages| !pages.is_empty())
         .map(|pages| {

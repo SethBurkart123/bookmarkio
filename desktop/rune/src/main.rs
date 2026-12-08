@@ -84,6 +84,7 @@ struct State {
     selected: Latest<Result<Value, detail::Error>>,
     post_route: Option<(String, detail::Status)>,
     detail_refs: Latest<Result<Value, String>>,
+    referenced_in: Value,
     detail: Option<Value>,
     busy: bool,
     failed_offset: Option<usize>,
@@ -1226,6 +1227,7 @@ fn main() -> Result<(), String> {
             selected: Latest::default(),
             post_route: None,
             detail_refs: Latest::default(),
+            referenced_in: Value::Null,
             detail: None,
             busy: false,
             failed_offset: None,
@@ -1464,10 +1466,8 @@ fn main() -> Result<(), String> {
                 Err(_) => s.failed_offset = Some(offset),
             }
         }
-        if let Some(Ok(pages)) = s.detail_refs.take()
-            && let Some(v) = &mut s.detail
-        {
-            v["references"] = pages;
+        if let Some(Ok(pages)) = s.detail_refs.take() {
+            s.referenced_in = pages;
             dirty = true;
         }
         if let Some(result) = s.selected.take() {
@@ -1481,7 +1481,8 @@ fn main() -> Result<(), String> {
                         v["moments"] = moments.clone();
                     }
                     s.pdf.open(&s.base, &v);
-                    if !s.detail.as_ref().is_some_and(|shown| shown["id"] == v["id"]) {
+                    let changed_post = !s.detail.as_ref().is_some_and(|shown| shown["id"] == v["id"]);
+                    if changed_post {
                         s.post_note = TextEdit::new(field(&v, "note"));
                         s.post_note_dirty = false;
                         s.post_tags = TextEdit::new("");
@@ -1493,7 +1494,10 @@ fn main() -> Result<(), String> {
                     }
                     s.post_route = Some((field(&v, "id").to_owned(), detail::Status::Ready));
                     s.detail = Some(v);
-                    s.refresh_detail_refs();
+                    if changed_post {
+                        s.referenced_in = Value::Null;
+                        s.refresh_detail_refs();
+                    }
                 }
                 Err(detail::Error::Removed) if s.detail.is_none() => s.close_detail(),
                 Err(detail::Error::Removed) => {
