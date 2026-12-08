@@ -258,6 +258,10 @@ fn choose(s: &mut State, pick: &Pick, tx: &mut Tx) {
 }
 pub fn keyboard(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.search_open {
+        if e.key == Key::Escape {
+            tx.blur();
+            return true;
+        }
         return false;
     }
     match e.key {
@@ -287,6 +291,10 @@ pub fn keyboard(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             } else {
                 (i + n - 1) % n
             });
+            tx.scroll_into_view_in(
+                "search-menu",
+                &format!("search-choice-{}", s.search_index.unwrap()),
+            );
         }
         Key::Enter => {
             let Some(item) = s.search_index.and_then(|i| entries(s).into_iter().nth(i)) else {
@@ -298,6 +306,21 @@ pub fn keyboard(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     true
 }
+pub fn key_cap(key: &str) -> El {
+    row()
+        .h(18.)
+        .min_w(18.)
+        .px(4.)
+        .radius(2.)
+        .center()
+        .fill(rune::color::hex("#303030").unwrap())
+        .child(
+            text(key.to_owned())
+                .font(rune::TextStyle::new(11., 400.))
+                .color(tok::theme(true).text_secondary),
+        )
+}
+
 pub fn view(s: &State, width: f32) -> Option<El> {
     if !s.search_open {
         return None;
@@ -349,7 +372,7 @@ pub fn view(s: &State, width: f32) -> Option<El> {
                     .flatten()
                     .find(|v| field(v, "name") == name)
                     .unwrap_or(&Value::Null);
-                library::tag_mark(tag)
+                library::tag_mark(s, tag)
             } else if e.group == "Posts"
                 || matches!(&e.action,Pick::Filter("scope",id) if !id.contains('/'))
             {
@@ -372,15 +395,23 @@ pub fn view(s: &State, width: f32) -> Option<El> {
                     .font(tok::type_::LABEL)
                     .color(t.text_secondary)
             }))
-            .children(
-                (!e.hint.is_empty())
-                    .then(|| text(e.hint).font(tok::type_::LABEL).color(t.text_secondary)),
-            );
+            .children((!e.hint.is_empty()).then(|| {
+                if e.group == "Commands" {
+                    key_cap(&e.hint)
+                } else {
+                    text(e.hint).font(tok::type_::LABEL).color(t.text_secondary)
+                }
+            }));
         if s.search_index == Some(i) {
-            item = item.fill(t.control_off);
+            item = item.fill(rune::color::hex("#313131").unwrap());
         }
         panel = panel.child(
-            item.hover_fill(t.control_off)
+            item.hover_fill(rune::color::hex("#313131").unwrap())
+                .on_hover_change(move |s: &mut State, inside, _| {
+                    if inside {
+                        s.search_index = Some(i);
+                    }
+                })
                 .on_press_tx(move |s: &mut State, tx| choose(s, &e.action, tx)),
         );
     }

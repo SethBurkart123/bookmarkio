@@ -55,6 +55,7 @@ struct State {
     post_tags: TextEdit,
     post_update: Latest<Result<Value, String>>,
     search_open: bool,
+    search_focused: bool,
     search_index: Option<usize>,
     committed_query: String,
     suggestions: search_menu::Suggestions,
@@ -819,6 +820,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .items_center()
         .radius(8.)
         .fill(rune::color::hex("#1f1f1f").unwrap())
+        .focus_within_ring(1., 0., t.card_border)
         .child(icons::icon(s, "Search"))
         .child(
             text_input(&s.query, tok::type_::BODY)
@@ -830,11 +832,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .color(t.text)
                 .placeholder("Search", t.text_secondary)
                 .on_focus_change(|s: &mut State, focused, _| {
-                    if focused {
-                        s.search_open = true;
-                    }
+                    s.search_focused = focused;
+                    s.search_open = focused;
                     s.search_index = None;
                 })
+                .on_press(|s: &mut State| s.search_open = true)
                 .on_key_preview(search_menu::keyboard)
                 .on_edit(|s: &mut State| &mut s.query)
                 .on_input_change(|s: &mut State, tx| {
@@ -851,13 +853,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     s.search()
                 }),
         )
-        .child(
-            el().size(19., 20.)
-                .radius(4.)
-                .border(1., t.card_border)
-                .center()
-                .child(text("/").font(tok::type_::LABEL).color(t.text_secondary)),
-        );
+        .children((!s.search_focused).then(|| search_menu::key_cap("/")));
     let mut actions = row()
         .w(action_width)
         .gap(8.)
@@ -867,7 +863,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         if browsing_folder {
             actions = actions.child(notes::navigation::create_actions(s, icon_only_create));
         } else {
-            actions = actions.child(library::filter_button(s));
+            actions = actions.child(library::filter_button(s, window_width));
         }
         if s.mode == Mode::Grid {
             actions = actions.child(library::view_options(s));
@@ -1166,6 +1162,7 @@ fn main() -> Result<(), String> {
             post_tags: TextEdit::new(""),
             post_update: Latest::default(),
             search_open: false,
+            search_focused: false,
             search_index: None,
             committed_query: String::new(),
             suggestions: Default::default(),

@@ -1,10 +1,14 @@
 use super::*;
+#[path = "filter_menu.rs"]
+mod picker;
 use rune_kit::{DateField, DateFieldState, DateValue};
 
 #[derive(Default)]
 pub(super) struct Filters {
     values: Vec<(String, String)>,
     show_all_tags: bool,
+    menu: Option<picker::Menu>,
+    hidden: bool,
     edit: Option<Editor>,
 }
 
@@ -19,7 +23,7 @@ struct Editor {
 
 impl Filters {
     pub(super) fn dismiss(&mut self) -> bool {
-        self.edit.take().is_some()
+        self.menu.take().is_some() || self.edit.take().is_some()
     }
     fn contains(&self, key: &str, value: &str) -> bool {
         self.values.iter().any(|(k, v)| k == key && v == value)
@@ -37,6 +41,7 @@ impl Filters {
 impl Options {
     pub(crate) fn clear_filters(&mut self) {
         self.filters.values.clear();
+        self.filters.hidden = false;
     }
     pub(crate) fn filter_count(&self) -> usize {
         self.filters.values.len()
@@ -152,79 +157,9 @@ fn commit(s: &mut State) {
     s.load(0);
 }
 
-fn choices(s: &State, key: &str, items: &[(String, String)]) -> PopupMenu {
-    PopupMenu::new().items(items.iter().map(|(value, label)| {
-        PopupItem::new(format!("{key}:{value}"), label)
-            .checked(s.library.filters.contains(key, value))
-    }))
-}
-
-pub fn filter_button(s: &State) -> El {
-    el().key("library-filter")
-        .role("button")
-        .label("Filter")
-        .focusable(true)
-        .size(30., 30.)
-        .center()
-        .radius(6.)
-        .cursor(rune::Cursor::Pointer)
-        .child(icons::icon(s, "ListFilter"))
-        .on_press_tx(|s: &mut State, tx| {
-            let mut scopes = Vec::new();
-            for p in s.facets["plugins"].as_array().into_iter().flatten() {
-                let (id, title) = (field(p, "id"), field(p, "name"));
-                scopes.push((id.into(), title.into()));
-                for c in p["collections"].as_array().into_iter().flatten() {
-                    let name = field(c, "name");
-                    scopes.push((format!("{id}/{name}"), format!("{title} › {name}")));
-                }
-            }
-            let tags = s.facets["tags"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|v| {
-                    let name = field(v, "name");
-                    (name.to_string(), name.to_string())
-                })
-                .collect::<Vec<_>>();
-            let operators = |key, negative, choices_: &[_]| {
-                PopupMenu::new()
-                    .submenu("Is", choices(s, key, choices_))
-                    .submenu("Is not", choices(s, negative, choices_))
-            };
-            let menu = PopupMenu::new()
-                .submenu("Platform", operators("scope", "notScope", &scopes))
-                .submenu_enabled("Tags", operators("tag", "notTag", &tags), !tags.is_empty())
-                .submenu(
-                    "Author",
-                    PopupMenu::new()
-                        .item(PopupItem::new("author", "Is…"))
-                        .item(PopupItem::new("authorHas", "Contains…")),
-                )
-                .item(PopupItem::new("posted", "Posted…"))
-                .item(PopupItem::new("saved", "Saved…"))
-                .submenu(
-                    "Media",
-                    choices(
-                        s,
-                        "media",
-                        &[
-                            ("image".into(), "Image".into()),
-                            ("video".into(), "Video".into()),
-                        ],
-                    ),
-                );
-            tx.popup_menu(menu, "library-filter", |s: &mut State, result, tx| {
-                let Some(id) = result else { return };
-                if let Some((key, val)) = id.split_once(':') {
-                    s.library.filters.toggle(key, val);
-                    s.load(0);
-                } else if single(id) {
-                    edit(s, id, tx);
-                }
-            });
-        })
+pub fn filter_button(s: &State, width: f32) -> El {
+    let edge = if width < 640. { 32. } else { 28. };
+    picker::trigger(s, false).size(edge, edge)
 }
 
 impl Options {
@@ -257,7 +192,12 @@ impl Options {
 
 pub fn filters(s: &State, layer: &mut Vec<El>) -> Option<El> {
     let f = &s.library.filters;
-    if f.values.is_empty() && f.edit.is_none() && s.scope.is_empty() {
+    layer.extend(picker::panel(s));
+    let pending = picker::pending(s);
+    if (f.hidden || (f.values.is_empty() && s.scope.is_empty()))
+        && f.edit.is_none()
+        && pending.is_none()
+    {
         return None;
     }
     let mut bar = row()
@@ -272,6 +212,12 @@ pub fn filters(s: &State, layer: &mut Vec<El>) -> Option<El> {
         .into_iter()
         .chain(f.values.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     for (key, value) in values {
+        if f.menu
+            .as_ref()
+            .is_some_and(|m| m.anchor == "filter-active-value" && m.key == key)
+        {
+            continue;
+        }
         let title = if key == "sidebar" {
             "Platform is"
         } else {
@@ -293,6 +239,15 @@ pub fn filters(s: &State, layer: &mut Vec<El>) -> Option<El> {
                 .focusable(true)
                 .on_press_tx(move |s: &mut State, tx| edit(s, &k, tx));
         }
+        if !single(key) && key != "sidebar" {
+            let tag_key = k.clone();
+            let anchor = format!("chip-{key}-{value}");
+            label = label
+                .key(anchor.clone())
+                .role("button")
+                .focusable(true)
+                .on_press_tx(move |s: &mut State, tx| picker::reopen(s, &tag_key, &anchor, tx));
+        }
         chip = chip.child(label).child(
             el().size(18., 22.)
                 .center()
@@ -311,10 +266,31 @@ pub fn filters(s: &State, layer: &mut Vec<El>) -> Option<El> {
         );
         bar = bar.child(chip);
     }
+    bar = bar.children(pending);
+    if !f.values.is_empty() || !s.scope.is_empty() {
+        bar = bar.child(picker::trigger(s, true));
+    }
     if let Some(e) = &f.edit {
         let date = dates(&e.key);
         let theme = tok::theme(true);
-        bar = bar.child(label(name(&e.key), 13., 500., false));
+        bar = bar.child(if date {
+            label(name(&e.key), 13., 500., false)
+        } else {
+            label(name(&e.key), 13., 500., false)
+                .key("filter-author-operator")
+                .role("button")
+                .label("Change author operator")
+                .on_press(|s: &mut State| {
+                    if let Some(e) = &mut s.library.filters.edit {
+                        e.key = if e.key == "author" {
+                            "authorHas"
+                        } else {
+                            "author"
+                        }
+                        .into();
+                    }
+                })
+        });
         if date {
             let today = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
             for (i, field) in e.range.iter().enumerate() {
@@ -386,8 +362,12 @@ pub(super) fn apply_tag(s: &mut State, tag: &str) {
     s.load(0);
 }
 
-pub fn tag_mark(tag: &Value) -> El {
-    let tint = match field(tag, "color") {
+static TAG_ICONS: std::sync::LazyLock<HashMap<String, String>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../assets/tag-icons.json")).expect("bundled tag icons")
+});
+
+pub(super) fn tag_color(tag: &Value) -> &'static str {
+    match field(tag, "color") {
         "red" => "#fb2c36",
         "orange" => "#ff6900",
         "yellow" => "#ffb900",
@@ -397,8 +377,28 @@ pub fn tag_mark(tag: &Value) -> El {
         "purple" => "#8e51ff",
         "pink" => "#f6339a",
         "gray" => "#a1a1a1",
-        _ => "#646464",
-    };
+        _ => "#737373",
+    }
+}
+pub fn tag_mark(s: &State, tag: &Value) -> El {
+    let tint = tag_color(tag);
+    if let Some(icon) = tag["icon"].as_str()
+        && let Some(images) = &s.images
+        && let Some(svg) = TAG_ICONS.get(icon)
+    {
+        let svg = svg.replace(
+            "currentColor",
+            if field(tag, "color").is_empty() {
+                "#a3a3a3"
+            } else {
+                tint
+            },
+        );
+        return el().size(16., 16.).center().child(
+            el().size(14., 14.)
+                .pixels_fit(images.svg(&svg, 14., 2.).pixels(), SurfaceFit::Fit),
+        );
+    }
     row().size(16., 16.).items_center().justify_center().child(
         el().size(8., 8.)
             .radius(4.)
@@ -466,7 +466,7 @@ pub fn sidebar_tags(s: &State) -> Option<El> {
             .radius(7.)
             .role("button")
             .label(name.clone())
-            .child(tag_mark(tag))
+            .child(tag_mark(s, tag))
             .child(
                 text(name.clone())
                     .grow(1.)

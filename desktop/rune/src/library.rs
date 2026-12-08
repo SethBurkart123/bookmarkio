@@ -210,8 +210,8 @@ fn openable(s: &State, e: El, v: &Value) -> El {
             }
         })
 }
-fn tags(v: &Value) -> El {
-    let mut line = row().items_center().gap(4.).h(24.).clip_rounded(0.);
+fn tags(s: &State, v: &Value) -> El {
+    let mut line = row().items_center().gap(4.).h(28.).clip_rounded(0.);
     for tag in v["tags"]
         .as_array()
         .into_iter()
@@ -219,17 +219,33 @@ fn tags(v: &Value) -> El {
         .filter_map(Value::as_str)
     {
         let own = tag.to_string();
+        let style = s.facets["tags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|v| field(v, "name") == tag)
+            .unwrap_or(&Value::Null);
+        let tint = rune::color::hex(filters::tag_color(style)).unwrap();
+        let fg = tint.mix(rune::Color::WHITE, 0.5);
         line = line.child(
             row()
                 .role("button")
                 .focusable(true)
                 .label(format!("Filter by tag {tag}"))
                 .on_press(move |s: &mut State| filters::apply_tag(s, &own))
-                .px(7.)
-                .py(2.)
-                .radius(7.)
-                .fill(tok::theme(true).card)
-                .child(label(tag, 12., 500., false)),
+                .h(28.)
+                .px(10.)
+                .radius(14.)
+                .items_center()
+                .gap(5.)
+                .fill(tint.alpha(0.14))
+                .border(1., tint.alpha(0.36))
+                .children(
+                    style["icon"]
+                        .is_string()
+                        .then(|| filters::tag_mark(s, style)),
+                )
+                .child(label(tag, 13., 500., false).color(fg)),
         );
     }
     line
@@ -297,7 +313,7 @@ fn tile(s: &State, v: &Value, card: &Summary<'_>, width: f32) -> El {
     }
     tile = tile.child(info);
     if v["tags"].as_array().is_some_and(|a| !a.is_empty()) {
-        tile = tile.child(tags(v));
+        tile = tile.child(tags(s, v));
     }
     openable(s, tile, v).test_id("bookmark-tile")
 }
@@ -622,7 +638,7 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
                     .join(", "),
                 false,
             )),
-            "tags" => cell.child(tags(v).w((w - 24.).max(0.))),
+            "tags" => cell.child(tags(s, v).w((w - 24.).max(0.))),
             _ => cell.child(
                 label(
                     date(if key == "posted" {
