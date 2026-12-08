@@ -375,8 +375,7 @@ async function openShare(target, name, count) {
     try {
       if (method === "POST") share = await call("POST", "/v1/shares", { ...target, ...body });
       else if (method === "PATCH") share = await call("PATCH", "/v1/shares/" + encodeURIComponent(share.id), body);
-      else share = void (await call("DELETE", "/v1/shares/" + encodeURIComponent(share.id)));
-      toast(method === "DELETE" ? "Link stopped working" : method === "POST" ? "Published" : "Saved");
+      else share = void (await call("DELETE", "/v1/shares/" + encodeURIComponent(share.id), {}));
     } catch (e) {
       error.textContent = e.message;
     }
@@ -694,7 +693,7 @@ async function pageView(arg, show) {
       { className: "page detail" },
       title,
       h("div", { className: "row" }, p.kind !== "folder" && toggle, p.kind !== "folder" && save, h("button", { type: "button", className: "chip", onclick: () => newPage(id) }, "Add sub-note"), h("button", { type: "button", className: "chip", disabled: isPrivate(id), onclick: () => openShare({ kind: "page", targetId: id }, p.title || "Untitled").catch(fail) }, "Share…"), status),
-      isPrivate(id) && h("p", { className: "muted small" }, "Private pages can't be shared. Turn off Private on it and its folders first."),
+      isPrivate(id) && h("p", { className: "muted small" }, "Private pages, and pages in a private folder, can't be shared."),
       p.kind !== "folder" && area,
       p.kind !== "folder" && preview,
       children && h("section", {}, h("h2", {}, "Inside"), children),

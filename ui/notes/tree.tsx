@@ -276,8 +276,11 @@ export function NotesTree({ selected }: { selected?: string }) {
                 />
               </Tooltip>
               {secret.has(p.id) ? (
-                <Tooltip content="Private pages can't be shared. Turn off Private on it and its folders first." side="right">
-                  <MenuItem index={p.kind ? 5 : 3} icon={Share2Icon} label="Share…" disabled />
+                // A disabled item takes no pointer events, so the span carries the tooltip.
+                <Tooltip content="Private pages, and pages in a private folder, can't be shared." side="right">
+                  <span className="block">
+                    <MenuItem index={p.kind ? 5 : 3} icon={Share2Icon} label="Share…" disabled />
+                  </span>
                 </Tooltip>
               ) : (
                 <MenuItem index={p.kind ? 5 : 3} icon={Share2Icon} label="Share…" onSelect={() => setSharing({ target: { kind: "page", targetId: p.id }, name: pageTitle(p) })} />
