@@ -73,6 +73,7 @@ struct State {
     facets: Value,
     pages: Value,
     plugins: Value,
+    platform_icons: std::collections::HashMap<String, (String, String)>,
     listing: Latest<Result<(usize, Vec<Value>), String>>,
     navigation: Latest<Result<(Value, Value, Value), String>>,
     selected: Latest<Result<Value, String>>,
@@ -1049,6 +1050,7 @@ fn main() -> Result<(), String> {
             facets: Value::Null,
             pages: Value::Null,
             plugins: Value::Null,
+            platform_icons: Default::default(),
             listing: Latest::default(),
             navigation: Latest::default(),
             selected: Latest::default(),
@@ -1227,6 +1229,7 @@ fn main() -> Result<(), String> {
                 Ok((f, p, plugins)) => {
                     s.facets = f;
                     s.pages = p;
+                    s.platform_icons = icons::platform_icons(&plugins);
                     s.plugins = plugins
                 }
                 Err(e) => s.error = e,
