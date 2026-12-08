@@ -215,7 +215,7 @@ impl State {
             draft.saved.request(
                 (
                     self.base.join("api/files").unwrap(),
-                    draft.files.iter().map(|f| f.path.clone()).collect(),
+                    draft.files.iter().map(|f| f.source.clone()).collect(),
                     sent,
                     self.wake.as_ref().unwrap().clone(),
                 ),

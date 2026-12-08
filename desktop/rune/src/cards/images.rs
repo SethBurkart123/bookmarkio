@@ -190,6 +190,10 @@ pub(super) fn http_url(base: &str, src: &str) -> Option<String> {
 }
 
 impl Images {
+    pub(crate) fn png_thumbnail(&self, bytes: Arc<[u8]>) -> Image {
+        self.cache.load_scaled(bytes, 40., 2.)
+    }
+
     pub(crate) fn file_thumbnail(&self, path: &std::path::Path) -> Image {
         self.cache.file_scaled(path, 40., 2.)
     }

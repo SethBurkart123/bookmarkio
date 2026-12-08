@@ -9,8 +9,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Clone)]
+pub enum FileSource {
+    Path(PathBuf),
+    Png(Arc<[u8]>),
+}
+impl FileSource {
+    fn name(&self) -> &std::ffi::OsStr {
+        match self {
+            Self::Path(path) => path.file_name().unwrap_or_default(),
+            Self::Png(_) => "image.png".as_ref(),
+        }
+    }
+}
 pub struct Attachment {
-    pub path: PathBuf,
+    pub source: FileSource,
     bytes: Option<u64>,
     thumbnail: Option<rune::Image>,
 }
@@ -143,7 +156,7 @@ fn response_value(mut response: ureq::http::Response<ureq::Body>) -> Result<Valu
 }
 pub fn upload(
     url: Url,
-    files: Vec<PathBuf>,
+    files: Vec<FileSource>,
     sent: Arc<AtomicU8>,
     wake: rune::Waker,
 ) -> Result<Value, String> {
@@ -159,15 +172,24 @@ pub fn upload(
     let mut total = suffix.len() as u64;
     for file in files {
         let name = file
-            .file_name()
-            .ok_or("Missing filename")?
+            .name()
             .to_string_lossy()
             .replace(['\r', '\n', '"'], "_");
         let prefix = format!(
             "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
         );
-        let file = std::fs::File::open(file).map_err(|e| e.to_string())?;
-        total += prefix.len() as u64 + file.metadata().map_err(|e| e.to_string())?.len() + 2;
+        let (file, size): (Box<dyn Read>, u64) = match file {
+            FileSource::Path(path) => {
+                let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+                let size = file.metadata().map_err(|e| e.to_string())?.len();
+                (Box::new(file), size)
+            }
+            FileSource::Png(bytes) => {
+                let size = bytes.len() as u64;
+                (Box::new(Cursor::new(bytes)), size)
+            }
+        };
+        total += prefix.len() as u64 + size + 2;
         stream = Box::new(
             stream
                 .chain(Cursor::new(prefix))
@@ -231,7 +253,7 @@ pub fn open(s: &mut State, files: &[PathBuf]) {
         .then(|| s.images.as_ref().map(|images| images.file_thumbnail(path)))
         .flatten();
         Attachment {
-            path: path.clone(),
+            source: FileSource::Path(path.clone()),
             bytes: path.metadata().ok().map(|m| m.len()),
             thumbnail,
         }
@@ -291,6 +313,28 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         .placeholder("Paste a link to add", t.text_secondary.alpha(0.72))
         .color(t.text)
         .on_edit(|s: &mut State| &mut s.add.as_mut().unwrap().url)
+        .on_input_paste(|s: &mut State, content, _| {
+            if !content.files().is_empty() {
+                open(s, content.files());
+                return true;
+            }
+            let Some(image) = content.image() else {
+                return false;
+            };
+            let bytes: Arc<[u8]> = image.png().into();
+            let thumbnail = s
+                .images
+                .as_ref()
+                .map(|images| images.png_thumbnail(bytes.clone()));
+            let draft = s.add.as_mut().unwrap();
+            draft.error.clear();
+            draft.files.push(Attachment {
+                bytes: Some(bytes.len() as u64),
+                source: FileSource::Png(bytes),
+                thumbnail,
+            });
+            true
+        })
         .on_input_change(|s: &mut State, _| {
             let d = s.add.as_mut().unwrap();
             d.plugin = None;
@@ -392,12 +436,7 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
         } else {
             thumb.child(icons::icon(s, "FileText"))
         };
-        let name = f
-            .path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        let name = f.source.name().to_string_lossy().into_owned();
         let mut info = col().grow(1.).shrink().child(
             text(name)
                 .truncate()
