@@ -244,7 +244,8 @@ impl NoteEditor {
                                 .push(MarkRange::new(span.end..end, Mark::Color("#a3a3a3".into())));
                         }
                     }
-                    replacements.push((span, if done { "☑".into() } else { "☐".into() }));
+                    // The accessible checkbox is painted over this reserved space.
+                    replacements.push((span, "\u{2003}\u{2002}".into()));
                     None
                 }
                 _ => None,
@@ -999,7 +1000,7 @@ pub fn view_with<S: 'static>(
         body = body.line_widget(at, 0.1, rune::el().child(cb.absolute(0., -20.)));
     }
     for &at in &note.margins {
-        body = body.line_widget(at, 4., rune::el());
+        body = body.line_widget(at, 6., rune::el());
     }
     for reference in note.refs.in_text.iter().filter(|r| r.embed) {
         let child = match note.refs.records.get(&reference.key()) {

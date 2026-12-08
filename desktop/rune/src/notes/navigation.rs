@@ -123,7 +123,6 @@ pub fn open(s: &mut State, id: &str) {
         s.selected.cancel();
         s.detail = None;
         s.media = None;
-        s.note_nav.expanded.insert(id.into());
         s.note_nav.panel = Panel::Folder(id.into());
     } else {
         s.open_note(id)
@@ -324,6 +323,11 @@ pub fn sidebar(s: &State) -> El {
                 .hover_fill(t.card)
                 .child(crate::icons::icon(s, "Waypoints"))
                 .child(text("Graph").font(tok::type_::BODY).color(t.text))
+                .fill(if s.note_nav.browsing_graph() {
+                    t.card
+                } else {
+                    rune::Color::TRANSPARENT
+                })
                 .key("notes-graph")
                 .on_press(toggle_graph),
         );
@@ -480,7 +484,7 @@ fn folder_contents(s: &State, id: &str, width: f32) -> El {
                                 .color(t.text_secondary),
                         )
                         .child(
-                            text(field(p, "updatedAt").get(..10).unwrap_or("").to_owned())
+                            text(crate::library::date(field(p, "updatedAt")))
                                 .w(100.)
                                 .color(t.text_secondary),
                         );
@@ -700,27 +704,47 @@ fn graph_positions(graph: &Value, pages: &Value) -> HashMap<String, [f32; 2]> {
 
 fn graph(s: &State, width: f32, height: f32) -> El {
     let n = &s.note_nav;
-    let mut shell = col().w_full().gap(8.).child(
-        row()
-            .child(header("Graph").grow(1.))
-            .child(button("Fit", false, |s| {
-                s.note_nav.fit_graph();
-            }))
-            .child(button("Bookmarks", n.bookmarks, |s| {
-                s.note_nav.bookmarks = !s.note_nav.bookmarks;
-                toggle_graph(s);
-            })),
-    );
+    let theme = tok::theme(true);
+    let controls = row()
+        .gap(6.)
+        .items_center()
+        .pin(None, Some(8.), Some(8.), None)
+        .child(
+            rune_kit::Switch::new(n.bookmarks)
+                .flat()
+                .label("Bookmarks")
+                .on_toggle(|s: &mut State| {
+                    s.note_nav.bookmarks = !s.note_nav.bookmarks;
+                    toggle_graph(s);
+                })
+                .build(&rune_kit::Kit::neutral(true)),
+        )
+        .child(
+            el().size(28., 28.)
+                .center()
+                .radius(5.)
+                .hover_fill(theme.card)
+                .key("graph-fit")
+                .label("Fit graph")
+                .role("button")
+                .focusable(true)
+                .child(crate::icons::icon(s, "Maximize"))
+                .on_press(|s: &mut State| s.note_nav.fit_graph()),
+        );
+    let shell = el().w_full().h(height);
     let mut nodes: Vec<_> = n.graph["nodes"].as_array().into_iter().flatten().collect();
     nodes.extend(pages(s).filter(|p| folder(p)));
     if nodes.is_empty() {
-        return shell.child(header(if n.loading.is_pending() {
-            "Loading…"
-        } else {
-            "No pages yet"
-        }));
+        return shell
+            .center()
+            .child(header(if n.loading.is_pending() {
+                "Loading…"
+            } else {
+                "No pages yet"
+            }))
+            .child(controls);
     }
-    let (width, height) = (width.max(140.), (height - 44.).max(120.));
+    let (width, height) = (width.max(140.), height.max(120.));
     let radius = ((width - 104.) / n.graph_extent[0].max(1.))
         .min((height - 80.) / n.graph_extent[1].max(1.))
         .min(2.)
@@ -786,21 +810,34 @@ fn graph(s: &State, width: f32, height: f32) -> El {
         let (x, y) = points[id.as_str()];
         let bookmark = field(p, "kind") == "bookmark";
         let drag_id = id.clone();
+        let is_folder = folder(p);
+        let label_opacity = if is_folder {
+            1.
+        } else {
+            ((radius - 1.2) / 0.6).clamp(0., 1.)
+        };
+        let diameter = (if is_folder || bookmark { 10. } else { 8. }) * radius;
         let item = col()
+            .hover_group()
             .items_center()
             .child(
-                el().size(9., 9.)
-                    .radius(5.)
+                el().size(diameter, diameter)
+                    .radius(if is_folder || bookmark {
+                        diameter / 6.
+                    } else {
+                        diameter / 2.
+                    })
                     .fill(tok::theme(true).text_secondary),
             )
             .child(
                 text(label(p))
                     .font(tok::type_::LABEL)
-                    .max_lines(2)
-                    .color(tok::theme(true).text),
+                    .truncate()
+                    .group_opacity(label_opacity, 1.)
+                    .color(theme.text_secondary),
             )
-            .absolute(x - 50., y - 4.)
-            .w(100.)
+            .absolute(x - 82., y - diameter / 2.)
+            .w(164.)
             .key(format!("graph-node-{id}"))
             .drag_threshold(4.)
             .on_drag(move |s: &mut State, d, _| {
@@ -821,6 +858,5 @@ fn graph(s: &State, width: f32, height: f32) -> El {
             });
         canvas = canvas.child(item);
     }
-    shell = shell.child(canvas);
-    shell
+    shell.child(canvas).child(controls)
 }
