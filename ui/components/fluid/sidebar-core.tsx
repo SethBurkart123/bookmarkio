@@ -122,7 +122,7 @@ export function useSidebar(): SidebarContextValue {
 function useIsMobile(breakpoint: number): boolean {
   const [isMobile, setIsMobile] = useState<boolean | undefined>(undefined);
   useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${breakpoint - 1}px)`);
+    const mql = window.matchMedia(`(max-width: ${breakpoint}px)`);
     const onChange = () => setIsMobile(mql.matches);
     onChange();
     mql.addEventListener("change", onChange);

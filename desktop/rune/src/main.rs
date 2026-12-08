@@ -524,6 +524,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let scroll = ScrollSpec {
         stick_bottom: false,
     };
+    let window_width = cx.window_size().0;
+    let compact = window_width <= 768.;
+    let inset_border = window_width >= 768.;
+    let chrome = cx.chrome_insets();
+    let leading_chrome = if compact { chrome.leading } else { 0. };
     let header = col()
         .w_full()
         .px(8.)
@@ -635,7 +640,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
     }
     let sidebar = col()
-        .w(240.)
+        .w(if compact { 288. } else { 240. })
         .h_full()
         .child(header)
         .child(sidebar.grow(1.).shrink())
@@ -654,27 +659,48 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }),
         );
     let mut breadcrumb = notes::navigation::breadcrumb_bar(s);
-    let compact = cx.window_size().0 < 768.;
-    let bar_width = (cx.window_size().0 - if compact { 18. } else { 250. }).max(180.);
+    let sidebar_width = if compact { 0. } else { 240. };
+    let border = if inset_border { 1. } else { 0. };
+    let bar_width = (window_width - sidebar_width - 8. - 2. * border).max(180.);
+    let toolbar_width = (bar_width - leading_chrome - chrome.trailing).max(0.);
     if compact {
-        breadcrumb = row().child(
-            el().key("open-sidebar")
-                .label("Open sidebar")
-                .size(32., 32.)
-                .center()
-                .child(icons::icon(s, "LayoutList"))
-                .on_press(|s: &mut State| s.sidebar_open = true),
-        );
+        breadcrumb = row()
+            .items_center()
+            .gap(4.)
+            .child(
+                el().key("open-sidebar")
+                    .label("Open sidebar")
+                    .role("button")
+                    .focusable(true)
+                    .size(28., 28.)
+                    .center()
+                    .child(icons::icon(s, "PanelLeft"))
+                    .on_press(|s: &mut State| s.sidebar_open = true),
+            )
+            .child(breadcrumb.min_w(0.).shrink());
     }
     let browsing_folder = s.note_nav.folder_id().is_some();
-    let field_width = (bar_width - if browsing_folder { 540. } else { 312. }).clamp(96., 512.);
-    let side_width = ((bar_width - field_width - 48.) / 2.).max(0.);
-    let action_width = if browsing_folder {
-        if compact { 150. } else { 300. }
+    let has_crumbs = browsing_folder || s.note_id.is_some();
+    let leading_min = if has_crumbs {
+        100.
+    } else if compact {
+        28.
     } else {
-        side_width
+        0.
     };
-    let leading_width = (bar_width - field_width - action_width - 48.).max(0.);
+    let actions_min = if s.note_id.is_some() || s.note_nav.browsing_graph() {
+        0.
+    } else if browsing_folder {
+        if compact { 150. } else { 300. }
+    } else if s.mode == Mode::Grid {
+        216.
+    } else {
+        132.
+    };
+    let columns = (toolbar_width - 48.).max(0.);
+    let field_width = (columns - leading_min - actions_min).clamp(48., 512.);
+    let action_width = ((columns - field_width) / 2.).max(actions_min);
+    let leading_width = (columns - field_width - action_width).max(0.);
     let search = row()
         .key("search-box")
         .w(field_width)
@@ -769,7 +795,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             row()
                 .window_drag()
                 .h(48.)
-                .px(12.)
+                .pl(12. + leading_chrome)
+                .pr(12. + chrome.trailing)
                 .gap(12.)
                 .items_center()
                 .child(breadcrumb.w(leading_width).shrink().clip_rounded(0.))
@@ -883,10 +910,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .py(8.)
         .pr(8.)
-        .pl(if compact { 8. } else { 0. })
         .fill(rune::color::hex("#0d0d0d").unwrap());
     let mut drawer = None;
     if !compact {
+        if s.sidebar_open {
+            shell = shell.on_layout(|s: &mut State, _| s.sidebar_open = false);
+        }
         shell = shell.child(sidebar);
     } else if s.sidebar_open {
         let mut layer = Vec::new();
@@ -911,8 +940,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .h_full()
             .radius(12.)
             .clip_rounded(12.)
-            .padding(1.)
-            .border(1., t.card_border)
+            .padding(border)
+            .border(border, t.card_border)
             .fill(rune::color::hex("#171717").unwrap())
             .child(toolbar)
             .children(
@@ -922,10 +951,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             )
             .child(list),
     );
-    if compact && !cx.is_full_screen() {
-        // Reserve the standard title bar when the sidebar no longer sits under the traffic lights.
-        root = root.pt(cx.chrome_insets().height.max(32.));
-    }
     if let Some(drawer) = drawer {
         root = el()
             .w_full()
