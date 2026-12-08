@@ -305,6 +305,7 @@ impl Media {
             .role("group")
             .label("Video player")
             .focusable(true)
+            .on_mount(|_: &mut S, tx| tx.focus_when_shown("native-video", false))
             .w_full()
             .fill(color("#000000"));
         frame = if full {
