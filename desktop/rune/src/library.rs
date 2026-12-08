@@ -427,13 +427,11 @@ pub fn table_header(s: &State, width: f32) -> El {
     for (key, name, w) in columns(s, width) {
         let active = s.sort == key || s.sort.is_empty() && key == "posted";
         let sortable = matches!(key, "title" | "author" | "posted" | "saved");
-        let mut cell = row()
-            .w(w)
-            .h_full()
-            .items_center()
-            .px(10.)
-            .gap(4.)
-            .child(label(name, 13., 500., true));
+        let mut cell = row().w(w).h_full().items_center().px(12.).gap(4.);
+        if matches!(key, "posted" | "saved") {
+            cell = cell.child(el().grow(1.));
+        }
+        cell = cell.child(label(name, 13., 500., true));
         if active && sortable {
             cell = cell.child(label(if s.desc { "↓" } else { "↑" }, 11., 400., true));
         }
@@ -535,32 +533,35 @@ pub fn table_header(s: &State, width: f32) -> El {
         }
         header = header.child(cell);
     }
-    header.child(
-        el().key("table-columns")
-            .role("button")
-            .label("Columns")
-            .focusable(true)
-            .size(40., 32.)
-            .center()
-            .child(icons::icon(s, "ListFilter"))
-            .on_press_tx(|s: &mut State, tx| {
-                let menu = PopupMenu::new().items(COLUMNS.iter().map(|(key, name, _, _)| {
-                    PopupItem::new(*key, *name).checked(!s.library.layout.hidden.contains(*key))
-                }));
-                tx.popup_menu(menu, "table-columns", |s: &mut State, id, _| {
-                    if let Some(id) = id {
-                        if !s.library.layout.hidden.remove(id) {
-                            s.library.layout.hidden.insert(id.into());
+    header
+        .child(el().grow(1.))
+        .child(
+            el().key("table-columns")
+                .role("button")
+                .label("Columns")
+                .focusable(true)
+                .size(28., 28.)
+                .center()
+                .child(icons::icon(s, "SlidersHorizontal"))
+                .on_press_tx(|s: &mut State, tx| {
+                    let menu = PopupMenu::new().items(COLUMNS.iter().map(|(key, name, _, _)| {
+                        PopupItem::new(*key, *name).checked(!s.library.layout.hidden.contains(*key))
+                    }));
+                    tx.popup_menu(menu, "table-columns", |s: &mut State, id, _| {
+                        if let Some(id) = id {
+                            if !s.library.layout.hidden.remove(id) {
+                                s.library.layout.hidden.insert(id.into());
+                            }
+                            s.library.save();
                         }
-                        s.library.save();
-                    }
-                });
-            }),
-    )
+                    });
+                }),
+        )
+        .child(el().w(12.))
 }
 fn table_text(s: &State, key: &str, value: &str, muted: bool) -> El {
     let n = s.library.layout.lines.get(key).copied().unwrap_or(1);
-    let t = label(value, 14., 400., muted).min_w(0.).grow(1.);
+    let t = label(value, 13., 400., muted).min_w(0.).grow(1.);
     match n {
         1 => t.truncate(),
         0 => t.wrap(),
@@ -577,7 +578,11 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
         .items_center()
         .border_sides([0., 0., 1., 0.], rune::color::hex("#202020").unwrap());
     for (key, _, w) in columns(s, width) {
-        let mut cell = row().w(w).px(10.).items_center().gap(8.);
+        let mut cell = row()
+            .w(w)
+            .px(12.)
+            .items_center()
+            .gap(if key == "title" { 10. } else { 8. });
         cell = match key {
             "platform" => cell.child(icons::scope(s, field(v, "plugin"))),
             "title" => {
@@ -611,7 +616,7 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
                     .filter_map(Value::as_str)
                     .collect::<Vec<_>>()
                     .join(", "),
-                true,
+                false,
             )),
             "tags" => cell.child(tags(v)),
             _ => cell.child(
@@ -623,7 +628,7 @@ pub fn table_row(s: &State, v: &Value, width: f32) -> El {
                     }),
                     13.,
                     400.,
-                    true,
+                    false,
                 )
                 .w_full()
                 .align(Align::End),
