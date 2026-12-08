@@ -350,7 +350,11 @@ impl Media {
                 .center()
                 .child(text(message).color(tone("default")).wrap());
         }
-        let playback_action = if p.is_playing() { "Pause" } else { "Play" };
+        let playback_action = match p.state() {
+            PlayerState::Ended => "Replay",
+            PlayerState::Playing => "Pause",
+            _ => "Play",
+        };
         let toggle_player = p.clone();
         let full_state = c.fullscreen.clone();
         frame = frame.child(
