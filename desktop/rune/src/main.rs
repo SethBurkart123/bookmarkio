@@ -1631,7 +1631,7 @@ fn main() -> Result<(), String> {
                 }
                 return media.key(e, tx);
             }
-            if !tx.text_focused() && media.key(e, tx) {
+            if tx.focus_within("native-video") && !tx.text_focused() && media.key(e, tx) {
                 return true;
             }
         }
