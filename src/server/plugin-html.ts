@@ -28,6 +28,7 @@ export function webView(node: PluginNode): Html {
     case "image": body = html`<img${attrs} src="${node.src}" alt="${node.alt}" loading="lazy">`; break;
     case "svg": body = html`<span${attrs}>${new Html(node.svg ?? "")}</span>`; break;
     case "video": body = html`<video${attrs} src="${node.src}" poster="${node.poster}" controls preload="metadata"></video>`; break;
+    case "pdf": body = html`<iframe${attrs} src="${node.src}" title="${node.alt ?? "PDF"}"></iframe>`; break;
     case "audio": body = html`<audio${attrs} src="${node.src}" controls preload="none"></audio>`; break;
     case "disclosure": body = html`<details${attrs}><summary>${node.text}</summary>${children}</details>`; break;
     case "text": body = node.role === "heading" ? html`<h3${attrs}>${content}</h3>` : node.role === "time" ? html`<time${attrs}>${content}</time>` : html`<span${attrs}>${content}</span>`; break;

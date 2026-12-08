@@ -1,6 +1,6 @@
 /** Serializable plugin content, rendered by both desktop and browser clients. */
 export interface PluginNode {
-  kind: "row" | "column" | "overlay" | "text" | "image" | "svg" | "video" | "audio" | "button" | "disclosure";
+  kind: "row" | "column" | "overlay" | "text" | "image" | "svg" | "video" | "audio" | "pdf" | "button" | "disclosure";
   children?: PluginNode[];
   text?: string;
   src?: string;

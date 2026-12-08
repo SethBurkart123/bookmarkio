@@ -22,8 +22,14 @@ function cssRules(css: string) {
 const commonRules = cssRules(baseStyle);
 const pluginRules = new Map<string, CSSStyleRule[]>();
 
+const recent = new Map<string, { markup: string; css: string; media: string; node: PluginNode }>();
+
 /** Adapt installed markup-based plugins at the server boundary. Rune only receives native primitives. */
 export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "detail", css = ""): PluginNode {
+  const key = JSON.stringify([bookmark.id, view]);
+  const media = JSON.stringify(bookmark.attachments.map(a => [a.url, a.path]));
+  const previous = recent.get(key);
+  if (previous?.markup === markup.value && previous.css === css && previous.media === media) return previous.node;
   const { document } = parseHTML('<html><body><div class="plugin-body"></div></body></html>');
   const root = document.querySelector(".plugin-body")!;
   root.setAttribute("data-view", view);
@@ -84,6 +90,7 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
       return { ...props, kind: "svg", svg: svg.outerHTML };
     }
     const src = attr("src") ?? el.querySelector("source")?.getAttribute("src") ?? undefined;
+    if (tag === "iframe" && el.classList.contains("files-pdf")) return { ...props, kind: "pdf", src, alt: attr("title") };
     if (tag === "img") {
       const index = bookmark.attachments.findIndex(a => a.url === src || (a.path && "/media/" + a.path === src));
       const interactive = !el.closest("a,[data-play],button") && !el.classList.contains("avatar") && (px(attr("width")) ?? 100) >= 64;
@@ -135,5 +142,10 @@ export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "det
     }
     return { ...props, kind: tag === "button" && layout !== "overlay" ? "button" : layout, action: intent, children };
   }
-  return convert(root)!;
+  const node = convert(root)!;
+  if (markup.value.length < 64_000) {
+    if (recent.size >= 128 && !recent.has(key)) recent.delete(recent.keys().next().value!);
+    recent.set(key, { markup: markup.value, css, media, node });
+  }
+  return node;
 }
