@@ -945,6 +945,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else if s.note_id.is_some() {
         list = list.child(notes::view_with(
             &s.notes,
+            cx.window_size().0 < 640.,
+            |key| icons::icon(s, key),
             |s: &mut State| &mut s.notes,
             |v, compact| notes::embed(s, v, compact, (available - 96.).clamp(100., 624.)),
             |s, is_page, id| {
@@ -960,8 +962,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         list = timeline(s, list, width);
         if s.mode == Mode::Table {
             let mut table = el().grow(1.).shrink().min_h(0.).w_full().child(list.pin(
-            cx.window_size().0 < 640.,
-            |key| icons::icon(s, key),
                 Some(0.),
                 Some(0.),
                 Some(0.),
