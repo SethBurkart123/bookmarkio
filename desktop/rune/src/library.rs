@@ -5,7 +5,7 @@ pub use filters::{filter_button, filters, sidebar_tags, tag_mark};
 pub use keyboard::keyboard;
 use rune::prefs::Prefs;
 use rune::{Align, PopupItem, PopupMenu, SurfaceFit, TextStyle};
-use rune_kit::{ControlSize, Kit, Slider};
+use rune_kit::{headless::Slider, Kit};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -376,21 +376,30 @@ pub fn grid(s: &State, width: f32) -> El {
 }
 
 pub fn view_options(s: &State) -> El {
-    Slider::new("tile-size", s.library.layout.step as f32)
+    let step = s.library.layout.step.min(SIZES.len() - 1) as f32;
+    let center = 10. + step * 20.;
+    let track = el().size(78., 18.).radius(9.).clip_rounded(9.)
+        .border(1., tok::theme(true).card_border)
+        .child(el().w(center - 2.).h_full().fill(rune::color::hex("#1a1a1a").unwrap()));
+    let control = el().size(80., 32.).center()
+        .child(track)
+        .child(el().pin(Some(center - 8.), Some(8.), None, None)
+            .size(16., 16.).radius(8.).fill(rune::Color::WHITE))
+        .radius(9.).focus_ring(1., 1., tok::theme(true).text_secondary);
+    Slider::new("tile-size", step)
         .label("Tile size")
-        .hide_label()
-        .width(80.)
+        .content(control)
+        .knob_size(20.)
         .range(0. ..=3.)
         .step(1.)
         .keyboard_step(1.)
-        .control_size(ControlSize::Small)
         .on_change(|s: &mut State, n, done| {
             s.library.layout.step = n.round() as usize;
             if done {
                 s.library.save();
             }
         })
-        .build(&Kit::neutral(true))
+        .build()
         .help("Tile size")
 }
 
