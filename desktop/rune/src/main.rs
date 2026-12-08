@@ -1406,8 +1406,9 @@ fn main() -> Result<(), String> {
             match r {
                 Ok(v) => {
                     let listed = s.items.iter_mut().find(|post| post["id"] == v["id"]);
+                    let pending = s.pending_grid.as_mut().and_then(|items| items.iter_mut().find(|post| post["id"] == v["id"]));
                     let open = s.detail.as_mut().filter(|post| post["id"] == v["id"]);
-                    for post in listed.into_iter().chain(open) {
+                    for post in listed.into_iter().chain(pending).chain(open) {
                         for key in ["tags", "note"] {
                             post[key] = v[key].clone();
                         }
