@@ -352,7 +352,7 @@ pub fn grid(s: &State, width: f32) -> El {
                     },
                 )
                 .virtual_row_estimates(move |_: &State, i| estimates[i].1)
-                .virtual_overscan(1., 0.5)
+                .virtual_overscan(0.5, 0.2)
         }))
 }
 
