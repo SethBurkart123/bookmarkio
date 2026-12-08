@@ -346,3 +346,7 @@
 .plugin-body [data-play][data-error]::after {
   content: attr(data-error);
 }
+
+.plugin-body [data-plugin-overlay] > * {
+  grid-area: 1 / 1;
+}

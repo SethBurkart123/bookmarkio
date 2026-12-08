@@ -3,7 +3,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Plugin } from "../../src/contracts";
-import { html } from "../../src/contracts";
 import { importFile, parseChromium, type Entry } from "./bookmark-file";
 
 const text = (value: unknown) => typeof value === "string" ? value : "";
@@ -88,6 +87,6 @@ export function localBookmarks(id: string, name: string, site: string, family: "
           if (!!readingList === (feed.id === "Reading List")) yield { handoff: true, url, title, folder };
       }
     },
-    render: b => html`<a href="${b.url}">${b.title ?? b.url}</a>`, // previously imported bookmarks
+    render: b => ({ kind: "text", text: b.title ?? b.url, action: { kind: "link", url: b.url } }), // previously imported bookmarks
   };
 }

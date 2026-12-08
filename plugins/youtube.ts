@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { html, mediaSrc, NeedsAuth, type Bookmark, type Feed, type Item, type Plugin, type SyncContext } from "../src/contracts";
+import { label as caption, nodes, type PluginNode, mediaSrc, NeedsAuth, type Bookmark, type Feed, type Item, type Plugin, type SyncContext } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
 
 const origin = "https://www.youtube.com";
@@ -362,11 +362,11 @@ const ago = (date: Date) => {
   const [unit, size] = UNITS.find(([, size]) => Math.abs(seconds) >= size) ?? UNITS[5];
   return relative.format(Math.round(seconds / size), unit);
 };
-const download = html`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></svg>`;
-const thumbUp = (label: string) => html`<svg class="icon" viewBox="0 0 24 24" role="img" aria-label="${label}"><path d="M7 10v12" /><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" /></svg>`;
-// A link ends before trailing punctuation, as in "(see https://example.com)."
-const linked = (text: string) =>
-  text.split(/(https?:\/\/[^\s<>"]*[^\s<>"'.,:;!?)\]])/).map((part, i) => (i % 2 ? html`<a href="${part}">${part.replace(/^https?:\/\/(www\.)?/, "")}</a>` : part));
+const download = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 15V3 M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5"/></svg>';
+const thumbUp = (liked: boolean) => `<svg class="icon" viewBox="0 0 24 24" fill="${liked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.75"><path d="M7 10v12 M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>`;
+const linked = (text: string): PluginNode[] =>
+  text.split(/(https?:\/\/[^\s<>"]*[^\s<>"'.,:;!?)\]])/).map((part, i) =>
+    i % 2 ? { kind: "text", text: part.replace(/^https?:\/\/(www\.)?/, ""), action: { kind: "link", url: part } } : caption(part));
 
 export default {
   id: "youtube",
@@ -422,44 +422,51 @@ button.youtube-watch { width: 100%; padding: 0; border: 0; cursor: pointer; }
     const badge = m.isLive ? "LIVE" : m.isShort ? "Short" : m.durationText;
     const detail = view === "detail";
     const count = detail ? full : compact;
-    const views = m.viewCount != null && html`<span title="${full.format(m.viewCount)} views">${count.format(m.viewCount)} ${m.viewCount === 1 ? "view" : "views"}</span>`;
     const created = b.createdAt ? new Date(b.createdAt) : undefined;
-    // Older syncs stored the view count as publishedText on some rows.
-    const published = created && !isNaN(created.getTime())
-      ? html`<time datetime="${b.createdAt}">${detail ? day.format(created) : ago(created)}</time>`
-      : m.publishedText !== m.viewCountText && m.publishedText;
-    const liked = m.liked || b.collections.includes("Liked videos");
-    const likes = (liked || m.likeCount != null) && html`<span class="${liked && "youtube-liked"}">${thumbUp(liked ? "Liked" : "Likes")}<b>${m.likeCount ? count.format(m.likeCount) : ""}</b></span>`;
-    const facts = (views || published || likes) && html`<footer class="metrics">${views}${published && html`<span>${published}</span>`}${likes}</footer>`;
+    const published = created && !isNaN(created.getTime()) ? detail ? day.format(created) : ago(created)
+      : m.publishedText !== m.viewCountText ? m.publishedText : undefined;
+    const liked = !!(m.liked || b.collections.includes("Liked videos"));
+    const metrics = nodes(
+      m.viewCount != null && caption(`${count.format(m.viewCount)} ${m.viewCount === 1 ? "view" : "views"}`),
+      published ? { kind: "text", role: "time", text: published } : undefined,
+      (liked || m.likeCount != null) && {
+        kind: "row", style: { gap: 4, align: "center", tone: liked ? "negative" : "muted" }, children: nodes(
+          { kind: "svg", svg: thumbUp(liked), alt: liked ? "Liked" : "Likes", style: { width: 16, height: 16 } },
+          m.likeCount ? caption(count.format(m.likeCount)) : undefined),
+      });
+    const facts: PluginNode | undefined = metrics.length ? { kind: "row", className: "metrics",
+      style: { align: "center", wrap: true, gap: 16, tone: "muted", fontSize: detail ? 14 : 13 }, children: metrics } : undefined;
     const channel = b.author ?? m.channelHandle;
-    const imageSrc = image && stableThumbnail(mediaSrc(image));
-    const poster = html`${image && html`<img src="${imageSrc}" alt="" width="480" height="270" loading="lazy" />`}
-      ${badge && html`<span class="youtube-badge">${badge}</span>`}`;
-    // Played on YouTube: data-play="" keeps the thumbnail out of the app's image viewer (see Plugin.render).
-    const thumb = html`<div class="youtube-thumb" data-play="">${poster}</div>`;
-    const title = html`<h3 class="youtube-title" dir="auto">${b.title}</h3>`;
-    if (view === "card")
-      return html`<article class="youtube-card${m.unavailable ? " youtube-off" : ""}">
-        ${thumb}
-        <div class="youtube-info">${title}${channel && html`<p class="meta">${channel}</p>`}${facts}</div>
-      </article>`;
-    // The saved file plays here; an unsaved one downloads on click (data-play, through yt-dlp) and then plays.
-    const at = b.attachments.findIndex((a) => a.type === "video");
+    const src = image ? stableThumbnail(mediaSrc(image)) : undefined;
+    const at = b.attachments.findIndex(a => a.type === "video");
     const video = b.attachments[at];
-    const player = video?.path ? html`<div class="youtube-video"><video src="${mediaSrc(video)}" poster="${imageSrc}" width="1280" height="720" controls preload="metadata"></video></div>`
-      : video && !m.unavailable ? html`<button type="button" class="youtube-thumb youtube-watch" data-play="${at}" aria-label="Download and play ${b.title}">${poster}<span class="youtube-play">${download}Download</span></button>`
-      : html`<a class="youtube-watch" href="${b.url}" aria-label="Watch ${b.title}">${thumb}</a>`;
-    return html`<article class="youtube-detail${m.unavailable ? " youtube-off" : ""}">
-      ${player}
-      ${title}
-      ${channel && html`<div class="youtube-by">
-        ${m.channelAvatar && html`<img class="avatar" src="${m.channelAvatar}" alt="" width="40" height="40" loading="lazy" />`}
-        <div>${m.channelUrl ? html`<a href="${m.channelUrl}">${channel}</a>` : html`<b>${channel}</b>`}${m.subscribersText && html`<p class="meta">${m.subscribersText}</p>`}</div>
-      </div>`}
-      ${facts}
-      ${b.text && html`<p class="text" dir="auto">${linked(b.text)}</p>`}
-      ${!!b.transcript?.length && html`<details class="youtube-transcript"><summary>Transcript${m.autoCaptions && " (auto-generated)"}</summary>
-        ${b.transcript.map((c) => html`<p><time>${clock(c.start)}</time> <span dir="auto">${c.text}</span></p>`)}</details>`}
-    </article>`;
+    const playable = detail && video && !video.path && !m.unavailable;
+    const thumb: PluginNode = {
+      kind: "overlay", className: "youtube-thumb", style: { aspect: 16 / 9, radius: 12, background: "muted" },
+      action: playable ? { kind: "play", index: at } : detail ? { kind: "link", url: b.url } : undefined,
+      alt: detail ? (playable ? "Download and play " : "Watch ") + b.title : undefined,
+      children: nodes(src && { kind: "image", src, style: { aspect: 16 / 9, fit: "cover" } },
+        badge && { kind: "text", text: badge, className: "youtube-badge", style: { anchor: "bottom-right", fontSize: 12 } },
+        playable && { kind: "row", className: "youtube-play", style: { anchor: "center", align: "center", gap: 8 },
+          children: [{ kind: "svg", svg: download, style: { width: 18, height: 18 } }, caption("Download")] }),
+    };
+    const title: PluginNode = { kind: "text", role: "heading", text: b.title, className: "youtube-title",
+      style: { fontSize: detail ? 18 : 15, weight: detail ? 600 : 500, tone: m.unavailable ? "muted" : undefined, lines: detail ? undefined : 2 } };
+    if (!detail) return {
+      kind: "row", className: "youtube-card", style: { wrap: true, gap: 12 }, children: [thumb, {
+        kind: "column", className: "youtube-info", style: { grow: true },
+        children: nodes(title, channel && caption(channel, { tone: "muted", fontSize: 14 }), facts),
+      }],
+    };
+    const by: PluginNode | undefined = channel ? { kind: "row", className: "youtube-by", style: { gap: 12, align: "center" },
+      children: nodes(m.channelAvatar && { kind: "image", className: "avatar", src: m.channelAvatar, style: { width: 40, height: 40, radius: 20 } },
+        { kind: "column", children: nodes({ kind: "text", text: channel, style: { weight: 500 }, action: m.channelUrl ? { kind: "link", url: m.channelUrl } : undefined },
+          m.subscribersText && caption(m.subscribersText, { fontSize: 14, tone: "muted" })) }) } : undefined;
+    return { kind: "column", style: { gap: 12 }, children: nodes(
+      video?.path ? { kind: "video", src: mediaSrc(video), poster: src, style: { aspect: 16 / 9, radius: 12 } } : thumb,
+      title, by, facts, b.text && { kind: "text", className: "text", children: linked(b.text) },
+      !!b.transcript?.length && { kind: "disclosure", text: m.autoCaptions ? "Transcript (auto-generated)" : "Transcript",
+        children: b.transcript.map(c => ({ kind: "row", style: { gap: 8 }, children: [caption(clock(c.start), { tone: "muted" }), caption(c.text)] })) }),
+    };
   },
 } satisfies Plugin;

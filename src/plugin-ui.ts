@@ -1,0 +1,25 @@
+/** Serializable plugin content, rendered by both desktop and browser clients. */
+export interface PluginNode {
+  kind: "row" | "column" | "overlay" | "text" | "image" | "svg" | "video" | "audio" | "button" | "disclosure";
+  children?: PluginNode[];
+  text?: string;
+  src?: string;
+  poster?: string;
+  svg?: string;
+  alt?: string;
+  className?: string;
+  role?: "heading" | "time";
+  action?: { kind: "link" | "image" | "play" | "refresh" | "replies"; url?: string; index?: number };
+  style?: {
+    gap?: number; padding?: number; width?: number; height?: number; maxWidth?: number; maxHeight?: number; italic?: boolean; radius?: number;
+    border?: boolean; grow?: boolean; wrap?: boolean; align?: "start" | "center" | "end" | "stretch";
+    justify?: "start" | "center" | "end" | "between"; background?: "card" | "muted" | "accent" | "paper";
+    tone?: "default" | "muted" | "accent" | "positive" | "negative"; fontSize?: number; weight?: number;
+    anchor?: "center" | "bottom-left" | "bottom-right"; aspect?: number; fit?: "cover" | "contain"; lines?: number;
+  };
+}
+
+/** Ignore absent optional pieces when composing a layout, e.g. a post with no image. */
+export const nodes = (...children: (PluginNode | false | "" | null | undefined)[]): PluginNode[] =>
+  children.filter((child): child is PluginNode => !!child);
+export const label = (text: string, style?: PluginNode["style"]): PluginNode => ({ kind: "text", text, style });

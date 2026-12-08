@@ -4,7 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
-import { DEFAULT_MEDIA_POLICY, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
+import { DEFAULT_MEDIA_POLICY, Html, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type PluginNode, type Plugin, type SearchIndex, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
 import { enrichFirst } from "../enrich";
 import { ADDED, fileHandoff, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload, removeOrphanMedia } from "../media";
@@ -14,6 +14,7 @@ import { addSource, install, refresh, removeSource, sources, uninstall } from ".
 import { routes } from "../pages";
 import { routes as connectionRoutes } from "../connections";
 import { store, subscribe } from "../store";
+import { webView } from "./plugin-html";
 import { mcp } from "./mcp";
 
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
@@ -230,18 +231,25 @@ export function resume(deps: Deps, id: string) {
 }
 
 /** One bad plugin must not break the feed, so a missing plugin or a throwing render falls back to escaped text. */
-async function render(bookmarks: Bookmark[], view: "card" | "detail") {
+async function render(bookmarks: Bookmark[], view: "card" | "detail", native = false) {
   const plugins = new Map<string, Plugin | undefined>();
   for (const b of bookmarks)
     if (!plugins.has(b.plugin)) plugins.set(b.plugin, await loadPlugin(b.plugin).catch(() => undefined));
+  const adapt = native ? (await import("./plugin-views")).legacyView : undefined;
   return bookmarks.map((b) => {
-    let body: string;
+    const plugin = plugins.get(b.plugin);
+    let body: { ui?: PluginNode; html?: string };
     try {
-      body = String(plugins.get(b.plugin)!.render(b, view));
+      const rendered = plugin!.render(b, view);
+      const markup = typeof rendered === "string" ? new Html(rendered) : rendered;
+      body = adapt
+        ? { ui: markup instanceof Html ? adapt(markup, b, view, plugin?.css) : markup }
+        : { html: String(markup instanceof Html ? markup : webView(markup)) };
     } catch {
-      body = String(html`${b.title && html`<h3>${b.title}</h3>`}<p>${b.text}</p>`);
+      const fallback = html`${b.title && html`<h3>${b.title}</h3>`}<p>${b.text}</p>`;
+      body = adapt ? { ui: adapt(fallback, b, view) } : { html: String(fallback) };
     }
-    return { ...b, html: body, memberships: view === "detail" ? store.memberships(b.id) : undefined };
+    return { ...b, ...body, memberships: view === "detail" ? store.memberships(b.id) : undefined };
   });
 }
 
@@ -424,7 +432,7 @@ export function serve(deps: Deps, port = PORT) {
     const ids = hits?.map(h => h.id);
     const moments = new Map(hits?.map(h => [h.id, h.moments]));
     c.header("X-Total-Count", String(store.count({ ids, ...where })));
-    const cards = await render(store.bookmarks({ ids, ...where, offset, limit }), "card");
+    const cards = await render(store.bookmarks({ ids, ...where, offset, limit }), "card", c.req.query("format") === "native");
     return c.json(cards.map(card => ({ ...card, moments: moments.get(card.id) })));
   });
 
@@ -435,7 +443,7 @@ export function serve(deps: Deps, port = PORT) {
 
   app.get("/api/bookmarks/:id", async (c) => {
     if (c.req.query("view") !== "card") enrichFirst(c.req.param("id"));
-    return c.json((await render([bookmark(c.req.param("id"))], c.req.query("view") === "card" ? "card" : "detail"))[0]);
+    return c.json((await render([bookmark(c.req.param("id"))], c.req.query("view") === "card" ? "card" : "detail", c.req.query("format") === "native"))[0]);
   });
 
   app.patch("/api/bookmarks/:id", async (c) => {

@@ -1,0 +1,128 @@
+import { parseHTML } from "linkedom";
+import baseStyle from "../../ui/style.css" with { type: "text" };
+import type { Html, Bookmark } from "../contracts";
+import type { PluginNode } from "../plugin-ui";
+
+type Style = NonNullable<PluginNode["style"]>;
+function px(value?: string) {
+  const m = value?.trim().match(/^(\d*\.?\d+)(px|rem)?$/);
+  return m ? Number(m[1]) * (m[2] === "rem" ? 16 : 1) : undefined;
+}
+
+const textTags = new Set("a b code del em h1 h2 h3 h4 i label p pre small span strong time".split(" "));
+const skip = new Set(["style", "script", "source", "track", "summary"]);
+const alignments = { "flex-start": "start", "flex-end": "end", center: "center", stretch: "stretch", start: "start", end: "end" } as const;
+
+function cssRules(css: string) {
+  const { document } = parseHTML("<html></html>");
+  const sheet = document.createElement("style");
+  sheet.textContent = css;
+  return Array.from(sheet.sheet!.cssRules) as CSSStyleRule[];
+}
+const commonRules = cssRules(baseStyle);
+const pluginRules = new Map<string, CSSStyleRule[]>();
+
+/** Adapt installed markup-based plugins at the server boundary. Rune only receives native primitives. */
+export function legacyView(markup: Html, bookmark: Bookmark, view: "card" | "detail", css = ""): PluginNode {
+  const { document } = parseHTML('<html><body><div class="plugin-body"></div></body></html>');
+  const root = document.querySelector(".plugin-body")!;
+  root.setAttribute("data-view", view);
+  root.innerHTML = markup.value;
+  const styles = new Map<Element, Record<string, string>>();
+  if (!pluginRules.has(css)) pluginRules.set(css, cssRules(css));
+  for (const rule of [...commonRules, ...pluginRules.get(css)!]) {
+    if (!rule.selectorText || /:(?:hover|focus|active|before|after)|::/.test(rule.selectorText)) continue;
+    let matches;
+    try { matches = document.querySelectorAll(rule.selectorText); } catch { continue; }
+    for (const el of matches) {
+      const style = styles.get(el) ?? {};
+      for (let i = 0; i < rule.style.length; i++) {
+        const key = rule.style[i]!;
+        style[key] = rule.style.getPropertyValue(key);
+      }
+      styles.set(el, style);
+    }
+  }
+  function convert(node: Node): PluginNode | undefined {
+    if (node.nodeType === 3) {
+      const text = node.textContent ?? "";
+      return text.trim() || text === " " ? { kind: "text", text } : undefined;
+    }
+    if (node.nodeType !== 1) return;
+    const el = node as HTMLElement;
+    const tag = el.localName;
+    const css = styles.get(el) ?? {};
+    if (skip.has(tag) || css.display === "none" || el.hidden) return;
+    if (tag === "br") return { kind: "text", text: "\n" };
+    const attr = (key: string) => el.getAttribute(key) ?? undefined;
+    const color = css.color ?? "";
+    const background = css.background ?? "";
+    const style: Style = {
+      background: background.includes("--muted") ? "muted" : background.includes("--card") ? "card" : undefined,
+      grow: Number(css["flex-grow"]) > 0 || undefined,
+      gap: px(css.gap ?? css["column-gap"]), width: px(css.width), height: px(css.height),
+      maxHeight: px(css["max-height"]), italic: css["font-style"] === "italic" || undefined, maxWidth: px(css["max-width"]), padding: px(css.padding ?? css["padding-top"]), radius: px(css["border-radius"] ?? css["border-top-left-radius"]),
+      border: css.border && !css.border.startsWith("0") && css.border !== "none" ? true : undefined,
+      fontSize: px(css["font-size"]), weight: px(css["font-weight"]) ?? (/^(b|strong)$/.test(tag) ? 600 : undefined),
+      align: alignments[css["align-items"] as keyof typeof alignments],
+      justify: css["justify-content"] === "space-between" ? "between" : undefined,
+      wrap: css["flex-wrap"] === "wrap" || undefined,
+      tone: color.includes("muted-foreground") ? "muted" : (color.includes("brand") || color.includes("tag-blue")) ? "accent" : color.includes("red") ? "negative" : color.includes("green") ? "positive" : undefined,
+      anchor: css.position === "absolute" ? css.bottom ? (css.right ? "bottom-right" : "bottom-left") : "center" : undefined,
+      fit: css["object-fit"] === "contain" ? "contain" : css["object-fit"] === "cover" ? "cover" : undefined,
+      lines: px(css["-webkit-line-clamp"]),
+    };
+    const [aw, ah] = (css["aspect-ratio"] ?? "").split("/").map(Number);
+    if (aw && ah) style.aspect = aw / ah;
+    const props = { style, className: attr("class"), alt: attr("aria-label") ?? attr("alt") };
+    if (tag === "svg") {
+      const svg = el.cloneNode(true) as Element;
+      for (const key of ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin"])
+        if (!svg.hasAttribute(key) && css[key]) svg.setAttribute(key, css[key]!);
+      return { ...props, kind: "svg", svg: svg.outerHTML };
+    }
+    const src = attr("src") ?? el.querySelector("source")?.getAttribute("src") ?? undefined;
+    if (tag === "img") {
+      const index = bookmark.attachments.findIndex(a => a.url === src || (a.path && "/media/" + a.path === src));
+      const interactive = !el.closest("a,[data-play],button") && !el.classList.contains("avatar") && (px(attr("width")) ?? 100) >= 64;
+      if (!style.aspect && px(attr("width")) && px(attr("height"))) style.aspect = Number(attr("width")) / Number(attr("height"));
+      return { ...props, kind: "image", src, action: interactive ? { kind: "image", url: src, index: index >= 0 ? index : undefined } : undefined };
+    }
+    if (tag === "video" || tag === "audio") return { ...props, kind: tag, src, poster: attr("poster"), action: { kind: "play", url: src } };
+    const childNodes = Array.from(el.childNodes).flatMap(n =>
+      n.nodeType === 1 && styles.get(n as Element)?.display === "contents" ? Array.from(n.childNodes) : [n]);
+    const items = childNodes.flatMap(n => {
+      const child = convert(n);
+      return child ? [{ node: child, css: styles.get(n as Element) ?? {} }] : [];
+    });
+    const children = items.map(i => i.node);
+    const grid = css.display === "grid" && css["grid-template-columns"];
+    // Avatar + content grids place a single avatar across two rows, with an optional full-width context above.
+    if (grid && items.some(i => i.css["grid-column"] === "2")) {
+      const gutter = items.filter(i => i.css["grid-column"] === "1").map(i => i.node);
+      const content = items.filter(i => i.css["grid-column"] === "2").map(i => i.node);
+      if (gutter.length && content.length) {
+        const context = items.filter(i => i.css["grid-column"] !== "1" && i.css["grid-column"] !== "2").map(i => i.node);
+        const row: PluginNode = { kind: "row", style: { gap: style.gap, align: "start" },
+          children: [...gutter, { kind: "column", style: { grow: true, gap: 2 }, children: content }] };
+        return { ...props, kind: "column", children: [...context, row] };
+      }
+    }
+    const action = attr("data-action");
+    const play = attr("data-play");
+    const intent: PluginNode["action"] = action === "refresh" || action === "replies" ? { kind: action }
+      : play && /^\d+$/.test(play) ? { kind: "play", index: Number(play) }
+      : tag === "a" && attr("href") ? { kind: "link", url: attr("href") } : undefined;
+    const layout = css.display?.includes("flex") && css["flex-direction"] !== "column" || tag === "tr" || grid && children.length > 1 ? "row"
+      : Array.from(el.children).some(c => styles.get(c)?.position === "absolute") ? "overlay"
+      : textTags.has(tag) && children.every(n => n.kind === "text") ? "text" : "column";
+    if (layout === "column" && !style.gap) style.gap = Math.max(0, ...items.slice(1).map(i => px(i.css["margin-top"]) ?? 0)) || undefined;
+    if (layout === "overlay" && !style.aspect) style.aspect = children.find(n => n.kind === "image" || n.kind === "video")?.style?.aspect;
+    if (layout === "text" && children.length === 1 && children[0]?.text !== undefined && !children[0].style) {
+      return { ...props, kind: "text", action: intent, text: children[0].text };
+    }
+    if (tag === "details") return { ...props, kind: "disclosure", text: el.querySelector("summary")?.textContent ?? "Details", children };
+    return { ...props, kind: tag === "button" && layout !== "overlay" ? "button" : layout, action: intent, children };
+  }
+  return convert(root)!;
+}

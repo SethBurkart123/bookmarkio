@@ -1,3 +1,5 @@
+import type { PluginNode } from "./plugin-ui";
+export { nodes, label, type PluginNode } from "./plugin-ui";
 import type { Page as BrowserPage } from "playwright-core";
 
 export type AccountStatus = "idle" | "syncing" | "paused" | "needs_auth";
@@ -167,14 +169,14 @@ export interface Plugin {
   full?: string[];
   /**
    * "card" is the entry in the timeline; "detail" is the opened post with everything saved about it.
-   * Build with html`` so text is escaped. No scripts: use <details>, <video controls> and links for interaction.
+   * Return a PluginNode to compose native and web controls, or build legacy markup with html`` so text is escaped. No scripts: use <details>, <video controls> and links for interaction.
    * Media the app handles: a content <img>, bare or in a link to the image file, opens in the app's viewer (not .avatar, not
    * under 64 px wide). A video with no saved copy (no `path`) renders as its poster in an element with data-play="<attachment
    * index>" (a dark box when there is no poster); the app saves that file on click and plays it in place. data-play="" marks a
    * poster the app cannot play (it is a link elsewhere); images inside any [data-play] never open the viewer.
    * Detail only: <button data-action="refresh"> re-reads the post through fetch, data-action="replies" also with opts.replies.
    */
-  render(bookmark: Bookmark, view: "card" | "detail"): Html;
+  render(bookmark: Bookmark, view: "card" | "detail"): Html | PluginNode;
   css?: string;
   /** Its settings page: the app renders the fields and stores the values. */
   settings?: SettingField[];

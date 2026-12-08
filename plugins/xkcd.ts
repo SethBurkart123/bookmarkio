@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { html, mediaSrc, type Item, type LinkMeta, type Plugin } from "../src/contracts";
+import type { PluginNode } from "../src/plugin-ui";
+import { mediaSrc, type Item, type LinkMeta, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
 
 export type Meta = { num: number; alt: string; date?: string };
@@ -44,22 +45,18 @@ export default {
   name: "xkcd",
   site: "https://xkcd.com",
   fromUrl,
-  css: `
-.plugin-body .xkcd > * + * { margin-top: 8px; }
-.plugin-body .xkcd-title { display: flex; gap: 8px; align-items: baseline; font-size: 15px; font-weight: 600; }
-.xkcd-title > span { color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-weight: 500; }
-.plugin-body .xkcd img { display: block; max-width: 100%; height: auto; background: #fff; padding: 8px; border-radius: 8px; }
-.plugin-body[data-view="card"] .xkcd img { max-height: 320px; object-fit: contain; }
-.xkcd-alt { color: var(--muted-foreground); font-style: italic; }
-`,
   render(b, view) {
     const m = b.meta as Meta;
-    const picture = b.attachments.find((a) => a.type === "image");
-    return html`<article class="xkcd">
-      <h3 class="xkcd-title"><span>#${m.num}</span>${b.title}</h3>
-      ${picture && html`<img src="${mediaSrc(picture)}" alt="${m.alt}" loading="lazy" />`}
-      ${view === "detail" && m.alt && html`<p class="xkcd-alt">${m.alt}</p>`}
-      ${m.date && html`<time class="meta" datetime="${m.date}">${m.date}</time>`}
-    </article>`;
+    const picture = b.attachments.find(a => a.type === "image");
+    const children: PluginNode[] = [{
+      kind: "row", style: { gap: 8 }, children: [
+        { kind: "text", text: "#" + m.num, style: { weight: 500, tone: "muted" } },
+        { kind: "text", text: b.title, style: { weight: 600 } },
+      ],
+    }];
+    if (picture) children.push({ kind: "image", src: mediaSrc(picture), alt: m.alt, style: { fit: "contain", radius: 8, padding: 8, background: "paper", maxHeight: view === "card" ? 320 : undefined }, action: { kind: "image", url: mediaSrc(picture) } });
+    if (view === "detail" && m.alt) children.push({ kind: "text", text: m.alt, style: { tone: "muted", italic: true } });
+    if (m.date) children.push({ kind: "text", text: m.date, style: { fontSize: 14, tone: "muted" } });
+    return { kind: "column", style: { gap: 8 }, children };
   },
 } satisfies Plugin;
