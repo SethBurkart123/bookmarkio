@@ -1,7 +1,13 @@
 use super::*;
 
 pub(super) fn media(s: &Settings, policy: &Value, account: Option<&str>) -> El {
-    let mut out = section("Media");
+    let mut out = col()
+        .w_full()
+        .gap(1.)
+        .radius(12.)
+        .clip_rounded(12.)
+        .border(1., rune::color::hex("#343434").unwrap())
+        .fill(rune::color::hex("#343434").unwrap());
     for (key, label) in
         [("enabled", "Save media"), ("images", "Images"), ("videos", "Videos"), ("other", "Other files")]
     {
@@ -12,10 +18,16 @@ pub(super) fn media(s: &Settings, policy: &Value, account: Option<&str>) -> El {
             Some(id) => toggle(label, on, "PATCH", format!("api/accounts/{id}"), json!({"media":next})),
             None => toggle(label, on, "PUT", "api/media/policy".into(), next),
         };
-        out = out.child(control);
+        out = out.child(
+            control
+                .h(48.)
+                .radius(0.)
+                .pl(if key == "enabled" { 16. } else { 40. })
+                .disabled(key != "enabled" && !enabled(policy, "enabled")),
+        );
     }
     let key = format!("max-mb-{}", account.unwrap_or("storage"));
-    let mut limit = button(&format!("{} MB", policy["maxMb"].as_u64().unwrap_or_default()), false, {
+    let mut limit = button(&policy["maxMb"].as_u64().unwrap_or_default().to_string(), false, {
         let key = key.clone();
         let value = policy["maxMb"].as_u64().unwrap_or_default().to_string();
         move |s| {
@@ -23,6 +35,13 @@ pub(super) fn media(s: &Settings, policy: &Value, account: Option<&str>) -> El {
             s.settings.input = TextEdit::new(&value);
         }
     });
+    limit = limit
+        .w(64.)
+        .h(28.)
+        .radius(7.)
+        .border(1., rune::color::hex("#383838").unwrap())
+        .key(&key)
+        .label("Maximum file size in MB");
     if s.menu == key {
         let account = account.map(String::from);
         let policy = policy.clone();
@@ -47,14 +66,31 @@ pub(super) fn media(s: &Settings, policy: &Value, account: Option<&str>) -> El {
                 }
             });
     }
-    out.child(entry("Maximum file size", limit))
+    out = out.child(
+        entry("Skip files larger than", row().items_center().gap(6.).child(limit).child(heading("MB")))
+            .h(48.)
+            .radius(0.)
+            .pl(40.)
+            .disabled(!enabled(policy, "enabled")),
+    );
+    col().gap(8.).child(row().h(28.).items_center().pl(4.).child(heading("Media"))).child(out)
+}
+pub(super) fn bytes(n: u64) -> String {
+    let mut v = n as f64;
+    for unit in ["B", "KB", "MB", "GB"] {
+        if v < 1024. || unit == "GB" {
+            return format!("{} {unit}", if v >= 10. || unit == "B" { format!("{v:.0}") } else { format!("{v:.1}") });
+        }
+        v /= 1024.;
+    }
+    unreachable!()
 }
 
 pub(super) fn storage(s: &Settings) -> El {
     if s.stopped {
         return heading("Server stopped. You can close this window.");
     }
-    let mut pane = media(s, &s.data.policy, None);
+    let mut pane = col().gap(32.).child(media(s, &s.data.policy, None));
     if let Some(usage) = s.data.usage["accounts"].as_object().filter(|u| !u.is_empty()) {
         pane = pane.child(section("Disk usage"));
         for (id, n) in usage {

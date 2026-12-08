@@ -180,7 +180,7 @@ pub fn view(s: &State, d: &Draft, size: (f32, f32)) -> El {
             .gap(8.)
             .pl(20.)
             .pr(12.)
-            .py(12.)
+            .py(13.)
             .child(input)
             .child(attach)
             .child(save),

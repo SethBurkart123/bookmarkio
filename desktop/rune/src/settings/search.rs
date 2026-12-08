@@ -1,5 +1,24 @@
 use super::*;
 
+pub(super) fn engine_change(search: &Value, e: &Value, reranker: bool) -> (bool, Value) {
+    let id = field(e, "id");
+    let on = if !reranker { enabled(e, "enabled") } else { search["reranker"] == id };
+    let change = if !reranker {
+        let mut engines: Vec<_> = values(&search["engines"])
+            .iter()
+            .filter(|v| enabled(v, "enabled") && v["id"] != id)
+            .map(|v| v["id"].clone())
+            .collect();
+        if !on {
+            engines.push(e["id"].clone());
+        }
+        json!({"engines":engines})
+    } else {
+        json!({"reranker":if on {Value::Null}else{e["id"].clone()}})
+    };
+    (on, change)
+}
+
 pub(super) fn search(s: &Settings) -> El {
     let search = &s.data.search;
     let mut out = col().gap(5.);
@@ -12,20 +31,7 @@ pub(super) fn search(s: &Settings) -> El {
             if s.page != "search" && s.page != id {
                 continue;
             }
-            let on = if key == "engines" { enabled(e, "enabled") } else { search["reranker"] == id };
-            let change = if key == "engines" {
-                let mut engines: Vec<_> = values(&search[key])
-                    .iter()
-                    .filter(|v| enabled(v, "enabled") && v["id"] != id)
-                    .map(|v| v["id"].clone())
-                    .collect();
-                if !on {
-                    engines.push(e["id"].clone());
-                }
-                json!({"engines":engines})
-            } else {
-                json!({"reranker":if on {Value::Null}else{e["id"].clone()}})
-            };
+            let (on, change) = engine_change(search, e, key == "rerankers");
             out = out.child(toggle(field(e, "name"), on, "PUT", "api/search".into(), change));
             if s.page == "search" && key == "engines" && on {
                 let weight = e["weight"].as_f64().unwrap_or(1.);

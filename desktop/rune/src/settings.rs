@@ -209,31 +209,38 @@ fn title(label: &str) -> El {
 fn section(label: &str) -> El {
     col().gap(5.).pt(12.).child(heading(label))
 }
+fn nav_section(name: &str) -> El {
+    col().pt(18.).pb(4.).px(8.).child(heading(name))
+}
 fn nav(state: &State, name: &str, id: &str) -> El {
     let id = id.to_string();
     let key = format!("settings-tab-{id}");
     let icon = match id.as_str() {
-        "storage" => icons::icon(state, "Download"),
+        "storage" => icons::icon(state, "HardDrive"),
         "add-platform" | "add-search" => icons::icon(state, "Plus"),
         "search" | "semantic" | "keyword" | "fuzzy" | "cross-encoder" => icons::icon(state, "Search"),
         _ => icons::scope(state, &id),
     };
     let t = tok::theme(true);
-    let item = row()
-        .h(32.)
-        .w_full()
-        .px(8.)
-        .gap(10.)
-        .items_center()
-        .radius(7.)
-        .child(icon)
-        .child(text(name.to_string()).font(tok::type_::BODY).color(t.text));
-    (if state.settings.page == id { item.fill(t.card) } else { item }).key(key).on_press(move |s: &mut State| {
-        s.settings.select(&id);
-        if matches!(id.as_str(), "add-platform" | "add-search" | "connections" | "storage") {
-            s.settings.refresh(&s.base, false);
-        }
-    })
+    let item = row().h(32.).w_full().px(8.).gap(10.).items_center().radius(7.).child(icon).child(
+        text(name.to_string()).font(rune::TextStyle::new(13., 500.)).color(if state.settings.page == id {
+            t.text
+        } else {
+            t.text_secondary
+        }),
+    );
+    (if state.settings.page == id { item.fill(t.card).autofocus() } else { item })
+        .key(key)
+        .role("tab")
+        .label(name)
+        .focusable(true)
+        .focus_ring(1., 0., rune::color::hex("#477fc5").unwrap())
+        .on_press(move |s: &mut State| {
+            s.settings.select(&id);
+            if matches!(id.as_str(), "add-platform" | "add-search" | "connections" | "storage") {
+                s.settings.refresh(&s.base, false);
+            }
+        })
 }
 fn entry(name: &str, trailing: El) -> El {
     row()
@@ -254,13 +261,21 @@ fn action(label: &str, method: &'static str, path: String, payload: Value) -> El
     let key = format!("{method} {path} {label}");
     button(label, false, move |s| send(s, method, &path, payload.clone())).key(key).role("button").label(label)
 }
+fn switch_theme() -> Kit {
+    let mut kit = Kit::neutral(true);
+    kit.c.knob = rune::color::hex("#171717").unwrap();
+    kit.c.knob_on = kit.c.knob;
+    kit.c.bg_accent = rune::color::hex("#539eff").unwrap();
+    kit.c.layer_04 = rune::color::hex("#303030").unwrap();
+    kit
+}
 fn toggle(label: &str, on: bool, method: &'static str, path: String, payload: Value) -> El {
     let switch = Switch::new(on)
         .flat()
         .label(label)
         .hide_label()
         .on_toggle(move |s: &mut State| send(s, method, &path, payload.clone()))
-        .build(&Kit::neutral(true));
+        .build(&switch_theme());
     entry(label, switch.key(format!("settings-toggle-{label}")))
 }
 fn menu(s: &Settings, id: &str, name: &str) -> El {
@@ -306,22 +321,48 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
         .key("settings-navigation")
         .w((size.0 * 0.23).clamp(138., 240.))
         .h_full()
-        .padding(12.)
-        .gap(3.)
+        .px(12.)
+        .pt(24.)
+        .pb(12.)
+        .gap(2.)
         .scroll(scroll)
         .fill(rune::color::hex("#101010").unwrap())
-        .child(title("Settings"))
-        .child(section("App"))
+        .child(
+            row()
+                .h(40.)
+                .items_center()
+                .px(8.)
+                .child(text("Settings").font(rune::TextStyle::new(16., 600.)).color(tok::theme(true).text)),
+        )
+        .child(nav_section("App"))
         .child(nav(state, "Storage", "storage"))
         .child(nav(state, "AI connections", "connections"))
-        .child(section("Search"))
+        .child(nav_section("Search"))
         .child(nav(state, "Search", "search"));
-    let engines = values(&s.data.search["engines"]).iter().chain(values(&s.data.search["rerankers"]));
+    let mut engines: Vec<_> = ["engines", "rerankers"]
+        .into_iter()
+        .flat_map(|key| values(&s.data.search[key]).iter().map(move |e| (e, key == "rerankers")))
+        .map(|(e, r)| {
+            let (on, change) = search::engine_change(&s.data.search, e, r);
+            (e, on, change)
+        })
+        .collect();
+    engines.sort_by_key(|(e, on, _)| (!*on, field(e, "name").to_lowercase()));
     let mut name = s.page.clone();
-    for e in engines {
-        navlist = navlist.child(nav(state, field(e, "name"), field(e, "id")));
-        if s.page == field(e, "id") {
-            name = field(e, "name").into();
+    for (e, on, change) in engines {
+        let title = field(e, "name");
+        let id = field(e, "id");
+        let toggle = Switch::new(on)
+            .flat()
+            .label(format!("Use {title}"))
+            .hide_label()
+            .on_toggle(move |s: &mut State| send(s, "PUT", "api/search", change.clone()))
+            .build(&switch_theme());
+        navlist = navlist.child(
+            row().w_full().items_center().child(el().grow(1.).shrink().child(nav(state, title, id))).child(toggle),
+        );
+        if s.page == id {
+            name = title.into();
         }
     }
     navlist = navlist.child(nav(state, "Add search plugin", "add-search"));
@@ -356,7 +397,7 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
         if group != "Platforms" && grouped.is_empty() {
             continue;
         }
-        navlist = navlist.child(section(group));
+        navlist = navlist.child(nav_section(group));
         if group == "Platforms" {
             navlist = navlist.child(nav(state, "Add platform", "add-platform"));
         }
@@ -424,15 +465,37 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
         .grow(1.)
         .shrink()
         .h_full()
-        .padding(22.)
-        .gap(10.)
+        .padding(24.)
+        .gap(36.)
         .scroll(scroll)
         .child(
             row()
                 .w_full()
                 .items_center()
-                .child(title(&name).grow(1.))
-                .child(el().key("settings-close").role("button").label("Close settings").focusable(true).size(32.,32.).radius(16.).center().child(icons::icon(state,"X")).on_press(|s:&mut State|s.settings.visible = false)),
+                .gap(12.)
+                .child(el().size(40., 40.).radius(12.).center().border(1., rune::color::hex("#353535").unwrap()).child(
+                    if s.page == "storage" { icons::icon(state, "HardDrive") } else { icons::scope(state, &s.page) },
+                ))
+                .child({
+                    let mut text = col().grow(1.).child(title(&name));
+                    if s.page == "storage"
+                        && let Some(bytes) = s.data.usage["total"].as_u64()
+                    {
+                        text = text.child(heading(&format!("{} of media", storage::bytes(bytes))));
+                    }
+                    text
+                })
+                .child(
+                    el().key("settings-close")
+                        .role("button")
+                        .label("Close settings")
+                        .focusable(true)
+                        .size(32., 32.)
+                        .radius(16.)
+                        .center()
+                        .child(icons::icon(state, "X"))
+                        .on_press(|s: &mut State| s.settings.visible = false),
+                ),
         );
     if !s.error.is_empty() {
         body = body.child(heading(&s.error));
@@ -440,6 +503,10 @@ pub fn view(state: &State, size: (f32, f32)) -> El {
     if s.busy {
         body = body.child(heading("Saving…"));
     }
-    let panel = row().w((size.0 - 32.).clamp(1., 896.)).h((size.1 - 32.).clamp(1., 640.)).child(navlist).child(body.child(pane));
+    let panel = row()
+        .w((size.0 - 32.).clamp(1., 880.))
+        .h((size.1 - 32.).clamp(1., 640.))
+        .child(navlist)
+        .child(body.child(pane));
     dialog::show("settings", "Settings", "open-settings", col().center(), panel, false, |s| s.settings.visible = false)
 }
