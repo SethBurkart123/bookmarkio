@@ -80,7 +80,8 @@ struct State {
     facets_request: Latest<Result<Value, String>>,
     pages_request: Latest<Result<Value, String>>,
     plugins_request: Latest<Result<Value, String>>,
-    selected: Latest<Result<Value, String>>,
+    selected: Latest<Result<Value, detail::Error>>,
+    post_route: Option<(String, detail::Status)>,
     detail_refs: Latest<Result<Value, String>>,
     detail: Option<Value>,
     busy: bool,
@@ -147,7 +148,7 @@ impl State {
     }
     fn search(&mut self) {
         self.committed_query = self.query.text.trim().to_owned();
-        if self.note_nav.active() || self.note_id.is_some() || self.detail.is_some() {
+        if self.note_nav.active() || self.note_id.is_some() || self.post_route.is_some() {
             self.choose(self.scope.clone());
         } else {
             self.load(0)
@@ -155,35 +156,27 @@ impl State {
     }
     fn choose(&mut self, scope: String) {
         self.sidebar_open = false;
-        self.play_request.cancel();
-        self.playing = false;
-        self.selected.cancel();
+        self.close_detail();
         self.note_request.cancel();
-        self.media = None;
-        self.play_target = None;
         self.note_nav.close_panel();
         self.note_id = None;
         self.scope = scope;
-        self.detail = None;
         self.load(0);
     }
     fn open_note(&mut self, id: &str) {
         self.sidebar_open = false;
-        self.play_request.cancel();
-        self.playing = false;
-        self.selected.cancel();
-        self.media = None;
-        self.play_target = None;
+        self.close_detail();
         self.note_nav.close_panel();
         self.note_id = Some(id.into());
-        self.detail = None;
         let mut url = self.base.join("api/pages/").unwrap();
         url.path_segments_mut().unwrap().pop_if_empty().push(id);
         self.note_request.request(url, get);
     }
     fn close_detail(&mut self) {
         self.save_post_note();
+        self.post_route = None;
         self.selected.cancel();
+        self.detail_refs.cancel();
         self.play_request.cancel();
         self.playing = false;
         self.media = None;
@@ -322,8 +315,8 @@ impl State {
                     |(refresh, url, replies)| {
                         ureq::post(refresh.as_str())
                             .send_json(serde_json::json!({"replies":replies}))
-                            .map_err(|e| e.to_string())?;
-                        get(url)
+                            .map_err(|e| detail::Error::Refresh(e.to_string()))?;
+                        detail::fetch(url)
                     },
                 );
             }
@@ -331,6 +324,8 @@ impl State {
         }
     }
     fn open(&mut self, id: &str) {
+        self.save_post_note();
+        self.post_route = Some((id.to_owned(), detail::Status::Loading));
         self.play_request.cancel();
         self.playing = false;
         self.media = None;
@@ -340,7 +335,7 @@ impl State {
         let mut url = self.base.join("api/bookmarks/").unwrap();
         url.path_segments_mut().unwrap().pop_if_empty().push(id);
         url.set_query(Some("format=native&view=detail"));
-        self.selected.request(url, get);
+        self.selected.request(url, detail::fetch);
     }
 }
 fn button(label: &str, active: bool, action: impl Fn(&mut State) + 'static) -> El {
@@ -943,7 +938,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         560.
     };
-    let split = s.detail.is_some() && s.note_id.is_none() && wide;
+    let split = s.post_route.is_some() && s.note_id.is_none() && wide;
     let feed_width = if split && s.mode != Mode::Table {
         column
     } else {
@@ -1015,10 +1010,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 Some(0.),
                 Some(0.),
             ));
-            if let Some(v) = &s.detail
-                && wide
-            {
-                table = table.child(detail::view(s, v, pane_width).pin(
+            if s.post_route.is_some() && wide {
+                table = table.child(detail::view(s, pane_width).pin(
                     None,
                     Some(0.),
                     Some(0.),
@@ -1026,10 +1019,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ));
             }
             list = table;
-        } else if let Some(v) = &s.detail
-            && wide
-        {
-            let pane = detail::view(s, v, pane_width);
+        } else if s.post_route.is_some() && wide {
+            let pane = detail::view(s, pane_width);
             list = row()
                 .grow(1.)
                 .shrink()
@@ -1100,16 +1091,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     root = root
         .children(filter_layer)
         .children(search_menu::view(s, field_width));
-    if !wide && let Some(v) = &s.detail {
+    if !wide && let Some((id, _)) = &s.post_route {
         let mut layer = Vec::new();
-        let id = field(v, "id");
         rune_kit::headless::Dialog::new("post-sheet")
             .label("Post")
             .open(true)
-            .focus_return(id)
+            .focus_return(id.as_str())
             .scrim(el().fill(rune::Color::BLACK.alpha(0.4)))
             .layer_box(row().justify_end())
-            .content(detail::view(s, v, pane_width))
+            .content(detail::view(s, pane_width))
             .on_close(State::close_detail)
             .build(&mut layer);
         root = el()
@@ -1237,6 +1227,7 @@ fn main() -> Result<(), String> {
             more: false,
             error: String::new(),
         },
+            post_route: None,
         view,
     );
     spec.setup = Some(|s, w| {
@@ -1489,10 +1480,23 @@ fn main() -> Result<(), String> {
                     s.detail = Some(v);
                     s.refresh_detail_refs();
                 }
-                Err(e) => s.error = e,
+                Err(detail::Error::Removed) if s.detail.is_none() => s.close_detail(),
+                Err(detail::Error::Removed) => {
+                    s.detail = None;
+                    if let Some((_, status)) = &mut s.post_route {
+                        *status = detail::Status::Removed;
+                    }
+                }
+                Err(detail::Error::Failed) => {
+                    if let Some((_, status)) = &mut s.post_route {
+                        *status = detail::Status::Failed;
+                    }
+                }
+                Err(detail::Error::Refresh(error)) => s.error = error,
             }
         }
         dirty
+                    s.post_route = Some((field(&v, "id").to_owned(), detail::Status::Ready));
     });
     spec.on_key = Some(|s, e, tx| {
         if s.settings.visible || s.add.is_some() || s.sidebar_open {
@@ -1551,7 +1555,7 @@ fn main() -> Result<(), String> {
         }
         match &e.key {
             rune::Key::Escape if s.media.is_some() => s.media = None,
-            rune::Key::Escape if s.detail.is_some() => s.close_detail(),
+            rune::Key::Escape if s.post_route.is_some() => s.close_detail(),
             _ => return false,
         }
         true

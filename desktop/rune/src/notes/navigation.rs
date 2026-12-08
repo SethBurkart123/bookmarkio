@@ -222,9 +222,7 @@ pub fn open(s: &mut State, id: &str) {
     if id.is_empty() || find(s, id).is_some_and(folder) {
         s.note_id = None;
         s.note_request.cancel();
-        s.selected.cancel();
-        s.detail = None;
-        s.media = None;
+        s.close_detail();
         s.note_nav.show_folder(id);
     } else {
         s.open_note(id)
@@ -259,9 +257,7 @@ pub fn open_graph(s: &mut State) {
     if !s.note_nav.browsing_graph() {
         s.note_nav.graph_current = s.note_id.take();
         s.note_request.cancel();
-        s.selected.cancel();
-        s.detail = None;
-        s.media = None;
+        s.close_detail();
         s.note_nav.pan = [0.; 2];
         s.note_nav.zoom_log = 0.;
     }

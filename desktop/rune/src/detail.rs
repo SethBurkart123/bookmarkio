@@ -49,22 +49,70 @@ fn action(s: &State, icon: &str, key: &str, label: &str) -> El {
         .child(icons::icon(s, icon))
 }
 
-pub fn view(s: &State, v: &Value, width: f32) -> El {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Status {
+    Loading,
+    Ready,
+    Failed,
+    Removed,
+}
+
+pub enum Error {
+    Removed,
+    Failed,
+    Refresh(String),
+}
+
+pub fn fetch(url: Url) -> Result<Value, Error> {
+    ureq::get(url.as_str())
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(404) => Error::Removed,
+            _ => Error::Failed,
+        })?
+        .body_mut()
+        .with_config()
+        .limit(32 << 20)
+        .read_json()
+        .map_err(|_| Error::Failed)
+}
+
+pub fn view(s: &State, width: f32) -> El {
     let t = tok::theme(true);
+    let mut bar =
+        row().w_full().h(48.).px(16.).gap(6.).items_center().child(
+            action(s, "ChevronsRight", "detail-close", "Close").on_press(State::close_detail),
+        );
+    let pane = col()
+        .key("post-detail")
+        .label("Post")
+        .w(width)
+        .h_full()
+        .pl(1.)
+        .border_sides([0., 0., 0., 1.], t.card_border)
+        .fill(rune::color::hex("#202020").unwrap());
+    if let Some((id, Status::Failed)) = &s.post_route {
+        let id = id.clone();
+        bar = bar.child(button("Retry", false, move |s| s.open(&id)).key("detail-retry"));
+    }
+    let Some(v) = &s.detail else {
+        let pane = pane.child(bar.border_sides([0., 0., 1., 0.], t.card_border));
+        return if matches!(s.post_route, Some((_, Status::Removed))) {
+            pane.child(
+                el().padding(24.)
+                    .child(text("This post was removed with its account.").color(t.text_secondary)),
+            )
+        } else {
+            pane
+        };
+    };
     let url = field(v, "url").to_owned();
     let original = s
         .base
         .join(&url)
         .map(String::from)
         .unwrap_or_else(|_| url.clone());
-    let mut bar = row()
-        .w_full()
-        .h(48.)
-        .px(16.)
-        .gap(6.)
-        .items_center()
-        .child(action(s, "ChevronsRight", "detail-close", "Close").on_press(State::close_detail))
-        .child(icons::scope(s, field(v, "plugin")));
+    bar = bar.child(icons::scope(s, field(v, "plugin")));
     for c in v["collections"]
         .as_array()
         .into_iter()
@@ -261,14 +309,7 @@ pub fn view(s: &State, v: &Value, width: f32) -> El {
         )
     }
     .w(content_width);
-    let mut pane = col()
-        .key("post-detail")
-        .label("Post")
-        .w(width)
-        .h_full()
-        .pl(1.)
-        .border_sides([0., 0., 0., 1.], t.card_border)
-        .fill(rune::color::hex("#202020").unwrap())
+    let mut pane = pane
         .child(bar.border_sides([0., 0., 1., 0.], t.card_border))
         .child(
             col()

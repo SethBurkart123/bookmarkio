@@ -33,7 +33,7 @@ pub fn keyboard(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
             .as_ref()
             .and_then(|detail| s.items.iter().position(|v| v["id"] == detail["id"]))
     });
-    if tx.focused().is_some() && focused.is_none() && s.detail.is_none() {
+    if tx.focused().is_some() && focused.is_none() && s.post_route.is_none() {
         return false;
     }
     let direction = match &e.key {
