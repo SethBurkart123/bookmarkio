@@ -51,7 +51,7 @@ export function Keyboard() {
 const TRAY = [
   "inline-flex items-center gap-0.5 rounded-[10px] p-[3px] pb-1 outline-none",
   "bg-[#dcdcda] ring-1 ring-[#cfcfcd] ring-inset dark:bg-[#191919] dark:shadow-[inset_0_2px_3px_#000] dark:ring-[#2a2a2a]",
-  "focus-visible:ring-2 focus-visible:ring-ring aria-expanded:ring-2 aria-expanded:ring-ring",
+  "focus-visible:ring-2 focus-visible:ring-ring",
   "[&_kbd]:h-[22px] [&_kbd]:min-w-[22px] [&_kbd]:rounded-[7px] [&_kbd]:px-1.5 [&_kbd]:text-xs [&_kbd]:ring-0",
   "[&_kbd]:bg-linear-to-b [&_kbd]:from-[#f6f5f1] [&_kbd]:to-[#f1f0ec] [&_kbd]:text-[#2a2a2a] [&_kbd]:shadow-[inset_0_1px_0_#fff,0_1.5px_0_#c9c7c3]",
   "dark:[&_kbd]:from-[#272727] dark:[&_kbd]:to-[#1e1e1e] dark:[&_kbd]:text-[#e5e5e5] dark:[&_kbd]:shadow-[inset_0_1px_0_rgb(255_255_255/0.16),0_2px_0_#090909]",
@@ -73,7 +73,7 @@ function Row({ id, label, recording, why, onRecord }: { id: ActionId; label: str
         className={TRAY}
         aria-expanded={recording}
       >
-        {recording ? <span className="px-2 text-xs">Press keys</span> : keys ? <KeyCaps keys={formatShortcut(keys, mac)} className="gap-1" /> : <span className="px-2 text-muted-foreground text-xs">None</span>}
+        {recording ? <span className="inline-flex h-[22px] items-center px-2 text-muted-foreground text-xs motion-safe:animate-pulse">Press keys</span> : keys ? <KeyCaps keys={formatShortcut(keys, mac)} className="gap-1" /> : <span className="inline-flex h-[22px] items-center px-2 text-muted-foreground text-xs">None</span>}
       </button>
     </SettingRow>
   );
