@@ -1,11 +1,15 @@
-import { ChevronRightIcon, FileTextIcon, FolderIcon, FolderPlusIcon, PlusIcon } from "lucide-react";
-import { useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { ChevronRightIcon, FileTextIcon, FolderIcon, FolderPlusIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
+import { api } from "../api.ts";
+import { ConfirmPopup } from "../controls.tsx";
+import { IconButton } from "../detail.tsx";
 import type { View } from "../topbar.tsx";
 import { createPage, openPage, pageTitle, usePages } from "./pages.ts";
 import { Button } from "@/components/fluid/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
-import { DataTable, useDataTable, type ColumnDef } from "@/components/fluid/data-table";
+import { AlertDialog } from "@/components/ui/alert-dialog";
+import { DataTable, selectColumn, useDataTable, type ColumnDef } from "@/components/fluid/data-table";
 import { cn } from "@/lib/utils";
 
 const thisYear = new Date().getFullYear();
@@ -196,6 +200,7 @@ function Rows({ items, kids }: ListProps) {
 }
 
 const columns: ColumnDef<PageSummary & { path: string; count?: number }>[] = [
+  selectColumn(),
   { id: "icon", header: "", size: 40, enableResizing: false, cell: ({ row }) => <PageIcon p={row.original} /> },
   {
     id: "title",
@@ -212,10 +217,36 @@ function Table({ items, kids, path }: ListProps) {
   const data = useMemo(() => items.map((p) => ({ ...p, path, count: kids.get(p.id)?.length })), [items, kids, path]);
   // manualPagination: every row on one page, as the library's table (which pages through the server instead).
   const table = useDataTable({ data, columns, getRowId: (p) => p.id, manualPagination: true, enableSorting: false, enableColumnFilters: false, enableColumnPinning: false, enableHiding: false });
+  const picked = Object.keys(table.getState().rowSelection);
+  const [deleting, setDeleting] = useState(false);
+  // A folder takes its contents with it, so a picked page inside one may already be gone: its 404 is fine.
+  const remove = () => {
+    setDeleting(false);
+    table.resetRowSelection();
+    void Promise.allSettled(picked.map((id) => api("DELETE /api/pages/:id", { id })));
+  };
   return (
     // The library table's row marks: square, on the sidebar's surfaces.
-    <div className="flex h-full min-w-0 flex-col [&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden [&_.table-row-highlight]:max-w-full [&_.table-row-highlight]:rounded-none! [&_.table-row-highlight]:bg-sidebar-accent/50">
+    <div className="relative flex h-full min-w-0 flex-col [&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden [&_.table-row-highlight]:max-w-full [&_.table-row-highlight]:rounded-none! [&_.table-row-highlight]:bg-sidebar-accent/50">
       <DataTable table={table} fill resizeColumns onRowClick={(row) => openPage(row.id)} />
+      {picked.length > 0 && (
+        <div role="toolbar" aria-label="Selected notes" className="absolute inset-x-0 bottom-4 z-30 mx-auto flex w-fit items-center gap-0.5 rounded-full border bg-popover p-1 ps-4 shadow-lg">
+          <span className="me-2 whitespace-nowrap font-medium text-sm tabular-nums">{picked.length} selected</span>
+          <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="rounded-full hover:text-destructive-foreground" onClick={() => setDeleting(true)}>
+            Delete
+          </Button>
+          <IconButton label="Clear selection" onClick={() => table.resetRowSelection()}>
+            <XIcon />
+          </IconButton>
+        </div>
+      )}
+      <AlertDialog open={deleting} onOpenChange={setDeleting}>
+        <ConfirmPopup question={`Delete ${picked.length} ${picked.length === 1 ? "note" : "notes"}?`} description="Anything inside a folder goes with it.">
+          <Button variant="destructive" onClick={remove}>
+            Delete
+          </Button>
+        </ConfirmPopup>
+      </AlertDialog>
     </div>
   );
 }
