@@ -1,6 +1,4 @@
 import { tagSpelling } from "../../sync-server/tag-suggestions";
-import { viewParams } from "../../sync-server/view-query";
-import type { SmartView } from "../contracts";
 import { suggestions } from "../retention";
 import { exportLibrary } from "./export";
 import { resolve, sep } from "node:path";
@@ -36,7 +34,6 @@ const BookmarksQuery = z.object({
   q: z.string().optional(),
   plugin: z.string().optional(),
   collection: z.string().optional(),
-  customCollection: z.string().optional(),
   status: z.enum(["inbox", "archive"]).optional(),
   tag: z.array(z.string()).optional(),
   scope: z.array(z.string()).optional(),
@@ -294,8 +291,8 @@ export function serve(deps: Deps, port = PORT) {
     // The extension saves, tags and files bookmarks; it never needs MCP, plugins or accounts.
     const { method, path } = c.req;
     const extension = origin === EXTENSION && (
-      (method === "GET" && ["/api/facets", "/api/collections", "/api/bookmarks"].includes(path)) ||
-      (method === "POST" && (path === "/api/bookmarks" || path === "/api/bookmarks/bulk" || /^\/api\/bookmarks\/[^/]+\/clips$/.test(path))) ||
+      (method === "GET" && ["/api/facets", "/api/bookmarks"].includes(path)) ||
+      (method === "POST" && (path === "/api/bookmarks" || /^\/api\/bookmarks\/[^/]+\/clips$/.test(path))) ||
       (method === "PATCH" && /^\/api\/bookmarks\/[^/]+$/.test(path))
     );
     if (origin !== undefined && origin !== `http://${host}` && !extension) return c.json({ error: "Forbidden origin" }, 403);
@@ -472,90 +469,18 @@ export function serve(deps: Deps, port = PORT) {
     return c.json({});
   });
 
-  const collectionName = z.object({ name: z.string().trim().min(1).max(256) });
-  type ViewRow = Omit<SmartView, "count">;
-  const counted = async (row: ViewRow) => {
-    const { q, ...where } = bookmarkQuery(viewParams(row.query));
-    const ids = q ? (await deps.index.search(q, 200)).map(hit => hit.id) : undefined;
-    return { ...row, count: store.count({ ...where, ids }) };
-  };
-  app.get("/api/views", async c => c.json(await Promise.all(db.query<ViewRow, []>(
-    "SELECT * FROM smart_views ORDER BY name COLLATE NOCASE,id").all().map(counted))));
-  app.post("/api/views", async c => {
-    const { name, query } = await body(c, collectionName.extend({ query: z.string().max(8192) }));
-    const view = await counted({ id: crypto.randomUUID(), name, query });
-    db.query("INSERT INTO smart_views VALUES (?,?,?)").run(view.id, name, query);
-    emit({ type: "views" });
-    return c.json(view);
-  });
-  app.patch("/api/views/:id", async c => {
-    const { name } = await body(c, collectionName);
-    const row = db.query<ViewRow, [string,string]>("UPDATE smart_views SET name=? WHERE id=? RETURNING *").get(name, c.req.param("id"));
-    if (!row) throw new HTTPException(404, { message: "Unknown view" });
-    emit({ type: "views" });
-    return c.json(await counted(row));
-  });
-  app.delete("/api/views/:id", c => {
-    if (!db.query("DELETE FROM smart_views WHERE id=?").run(c.req.param("id")).changes)
-      throw new HTTPException(404, { message: "Unknown view" });
-    emit({ type: "views" });
-    return c.json({});
-  });
-  const requireCollection = (id: string) => {
-    if (!db.query("SELECT 1 FROM custom_collections WHERE id=?").get(id))
-      throw new HTTPException(404, { message: "Unknown collection" });
-  };
-  app.get("/api/collections", c => c.json(store.customCollections()));
-  app.post("/api/collections", async c => {
-    const { name } = await body(c, collectionName);
-    const id = crypto.randomUUID();
-    db.query("INSERT INTO custom_collections VALUES (?,?)").run(id, name);
-    emit({ type: "collections" });
-    return c.json({ id, name, count: 0 });
-  });
-  app.patch("/api/collections/:id", async c => {
-    const { name } = await body(c, collectionName);
-    const id = c.req.param("id");
-    requireCollection(id);
-    db.query("UPDATE custom_collections SET name=? WHERE id=?").run(name, id);
-    emit({ type: "collections" });
-    return c.json({ id, name, count: store.count({ customCollection: id }) });
-  });
-  app.delete("/api/collections/:id", c => {
-    const id = c.req.param("id");
-    requireCollection(id);
-    db.transaction(() => {
-      for (const b of store.bookmarks({ customCollection: id })) {
-        b.customCollections = b.customCollections!.filter(member => member !== id);
-        store.saveBookmark(b);
-      }
-      db.query("DELETE FROM custom_collections WHERE id=?").run(id);
-    }).immediate();
-    emit({ type: "collections" });
-    return c.json({});
-  });
-
   const bulkSchema = z.object({
-    ids: z.array(z.string().min(1)).min(1), addCollection: z.string().min(1).optional(),
-    removeCollection: z.string().min(1).optional(), archived: z.boolean().optional(),
+    ids: z.array(z.string().min(1)).min(1), archived: z.boolean().optional(),
     addTags: z.array(z.string()).optional(), removeTags: z.array(z.string()).optional(), delete: z.boolean().optional(),
-  }).strict().refine(p => p.delete || p.archived !== undefined || p.addCollection || p.removeCollection || p.addTags?.length || p.removeTags?.length, "Missing bookmark action");
+  }).strict().refine(p => p.delete || p.archived !== undefined || p.addTags?.length || p.removeTags?.length, "Missing bookmark action");
   const bulkEdit = async (patch: z.infer<typeof bulkSchema>) => {
     const items = db.transaction(() => {
-      if (patch.addCollection) requireCollection(patch.addCollection);
-      if (patch.removeCollection) requireCollection(patch.removeCollection);
       const items = [...new Set(patch.ids)].map(bookmark);
       const tags = patch.addTags || patch.removeTags ? tagEditor() : undefined;
       for (const b of items) {
         if (patch.delete) {
           store.deleteBookmark(b);
           continue;
-        }
-        if (patch.addCollection || patch.removeCollection) {
-          const collections = new Set(b.customCollections);
-          if (patch.removeCollection) collections.delete(patch.removeCollection);
-          if (patch.addCollection) collections.add(patch.addCollection);
-          b.customCollections = [...collections];
         }
         if (patch.archived !== undefined) b.archived = patch.archived;
         tags?.(b, patch);
@@ -587,8 +512,6 @@ export function serve(deps: Deps, port = PORT) {
   });
   app.post("/api/bookmarks/bulk", async c => {
     const patch = await body(c, bulkSchema);
-    if (c.req.header("origin") === EXTENSION && (patch.ids.length !== 1 || !(patch.addCollection || patch.removeCollection) || Object.keys(patch).length !== 2))
-      throw new HTTPException(403, { message: "The extension can only file one bookmark" });
     return c.json(await bulkEdit(patch));
   });
   app.delete("/api/bookmarks/:id", async c => {

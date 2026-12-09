@@ -32,6 +32,7 @@ db.run("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NO
 
 db.run("CREATE TABLE IF NOT EXISTS smart_views (id TEXT PRIMARY KEY, name TEXT NOT NULL, query TEXT NOT NULL)");
 db.run("CREATE TABLE IF NOT EXISTS custom_collections (id TEXT PRIMARY KEY, name TEXT NOT NULL)");
+db.run("CREATE TABLE IF NOT EXISTS pending_tag_deletions (name TEXT PRIMARY KEY)");
 db.run("CREATE TABLE IF NOT EXISTS deleted_bookmarks (id TEXT PRIMARY KEY, wire TEXT NOT NULL, deleted_at INTEGER NOT NULL)");
 db.run("CREATE INDEX IF NOT EXISTS deleted_bookmarks_by_wire ON deleted_bookmarks(wire)");
 db.run("CREATE INDEX IF NOT EXISTS deleted_by_wire ON deleted_bookmarks(wire)");
@@ -83,7 +84,7 @@ const inScope = `EXISTS (SELECT 1 FROM memberships m, json_each(?) s
     (json_extract(s.value, '$[1]') = '${DOWNLOADED}' AND m.plugin = b.plugin AND ${downloaded})))`;
 
 type BookmarkQuery = {
-  customCollection?: string; status?: "inbox" | "archive";
+  status?: "inbox" | "archive";
   ownerId?: string; // the content owner, for media and signed-in reads
   accountId?: string; plugin?: string; collection?: string; tag?: string | string[]; url?: string; author?: string; ids?: string[]; sort?: BookmarkSort; dir?: "asc" | "desc"; partial?: boolean;
   /** "<plugin>" or "<plugin>/<collection>": a bookmark in any of them. */
@@ -117,10 +118,6 @@ function filter(q: BookmarkQuery) {
   if (q.status) {
     where.push("coalesce(json_extract(b.doc, '$.archived'),0) = ?");
     params.push(Number(q.status === "archive"));
-  }
-  if (q.customCollection) {
-    where.push(hasValue("customCollections"));
-    params.push(q.customCollection);
   }
   if (q.ownerId) {
     where.push("b.account_id = ?");
@@ -193,10 +190,8 @@ function filter(q: BookmarkQuery) {
 }
 
 export const store = {
-  customCollections() {
-    return db.query<{ id: string; name: string; count: number }, []>(`SELECT c.id,c.name,coalesce(n.count,0) AS count FROM custom_collections c
-      LEFT JOIN (SELECT m.value AS id,count(*) AS count FROM bookmarks b,json_each(b.doc,'$.customCollections') m GROUP BY m.value) n
-      ON c.id=n.id ORDER BY c.name COLLATE NOCASE,c.id`).all();
+  markTagDeleted(name: string) {
+    db.query("INSERT OR IGNORE INTO pending_tag_deletions VALUES (?)").run(name);
   },
 
   deleted(plugin: string, externalId: string) {

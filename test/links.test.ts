@@ -410,7 +410,7 @@ test("MCP refresh_bookmark", async () => {
   await client.close();
 }, 60_000);
 
-test("the extension files a saved bookmark and appends a selected passage once", async () => {
+test("the extension saves a bookmark and appends a selected passage once", async () => {
   const origin = "chrome-extension://dihoimbggeggklbfncdidllenhhdlkhj";
   const request = (path: string, body?: unknown, from = origin) => fetch(server.url + path, {
     method: body === undefined ? "GET" : "POST", headers: { Origin: from, "Content-Type": "application/json" },
@@ -421,26 +421,19 @@ test("the extension files a saved bookmark and appends a selected passage once",
   const saved = (await json(await request("/api/bookmarks", { ...input, note: "My original note" }))).body;
   expect(saved.collections).toEqual([ADDED, "Reading"]);
   expect((await json(await request("/api/bookmarks", input))).body.id).toBe(saved.id);
-  const collection = (await json(await post("/api/collections", { name: "Extension reading" }))).body;
-  expect((await json(await request("/api/collections"))).body).toContainEqual(collection);
-  const bulk = { ids: [saved.id], addCollection: collection.id };
   const path = "/api/bookmarks/" + encodeURIComponent(saved.id);
   const passage = { text: "A selected passage", destination: { kind: "bookmark" } };
   for (let i = 0; i < 2; i++) {
-    expect((await request("/api/bookmarks/bulk", bulk)).status).toBe(200);
     const clipped = await request(path + "/clips", passage);
     expect(clipped.status, await clipped.text()).toBe(200);
   }
   const matches = (await json(await request("/api/bookmarks?url=" + encodeURIComponent(input.url)))).body;
   expect(matches).toHaveLength(1);
   const [bookmark] = matches;
-  expect(bookmark.customCollections).toEqual([collection.id]);
   expect(bookmark.note).toStartWith("My original note\n\n> A selected passage");
   expect(bookmark.note.match(/A selected passage/g)).toHaveLength(1);
-  expect((await request("/api/bookmarks/bulk", { ids: [saved.id], removeCollection: collection.id })).status).toBe(200);
   expect((await request(path + "/clips", { ...passage, destination: { kind: "page", id: "private" } })).status).toBe(403);
-  expect((await request("/api/bookmarks/bulk", { ...bulk, delete: true })).status).toBe(403);
-  expect((await request("/api/collections", { name: "Rejected" })).status).toBe(403);
+  expect((await request("/api/bookmarks/bulk", { ids: [saved.id], delete: true })).status).toBe(403);
   expect((await request("/mcp")).status).toBe(403);
   expect((await request("/api/accounts")).status).toBe(403);
 });
