@@ -45,6 +45,9 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
   const [reloading, setReloading] = useState<string>(); // the id being reloaded, so switching posts doesn't spin the next one
   const [failed, setFailed] = useState<string>(); // the id whose load failed; the previous post stays meanwhile
   const [attempt, setAttempt] = useState(0);
+  // Tag changes the server hasn't answered, in click order. They show over the post's saved tags, so a click lands at once and a failure takes back only itself.
+  const [pending, setPending] = useState<{ id: string; edit: Edit }[]>([]);
+  const queue = useRef<Promise<void>>(Promise.resolve());
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const [main, setMain] = useState<HTMLDivElement | null>(null);
   const shown = b?.id === id;
@@ -107,6 +110,21 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
   const saved = (next: Bookmark) => {
     setB((prev) => (prev?.id === next.id ? { ...prev, ...next } : prev));
     onSaved(next);
+  };
+  const shownTags = pending.reduce((post, p) => (p.id === post.id ? applyEdit(post, p.edit) : post), b).tags;
+  // Sent one at a time, so the server applies them in click order and each answer is newer than the last.
+  const retag = (next: string[]) => {
+    const op = { id: b.id, edit: { addTags: next.filter((t) => !shownTags.includes(t)), removeTags: shownTags.filter((t) => !next.includes(t)) } };
+    setPending((all) => [...all, op]);
+    queue.current = queue.current.then(async () => {
+      try {
+        saved(await api("PATCH /api/bookmarks/:id", { id: op.id, body: op.edit }));
+      } catch (e) {
+        toastManager.add({ type: "error", title: (e as Error).message });
+      } finally {
+        setPending((all) => all.filter((p) => p !== op));
+      }
+    });
   };
   const change = (e: Edit) => void bulk({ ids: [b.id], ...e }).then(() => saved(applyEdit(b, e)));
   const copy = () =>
@@ -199,13 +217,10 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
             <Group label="Tags">
               <TagPicker
                 id="tags"
-                value={b.tags}
+                value={shownTags}
                 tags={tags}
                 // Sent as a change, so a tag another writer added since this view loaded stays.
-                onChange={(next) => {
-                  const body = { addTags: next.filter((t) => !b.tags.includes(t)), removeTags: b.tags.filter((t) => !next.includes(t)) };
-                  void api("PATCH /api/bookmarks/:id", { id: b.id, body }).then(saved);
-                }}
+                onChange={retag}
               />
             </Group>
             <Group label="Collections">
