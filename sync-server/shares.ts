@@ -11,9 +11,9 @@ export function shareTarget(row: Pick<Row,"kind"|"plugin"|"collection"|"targetId
   return row.kind === "source" ? { kind: row.kind, plugin: row.plugin, collection: row.collection } : { kind: row.kind, id: row.targetId };
 }
 
-function field(value: unknown, key: string, max: number) {
+function field(value: unknown, key: string, max: number, trim = true) {
   if (typeof value !== "string" || value.length > max || value.includes("\0")) throw new WriteError(400, "Invalid " + key);
-  return value.trim();
+  return trim ? value.trim() : value;
 }
 
 function options(body: Body, prior?: Row) {
@@ -28,8 +28,7 @@ function options(body: Body, prior?: Row) {
 
 export function shareStore(db: Database, checkLimit?: (owner:number) => void) {
   db.transaction(() => {
-    if (db.query("SELECT 1 FROM pragma_table_info('shares') WHERE name='kind'").get()) return;
-    db.exec(`
+    if (!db.query("SELECT 1 FROM pragma_table_info('shares') WHERE name='kind'").get()) db.exec(`
       ALTER TABLE shares RENAME TO legacy_shares;
       CREATE TABLE shares (id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users, kind TEXT NOT NULL,
         plugin TEXT NOT NULL, collection TEXT NOT NULL, targetId TEXT NOT NULL,
@@ -40,13 +39,25 @@ export function shareStore(db: Database, checkLimit?: (owner:number) => void) {
       DROP TABLE legacy_shares;
       CREATE UNIQUE INDEX share_slug ON shares(slug COLLATE NOCASE) WHERE slug<>'';
     `);
+    // Retired URLs must never be reassigned to a different publication.
+    db.exec(`CREATE TABLE IF NOT EXISTS retired_share_urls (key TEXT PRIMARY KEY COLLATE NOCASE);
+      CREATE TRIGGER IF NOT EXISTS retire_share_url BEFORE DELETE ON shares WHEN old.kind IN ('custom','tag') BEGIN
+        INSERT OR IGNORE INTO retired_share_urls VALUES(old.id);
+        INSERT OR IGNORE INTO retired_share_urls SELECT old.slug WHERE old.slug<>'';
+      END;
+      CREATE TRIGGER IF NOT EXISTS retire_share_slug BEFORE UPDATE OF slug ON shares
+        WHEN old.kind='tag' AND old.slug<>'' AND old.slug<>new.slug BEGIN
+        INSERT OR IGNORE INTO retired_share_urls VALUES(old.slug);
+      END;
+      DELETE FROM shares WHERE kind='custom';`);
   }).immediate();
 
   const owned = db.query<Row,[number,string]>("SELECT * FROM shares WHERE owner=? AND id=?");
   const lookup = db.query<Row,[string,string]>("SELECT * FROM shares WHERE id=? OR (slug<>'' AND slug=? COLLATE NOCASE)");
   const dto = ({ owner: _owner, includeNotes, ...row }: Row) => ({ ...row, includeNotes: Boolean(includeNotes), url: "/s/" + (row.slug || row.id) });
+  const retired = db.query("SELECT 1 FROM retired_share_urls WHERE key=?");
   function ensureSlug(slug: string, id: string) {
-    if (slug && db.query("SELECT 1 FROM shares WHERE id<>? AND (lower(id)=? OR slug=? COLLATE NOCASE)").get(id,slug,slug))
+    if (slug && (retired.get(slug) || db.query("SELECT 1 FROM shares WHERE id<>? AND (lower(id)=? OR slug=? COLLATE NOCASE)").get(id,slug,slug)))
       throw new WriteError(409,"Share slug already in use");
   }
   return {
@@ -54,20 +65,23 @@ export function shareStore(db: Database, checkLimit?: (owner:number) => void) {
     lookup: (key: string) => lookup.get(key,key),
     create: db.transaction((owner: number, body: Body) => {
       const kind = body.kind ?? "source";
-      if (kind !== "source" && kind !== "custom" && kind !== "page") throw new WriteError(400,"Invalid share kind");
+      if (kind !== "source" && kind !== "tag" && kind !== "page") throw new WriteError(400,"Invalid share kind");
       const plugin = kind === "source" ? field(body.plugin,"plugin",512) : "";
       const collection = kind === "source" ? field(body.collection,"collection",2048) : "";
-      const targetId = kind === "source" ? "" : field(body.targetId,"targetId",2048);
+      const targetId = kind === "source" ? "" : field(body.targetId,"targetId",2048,kind !== "tag");
       if (kind === "source" ? !plugin || !collection : !targetId) throw new WriteError(400,"Missing share target");
-      const target = shareTarget({ kind, plugin, collection, targetId });
-      if (!projectShare(db,owner,target,false)) throw new WriteError(404,"Share target unavailable");
       const prior = db.query<Row,[number,string,string,string,string]>("SELECT * FROM shares WHERE owner=? AND kind=? AND plugin=? AND collection=? AND targetId=?").get(owner,kind,plugin,collection,targetId);
       if (prior) return dto(prior);
+      const target = shareTarget({ kind, plugin, collection, targetId });
+      const projection = projectShare(db,owner,target,false);
+      if (!projection || (kind === "tag" && !projection.data.items.length && !db.query(
+        "SELECT 1 FROM changes WHERE owner=? AND entity='tag' AND id=? AND field='$alive' AND value='true'"
+      ).get(owner,targetId))) throw new WriteError(404,"Share target unavailable");
       checkLimit?.(owner);
       const id = randomBytes(32).toString("base64url");
       const opts = options(body);
       ensureSlug(opts.slug,id);
-      if (lookup.get(id,id)) throw new WriteError(409,"Share identifier already in use");
+      if (lookup.get(id,id) || retired.get(id)) throw new WriteError(409,"Share identifier already in use");
       db.query("INSERT INTO shares(id,owner,kind,plugin,collection,targetId,title,description,slug,includeNotes) VALUES(?,?,?,?,?,?,?,?,?,?)")
         .run(id,owner,kind,plugin,collection,targetId,opts.title,opts.description,opts.slug,opts.includeNotes);
       return dto({id,owner,kind,plugin,collection,targetId,...opts});

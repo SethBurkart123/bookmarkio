@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { textDocument } from "./text";
 
-export type ShareTarget = { kind: "source"; plugin: string; collection: string } | { kind: "custom" | "page"; id: string };
+export type ShareTarget = { kind: "source"; plugin: string; collection: string } | { kind: "tag" | "page"; id: string };
 export type PublicItem = {
   id: string; title: string; url: string; text: string; author: string; plugin: string;
   tags: string[]; savedAt: string; images: string[]; note?: string;
@@ -107,10 +107,8 @@ export function projectShare(db: Database, owner: number, target: ShareTarget, i
         "CASE WHEN field GLOB 'filing:*' THEN json_extract(substr(field,8),'$[1]')=? AND json_extract(substr(field,8),'$[2]')=? END ORDER BY id",
       ).all(owner, target.plugin, target.collection);
     } else {
-      const collection = fields("collection", target.id, "field IN ('$alive','name')");
-      if (collection.$alive !== true) return null;
-      title = str(collection.name) || "Untitled collection";
-      ids = db.query<{id:string}, [number,string]>(memberQuery + "field=? ORDER BY id").all(owner, "custom:" + target.id);
+      title = target.id;
+      ids = db.query<{id:string}, [number,string]>(memberQuery + "field=? ORDER BY id").all(owner, "tag:" + target.id);
     }
     for (const {id} of ids) addBookmark(id);
   }

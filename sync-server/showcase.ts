@@ -162,7 +162,7 @@ export function renderShowcase(data: PublicData & { description?: string }, base
 ${og ? `<meta property="og:image" content="${esc(og)}">` : ""}${note ? "" : `<link rel="alternate" type="application/rss+xml" title="${esc(data.title)}" href="${esc(base)}/rss.xml">`}
 <script src="/showcase.js" defer></script></head><body>`;
 
-  const header = `<header class="hero"><p class="kicker">${note ? "Note" : data.kind === "source" ? `${esc(platform(items[0]?.plugin ?? ""))} collection` : "Collection"}</p>
+  const header = `<header class="hero"><p class="kicker">${note ? "Note" : data.kind === "source" ? `${esc(platform(items[0]?.plugin ?? ""))} collection` : "Tag"}</p>
 <h1>${esc(data.title)}</h1>${data.description?.trim() ? `<p class="intro">${esc(data.description.trim())}</p>` : ""}
 ${note ? "" : `<div class="stats"><span>${items.length} ${items.length === 1 ? "item" : "items"}</span><a class="rss" href="${esc(base)}/rss.xml">RSS</a></div>`}</header>`;
 
