@@ -250,8 +250,9 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
       ref={box}
       onScrollCapture={loadNear}
       // With a post open, the row the keys reach is the one open: one place, not a focus and a selection moving apart.
+      // A click's focus is left to the click, which would otherwise find its row already open and close it.
       onFocusCapture={(e) => {
-        const id = e.target instanceof HTMLTableRowElement ? e.target.dataset.rowId : undefined;
+        const id = e.target instanceof HTMLTableRowElement && e.target.matches(":focus-visible") ? e.target.dataset.rowId : undefined;
         if (id && selected && id !== selected) onSelect(id);
       }}
       className={cn(

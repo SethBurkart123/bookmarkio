@@ -172,8 +172,9 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   useAction("tag", selected || picked.size ? () => (picked.size ? inBar("Tag") : pane.current?.contains(document.activeElement) ? document.getElementById("tags") : row(selected)?.querySelector<HTMLElement>('[aria-label="Add tag"]'))?.click() : undefined);
   useAction("note", selected ? () => click(selected, "note") : undefined);
   useAction("open", post ? () => window.open(post.url, "_blank", "noreferrer") : undefined);
-  // The pane mounts with the selection, so Enter's focus waits for it.
+  // The pane stays mounted as the selection moves, so only the post inside it changes: back to its top. Enter's focus waits for a pane that is mounting.
   useEffect(() => {
+    pane.current?.scrollTo({ top: 0 });
     if (focusPane.current) pane.current?.focus();
     focusPane.current = false;
   }, [selected]);
@@ -278,7 +279,6 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
         </List>
         {wide && shown && (
           <aside
-            key={shown}
             ref={pane}
             inert={!open}
             tabIndex={-1}

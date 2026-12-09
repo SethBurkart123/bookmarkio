@@ -67,7 +67,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   const platforms = list.filter((p) => !p.browser && (has(p) || p.loginUrl || p.canSync || p.canImport));
   const handlers = list.filter((p) => !p.browser && !platforms.includes(p));
 
-  const [tab, setTab] = useState(section ?? list[0]?.id ?? "storage");
+  const [tab, setTab] = useState(section ?? "storage");
   const [opened, setOpened] = useState(!!section); // on a narrow window: the pane, else the list
   const [waiting, setWaiting] = useState<string[]>([]); // accounts whose sign-in window this dialog opened
   useEffect(() => setWaiting((ids) => ids.filter((id) => accounts.some((a) => a.id === id && a.status === "needs_auth"))), [accounts]);
