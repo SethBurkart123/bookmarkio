@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { settingMatch } from "../src/fuzzy-match";
 import { api } from "./api.ts";
+import { navigate } from "./url.ts";
 import { Connections } from "./connections.tsx";
 import { Devices, HostedAccount } from "./devices.tsx";
 import { Keyboard } from "./keyboard.tsx";
@@ -67,7 +68,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   const platforms = list.filter((p) => !p.browser && (has(p) || p.loginUrl || p.canSync || p.canImport));
   const handlers = list.filter((p) => !p.browser && !platforms.includes(p));
 
-  const [tab, setTab] = useState(section ?? "storage");
+  const tab = section ?? "storage"; // the address holds it, so a reload or Back returns to the pane
   const [opened, setOpened] = useState(!!section); // on a narrow window: the pane, else the list
   const [waiting, setWaiting] = useState<string[]>([]); // accounts whose sign-in window this dialog opened
   useEffect(() => setWaiting((ids) => ids.filter((id) => accounts.some((a) => a.id === id && a.status === "needs_auth"))), [accounts]);
@@ -119,7 +120,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   }, [q]);
 
   const go = (value: string) => {
-    setTab(value);
+    navigate({ settings: value }, "replace");
     setOpened(true);
   };
   const reveal = ({ el, tab }: Hit) => {

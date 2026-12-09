@@ -157,7 +157,7 @@ export function Add({ open, onOpenChange, onSaved, initial = "" }: Props) {
         data-add
         position="top"
         showCloseButton={false}
-        className="flex max-w-2xl flex-col p-0"
+        className="top-[6dvh] flex max-w-2xl flex-col p-0"
         onPaste={(e) => {
           if (!e.clipboardData.files.length) return;
           e.preventDefault();

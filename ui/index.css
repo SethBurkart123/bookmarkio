@@ -151,7 +151,7 @@
 
 /* The Add dialog's link bar is held by position="top", so Save never moves;
    a preview grows downward to the box's height and scrolls beyond it. */
-[data-add] { max-height: min(70dvh, 36rem); }
+[data-add] { max-height: 88dvh; }
 /* The box has only a max-height, so the scroll viewport's height:100% never resolves; it shrinks as a flex item instead. */
 [data-add] [data-slot="scroll-area-viewport"] { height: auto; min-height: 0; }
 /* A link card's image keeps its own shape, never more than 40% of the box; text is cut by whole lines. */

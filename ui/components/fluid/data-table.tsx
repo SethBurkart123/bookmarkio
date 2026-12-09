@@ -622,6 +622,9 @@ interface DataTableProps<TData> {
    *  edit), off on a table that is only read, where a fill would promise
    *  a click that does nothing. The header keeps its own. */
   rowHover?: boolean;
+  /** Whether a row key goes to the row under the pointer. Off, the keys stay
+   *  with the page, which may keep a place of its own (an open post). */
+  hoverKeys?: boolean;
   /** Adds a handle on each header's right edge: drag it, or focus it and
    *  press ← / →, to set the column's width. Columns start at the widths the
    *  table lays out on its own (or their `size`); the last resizable one takes the
@@ -934,6 +937,7 @@ function DataTable<TData>({
   onRedo,
   onRowReorder,
   rowHover,
+  hoverKeys = true,
   className,
 }: DataTableProps<TData>) {
   "use no memo";
@@ -2402,7 +2406,7 @@ function DataTable<TData>({
   // before page shortcuts; the original key stops and its replay starts
   // from the row.
   useEffect(() => {
-    if (!rowsFocusable) return;
+    if (!rowsFocusable || !hoverKeys) return;
     // Read live, never captured: the ScrollArea root can remount (filling
     // switches its orientation), and a listener on the old one hears
     // nothing, which left hover pickup working only the first time.
@@ -2480,7 +2484,7 @@ function DataTable<TData>({
       window.removeEventListener("pointermove", onPointerMove);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- table is one object for its life
-  }, [rowsFocusable, hasSelection]);
+  }, [rowsFocusable, hasSelection, hoverKeys]);
   // The body keeps exactly one tab stop. The stop roves in the DOM (see the
   // rows' onFocus) while each row still renders its own, so a sort could
   // leave two rows with one, and a filter none.
