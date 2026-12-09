@@ -6,6 +6,7 @@ import { api } from "./api.ts";
 import { Connections } from "./connections.tsx";
 import { Devices, HostedAccount } from "./devices.tsx";
 import { Keyboard } from "./keyboard.tsx";
+import { useAction } from "./shortcuts.ts";
 import { PlatformIcon } from "./filters.tsx";
 import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
 import { EngineIcon, EnginePane, engineCue, SearchPane, useSearch } from "./search.tsx";
@@ -67,6 +68,11 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   const engines = search.engines.toSorted((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
   const [query, setQuery] = useState<string>(); // undefined while not searching
   const [hits, setHits] = useState<Hit[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useAction("search", () => {
+    flushSync(() => { setOpened(false); setQuery(current => current ?? ""); });
+    inputRef.current?.select();
+  });
   const navRef = useRef<HTMLElement>(null);
   const panesRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -179,7 +185,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
           {query !== undefined && (
             <div className="relative flex-1">
               <SearchIcon className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <SidebarInput autoFocus aria-label="Search settings" placeholder="Search" className="ps-8" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} />
+              <SidebarInput ref={inputRef} autoFocus aria-label="Search settings" placeholder="Search" className="ps-8" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} />
             </div>
           )}
           <Button ref={toggleRef} variant="ghost" size="icon-compact" aria-label={query === undefined ? "Search settings" : "Close search"} onClick={() => setQuery(query === undefined ? "" : undefined)}>
