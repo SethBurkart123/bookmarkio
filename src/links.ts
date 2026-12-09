@@ -283,10 +283,20 @@ export async function fileHandoff(item: Handoff, account: Pick<Account, "id" | "
   const stored = store.claimed(bookmark.plugin, bookmark.externalId);
   const filing = { account: account.id, plugin: account.plugin, collection, folder: item.folder ?? [] };
   if (stored) {
+    const tags = [...new Set([...stored.tags, ...(item.tags ?? [])])];
+    const note = stored.note || item.note;
+    if (tags.length !== stored.tags.length || note !== stored.note) {
+      const updated = { ...stored, tags, note };
+      store.saveBookmark(updated, filing);
+      return { bookmark: updated, fresh: false, updated: true };
+    }
     store.fileBookmark(stored, filing);
     return { bookmark: stored, fresh: false };
   }
   if (store.deleted(bookmark.plugin, bookmark.externalId)) return { bookmark, fresh: false };
+  if (item.savedAt && Number.isFinite(Date.parse(item.savedAt))) bookmark.savedAt = new Date(item.savedAt).toISOString();
+  if (item.tags?.length) bookmark.tags = [...new Set(item.tags)];
+  if (item.note) bookmark.note = item.note;
   bookmark.needsPageRead = true;
   store.saveBookmark(bookmark, filing);
   return { bookmark, fresh: true };

@@ -32,6 +32,7 @@
     "camoufox-js": "^0.13.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "fflate": "^0.8.3",
     "hono": "^4.13.23",
     "linkedom": "^0.18.15",
     "lucide-react": "1.83.0",

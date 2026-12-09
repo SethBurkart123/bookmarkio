@@ -6,6 +6,7 @@ export type Entry = {
   title: string;
   folder: string[]; // the folder path above it, outermost first
   addedAt?: string; // ISO
+  tags?: string[];
   readingList?: boolean;
 };
 
@@ -52,7 +53,8 @@ export function parseNetscape(html: string): Entry[] {
       const href = decode(/href\s*=\s*"([^"]*)"/i.exec(attrs)?.[1] ?? /href\s*=\s*([^\s>]+)/i.exec(attrs)?.[1] ?? "");
       if (!href || !web(href)) continue;
       const added = /add_date\s*=\s*"(\d+)"/i.exec(attrs)?.[1];
-      out.push({ url: href, title: decode(title ?? "") || href, folder: [...stack], addedAt: added ? iso(Number(added) * 1000) : undefined });
+      const tags = /(?:^|\s)tags\s*=\s*"([^"]*)"/i.exec(attrs)?.[1];
+      out.push({ ...(tags && { tags: decode(tags).split(",").map(s => s.trim()).filter(Boolean) }), url: href, title: decode(title ?? "") || href, folder: [...stack], addedAt: added ? iso(Number(added) * 1000) : undefined });
     }
   }
   return out;

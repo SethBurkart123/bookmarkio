@@ -89,8 +89,13 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
   );
 
   if (!a)
-    return settings ? (
+    return settings || plugin.canImport ? (
       <Pane icon={<PlatformIcon plugin={plugin} />} title={plugin.name} actions={connectable && connectButton}>
+        {plugin.canImport && (
+          <Section title="Import">
+            <ImportFile source={{ plugin: plugin.id }} />
+          </Section>
+        )}
         {settings}
       </Pane>
     ) : (
@@ -285,7 +290,7 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
 
       {plugin.canImport && (
         <Section title="Import">
-          <ImportFile account={id} />
+          <ImportFile source={{ account: id }} />
         </Section>
       )}
 
@@ -309,13 +314,13 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
   );
 }
 
-/** The plugin's own file format, uploaded and filed under the account. */
-function ImportFile({ account }: { account: string }) {
+/** The plugin's own file format, uploaded and filed under the account, or under the plugin when it has none. */
+function ImportFile({ source }: { source: ImportSource }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const upload = (file: File) => {
     setBusy(true);
-    void importBookmarks(file, account).finally(() => setBusy(false));
+    void importBookmarks(file, source).finally(() => setBusy(false));
   };
   return (
     <SettingRow icon={<UploadIcon />} label="Bookmarks file">
@@ -332,11 +337,13 @@ function ImportFile({ account }: { account: string }) {
   );
 }
 
-/** Uploads a bookmarks file (a browser's HTML export, or the account plugin's own format) and toasts what it added. No account: Links. */
-export async function importBookmarks(file: File, account?: string) {
+type ImportSource = { account: string } | { plugin: string };
+
+/** Uploads a bookmarks file (a browser's HTML export, or the account or plugin's own format) and toasts what it added. No source: Links. */
+export async function importBookmarks(file: File, source?: ImportSource) {
   const body = new FormData();
   body.set("file", file);
-  if (account) body.set("account", account);
+  for (const [key, value] of Object.entries(source ?? {})) body.set(key, value);
   try {
     const res = await fetch("/api/import", { method: "POST", body });
     const out = await res.json();

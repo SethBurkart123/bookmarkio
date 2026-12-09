@@ -80,7 +80,7 @@ export interface Item {
 }
 
 /** Yield a URL for the claiming plugin to index under the yielding account and feed. */
-export type Handoff = { handoff: true; url: string; title?: string; folder?: string[] };
+export type Handoff = { handoff: true; url: string; title?: string; folder?: string[]; savedAt?: string; tags?: string[]; note?: string };
 export type SyncItem = Item | Handoff;
 
 export interface Bookmark extends Item {

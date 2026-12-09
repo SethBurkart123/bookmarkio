@@ -403,16 +403,18 @@ export function serve(deps: Deps, port = PORT) {
 
   app.post("/api/import", async (c) => {
     const form = await c.req.parseBody();
-    const source = typeof form.account === "string" ? account(form.account) : { id: "web", plugin: "web" };
-    const plugin = await loadPlugin(source.plugin);
+    const id = typeof form.plugin === "string" ? form.plugin : "web";
+    const source = typeof form.account === "string" ? account(form.account) : { id, plugin: id };
+    const plugin = await loadPlugin(source.plugin).catch(badRequest);
     if (!plugin.importFile || !(form.file instanceof File)) throw new HTTPException(400, { message: "Expected a supported bookmarks file" });
     if (form.file.size > 50 * 1024 * 1024) throw new HTTPException(413, { message: "File exceeds 50 MB" });
     const plugins = await loadPlugins();
     let added = 0, existing = 0;
     for await (const item of plugin.importFile(form.file.name, form.file)) {
       const result = await fileHandoff(item, source, "Imported", plugins);
-      if (result.fresh) { added++; await deps.index.upsert(result.bookmark); }
+      if (result.fresh) added++;
       else existing++;
+      if (result.fresh || result.updated) await deps.index.upsert(result.bookmark);
     }
     return c.json({ added, existing });
   });
