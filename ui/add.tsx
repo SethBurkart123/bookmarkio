@@ -17,7 +17,7 @@ type Props = { open: boolean; onOpenChange(open: boolean): void; initial?: strin
 type Preview = { url: string; post?: RenderedBookmark & { claims?: Claim[] }; error?: string };
 type Claim = { id: string; name: string; loginUrl?: string };
 
-const link = (text: string) => (/^https?:\/\/\S+$/.test(text) ? text : undefined);
+export const link = (text: string) => (/^https?:\/\/\S+$/.test(text) ? text : undefined);
 // Made once per plugin, so the select's icon is not remounted on every render.
 const icons: Record<string, IconComponent> = {};
 const iconOf = (p: Claim) => (icons[p.id] ??= ({ className }) => <PlatformIcon plugin={p} className={className} />);

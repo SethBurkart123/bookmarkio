@@ -2,8 +2,9 @@ import {
   ArchiveIcon, ArrowUpRightIcon, FileTextIcon, FolderIcon, HardDriveIcon, InboxIcon, KeyboardIcon, LayersIcon, LayoutGridIcon, LayoutListIcon, LibraryIcon, LinkIcon,
   ListFilterIcon, NetworkIcon, NotebookIcon, NotebookPenIcon, PanelLeftIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, Table2Icon, TagIcon, Trash2Icon,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { Account, Facets } from "../src/contracts.ts";
+import { link } from "./add.tsx";
 import { api } from "./api.ts";
 import { useCollections } from "./collections.tsx";
 import type { Plugin } from "./feed.tsx";
@@ -19,7 +20,7 @@ type Props = {
   facets?: Facets;
   accounts: Account[];
   plugins: Plugin[];
-  onAdd(): void;
+  onAdd(url?: string): void;
   onFilters(filters: Single[]): void;
   onSettings(section?: string): void;
 };
@@ -38,6 +39,7 @@ export function Palette({ facets, accounts, plugins, onAdd, onFilters, onSetting
   const pages = usePages();
   const bindings = useBindings();
   const available = useAvailable();
+  const [query, setQuery] = useState("");
 
   const items = useMemo(() => {
     const name = (id: string) => plugins.find((p) => p.id === id)?.name ?? id;
@@ -81,9 +83,13 @@ export function Palette({ facets, accounts, plugins, onAdd, onFilters, onSetting
     return list;
   }, [facets, accounts, plugins, collections, views, pages, bindings, available]); // the callbacks hold no state, so a new identity must not reset the highlight
 
+  // A link typed or pasted offers to be added, whatever else matches.
+  const url = link(query.trim());
+  const rows = useMemo(() => (url ? [{ value: "add:url", group: "Add", label: "Add link", description: url, icon: LinkIcon, keywords: [url], onSelect: () => onAdd(url) }, ...items] : items), [items, url]);
+
   return (
-    <CommandMenuDialog shortcut={useBinding("palette") || null}>
-      <CommandMenu items={items}>
+    <CommandMenuDialog shortcut={useBinding("palette") || null} onOpenChange={(open) => open || setQuery("")}>
+      <CommandMenu items={rows} query={query} onQueryChange={setQuery}>
         <CommandMenuInput />
         <CommandMenuList />
         <CommandMenuEmpty>No results</CommandMenuEmpty>

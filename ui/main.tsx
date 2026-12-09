@@ -68,6 +68,7 @@ function App() {
   const name = page ? pages?.find((p) => p.id === page)?.title : filters.map(label).filter(Boolean).join(", ");
   useEffect(() => void (document.title = name || "Bookmarkio"), [name]);
   const [adding, setAdding] = useState(!!shared);
+  const [from, setFrom] = useState({ url: shared, n: 0 }); // a link the palette passes on starts a fresh dialog
   const { setOpenMobile, toggleSidebar } = useSidebar();
   // A new selection starts over: the page and the open post close.
   const pickFilters = (next: Single[]) => navigate({ filters: next, page: undefined, post: undefined });
@@ -186,9 +187,9 @@ function App() {
     <>
       {/* Served by the API, not bundled; React 19 hoists it into <head>. */}
       <link rel="stylesheet" href="/plugins.css" precedence="plugins" />
-      <Add open={adding} onOpenChange={setAdding} initial={shared} />
+      <Add key={from.n} open={adding} onOpenChange={setAdding} initial={from.url} />
       <MediaViewer />
-      <Palette facets={facets} accounts={accounts ?? []} plugins={plugins} onAdd={() => setAdding(true)} onFilters={pickFilters} onSettings={openSettings} />
+      <Palette facets={facets} accounts={accounts ?? []} plugins={plugins} onAdd={(url) => (url && setFrom((f) => ({ url, n: f.n + 1 })), setAdding(true))} onFilters={pickFilters} onSettings={openSettings} />
       {accounts && <Settings open={settings !== undefined} onOpenChange={() => leave({ settings: undefined })} accounts={accounts} plugins={plugins} apply={apply} section={settings || undefined} />}
       <Sidebar variant="inset" rail={false}>
         {/* In the desktop window the strip above the button is the title bar: it drags and clears the traffic lights. */}
