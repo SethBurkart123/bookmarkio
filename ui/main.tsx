@@ -21,7 +21,6 @@ import { created, NEW, usePages } from "./notes/pages.ts";
 import { Pane } from "./notes/pane.tsx";
 import { NotesTree } from "./notes/tree.tsx";
 import { Settings } from "./settings.tsx";
-import { Rediscover, REDISCOVER, RediscoverItem } from "./rediscover.tsx";
 import { Syncing } from "./syncing.tsx";
 import { useDeviceSync } from "./devices.tsx";
 import { TopBar } from "./topbar.tsx";
@@ -59,13 +58,13 @@ function App() {
   const [online, setOnline] = useState(true);
   const view = nav.view ?? "feed";
   const pages = usePages();
-  // The open page value is a page, or a folder or "notes" to browse, or "graph", which marks the page open before it, or Rediscover.
+  // The open page value is a page, or a folder or "notes" to browse, or "graph", which marks the page open before it.
   const browsing = page === "notes" || pages?.find((p) => p.id === page)?.kind === "folder";
   const [before, setBefore] = useState<string>();
-  if (page && page !== "graph" && page !== REDISCOVER && !browsing && pages && page !== before) setBefore(page);
+  if (page && page !== "graph" && !browsing && pages && page !== before) setBefore(page);
   const collections = useCollections();
   const label = (f: Single) => f.collection ?? f.tag ?? f.author ?? collections.find((c) => c.id === f.customCollection)?.name ?? (f.status && STATUS[f.status]) ?? plugins.find((p) => p.id === f.plugin)?.name;
-  const name = page === REDISCOVER ? "Rediscover" : page ? pages?.find((p) => p.id === page)?.title : filters.map(label).filter(Boolean).join(", ");
+  const name = page ? pages?.find((p) => p.id === page)?.title : filters.map(label).filter(Boolean).join(", ");
   useEffect(() => void (document.title = name || "Bookmarkio"), [name]);
   const [adding, setAdding] = useState(!!shared);
   const { setOpenMobile } = useSidebar();
@@ -195,7 +194,7 @@ function App() {
         <SidebarContent>
           {/* While notes are open, or the search combined several, no library row is the selection. */}
           {facets && (
-            <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter} nav={facets.plugins.length > 0 && <RediscoverItem selected={page === REDISCOVER} />}>
+            <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter}>
               <ViewsGroup />
               <NotesTree selected={page} />
             </Filters>
@@ -232,7 +231,7 @@ function App() {
           bar={page ? undefined : bar}
           view={!page || browsing ? view : undefined}
           onView={(view) => navigate({ view })}
-          leading={page && page !== "graph" && page !== REDISCOVER && <Breadcrumb pages={pages ?? []} id={page} />}
+          leading={page && page !== "graph" && <Breadcrumb pages={pages ?? []} id={page} />}
           trailing={browsing && <Create folder={page === "notes" ? undefined : page} />}
         />
         {!page && <DataTableFilterChips table={bar} size="compact" className="px-3 py-2" />}
@@ -243,7 +242,7 @@ function App() {
             // Keyed by the page, so the open post closes when the page changes; a NEW page keeps its key once made.
             <Pane key={page === created?.id ? NEW : page} plugins={plugins} tags={facets?.tags ?? []} refresh={bookmarksChanged}>
               {/* Wait for the pages: until then a folder's id would open as a page. */}
-              {page === "graph" ? <Graph current={before} /> : page === REDISCOVER ? <Rediscover plugins={plugins} /> : pages && <PageView id={page} />}
+              {page === "graph" ? <Graph current={before} /> : pages && <PageView id={page} />}
             </Pane>
           ) : accounts && (
             <FilterBar.Provider value={bar}>

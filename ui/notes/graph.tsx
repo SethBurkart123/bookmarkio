@@ -98,7 +98,7 @@ function mount(canvas: HTMLCanvasElement) {
   };
   const dark = matchMedia("(prefers-color-scheme: dark)");
   dark.addEventListener("change", theme);
-  const resize = new ResizeObserver(() => wake());
+  const resize = new ResizeObserver(() => (fitting && fit(), wake())); // a pane that settles to its size still frames the layout
   resize.observe(canvas);
 
   function wake() {
@@ -316,7 +316,11 @@ function mount(canvas: HTMLCanvasElement) {
       for (const [a, b] of edges) near.get(a)!.add(b), near.get(b)!.add(a);
       for (const n of nodes) n.r = (n.kind === "page" ? 4 : 5) + Math.sqrt(near.get(n)!.size) * 1.5;
       if (hover) hover = byId.get(hover.id);
-      heat(old.size ? 0.3 : 1);
+      if (old.size) return heat(0.3);
+      // The first layout runs to rest before anything is drawn, so the graph opens still and framed.
+      for (alpha = 1; alpha > SETTLED; alpha *= 0.98) tick();
+      if (fitting) fit();
+      wake();
     },
     mark(id?: string) {
       current = id;

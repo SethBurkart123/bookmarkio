@@ -14,6 +14,7 @@ const PLAIN = ["authorHas", "posted", "saved", "media", "customCollection", "sta
 export function parse(search: string): Nav {
   const nav: Nav = { filters: [], q: "", sort: {} };
   for (const [key, value] of new URLSearchParams(search)) {
+    if (key === "page" && value === "rediscover") continue; // a retired page: old links open the library
     const slash = value.indexOf("/");
     const [plugin, rest] = slash < 0 ? [value] : [value.slice(0, slash), value.slice(slash + 1)];
     const not = key.startsWith("not") ? { not: true } : {};

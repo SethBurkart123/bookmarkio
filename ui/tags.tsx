@@ -186,7 +186,7 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
               <PlusIcon />
             </Button>
           ) : (
-            <Button variant="ghost" size="xs" leadingIcon={PlusIcon} className="-ms-2 rounded-full text-muted-foreground">
+            <Button variant="ghost" size="compact" leadingIcon={PlusIcon} className="-ms-2 rounded-full text-muted-foreground">
               Add tag
             </Button>
           ))
