@@ -8,7 +8,7 @@ import { Connections } from "./connections.tsx";
 import { Devices, HostedAccount } from "./devices.tsx";
 import { Keyboard } from "./keyboard.tsx";
 import { KeyCaps } from "@/lib/key-cap";
-import { useAction, useCaps } from "./shortcuts.ts";
+import { combo, matchesBinding, run, useAction, useCaps } from "./shortcuts.ts";
 import { PlatformIcon } from "./filters.tsx";
 import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
 import { EngineIcon, EnginePane, engineCue, SearchPane, useSearch } from "./search.tsx";
@@ -38,7 +38,15 @@ addEventListener("keydown", note, true);
 export function Settings({ open, onOpenChange, ...props }: Props & { open: boolean; onOpenChange(open: boolean): void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="xl" className="flex h-[min(640px,calc(100dvh-2rem))] overflow-hidden p-0 max-sm:h-[calc(100dvh-3rem)]" finalFocus={() => (opener?.isConnected ? opener : true)} closeClassName="end-5 top-7 rounded-full">
+      <DialogContent onKeyDown={e => {
+        const target = e.target as HTMLElement;
+        if (runtime.hosted || e.defaultPrevented || e.repeat || target.closest("[role=dialog], [role=alertdialog]") !== e.currentTarget) return;
+        if (target.closest("input, textarea, select, [contenteditable], [role=combobox], [role=menu]")) return;
+        if (matchesBinding(e.nativeEvent, combo("search"))) {
+          e.preventDefault();
+          run("search");
+        }
+      }} size="xl" className="flex h-[min(640px,calc(100dvh-2rem))] overflow-hidden p-0 max-sm:h-[calc(100dvh-3rem)]" finalFocus={() => (opener?.isConnected ? opener : true)} closeClassName="end-5 top-7 rounded-full">
         {/* Hosted, the server holds no platforms, search models or disk of its own: the account is all there is to set. */}
         {runtime.hosted ? <HostedAccount plugins={props.plugins} email={runtime.email} /> : <Panes {...props} />}
       </DialogContent>
@@ -74,6 +82,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   useAction("search", () => {
     flushSync(() => setOpened(false));
+    inputRef.current?.focus();
     inputRef.current?.select();
   });
   const navRef = useRef<HTMLElement>(null);

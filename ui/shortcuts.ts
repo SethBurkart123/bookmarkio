@@ -94,7 +94,7 @@ export function useCaps(id?: ActionId, onlyLive?: boolean) {
   return useMemo(() => (onlyLive && !on ? [] : formatShortcut(keys, mac)), [keys, mac, on, onlyLive]);
 }
 
-const hit = (e: KeyboardEvent, keys: string) => {
+export const matchesBinding = (e: KeyboardEvent, keys: string) => {
   if (e.shiftKey && !/\bshift\b/.test(keys) && e.key.length === 1 && e.key !== e.key.toLowerCase()) return false; // "e" is not Shift+E
   const { key, code, metaKey, ctrlKey, altKey, shiftKey } = e;
   return matchesShortcut({ key: key === "Delete" ? "Backspace" : key, code, metaKey, ctrlKey, altKey, shiftKey }, parseShortcut(keys));
@@ -105,7 +105,7 @@ window.addEventListener("keydown", (e) => {
   for (const { id } of ACTIONS) {
     const keys = combo(id);
     const fn = handler(id);
-    if (!keys || !fn || !hit(e, keys)) continue;
+    if (!keys || !fn || !matchesBinding(e, keys)) continue;
     // A bare key is for fields and menus; a modifier combo works from anywhere.
     if (!hasModifier(parseShortcut(keys)) && (typing(e) || (e.target as Element).closest?.("[role=menu]"))) return;
     e.preventDefault();
