@@ -1,18 +1,8 @@
+import { near } from "../src/fuzzy-match";
 import type { SearchEngine } from "../src/contracts";
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const docs = new Map<string, { title: Set<string>; body: Set<string> }>();
-
-// One insertion, deletion, substitution or adjacent transposition.
-function near(a: string, b: string): boolean {
-  if (Math.abs(a.length - b.length) > 1) return false;
-  let i = 0;
-  while (i < a.length && a[i] === b[i]) i++;
-  if (a.length < b.length) return a.slice(i) === b.slice(i + 1);
-  if (a.length > b.length) return a.slice(i + 1) === b.slice(i);
-  return a.slice(i + 1) === b.slice(i + 1) ||
-    (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
-}
 
 export const engine: SearchEngine = {
   id: "fuzzy",

@@ -2,6 +2,7 @@ import { BotIcon, ChevronLeftIcon, HardDriveIcon, KeyboardIcon, MonitorSmartphon
 import { flushSync } from "react-dom";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
+import { settingMatch } from "../src/fuzzy-match";
 import { api } from "./api.ts";
 import { Connections } from "./connections.tsx";
 import { Devices, HostedAccount } from "./devices.tsx";
@@ -20,7 +21,7 @@ import { SidebarInput, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@
 import { cn } from "@/lib/utils";
 
 type Entry = { value: string; icon: ReactNode; label: string; after?: ReactNode; dim?: boolean; toggle?: { label: string; on: boolean; onToggle(): void } };
-type Hit = { el: HTMLElement; tab: string; label: string };
+type Hit = { score: number; el: HTMLElement; tab: string; label: string };
 type Props = { accounts: Api["GET /api/accounts"]["out"]; plugins: Plugin[]; apply(e: AppEvent): void; section?: string };
 
 // WebKit does not focus a clicked button, so the dialog cannot tell what opened it: note the last control pressed outside a dialog and give focus back to it on close.
@@ -82,7 +83,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   };
 
   const q = query?.trim().toLowerCase() ?? "";
-  const matches = (text: string) => text.toLowerCase().includes(q);
+  const matches = (text: string) => settingMatch(text, q);
   // While searching every pane is mounted, so the search reads the labels each one renders, plugin settings and shortcuts included.
   useEffect(() => {
     const panes = panesRef.current;
@@ -92,12 +93,14 @@ function Panes({ accounts, plugins, apply, section }: Props) {
       for (const el of panes.querySelectorAll<HTMLElement>("[data-setting]")) {
         const label = el.dataset.setting || (el.querySelector("[data-setting-label]") ?? el).textContent.trim();
         const tab = el.closest<HTMLElement>("[data-tab]")!.dataset.tab!;
-        if (matches(label)) found.push({ el, tab, label });
-        else for (const option of el.dataset.settingOptions?.split("\n") ?? []) {
-          if (matches(option)) found.push({ el, tab, label: label + " · " + option });
+        const score = matches(label);
+        if (score) found.push({ el, tab, label, score });
+        for (const option of el.dataset.settingOptions?.split("\n") ?? []) {
+          const optionScore = matches(option);
+          if (optionScore > score) found.push({ el, tab, score: optionScore, label: label + " · " + option });
         }
       }
-      setHits(found);
+      setHits(found.sort((a, b) => b.score - a.score));
     };
     collect();
     const observer = new MutationObserver(collect);
