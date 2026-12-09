@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
-import huggingface, { readme, type Meta } from "../plugins/huggingface";
+import huggingface, { type Meta } from "../plugins/huggingface";
 
 // Shapes copied from huggingface.co/api/{models,datasets,spaces}/<id>; content invented.
 const API: Record<string, object> = {
@@ -57,17 +57,12 @@ test.each([
 });
 
 test("meta for each kind", async () => {
-  expect((await claim("https://huggingface.co/acme/tiny-llm"))!.meta).toEqual({
+  expect((await claim("https://huggingface.co/acme/tiny-llm"))!.meta).toMatchObject({
     kind: "model", task: "text-generation", library: "transformers", license: "apache-2.0", likes: 1234, downloads: 98765,
     updatedAt: "2024-02-01T10:00:00.000Z", tags: ["safetensors", "en"], stage: undefined,
-    card: [{ text: "Tiny LLM", kind: "heading" }, { text: "A small model for teacups." }, { text: "print(1)", kind: "code" }],
   } satisfies Meta);
   expect((await claim("https://huggingface.co/datasets/acme/teacups"))!.meta).toMatchObject({ kind: "dataset", task: "text-classification", license: "mit", tags: [] });
   expect((await claim("https://huggingface.co/spaces/acme/demo"))!.meta).toMatchObject({ kind: "space", library: "gradio", stage: "running", tags: [] });
-});
-
-test("readme keeps headings, prose and code, drops front matter, HTML and tables", () => {
-  expect(readme("---\na: 1\n---\n## Use\nHello <b>there</b>\n\n- one\n  - two")).toEqual([{ text: "Use", kind: "heading" }, { text: "Hello there" }, { text: "- one\n  - two" }]);
 });
 
 test("other links pass without a request; unknown repos fall through", async () => {

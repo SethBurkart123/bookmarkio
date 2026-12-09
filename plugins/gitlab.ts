@@ -1,5 +1,6 @@
 import { html, type Item, type LinkMeta, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { articleContent, renderArticle } from "./shared/article";
 
 const origin = "https://gitlab.com";
 
@@ -7,6 +8,7 @@ export type Meta = {
   kind: "project" | "issue" | "merge_request";
   project: string; // group/sub/project
   description?: string;
+  content?: string;
   stars?: number;
   forks?: number;
   topics?: string[];
@@ -37,12 +39,17 @@ async function read(p: NonNullable<ReturnType<typeof parse>>): Promise<Item> {
   const base = `projects/${encodeURIComponent(p.project)}`;
   if (!p.n) {
     const r = await get(base);
-    const meta: Meta = { kind: "project", project: r.path_with_namespace, description: r.description ?? undefined, stars: r.star_count, forks: r.forks_count, topics: r.topics ?? r.tag_list ?? [], activity: r.last_activity_at };
-    return { externalId: `project:${r.id}`, url: r.web_url, title: r.name, author: r.namespace?.full_path, createdAt: r.created_at, text: meta.description ?? "", attachments: [], meta };
+    const readme = URL.parse(r.readme_url ?? "");
+    const raw = readme?.origin === origin && readme.href.replace("/-/blob/", "/-/raw/");
+    const source = raw ? await fetchPublic(raw, { signal: AbortSignal.timeout(4000) }).then(res => res.ok ? res.text() : "").catch(() => "") : "";
+    const rich = source && raw ? articleContent(source, readme!.href, { imageBase: raw }) : {};
+    const meta: Meta = { content: rich.content, kind: "project", project: r.path_with_namespace, description: r.description ?? undefined, stars: r.star_count, forks: r.forks_count, topics: r.topics ?? r.tag_list ?? [], activity: r.last_activity_at };
+    return { externalId: `project:${r.id}`, url: r.web_url, title: r.name, author: r.namespace?.full_path, createdAt: r.created_at, text: [meta.description, source].filter(Boolean).join("\n\n"), attachments: rich.attachments ?? [], meta };
   }
   const r = await get(`${base}/${p.kind === "issue" ? "issues" : "merge_requests"}/${p.n}`);
-  const meta: Meta = { kind: p.kind, project: p.project, description: r.description ?? undefined, state: r.state, labels: r.labels ?? [], comments: r.user_notes_count, activity: r.updated_at };
-  return { externalId: `${p.kind}:${r.id}`, url: r.web_url, title: r.title, author: r.author?.username, createdAt: r.created_at, text: [r.title, meta.description].filter(Boolean).join("\n\n"), attachments: [], meta };
+  const rich = articleContent(r.description ?? "", r.web_url);
+  const meta: Meta = { content: rich.content, kind: p.kind, project: p.project, description: r.description ?? undefined, state: r.state, labels: r.labels ?? [], comments: r.user_notes_count, activity: r.updated_at };
+  return { externalId: `${p.kind}:${r.id}`, url: r.web_url, title: r.title, author: r.author?.username, createdAt: r.created_at, text: [r.title, meta.description].filter(Boolean).join("\n\n"), attachments: rich.attachments ?? [], meta };
 }
 
 const fallback = (p: NonNullable<ReturnType<typeof parse>>, page: LinkMeta): Item => ({
@@ -94,7 +101,8 @@ export default {
     return html`<article class="gitlab-post">
       ${m.kind !== "project" && html`<p class="gitlab-project">${m.project}</p>`}
       <h3 class="gitlab-title" dir="auto">${m.state && html`<span class="gitlab-state" data-state="${m.state}" role="img" aria-label="${m.state}"></span>`}<span>${b.title ?? m.project}</span></h3>
-      ${m.description && html`<p class="gitlab-text" dir="auto">${m.description}</p>`}
+      ${m.description && (m.kind === "project" || view === "card" || !m.content) && html`<p class="gitlab-text" dir="auto">${m.description}</p>`}
+      ${view === "detail" && m.content && renderArticle(m.content, b.attachments)}
       ${!!chips?.length && html`<ul class="gitlab-chips">${chips.map((c) => html`<li>${c}</li>`)}</ul>`}
       <footer class="metrics">
         ${count("star", m.stars, "stars")}

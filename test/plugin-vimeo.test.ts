@@ -30,7 +30,7 @@ for (const link of ["https://vimeo.com/123456789", "https://www.vimeo.com/channe
       text: OEMBED.description,
       author: "Harbour Films",
       createdAt: "2021-04-05T10:20:30.000Z",
-      attachments: [{ type: "image", url: OEMBED.thumbnail_url }],
+      attachments: [{ type: "image", url: OEMBED.thumbnail_url }, { type: "video", url: "https://vimeo.com/123456789" }],
       meta: { authorUrl: OEMBED.author_url, duration: 3725 },
     });
   });
@@ -54,7 +54,7 @@ test("the page fills in when the API fails", async () => {
   apiDown = true;
   const got = await item("https://vimeo.com/123456789");
   apiDown = false;
-  expect(got).toMatchObject({ externalId: "123456789", title: "Page title", text: "Page description", attachments: [{ url: "https://i.vimeocdn.com/og.jpg" }] });
+  expect(got).toMatchObject({ externalId: "123456789", title: "Page title", text: "Page description", attachments: [{ url: "https://i.vimeocdn.com/og.jpg" }, { type: "video", url: "https://vimeo.com/123456789" }] });
 });
 
 test("render escapes hostile text and shows the duration", async () => {

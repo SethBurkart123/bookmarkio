@@ -64,11 +64,15 @@ const plain = (rs: Run[]) => rs.map((r) => (typeof r === "string" ? r : r.text))
 function post(s: Raw, attachments: Attachment[]): Post {
   const a = s.account;
   const [user, instance = new URL(a.url).hostname] = String(a.acct).split("@");
-  const media = (s.media_attachments ?? []).filter((m: Raw) => ["image", "video", "gifv"].includes(m.type)).map((m: Raw): Media => ({
-    attachment: attachments.push({ type: m.type === "image" ? "image" : "video", url: m.url }) - 1,
-    type: m.type, poster: m.type === "image" ? undefined : m.preview_url, alt: m.description ?? undefined,
-    width: m.meta?.original?.width, height: m.meta?.original?.height,
-  }));
+  const media = (s.media_attachments ?? []).flatMap((m: Raw): Media[] => {
+    const url = m.url || m.remote_url;
+    if (!url || !/^https?:\/\//i.test(url) || !["image", "video", "gifv"].includes(m.type)) return [];
+    return [{
+      attachment: attachments.push({ type: m.type === "image" ? "image" : "video", url }) - 1,
+      type: m.type, poster: m.type === "image" ? undefined : m.preview_url, alt: m.description ?? undefined,
+      width: m.meta?.original?.width, height: m.meta?.original?.height,
+    }];
+  });
   const poll = s.poll && { options: s.poll.options.map((o: Raw) => ({ title: o.title, votes: o.votes_count ?? 0 })),
     voters: s.poll.voters_count ?? s.poll.votes_count ?? 0, closed: !!s.poll.expired };
   return {
@@ -110,10 +114,10 @@ function media(p: Post, b: Bookmark, view: View) {
   const cell = (m: Media) => {
     const a = b.attachments[m.attachment];
     const [width, height] = m.width && m.height ? [m.width, m.height] : [16, 9];
-    if (view === "detail" && a && m.type !== "image")
+    if (view === "detail" && a?.path && m.type !== "image")
       return html`<div class="mastodon-m"><video src="${mediaSrc(a)}" poster="${m.poster}" width="${width}" height="${height}" controls preload="none" ${m.type === "gifv" && html`loop muted`}></video></div>`;
     const src = m.type === "image" ? a && mediaSrc(a) : m.poster;
-    return html`<div class="mastodon-m">
+    return html`<div class="mastodon-m" ${m.type !== "image" && html`data-play="${view === "detail" && a ? m.attachment : ""}"`}>
       ${src && html`<img src="${src}" alt="${m.alt ?? ""}" title="${m.alt}" width="${width}" height="${height}" loading="lazy" />`}
       ${m.type !== "image" && html`<span class="mastodon-play">${icon("play", "Video")}</span>`}
     </div>`;
@@ -180,6 +184,7 @@ export default {
 .mastodon-n2, .mastodon-n3, .mastodon-n4 { aspect-ratio: 16 / 9; grid-template-rows: minmax(0, 1fr); }
 .mastodon-n3, .mastodon-n4 { grid-template-rows: repeat(2, minmax(0, 1fr)); }
 .mastodon-n3 > :first-child { grid-row: span 2; }
+.mastodon-m[data-play]:not(:has(img)) { aspect-ratio: 16 / 9; }
 .mastodon-m { position: relative; min-height: 0; background: var(--muted); }
 .mastodon-play { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 9999px; color: #fff; background: rgb(0 0 0 / 0.65); }
 .plugin-body .mastodon-play .icon { width: 18px; height: 18px; fill: currentColor; stroke: none; }

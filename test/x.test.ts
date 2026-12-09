@@ -69,7 +69,7 @@ function branch(id: number, ...items: unknown[]) {
   return { entryId: "conversationthread-" + id, content: { items: items.map(moduleItem) } };
 }
 
-test("keeps ranked replies and their first answer outside the searchable self-thread", async () => {
+test("keeps ranked replies and their descendants outside the searchable self-thread", async () => {
   function photo(id: number, parent: number, user: string) {
     const t = tweet(id, parent, user);
     return node({ ...t, legacy: { ...t.legacy,
@@ -85,22 +85,27 @@ test("keeps ranked replies and their first answer outside the searchable self-th
     branch(90, photo(90, 1, "reader"), photo(101, 90, "example"), node(tweet(102, 101)), node(tweet(103, 90))),
     ...ranked.slice(1).map(id => branch(id, node(tweet(id, 1, "reader")))), bottom,
   ]);
-  const ordinary = await fetchPost(first);
-  const saved = await fetchPost(first, { replies: true });
-  expect(ordinary?.meta).not.toHaveProperty("replies");
-  expect(ordinary?.attachments).toHaveLength(1);
+  const saved = await fetchPost(first);
   expect(saved?.meta?.thread).toMatchObject([{ id: "2" }]);
-  expect(saved?.meta?.replies).toMatchObject(ranked.slice(0, 20).map(id => ({ id: String(id) })));
+  expect(saved?.meta?.replies).toMatchObject(ranked.map(id => ({ id: String(id) })));
   const [firstReply] = saved?.meta?.replies as { media: unknown[]; replies: unknown[] }[];
-  expect(firstReply).toMatchObject({ media: [{ attachment: 1 }], replies: [{ id: "101", media: [{ attachment: 2 }] }] });
-  expect(firstReply!.replies[0]).not.toHaveProperty("replies");
+  expect(firstReply).toMatchObject({ media: [{ attachment: 1 }], replies: [{ id: "101", media: [{ attachment: 2 }], replies: [{ id: "102" }] }, { id: "103" }] });
   expect(saved?.attachments?.map(a => a.url)).toEqual([2, 90, 101].map(id => `https://example.org/${id}.jpg?name=orig`));
-  expect(saved?.text).toBe(ordinary?.text);
   expect(saved?.text).not.toContain("Part 90");
   expect(saved?.text).not.toContain("Part 101");
+  const bookmark = {
+    ...saved!, id: "x:1", accountId: "x", plugin: "x", savedAt: "2026-01-01", attachments: saved!.attachments!,
+    collections: [], tags: [], text: saved!.text!, meta: saved!.meta!,
+  };
+  const opened = String(x.render(bookmark, "detail"));
+  expect(opened).toContain("Part 69");
+  expect(opened).toContain("Part 102");
+  expect(opened).toContain("Part 103");
+  expect(opened).toContain("Show more replies");
 });
 
-test.each([9, 10])("pages once below ten direct replies (first page has %i)", async count => {
+test("loads one additional page when asked even if ten replies are already visible", async () => {
+  const count = 10;
   const branches = Array.from({ length: count }, (_, i) => branch(i + 2, node(tweet(i + 2, 1, "reader"))));
   const cursors: string[] = [];
   const saved = await fetchPost(detail([focalEntry, ...branches, bottom]), {
@@ -110,9 +115,9 @@ test.each([9, 10])("pages once below ten direct replies (first page has %i)", as
       return detail([branches[0], branch(50, node(tweet(50, 1, "reader"))), bottom]);
     },
   });
-  expect(cursors).toEqual(count === 9 ? ["next-ranked"] : []);
-  expect(saved?.meta?.replies).toHaveLength(10);
-  if (count === 9) expect((saved?.meta?.replies as unknown[]).at(-1)).toMatchObject({ id: "50" });
+  expect(cursors).toEqual(["next-ranked"]);
+  expect(saved?.meta?.replies).toHaveLength(count + 1);
+  expect((saved?.meta?.replies as unknown[]).at(-1)).toMatchObject({ id: "50" });
 });
 
 test("classifies both a login redirect and X's logged-out post page as NeedsAuth", async () => {

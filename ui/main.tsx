@@ -187,14 +187,18 @@ function App() {
     <>
       {/* Served by the API, not bundled; React 19 hoists it into <head>. */}
       <link rel="stylesheet" href="/plugins.css" precedence="plugins" />
-      <Add key={from.n} open={adding} onOpenChange={setAdding} initial={from.url} />
+      <Add key={from.n} open={adding} onOpenChange={setAdding} initial={from.url} onSaved={(bookmark) => {
+        navigate({ page: undefined, settings: undefined, q: "", filters: filters.length ? [{ plugin: bookmark.plugin }] : [], post: bookmark.id });
+        setBookmarksChanged(n => n + 1);
+      }} />
       <MediaViewer />
       <Palette facets={facets} accounts={accounts ?? []} plugins={plugins} onAdd={(url) => (url && setFrom((f) => ({ url, n: f.n + 1 })), setAdding(true))} onFilters={pickFilters} onSettings={openSettings} />
       {accounts && <Settings open={settings !== undefined} onOpenChange={() => leave({ settings: undefined })} accounts={accounts} plugins={plugins} apply={apply} section={settings || undefined} />}
       <Sidebar variant="inset" rail={false}>
         {/* In the desktop window the strip above the button is the title bar: it drags and clears the traffic lights. */}
         <SidebarHeader data-drag-region className="in-data-desktop:pt-10">
-          <div className="mt-2 flex h-8 items-center px-2 in-data-desktop:mt-0">
+          {/* The lockup's box carries 3 px above the capitals, so it starts a little high to put the B's top on the content edge. */}
+          <div className="-mt-[3px] flex h-6 items-center px-2">
             <BrandLockup className="h-6 w-auto" />
           </div>
           <AddMenu onLink={() => setAdding(true)} />

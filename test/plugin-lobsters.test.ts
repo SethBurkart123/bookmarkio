@@ -34,13 +34,13 @@ afterAll(() => {
 const page = (url: string): LinkMeta => ({ url, title: "Page title", siteName: "Lobsters", description: "Page text" });
 const from = (href: string) => lobsters.fromUrl(new URL(href), page(href));
 
-test("a story, with or without its slug: top comments with their first reply", async () => {
+test("a story, with or without its slug: comments with their replies", async () => {
   for (const href of ["https://lobste.rs/s/abc123", "https://lobste.rs/s/abc123/a_tool", "https://lobste.rs/s/abc123/a_tool#c_c1"]) {
     const item = (await from(href))!;
     expect(item).toMatchObject({ externalId: "abc123", url: "https://lobste.rs/s/abc123", author: "alice", title: STORY.title });
     expect(item.meta).toMatchObject({ link: "https://www.example.com/post", score: 42, comments: 4, tags: ["rust", "show"] } satisfies Partial<Meta>);
     const top = (item.meta as Meta).top;
-    expect(top.map((c) => [c.id, c.reply?.id])).toEqual([["c1", "c2"], ["c5", undefined]]);
+    expect(top.map((c) => [c.id, c.replies?.map((r) => r.id)])).toEqual([["c1", ["c2", "c3"]], ["c5", undefined]]);
     expect(top[0]!.text).toBe("First\n\nSecond paragraph");
     expect(item.text).toContain("A reply");
   }
@@ -63,5 +63,7 @@ test("render escapes hostile text", async () => {
     const out = lobsters.render(b, view).value;
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    if (view === "detail") expect(out).toContain("Later reply");
+    else expect(out).not.toContain("Later reply");
   }
 });

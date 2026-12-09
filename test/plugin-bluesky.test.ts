@@ -52,7 +52,7 @@ test("a handle link resolves the DID, then reads the thread with parents, the se
   expect(item.externalId).toBe(`at://${DID}/app.bsky.feed.post/3focal`);
   expect(item.url).toBe("https://bsky.app/profile/alice.test/post/3focal");
   expect(item.author).toBe("Alice (@alice.test)");
-  expect(item.attachments).toEqual([{ type: "image", url: "https://cdn.bsky.app/f/1" }, { type: "image", url: "https://video.bsky.app/thumb.jpg" }]);
+  expect(item.attachments).toEqual([{ type: "image", url: "https://cdn.bsky.app/f/1" }, { type: "image", url: "https://video.bsky.app/thumb.jpg" }, { type: "video", url: "https://bsky.app/profile/bob.test/post/3quoted" }]);
   const m = item.meta as Meta;
   expect(m.entities).toEqual([
     { start: 6, end: 17, kind: "link", url: "https://example.com/" },
@@ -65,6 +65,7 @@ test("a handle link resolves the DID, then reads the thread with parents, the se
   expect(m.replyingTo).toBe("bob.test");
   expect(m.parents!.map((p) => p.text)).toEqual(["a question"]);
   expect(m.thread!.map((p) => p.text)).toEqual(["part two", "part three"]);
+  expect(m.replies).toMatchObject([{ text: "not the author", parent: focal.uri }]);
   expect(m.threadIndex).toBe(0);
   for (const words of ["é see example.com", "quoted words", "part three", "a question"]) expect(item.text).toContain(words);
 });
@@ -98,5 +99,11 @@ test("render escapes hostile text in both views", async () => {
     const out = bluesky.render!(b, v).value;
     expect(out).not.toContain("<img src=x");
     expect(out).toContain("&lt;img src=x onerror=");
+    if (v === "detail") {
+      expect(out).toContain("not the author");
+      expect(out).toContain('data-play="2"');
+    } else {
+      expect(out).not.toContain("not the author");
+    }
   }
 });

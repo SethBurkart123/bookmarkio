@@ -1,7 +1,7 @@
 import { html, type Item, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { articleContent, articleText, renderArticle } from "./shared/article";
 
-export type Block = { code?: boolean; text: string };
 export type Meta = {
   name: string;
   version?: string;
@@ -11,30 +11,12 @@ export type Meta = {
   repository?: string;
   homepage?: string;
   keywords: string[];
-  readme: Block[]; // its opening, as plain text
+  content?: string;
+  readme?: { code?: boolean; text: string }[];
 };
 
 const LINK = /^\/package\/((?:@[^/]+\/)?[^/]+)(?:\/v\/[^/]+)?\/?$/;
 const get = (href: string) => fetchPublic(href, { headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8000) });
-
-/** The README's opening as paragraphs and code blocks: HTML, images and link targets dropped. */
-export function intro(md = ""): Block[] {
-  const blocks: Block[] = [];
-  for (const [i, part] of md.split(/^ {0,3}(?:```|~~~).*$/m).entries()) {
-    const found = i % 2
-      ? [{ code: true, text: part.replace(/^\n+|\s+$/g, "") }]
-      : part
-          .replace(/<!--[\s\S]*?-->|<[^>]+>|!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, "")
-          .replace(/\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/g, "$1")
-          .replace(/^ *\[[^\]]+\]: .*$|^#{1,6} +|\*\*|__|`/gm, "")
-          .replace(/\\([\\`*_{}[\]()#+\-.!&<>|])/g, "$1")
-          .split(/\n\s*\n/)
-          .map((p) => ({ text: p.replace(/[ \t]+$/gm, "").trim() }));
-    blocks.push(...found.filter((b) => b.text));
-    if (blocks.length >= 10 || blocks.reduce((n, b) => n + b.text.length, 0) > 2400) break;
-  }
-  return blocks.slice(0, 10);
-}
 
 const repo = (r?: string | { url?: string }) => {
   const u = (typeof r === "string" ? r : r?.url)
@@ -71,7 +53,7 @@ export default {
       externalId: name,
       url: `https://www.npmjs.com/package/${name}`,
       title: name,
-      text: [name, meta.description, meta.keywords.join(" "), ...meta.readme.map((b) => b.text)].filter(Boolean).join("\n"),
+      text: [name, meta.description, meta.keywords.join(" "), articleText(meta.content)].filter(Boolean).join("\n"),
       meta,
       ...rest,
     });
@@ -83,21 +65,31 @@ export default {
       const p = await res.json();
       const version: string = p["dist-tags"].latest;
       const v = p.versions[version];
+      const readme = p.readme || v.readme || "";
+      const repository = repo(v.repository);
+      const github = repository?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/?$/i)?.[1];
+      const ref = typeof v.gitHead === "string" && /^[a-f\d]{40}$/i.test(v.gitHead) && v.gitHead;
+      const directory = typeof v.repository?.directory === "string"
+        ? v.repository.directory.split("/").filter(Boolean).map(encodeURIComponent).join("/") + "/"
+        : "";
+      const base = github && ref ? `https://github.com/${github}/blob/${ref}/${directory}README.md` : `https://www.npmjs.com/package/${name}/`;
+      const imageBase = github && ref ? `https://raw.githubusercontent.com/${github}/${ref}/${directory}README.md` : base;
+      const rich = articleContent(readme, base, { imageBase });
       const meta: Meta = {
+        content: rich.content,
         name,
         version,
         description: v.description,
         license: typeof v.license === "string" ? v.license : v.license?.type,
         downloads: week?.downloads,
-        repository: repo(v.repository),
+        repository,
         homepage: web(v.homepage),
         keywords: Array.isArray(v.keywords) ? v.keywords.filter((k: unknown) => typeof k === "string") : [],
-        readme: intro(p.readme || v.readme),
       };
       const author = typeof v.author === "string" ? v.author.replace(/\s*[<(].*$/, "") : v.author?.name;
-      return item(meta, { author: author || v.maintainers?.[0]?.name, createdAt: p.time?.[version] });
+      return item(meta, { attachments: rich.attachments, author: author || v.maintainers?.[0]?.name, createdAt: p.time?.[version] });
     } catch {
-      return item({ name, description: page.description, keywords: [], readme: [] });
+      return item({ name, description: page.description, keywords: [] });
     }
   },
   css: `
@@ -132,7 +124,7 @@ export default {
         ${m.repository && html`<a href="${m.repository}">${icon("repository")}${m.repository.replace(/^https?:\/\/(www\.)?(github\.com\/)?/, "")}</a>`}
         ${home && html`<a href="${home}">${icon("homepage")}${new URL(home).hostname}</a>`}
       </footer>
-      ${view === "detail" && m.readme.length > 0 && html`<div class="npm-readme">${m.readme.map((r) => (r.code ? html`<pre><code>${r.text}</code></pre>` : html`<p class="text" dir="auto">${r.text}</p>`))}</div>`}
+      ${view === "detail" && (m.content ? renderArticle(m.content, b.attachments) : m.readme?.length && html`<div class="npm-readme">${m.readme.slice(0, 10).map((r) => (r.code ? html`<pre><code>${r.text}</code></pre>` : html`<p class="text" dir="auto">${r.text}</p>`))}</div>`)}
     </article>`;
   },
 } satisfies Plugin;

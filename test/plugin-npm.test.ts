@@ -64,7 +64,7 @@ test.each([
   expect(requested.sort()).toEqual([`https://api.npmjs.org/downloads/point/last-week/${name}`, registry]);
   expect(item).toMatchObject({ externalId: name, url: `https://www.npmjs.com/package/${name}`, title: name, author: "Ada Example", createdAt: "2025-03-04T05:06:07.000Z" });
   expect(item.text).toContain("Folds teacups, see the docs & more.");
-  expect(item.meta).toEqual({
+  expect(item.meta).toMatchObject({
     name,
     version: "2.1.0",
     description: "Fold teacups fast",
@@ -73,7 +73,6 @@ test.each([
     repository: "https://github.com/example/teacup",
     homepage: "https://github.com/example/teacup#readme",
     keywords: ["teacup", "fold"],
-    readme: [{ text: "Teacup" }, { text: "Folds teacups, see the docs & more." }, { code: true, text: "fold(cup);" }],
   } satisfies Meta);
 });
 

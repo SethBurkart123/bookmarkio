@@ -361,7 +361,7 @@ test("links from before the Added rename move once; a real collection called Lin
 
 test("a web archive survives its source vanishing after a refresh", async () => {
   const story = (revision: string) => `<html><head><meta name="author" content="Ada"></head><body><nav>Menu</nav>
-    <article><h2>Harbor survey</h2><p>${revision}</p><img src="/img.png" alt="Tide chart"></article></body></html>`;
+    <article><h2>Harbor survey</h2><p>${revision}</p><img src="/img.png" alt="Tide chart"><video><source src="/tide.mp4"></video></article></body></html>`;
   archivedStory = story("The first reading.");
   const { id, article } = await (await post("/api/bookmarks", { url: at("/story") })).json();
   expect(article).toMatchObject({ byline: "Ada", readingMinutes: 1 });
@@ -372,6 +372,8 @@ test("a web archive survives its source vanishing after a refresh", async () => 
   expect(updated.article.markdown).toContain("The corrected reading.");
   expect(updated.article.markdown).not.toContain("Menu");
   expect(updated.article.markdown).toContain(`![Tide chart](${at("/img.png")})`);
+  expect(updated.article.markdown).toContain(`[Watch video](${at("/tide.mp4")})`);
+  expect(updated.attachments).toContainEqual({ type: "video", url: at("/tide.mp4") });
   archivedStory = undefined;
   expect((await refresh(id)).ok).toBe(false);
   expect(store.bookmark(id)?.article).toEqual(updated.article);

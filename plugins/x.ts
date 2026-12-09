@@ -11,7 +11,7 @@ type Media = {
   poster?: string; width?: number; height?: number; aspect?: [number, number]; durationMs?: number; alt?: string;
 };
 type Post = {
-  replies?: Post[]; // First visible answer to this reply, at most one level deep.
+  replies?: Post[]; // Loaded answers to this reply.
   quoted?: Post; // One level of quoting, with media indexed into the same attachments.
   id: string; url: string; author: Author; text: string; createdAt: string;
   counts: { replies?: number; reposts?: number; likes?: number; bookmarks?: number; views?: number };
@@ -21,7 +21,8 @@ type Post = {
 type Meta = Omit<Post, "id" | "url" | "createdAt" | "replies"> & {
   // text is the main post alone. Entity offsets are UTF-16 indices into each post's own text.
   parents?: Post[]; // Visible ancestors in a mixed-author conversation, root to direct parent.
-  replies?: Post[]; // Up to 20 direct replies from other authors in X's displayed order, when requested.
+  replies?: Post[]; // Replies returned in the loaded conversation pages.
+  moreReplies?: boolean; // The initial response offered another page of replies.
   thread?: Post[]; // Other posts in the author's self-reply chain, in reading order.
   threadIndex?: number; // Zero-based position of the focal post in the full chain.
   inThread?: boolean; // X marked a self-thread or identified this post as a self-reply.
@@ -88,22 +89,23 @@ function linkCard(tweet: Raw): Post["card"] {
 function post(tweet: Raw, attachments: Attachment[]): Post {
   const user = author(tweet);
   const l = tweet.legacy;
+  if (!tweet.rest_id) throw new Error("X tweet is missing its ID");
+  const url = `https://x.com/${user.handle}/status/${tweet.rest_id}`;
   const media: Media[] = [];
   for (const m of l.extended_entities?.media ?? l.entities?.media ?? []) {
     const photo = m.type === "photo";
     const info = m.video_info;
     const mp4 = info?.variants?.filter((v: Raw) => v.content_type === "video/mp4")
       .sort((a: Raw, b: Raw) => (b.bitrate ?? 0) - (a.bitrate ?? 0))[0];
-    if (!photo && !mp4) throw new Error("X video has no direct MP4");
-    const url = photo ? new URL(m.media_url_https) : new URL(mp4.url);
-    if (photo) url.searchParams.set("name", "orig");
+    const src = URL.parse((photo ? m.media_url_https : mp4?.url ?? url) ?? "");
+    if (!src || !/^https?:$/.test(src.protocol)) continue;
+    if (photo) src.searchParams.set("name", "orig");
     media.push({ attachment: attachments.length, type: m.type, poster: photo ? undefined : m.media_url_https,
       width: m.original_info?.width, height: m.original_info?.height, aspect: info?.aspect_ratio,
       durationMs: info?.duration_millis, alt: m.ext_alt_text });
-    attachments.push({ type: photo ? "image" : "video", url: url.href });
+    attachments.push({ type: photo ? "image" : "video", url: src.href });
   }
-  if (!tweet.rest_id) throw new Error("X tweet is missing its ID");
-  return { id: tweet.rest_id, url: `https://x.com/${user.handle}/status/${tweet.rest_id}`, author: user,
+  return { id: tweet.rest_id, url, author: user,
     createdAt: new Date(l.created_at).toISOString(), ...richText(tweet), media, language: l.lang,
     replyingTo: l.in_reply_to_screen_name ?? undefined, card: linkCard(tweet),
     counts: { replies: l.reply_count, reposts: l.retweet_count, likes: l.favorite_count,
@@ -408,9 +410,10 @@ const metrics = (p: Post, collections: string[]) => html`<footer class="metrics"
 const action = (name: "refresh" | "replies", glyph: keyof typeof ICONS, label: string) =>
   html`<div class="x-action"><button type="button" data-action="${name}">${icon(glyph)}${label}</button></div>`;
 
-/** Someone else's reply under the opened post, compact as in a thread; nested is its one answer, indented. */
-const reply = (r: Post, b: Bookmark, nested = false) =>
-  html`<article class="x-reply ${nested && "x-nested"}">${header(r, "card", false)}<div class="x-body">${content(r, b, "card")}${metrics(r, [])}</div></article>`;
+const reply = (r: Post, b: Bookmark, nested = false): Html =>
+  html`<li><article class="${nested ? "x-reply x-nested" : "x-reply"}">
+    ${header(r, "card", false)}<div class="x-body">${content(r, b, "detail")}${metrics(r, [])}</div>
+  </article>${!!r.replies?.length && html`<ol>${r.replies.map((n) => reply(n, b, true))}</ol>`}</li>`;
 
 export default {
   id: "x",
@@ -439,7 +442,7 @@ export default {
     let response = initial;
     const tweets = new Map<string, Raw>();
     const ancestors: Raw[] = [];
-    const replyTweets = opts.replies ? new Map<string, Raw>() : undefined;
+    const replyTweets = new Map<string, Raw>();
     let detail = await readDetail(response, link.externalId, tweets, ancestors, replyTweets);
     const focal = tweets.get(link.externalId);
     if (!focal) {
@@ -448,9 +451,7 @@ export default {
     }
     const saved = item(focal, log, "fetch");
     if (!saved) return;
-    const isDirectReply = (t: Raw) => t.legacy.in_reply_to_status_id_str === focal.rest_id && authorId(t) !== authorId(focal);
-    const replyCursor = replyTweets && detail.replyCursor && [...replyTweets.values()].filter(isDirectReply).length < 10
-      ? detail.replyCursor : undefined;
+    const replyCursor = detail.replyCursor;
     let posts = chain(focal, tweets);
     const mixed = ancestors.some(t => authorId(t) !== authorId(focal)) || (focal.legacy.in_reply_to_user_id_str && !selfReply(focal));
     const visited = new Set([link.externalId]);
@@ -470,7 +471,7 @@ export default {
       await pause();
       if (cursor && !usedCursors.has(cursor)) {
         usedCursors.add(cursor);
-        detail = await readCursor(page, response, cursor, link.externalId, tweets, cursor === replyCursor ? replyTweets : undefined);
+        detail = await readCursor(page, response, cursor, link.externalId, tweets, replyTweets);
       } else {
         visited.add(next);
         response = await openDetail(page, "https://x.com/i/status/" + next, next);
@@ -479,11 +480,6 @@ export default {
       posts = chain(focal, tweets);
     }
     if (mixed) posts = posts.slice(posts.indexOf(focal));
-    if (posts.length > 50) {
-      log(`X thread limited to 50 of ${posts.length} discovered posts`);
-      const start = Math.max(0, posts.indexOf(focal) - 49);
-      posts = posts.slice(start, start + 50);
-    }
     const meta = saved.meta as Meta;
     meta.threadIndex = posts.findIndex(t => t.rest_id === focal.rest_id);
     const related = (t: Raw) => {
@@ -494,19 +490,24 @@ export default {
     meta.thread = posts.filter(t => t.rest_id !== focal.rest_id).map(related);
     if (mixed) meta.parents = ancestors.map(related);
     if (meta.thread.length) meta.inThread = true;
-    if (replyTweets) {
-      if (replyCursor && !usedCursors.has(replyCursor)) {
-        await pause();
-        await readCursor(page, initial, replyCursor, link.externalId, new Map(), replyTweets);
-      }
-      const candidates = [...replyTweets.values()];
-      meta.replies = candidates.filter(isDirectReply).slice(0, 20).map(t => {
-        const reply = withQuote(t, saved.attachments!, log);
-        const child = candidates.find(c => c.legacy.in_reply_to_status_id_str === t.rest_id);
-        if (child) reply.replies = [withQuote(child, saved.attachments!, log)];
-        return reply;
-      });
+    const more = replyCursor && !usedCursors.has(replyCursor);
+    if (opts.replies && more) {
+      await pause();
+      await readCursor(page, initial, replyCursor, link.externalId, new Map(), replyTweets);
     }
+    meta.moreReplies = !!more && !opts.replies;
+    const threadIds = new Set([focal.rest_id, ...posts.map(t => t.rest_id), ...ancestors.map(t => t.rest_id)]);
+    const children = Map.groupBy(
+      [...replyTweets.values()].filter(t => !threadIds.has(t.rest_id)),
+      t => t.legacy.in_reply_to_status_id_str,
+    );
+    const saveReply = (t: Raw): Post => {
+      const reply = withQuote(t, saved.attachments!, log);
+      const nested = children.get(t.rest_id);
+      if (nested) reply.replies = nested.map(saveReply);
+      return reply;
+    };
+    meta.replies = [...threadIds].flatMap(id => children.get(id) ?? []).map(saveReply);
     return saved;
   },
   feeds: () => [
@@ -651,17 +652,12 @@ export default {
 .x-parent::before, .x-thread > li:not(:last-child)::before { content: ""; position: absolute; left: 19px; width: 2px; border-radius: 1px; background: color-mix(in srgb, var(--muted-foreground) 35%, transparent); }
 .x-parent::before { top: 44px; bottom: 4px; }
 .x-thread > li:not(:last-child)::before { top: 0; bottom: -12px; } /* stops 4 px short: each part's start shows */
-/* Replies under the opened post: each in the thread's compact layout, its one answer indented and joined by an elbow. */
 .plugin-body .x-replies { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
 .x-replies > h3 { display: flex; align-items: baseline; gap: 6px; font-size: 15px; }
-.plugin-body .x-replies > ol { margin-top: 16px; padding: 0; list-style: none; }
+.plugin-body .x-replies ol { margin-top: 16px; padding: 0; list-style: none; }
+.plugin-body .x-replies ol ol { padding-inline-start: 16px; border-inline-start: 2px solid var(--border); }
 .x-replies li + li { margin-top: 20px; }
-.x-reply { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; }
-.x-reply:has(+ .x-nested) { padding-bottom: 12px; }
-.x-reply:has(+ .x-nested)::before, .x-nested::before { content: ""; position: absolute; border: 0 solid color-mix(in srgb, var(--muted-foreground) 35%, transparent); }
-.x-reply:has(+ .x-nested)::before { left: 17px; top: 40px; bottom: 0; border-left-width: 2px; }
-.x-nested { margin-left: 48px; }
-.x-nested::before { left: -31px; top: 0; width: 29px; height: 19px; border-left-width: 2px; border-bottom-width: 2px; border-bottom-left-radius: 12px; }
+.x-reply { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; }
 .plugin-body .x-reply .metrics b { color: inherit; font-weight: 400; }
 .plugin-body .quote { overflow: hidden; }
 .plugin-body .quote .x-head { display: flex; align-items: center; gap: 6px; }
@@ -672,6 +668,7 @@ export default {
 .x-n3, .x-n4 { grid-template-rows: repeat(2, minmax(0, 1fr)); }
 .x-n3 > :first-child { grid-row: span 2; }
 .x-many > * { aspect-ratio: 1; }
+.x-m[data-play]:not(:has(img)) { aspect-ratio: 16 / 9; }
 .x-m { position: relative; display: block; min-height: 0; background: var(--muted); }
 .x-play, .x-badge, .x-more { position: absolute; color: var(--color-white, #fff); background: color-mix(in srgb, var(--color-black, #000) 65%, transparent); }
 .x-play { top: 50%; left: 50%; display: grid; place-items: center; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 9999px; }
@@ -695,7 +692,7 @@ export default {
     const replyTo = !parents.length && m.replyingTo !== m.author.handle && m.replyingTo;
     const own = html`${detail && !thread && m.inThread && action("refresh", "thread", "Show thread")}
       ${detail && p.createdAt && html`<time class="meta" datetime="${p.createdAt}">${moment.format(new Date(p.createdAt))}</time>`}${metrics(p, b.collections)}
-      ${detail && !m.replies && m.counts.replies !== 0 && action("replies", "replies", "Show replies")}`;
+      ${detail && !m.replies?.length && (m.moreReplies || (!m.replies && m.counts.replies !== 0)) && action("replies", "replies", "Show replies")}`;
     return html`${parents.map((q) => html`<article class="x-parent">${header(q, "card", false)}<div class="x-body">${content(q, b, view)}</div></article>`)}
     ${detail && replyTo && action("refresh", "reply", "Show conversation")}
     <article class="x-post">
@@ -706,9 +703,10 @@ export default {
         ? html`<ol class="x-thread">${thread.map((t) => html`<li>${content(t, b, view)}${t === p && own}</li>`)}</ol>`
         : html`<div class="x-body">${content(p, b, view)}${own}</div>`}
     </article>
-    ${detail && m.replies?.length && html`<section class="x-replies">
+    ${detail && !!m.replies?.length && html`<section class="x-replies">
       <h3>Replies<span class="meta">${compact.format(m.counts.replies ?? m.replies.length)}</span></h3>
-      <ol>${m.replies.map((r) => html`<li>${reply(r, b)}${r.replies?.slice(0, 1).map((n) => reply(n, b, true))}</li>`)}</ol>
+      <ol>${m.replies.map((r) => reply(r, b))}</ol>
+      ${m.moreReplies && action("replies", "replies", "Show more replies")}
     </section>`}`;
   },
 } satisfies Plugin;

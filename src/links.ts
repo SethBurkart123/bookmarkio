@@ -91,6 +91,7 @@ async function readMeta(url: URL, requireHtml = false): Promise<LinkMeta> {
     siteName: first("og:site_name", "application-name") ?? host,
     description: first("og:description", "twitter:description", "description"),
     image: link(first("og:image:secure_url", "og:image", "twitter:image", "twitter:image:src"))?.href,
+    video: link(first("og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"))?.href,
     favicon: link(rels.icon ?? rels["apple-touch-icon"] ?? "/favicon.ico")?.href,
     // article:author is often a profile URL, not a name.
     author: [first("author"), first("schema:author"), first("article:author"), first("twitter:creator")].find((a) => a && !httpUrl(a)),
@@ -176,7 +177,11 @@ async function claim(plugin: Plugin, url: URL, page: LinkMeta, propagateErrors =
   let timer: Timer | undefined;
   const late = new Promise<never>((_, reject) => (timer = setTimeout(reject, claimWait.ms, new Error(`no answer in ${claimWait.ms} ms`))));
   try {
-    return await Promise.race([plugin.fromUrl?.(url, page), late]);
+    const item = await Promise.race([plugin.fromUrl?.(url, page), late]);
+    if (item && page.video && !item.attachments?.some(a => a.type === "video")) {
+      item.attachments = [...item.attachments ?? [], { type: "video", url: page.video }];
+    }
+    return item;
   } catch (e) {
     if (propagateErrors) throw e;
     console.warn(`${plugin.id} could not claim ${url}: ${e}`);

@@ -1,7 +1,7 @@
 import { html, type Item, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { articleContent, articleText, renderArticle } from "./shared/article";
 
-export type Block = { code?: boolean; text: string };
 export type Meta = {
   name: string;
   version?: string;
@@ -10,29 +10,11 @@ export type Meta = {
   repository?: string;
   homepage?: string;
   keywords: string[]; // keywords, else the classifier topics
-  readme: Block[]; // its opening, as plain text
+  content?: string;
+  readme?: { code?: boolean; text: string }[];
 };
 
 const LINK = /^\/project\/([^/]+)(?:\/[^/]+)?\/?$/;
-
-/** The README's opening as paragraphs and code blocks: HTML, images and link targets dropped. */
-export function intro(md = ""): Block[] {
-  const blocks: Block[] = [];
-  for (const [i, part] of md.split(/^ {0,3}(?:```|~~~).*$/m).entries()) {
-    const found = i % 2
-      ? [{ code: true, text: part.replace(/^\n+|\s+$/g, "") }]
-      : part
-          .replace(/<!--[\s\S]*?-->|<[^>]+>|!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, "")
-          .replace(/\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])/g, "$1")
-          .replace(/^ *\[[^\]]+\]: .*$|^#{1,6} +|\*\*|__|`/gm, "")
-          .replace(/\\([\\`*_{}[\]()#+\-.!&<>|])/g, "$1")
-          .split(/\n\s*\n/)
-          .map((p) => ({ text: p.replace(/[ \t]+$/gm, "").trim() }));
-    blocks.push(...found.filter((b) => b.text));
-    if (blocks.length >= 10 || blocks.reduce((n, b) => n + b.text.length, 0) > 2400) break;
-  }
-  return blocks.slice(0, 10);
-}
 
 const web = (u?: string) => (u && /^https?:\/\//.test(u) ? u : undefined);
 const last = (classifiers: string[], kind: string) => classifiers.filter((c) => c.startsWith(`${kind} ::`)).map((c) => c.split(" :: ").at(-1)!);
@@ -55,20 +37,33 @@ export default {
     const path = /^(www\.)?pypi\.org$/.test(url.hostname) && url.pathname.match(LINK)?.[1];
     if (!path) return undefined;
     const id = decodeURIComponent(path).toLowerCase().replace(/[-_.]+/g, "-"); // PEP 503 name
-    const item = (meta: Meta, rest: Partial<Item> = {}): Item => ({
+    const item = (meta: Meta, rest: Partial<Item> = {}, fallbackText = ""): Item => ({
       externalId: id,
       url: `https://pypi.org/project/${id}/`,
       title: meta.name,
-      text: [meta.name, meta.description, meta.keywords.join(" "), ...meta.readme.map((b) => b.text)].filter(Boolean).join("\n"),
+      text: [meta.name, meta.description, meta.keywords.join(" "), articleText(meta.content) || fallbackText].filter(Boolean).join("\n"),
       meta,
       ...rest,
     });
     try {
-      const res = await fetchPublic(`https://pypi.org/pypi/${id}/json`, { headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8000) });
+      const deadline = AbortSignal.timeout(8000);
+      const res = await fetchPublic(`https://pypi.org/pypi/${id}/json`, { headers: { "User-Agent": "bookmarkest" }, signal: deadline });
       const { info: i, urls } = await res.json();
       const classifiers: string[] = i.classifiers ?? [];
       const links: Record<string, string> = i.project_urls ?? {};
+      const readme: string = typeof i.description === "string" && i.description !== "UNKNOWN" ? i.description : "";
+      const base = `https://pypi.org/project/${id}/`;
+      const type = i.description_content_type?.split(";")[0]?.trim();
+      const rendered = type === "text/x-rst" && readme
+        ? await fetchPublic(base, { signal: deadline }).then(res => res.ok ? res.text() : "").catch(() => "")
+        : "";
+      const rich = articleContent(rendered, base, { html: true, selector: ".project-description" });
+      const plain = type === "text/plain" || type === "text/x-rst";
+      const content = rich.content ? rich : plain
+        ? articleContent(String(html`<div>${readme.split(/\n\s*\n/).map(p => html`<p>${p}</p>`)}</div>`), base, { html: true })
+        : articleContent(readme, base);
       const meta: Meta = {
+        content: content.content,
         name: i.name,
         version: i.version,
         description: i.summary || undefined,
@@ -76,12 +71,11 @@ export default {
         repository: web(Object.entries(links).find(([k]) => /source|repo|code|github/i.test(k))?.[1]),
         homepage: web(links.Homepage ?? links.homepage ?? i.home_page),
         keywords: [...new Set(i.keywords ? i.keywords.split(i.keywords.includes(",") ? "," : " ").map((k: string) => k.trim()).filter(Boolean) : last(classifiers, "Topic"))] as string[],
-        readme: i.description === "UNKNOWN" ? [] : intro(i.description ?? ""),
       };
       const author = (i.author || i.author_email || "").split(",")[0].replace(/\s*<.*$/, "");
-      return item(meta, { author: author.includes("@") ? undefined : author || undefined, createdAt: urls?.[0]?.upload_time_iso_8601 });
+      return item(meta, { attachments: content.attachments, author: author.includes("@") ? undefined : author || undefined, createdAt: urls?.[0]?.upload_time_iso_8601 }, readme);
     } catch {
-      return item({ name: decodeURIComponent(path), description: page.description, keywords: [], readme: [] });
+      return item({ name: decodeURIComponent(path), description: page.description, keywords: [] });
     }
   },
   css: `
@@ -115,7 +109,7 @@ export default {
         ${m.repository && html`<a href="${m.repository}">${icon("repository")}${m.repository.replace(/^https?:\/\/(www\.)?(github\.com\/)?/, "")}</a>`}
         ${home && html`<a href="${home}">${icon("homepage")}${new URL(home).hostname}</a>`}
       </footer>
-      ${view === "detail" && m.readme.length > 0 && html`<div class="pypi-readme">${m.readme.map((r) => (r.code ? html`<pre><code>${r.text}</code></pre>` : html`<p class="text" dir="auto">${r.text}</p>`))}</div>`}
+      ${view === "detail" && (m.content ? renderArticle(m.content, b.attachments) : m.readme?.length && html`<div class="pypi-readme">${m.readme.slice(0, 10).map((r) => (r.code ? html`<pre><code>${r.text}</code></pre>` : html`<p class="text" dir="auto">${r.text}</p>`))}</div>`)}
     </article>`;
   },
 } satisfies Plugin;

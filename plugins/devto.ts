@@ -1,7 +1,8 @@
-import { html, mediaSrc, type Item, type Plugin } from "../src/contracts";
+import { html, type Html, mediaSrc, type Attachment, type Item, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { articleContent, articleText, renderArticle } from "./shared/article";
 
-export type Block = { tag: "p" | "h" | "pre"; text: string };
+type Block = { tag: "p" | "h" | "pre"; text: string };
 export type Meta = {
   user: string; // username, for the profile link
   avatar?: string;
@@ -10,90 +11,72 @@ export type Meta = {
   reactions?: number;
   comments?: number;
   minutes?: number; // reading time
-  body: Block[];
+  content?: string;
+  cover?: string;
+  discussion?: Comment[];
+  body?: Block[];
 };
 
-/** Markdown inline syntax as plain text: images and liquid tags drop, links keep their words. */
-const inline = (s: string) => s
-  .replace(/\{%.*?%\}/g, "")
-  .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-  .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-  .replace(/<\/?[a-z][^>]*>/gi, "")
-  .replace(/(\*\*|\*|~~|`)(?=\S)(.+?)\1/g, "$2")
-  .replace(/(?<!\w)(__|_)(?=\S)(.+?)\1(?!\w)/g, "$2")
-  .trim();
-
-/** DEV's markdown as paragraphs, headings and code; list items and quotes become paragraphs, tables keep their rows as code. */
-export function blocks(md: string): Block[] {
-  const out: Block[] = [];
-  let tag: Block["tag"] = "p";
-  let lines: string[] = [];
-  let fence: string | undefined;
-  const flush = () => {
-    if (lines.length) out.push({ tag, text: lines.join(tag === "pre" ? "\n" : " ") });
-    lines = [];
-    tag = "p";
-  };
-  for (const line of md.split(/\r?\n/)) {
-    if (fence && line.trim().startsWith(fence)) {
-      fence = undefined;
-      flush();
-      continue;
-    }
-    if (fence) {
-      lines.push(line);
-      continue;
-    }
-    const open = line.match(/^\s*(`{3,}|~{3,})/);
-    const row = /^\s*\|/.test(line);
-    if (open || (row && tag !== "pre")) {
-      flush();
-      tag = "pre";
-      fence = open?.[1];
-    }
-    if (open) continue;
-    if (row) {
-      if (!/^[\s|:-]+$/.test(line)) lines.push(line.trim()); // the |---| rule drops
-      continue;
-    }
-    const body = line.replace(/^\s*(?:>\s?)*/, "");
-    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(body)) {
-      flush();
-      continue;
-    }
-    const marker = body.match(/^\s*(#{1,6}|[-*+]|\d+[.)])\s+/);
-    const text = inline(marker ? body.slice(marker[0].length) : body);
-    if (marker || tag !== "p" || !text) flush();
-    if (!text) continue;
-    if (marker?.[1]!.startsWith("#")) out.push({ tag: "h", text });
-    else lines.push(text);
-  }
-  flush();
-  return out;
-}
-
+type Comment = {
+  id: string;
+  author?: string;
+  user?: string;
+  date?: string;
+  content?: string;
+  replies: Comment[];
+};
+type CommentResponse = {
+  id_code?: string;
+  body_html?: string;
+  created_at?: string;
+  user?: { name?: string; username?: string };
+  children?: CommentResponse[];
+};
 type Article = {
+  id?: number;
   title: string; description?: string; cover_image?: string | null; tags?: string[]; public_reactions_count?: number;
-  comments_count?: number; reading_time_minutes?: number; published_at?: string; body_markdown?: string;
+  comments_count?: number; reading_time_minutes?: number; published_at?: string; body_markdown?: string; body_html?: string;
   user?: { name?: string; username?: string; profile_image_90?: string };
 };
 
 const RESERVED = new Set(["t", "top", "latest", "search", "api", "p", "settings", "dashboard", "enter", "tags", "badge", "listings", "videos", "pod"]);
 
 async function read(path: string): Promise<Item> {
-  const res = await fetchPublic(`https://dev.to/api/articles/${path}`, { headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8000) });
+  const init = { headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8000) };
+  const res = await fetchPublic(`https://dev.to/api/articles/${path}`, init);
   if (!res.ok) throw new Error(`DEV returned HTTP ${res.status}`);
   const a = (await res.json()) as Article;
   if (typeof a.title !== "string") throw new Error("Unexpected DEV article");
-  const body = blocks(a.body_markdown ?? "");
+  const url = `https://dev.to/${path}`;
+  const rich = a.body_html?.trim() ? articleContent(a.body_html, url, { html: true }) : articleContent((a.body_markdown ?? "").replace(/^\s*\{%.*?%\}\s*$/gm, ""), url);
+  const cover = a.cover_image ?? undefined;
+  const attachments = new Map<string, Attachment>();
+  if (cover) attachments.set(cover, { type: "image", url: cover });
+  for (const media of rich.attachments ?? []) attachments.set(media.url, media);
+  const commentText: string[] = [];
+  function comment(raw: CommentResponse): Comment[] {
+    if (!raw || typeof raw.id_code !== "string") return [];
+    const body = articleContent(typeof raw.body_html === "string" ? raw.body_html : "", url, { html: true });
+    if (body.content) commentText.push(articleText(body.content));
+    for (const media of body.attachments ?? []) attachments.set(media.url, media);
+    return [{ id: raw.id_code, author: raw.user?.name, user: raw.user?.username,
+      date: raw.created_at, content: body.content, replies: Array.isArray(raw.children) ? raw.children.flatMap(comment) : [] }];
+  }
+  const comments = a.id && a.comments_count
+    ? await fetchPublic(`https://dev.to/api/comments?a_id=${a.id}`, init)
+      .then(r => r.ok ? r.json() : r.body?.cancel())
+      .catch(() => undefined)
+    : undefined;
+  const discussion = Array.isArray(comments) ? comments.flatMap(comment) : undefined;
   const meta: Meta = {
+    content: rich.content, cover, discussion,
     user: a.user?.username ?? path.split("/")[0]!, avatar: a.user?.profile_image_90, description: a.description, tags: a.tags ?? [],
-    reactions: a.public_reactions_count, comments: a.comments_count, minutes: a.reading_time_minutes, body,
+    reactions: a.public_reactions_count, comments: a.comments_count, minutes: a.reading_time_minutes,
   };
   return {
-    externalId: path, url: `https://dev.to/${path}`, title: a.title, author: a.user?.name ?? meta.user, createdAt: a.published_at,
-    text: body.length ? body.map((b) => b.text).join("\n\n") : a.description ?? "",
-    attachments: a.cover_image ? [{ type: "image", url: a.cover_image }] : [], meta,
+    externalId: path, url, title: a.title, author: a.user?.name ?? meta.user, createdAt: a.published_at,
+    text: [articleText(rich.content) || a.description, ...commentText].filter(Boolean).join("\n\n"),
+    attachments: [...attachments.values()], meta,
   };
 }
 
@@ -109,6 +92,17 @@ const full = new Intl.NumberFormat();
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const count = (name: keyof typeof ICONS, n: number | undefined, label: string) =>
   n != null && html`<span title="${full.format(n)} ${label}">${icon(name, label)}<b>${compact.format(n)}</b></span>`;
+
+function renderComment(c: Comment, attachments: Attachment[]): Html {
+  return html`<li class="devto-comment">
+    <header class="devto-head">
+      ${c.author && (c.user ? html`<a href="https://dev.to/${encodeURIComponent(c.user)}">${c.author}</a>` : c.author)}
+      ${c.date && html`<time class="meta" datetime="${c.date}">${day.format(new Date(c.date))}</time>`}
+    </header>
+    ${c.content && renderArticle(c.content, attachments)}
+    ${c.replies.length > 0 && html`<ol>${c.replies.map(reply => renderComment(reply, attachments))}</ol>`}
+  </li>`;
+}
 
 export default {
   id: "devto",
@@ -145,6 +139,10 @@ export default {
 .plugin-body .devto-tags { display: flex; flex-wrap: wrap; gap: 4px; padding: 0; list-style: none; }
 .plugin-body[data-view="card"] .devto-tags { flex-wrap: nowrap; overflow: hidden; }
 .devto-tags li { flex: none; padding: 0 8px; border-radius: 6px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; line-height: 20px; }
+.plugin-body .devto-discussion ol { list-style: none; padding-left: 0; }
+.devto-comment { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--border); }
+.plugin-body .devto-comment ol { margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--border); }
+.devto-comment .reader-body { margin-top: 4px; }
 .devto-body { max-width: 72ch; line-height: 1.65; }
 .devto-body > * + * { margin-top: 0.9em; }
 .plugin-body .devto-body h4 { margin-top: 1.4em; font-size: 1.15em; }
@@ -152,7 +150,7 @@ export default {
 `,
   render(b, view) {
     const m = b.meta as Meta;
-    const cover = b.attachments.find((a) => a.type === "image");
+    const cover = b.attachments.find(a => m.content ? a.url === m.cover : a.type === "image");
     const profile = `https://dev.to/${m.user}`;
     return html`<article class="devto-post">
       ${cover && html`<div class="devto-cover"><img src="${mediaSrc(cover)}" alt="" width="1000" height="420" loading="lazy" /></div>`}
@@ -163,10 +161,13 @@ export default {
       </header>
       <h3 class="devto-title" dir="auto">${view === "detail" ? html`<a href="${b.url}">${b.title}</a>` : b.title}</h3>
       ${m.tags.length > 0 && html`<ul class="devto-tags">${m.tags.map((t) => html`<li>#${t}</li>`)}</ul>`}
-      ${view === "card" || m.body.length === 0
+      ${view === "detail" && m.content ? renderArticle(m.content, b.attachments) : view === "card" || !m.body?.length
         ? m.description && html`<p class="devto-excerpt" dir="auto">${m.description}</p>`
         : html`<div class="devto-body" dir="auto">${m.body.map((x) => (x.tag === "h" ? html`<h4>${x.text}</h4>` : x.tag === "pre" ? html`<pre>${x.text}</pre>` : html`<p>${x.text}</p>`))}</div>`}
       <footer class="metrics">${count("reactions", m.reactions, "reactions")}${count("comments", m.comments, "comments")}${count("minutes", m.minutes, "minute read")}</footer>
+      ${view === "detail" && !!m.discussion?.length && html`<section class="devto-discussion">
+        <h4>Discussion</h4><ol>${m.discussion.map(c => renderComment(c, b.attachments))}</ol>
+      </section>`}
     </article>`;
   },
 } satisfies Plugin;

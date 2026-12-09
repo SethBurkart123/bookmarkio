@@ -20,6 +20,7 @@ const LOOKUP = {
     primaryGenreName: "Productivity",
     screenshotUrls: ["https://is1-ssl.mzstatic.com/image/thumb/shot1/392x696bb.png"],
     ipadScreenshotUrls: ["https://is1-ssl.mzstatic.com/image/thumb/pad1/576x768bb.png"],
+    appletvScreenshotUrls: ["https://is1-ssl.mzstatic.com/image/thumb/tv1/720x405bb.png"],
     description: "Write notes\nthat drift in with the tide.",
     version: "3.2",
     releaseDate: "2019-05-01T07:00:00Z",
@@ -54,6 +55,8 @@ test.each([
   expect(item.attachments).toEqual([
     { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/icon/512x512bb.jpg" },
     { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/shot1/392x696bb.png" },
+    { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/pad1/576x768bb.png" },
+    { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/tv1/720x405bb.png" },
   ]);
   expect(item.meta).toEqual({
     seller: "Harbor Labs LLC",

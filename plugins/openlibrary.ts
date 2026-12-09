@@ -19,13 +19,13 @@ async function fromUrl(url: URL, page: LinkMeta): Promise<Item | undefined> {
     const authorKey: string | undefined = w.authors?.[0]?.author?.key ?? w.authors?.[0]?.key;
     const author = authorKey && (await get(`https://openlibrary.org${authorKey}.json`).then((a) => a.name as string, () => undefined));
     const description = text(w.description);
-    const cover = (w.covers as number[] | undefined)?.find((c) => c > 0);
+    const covers = new Set((w.covers as number[] | undefined)?.filter((c) => c > 0));
     const year = (w.first_publish_date ?? w.publish_date)?.match(/\d{4}/)?.[0];
     return {
       externalId: m[2]!, url: `https://openlibrary.org${path}`, title: w.title, author: author || undefined,
       text: [w.title, author, description].filter(Boolean).join("\n\n"),
-      attachments: cover ? [{ type: "image", url: `https://covers.openlibrary.org/b/id/${cover}-M.jpg` }] : [],
-      meta: { description, subjects: (w.subjects ?? []).slice(0, 12), year } satisfies Meta,
+      attachments: [...covers].map((cover) => ({ type: "image", url: `https://covers.openlibrary.org/b/id/${cover}-M.jpg` })),
+      meta: { description, subjects: w.subjects ?? [], year } satisfies Meta,
     };
   } catch {
     return {
@@ -55,16 +55,18 @@ export default {
 .plugin-body[data-view="card"] .openlibrary-subjects { max-height: 20px; overflow: hidden; }
 .openlibrary-subjects span { padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted-foreground); font-size: 11px; line-height: 18px; }
 `,
-  render(b) {
+  render(b, view) {
     const m = b.meta as Meta;
-    const cover = b.attachments.find((a) => a.type === "image");
+    const subjects = view === "card" ? m.subjects.slice(0, 12) : m.subjects;
+    const [cover, ...moreCovers] = b.attachments.filter((a) => a.type === "image");
     return html`<article class="openlibrary-book">
       ${cover && html`<img src="${mediaSrc(cover)}" alt="" width="72" height="108" loading="lazy" />`}
       <div>
         <h3 class="openlibrary-title" dir="auto">${b.title}</h3>
         ${(b.author || m.year) && html`<p class="meta">${[b.author, m.year].filter(Boolean).join(", ")}</p>`}
         ${m.description && html`<p class="openlibrary-desc" dir="auto">${m.description}</p>`}
-        ${m.subjects.length > 0 && html`<div class="openlibrary-subjects">${m.subjects.map((s) => html`<span>${s}</span>`)}</div>`}
+        ${subjects.length > 0 && html`<div class="openlibrary-subjects">${subjects.map((s) => html`<span>${s}</span>`)}</div>`}
+        ${view === "detail" && moreCovers.length > 0 && html`<div class="media">${moreCovers.map((a) => html`<img src="${mediaSrc(a)}" alt="" width="160" height="240" loading="lazy" />`)}</div>`}
       </div>
     </article>`;
   },

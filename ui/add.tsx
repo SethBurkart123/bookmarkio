@@ -13,7 +13,7 @@ import type { IconComponent } from "@/lib/icon-context";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /** initial: a link to start with, one shared to the web app. */
-type Props = { open: boolean; onOpenChange(open: boolean): void; initial?: string };
+type Props = { open: boolean; onOpenChange(open: boolean): void; onSaved(bookmark: Bookmark): void; initial?: string };
 type Preview = { url: string; post?: RenderedBookmark & { claims?: Claim[] }; error?: string };
 type Claim = { id: string; name: string; loginUrl?: string };
 
@@ -46,7 +46,7 @@ function upload(files: File[], onProgress: (done: number) => void) {
 }
 
 /** Paste a link, see what it would be saved as, save it; or drop, paste or attach files. Tags and note are set afterwards in the reading pane, where the post opens. */
-export function Add({ open, onOpenChange, initial = "" }: Props) {
+export function Add({ open, onOpenChange, onSaved, initial = "" }: Props) {
   const [text, setText] = useState(initial);
   const [preview, setPreview] = useState<Preview>();
   const [saving, setSaving] = useState(false);
@@ -116,7 +116,9 @@ export function Add({ open, onOpenChange, initial = "" }: Props) {
     };
   }, [url, plugin]);
 
+  const savedSuccessfully = useRef(false);
   const close = (next: boolean) => {
+    savedSuccessfully.current = false;
     if (next) return onOpenChange(true);
     onOpenChange(false);
     session.current++;
@@ -135,7 +137,8 @@ export function Add({ open, onOpenChange, initial = "" }: Props) {
       const saved = files.length ? (await upload(files, (done) => at === session.current && setProgress(done)))[0]! : await api("POST /api/bookmarks", { body: { url: url!, plugin } });
       if (at !== session.current) return;
       close(false);
-      dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: saved.id }));
+      savedSuccessfully.current = true;
+      onSaved(saved);
     } catch (e) {
       if (at !== session.current) return;
       setSaving(false);
@@ -149,6 +152,7 @@ export function Add({ open, onOpenChange, initial = "" }: Props) {
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent
+        finalFocus={() => !savedSuccessfully.current}
         data-add
         position="top"
         showCloseButton={false}

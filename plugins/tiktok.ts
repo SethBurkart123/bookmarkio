@@ -43,7 +43,7 @@ export default {
       text: o.title ?? page.description ?? "",
       author: o.author_name ?? user,
       createdAt: new Date(Number(BigInt(id) >> 32n) * 1000).toISOString(), // the id's top 32 bits are its Unix time
-      attachments: poster ? [{ type: "image", url: poster }] : [],
+      attachments: [...poster ? [{ type: "image" as const, url: poster }] : [], ...kind === "video" ? [{ type: "video" as const, url: href }] : []],
       meta: { kind: kind as Meta["kind"], name: o.author_name, handle: o.author_unique_id ?? user } satisfies Meta,
     };
   },
@@ -62,14 +62,19 @@ export default {
   render(b, view) {
     const m = b.meta as Meta;
     const poster = b.attachments.find((a) => a.type === "image");
+    const detail = view === "detail";
+    const index = b.attachments.findIndex((a) => a.type === "video");
+    const video = b.attachments[index];
     return html`<article class="tiktok">
       <header class="tiktok-author">
         ${m.name && html`<b dir="auto">${m.name}</b>`}${m.handle && html`<span class="meta">@${m.handle}</span>`}
         ${view === "detail" && b.createdAt && html`<time class="meta" datetime="${b.createdAt}">${day.format(new Date(b.createdAt))}</time>`}
       </header>
       ${b.text && html`<p class="text tiktok-caption" dir="auto">${caption(b.text)}</p>`}
-      ${poster && html`<a class="tiktok-poster" href="${b.url}" aria-label="Open on TikTok">
-        <img src="${mediaSrc(poster)}" alt="" width="540" height="960" loading="lazy" />
+      ${detail && video?.path
+        ? html`<video class="tiktok-poster" src="${mediaSrc(video)}" poster="${poster ? mediaSrc(poster) : undefined}" width="540" height="960" style="height: auto" controls preload="none"></video>`
+        : (poster || video) && html`<a class="tiktok-poster" href="${b.url}" data-play="${detail && index >= 0 ? String(index) : undefined}" aria-label="${detail && index >= 0 ? "Download and play TikTok video" : "Open on TikTok"}">
+        ${poster && html`<img src="${mediaSrc(poster)}" alt="" width="540" height="960" loading="lazy" />`}
         ${m.kind === "video" && html`<svg class="icon tiktok-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-14 9z" /></svg>`}
       </a>`}
     </article>`;

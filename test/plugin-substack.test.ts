@@ -46,7 +46,11 @@ test.each([
   const m = item.meta as Meta;
   expect(m).toMatchObject({ publication: { name: "Teacup Weekly", url: "https://www.teacups.example" }, author: { name: "Ada Example", avatar: "https://substackcdn.com/ada.png" },
     subtitle: "Why they fold", cover: POST.cover_image, words: 1200, likes: 42, comments: 7, paid: true });
-  expect(JSON.stringify(m.body)).not.toContain("Subscribe");
+  const b: Bookmark = { ...item, id: "substack:101", accountId: "substack", plugin: "substack", savedAt: "", attachments: item.attachments!, meta: item.meta!, collections: [], tags: [] };
+  b.attachments[1]!.path = "saved/body.png";
+  const detail = substack.render(b, "detail").value;
+  expect(detail).toContain('<img src="/media/saved/body.png" alt="A cup"');
+  expect(detail).not.toContain("Subscribe");
 });
 
 test("a custom domain is asked only when its page points at Substack, or blind when the page was not read", async () => {

@@ -1,5 +1,6 @@
 import { html, Html, mediaSrc, type Attachment, type Item, type LinkMeta, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { articleContent, articleText, renderArticle } from "./shared/article";
 
 /** The post body rebuilt as a tree of known tags; only these are ever rendered. */
 type Node = string | { tag: string; kids: Node[]; href?: string; src?: string; alt?: string };
@@ -12,56 +13,16 @@ export type Meta = {
   likes?: number;
   comments?: number;
   paid: boolean;
-  body: Node[];
+  body?: Node[];
+  content?: string;
 };
 type Raw = Record<string, any>;
 
 const TAGS = new Set("p h1 h2 h3 h4 h5 h6 ul ol li blockquote pre code a em strong b i s del sup sub br hr img figure figcaption".split(" "));
 const VOID = new Set(["br", "hr", "img", "source", "input", "wbr"]);
-// Substack's chrome inside a post: subscribe boxes and buttons, the image toolbar, embedded post cards.
-const CHROME = /\b(subscription-widget|subscribe-widget|button-wrapper|image-link-expand|embedded-post|captioned-button)/;
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-const decode = (s: string) =>
-  s.replace(/&(#x?)?(\w+);/g, (m, num: string | undefined, v: string) => (num ? String.fromCodePoint(parseInt(v, num === "#x" ? 16 : 10)) : ENTITIES[v] ?? m));
-const attr = (attrs: string, name: string) => decode(attrs.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?? "");
-const web = (href: string, base: string) => {
-  const url = URL.parse(href, base);
-  return url && /^https?:$/.test(url.protocol) ? url.href : undefined;
-};
-
-/** Unknown tags (div, picture) vanish and their text stays; Substack's chrome goes whole; a close tag shuts everything opened inside it. */
-function parse(body: string, base: string): Node[] {
-  const root = { tag: "", kids: [] as Node[] };
-  const open = [root];
-  let skip = 0; // depth inside a chrome element
-  for (const [, text, close, name = "", attrs = ""] of body.matchAll(/([^<]+)|<(\/?)([a-zA-Z][\w-]*)?([^>]*)>/g)) {
-    const tag = name.toLowerCase();
-    const opens = !text && tag && !close && !VOID.has(tag) && !attrs.endsWith("/");
-    if (skip) {
-      skip += opens ? 1 : close && tag ? -1 : 0;
-      continue;
-    }
-    if (text) open.at(-1)!.kids.push(decode(text));
-    if (opens && CHROME.test(attr(attrs, "class"))) skip = 1;
-    if (text || skip || !TAGS.has(tag)) continue;
-    if (close) {
-      const i = open.findLastIndex((n) => n.tag === tag);
-      if (i > 0) open.length = i;
-      continue;
-    }
-    const node = { tag, kids: [] as Node[], href: tag === "a" ? web(attr(attrs, "href"), base) : undefined,
-      src: tag === "img" ? web(attr(attrs, "src"), base) : undefined, alt: tag === "img" ? attr(attrs, "alt") : undefined };
-    open.at(-1)!.kids.push(node);
-    if (opens) open.push(node);
-  }
-  return root.kids;
-}
-const BLOCK = /^(p|h\d|li|blockquote|pre|figcaption)$/;
-const plain = (nodes: Node[]): string =>
-  nodes.map((n) => (typeof n === "string" ? n : BLOCK.test(n.tag) ? `${plain(n.kids).trim()}\n\n` : plain(n.kids))).join("");
-const images = (nodes: Node[]): string[] => nodes.flatMap((n) => (typeof n === "string" ? [] : n.tag === "img" && n.src ? [n.src] : images(n.kids)));
 const node = (n: Node): Html | string | undefined =>
   typeof n === "string" ? n
+  : !TAGS.has(n.tag) ? undefined
   : n.tag === "a" && n.href ? html`<a href="${n.href}" rel="noreferrer">${n.kids.map(node)}</a>`
   : n.tag === "a" ? html`${n.kids.map(node)}`
   : n.tag === "img" ? n.src && html`<img src="${n.src}" alt="${n.alt}" loading="lazy" />`
@@ -91,16 +52,20 @@ function item(p: Raw, publication: Raw | undefined): Item {
   const url = p.canonical_url as string;
   const by = p.publishedBylines[0];
   const pub = publication ?? by?.publicationUsers?.find((u: Raw) => u.publication_id === p.publication_id)?.publication;
-  const body = parse(p.body_html ?? "", url);
+  const rich = articleContent(p.body_html ?? "", url, {
+    html: true,
+    skip: ".subscription-widget, .subscribe-widget, .button-wrapper, .image-link-expand, .embedded-post, .captioned-button",
+  });
   const meta: Meta = {
     publication: { name: pub?.name ?? new URL(url).hostname, url: new URL(url).origin, logo: pub?.logo_url ?? undefined },
     author: by && { name: by.name, avatar: by.photo_url ?? undefined },
     subtitle: /\w/.test(p.subtitle ?? "") ? p.subtitle : undefined, cover: p.cover_image ?? undefined, words: p.wordcount ?? undefined,
     likes: p.reaction_count ?? undefined, comments: p.comment_count ?? undefined,
-    paid: p.audience === "only_paid" || p.audience === "founding", body,
+    paid: p.audience === "only_paid" || p.audience === "founding", content: rich.content,
   };
-  const attachments: Attachment[] = [meta.cover, ...images(body)].filter((src) => src).map((src) => ({ type: "image" as const, url: src! }));
-  const text = [meta.subtitle, plain(body).trim() || p.truncated_body_text].filter(Boolean).join("\n\n");
+  const cover: Attachment[] = meta.cover ? [{ type: "image", url: meta.cover }] : [];
+  const attachments = [...cover, ...rich.attachments?.filter(a => a.url !== meta.cover) ?? []];
+  const text = [meta.subtitle, rich.content && articleText(rich.content) || p.truncated_body_text].filter(Boolean).join("\n\n");
   return { externalId: url, url, title: p.title, author: by?.name, createdAt: p.post_date, text, attachments, meta };
 }
 
@@ -173,7 +138,7 @@ export default {
     const cover = m.cover && b.attachments.find((a) => a.url === m.cover);
     const coverImg = cover && html`<img class="substack-cover" src="${mediaSrc(cover)}" alt="" width="1456" height="816" loading="lazy" />`;
     const title = html`<h3 class="substack-title" dir="auto">${view === "detail" ? html`<a href="${b.url}">${b.title}</a>` : b.title}</h3>`;
-    const lede = view === "card" ? m.subtitle ?? plain(m.body).trim() : m.subtitle;
+    const lede = view === "card" ? m.subtitle ?? b.text : m.subtitle;
     const sub = lede && html`<p class="substack-sub" dir="auto">${lede}</p>`;
     const minutes = m.words && Math.max(1, Math.round(m.words / 238));
     return html`<article class="substack-post">
@@ -184,7 +149,7 @@ export default {
         ${m.paid && icon("paid", "Paid subscribers")}
       </header>
       ${view === "card" ? html`<div class="substack-lede"><div>${title}${sub}</div>${coverImg}</div>` : html`${title}${sub}${coverImg}`}
-      ${view === "detail" && m.body.length > 0 && html`<div class="substack-body" dir="auto">${m.body.map(node)}</div>`}
+      ${view === "detail" && (m.content ? renderArticle(m.content, b.attachments) : m.body?.length && html`<div class="substack-body" dir="auto">${m.body.map(node)}</div>`)}
       <footer class="metrics">${count("likes", m.likes)}${count("comments", m.comments)}${minutes && html`<span class="substack-time" title="${full.format(m.words!)} words">${icon("time", "Reading time")}<b>${minutes} min</b></span>`}</footer>
     </article>`;
   },

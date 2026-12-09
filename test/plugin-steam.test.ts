@@ -13,6 +13,7 @@ const APP = (id: string) => ({
       steam_appid: Number(id),
       is_free: false,
       short_description: "Keep the &quot;lights&quot; on &amp; the moths out.",
+      detailed_description: '<p>Keep the &quot;lights&quot; on &amp; the moths out.</p><img src="https://cdn.example/details.jpg">',
       header_image: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/header.jpg?t=1`,
       developers: ["Moth Works"],
       publishers: ["Moth Works", "Paper Press"],
@@ -22,6 +23,11 @@ const APP = (id: string) => ({
       platforms: { windows: true, mac: false, linux: true },
       metacritic: { score: 88, url: "https://www.metacritic.com/game/x" },
       recommendations: { total: 12345 },
+      movies: [
+        { mp4: { max: "https://cdn.example/trailer.mp4", 480: "https://cdn.example/trailer-480.mp4" } },
+        { hls_h264: "https://cdn.example/preview.m3u8?t=1" },
+        { webm: { 480: "https://cdn.example/teaser.webm" } },
+      ],
       screenshots: [{ id: 0, path_thumbnail: "https://cdn.example/ss_1.600x338.jpg", path_full: "https://cdn.example/ss_1.1920x1080.jpg" }],
     },
   },
@@ -49,9 +55,13 @@ test.each(["https://store.steampowered.com/app/4242", "https://store.steampowere
   expect(item.text).toContain('Keep the "lights" on & the moths out.');
   expect(item.attachments).toEqual([
     { type: "image", url: "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4242/header.jpg?t=1" },
-    { type: "image", url: "https://cdn.example/ss_1.600x338.jpg" },
+    { type: "image", url: "https://cdn.example/ss_1.1920x1080.jpg" },
+    { type: "video", url: "https://cdn.example/trailer.mp4" },
+    { type: "video", url: "https://cdn.example/preview.m3u8?t=1" },
+    { type: "video", url: "https://cdn.example/teaser.webm" },
+    { type: "image", url: "https://cdn.example/details.jpg" },
   ]);
-  expect(item.meta).toEqual({
+  expect(item.meta).toMatchObject({
     developers: ["Moth Works"],
     publishers: ["Moth Works", "Paper Press"],
     genres: ["Action", "Adventure"],

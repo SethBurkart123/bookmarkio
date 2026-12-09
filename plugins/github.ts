@@ -1,5 +1,6 @@
 import { html, mediaSrc, type Bookmark, type Item, type LinkMeta, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { articleContent, renderArticle } from "./shared/article";
 
 type Kind = "repo" | "issue" | "pull" | "release" | "gist";
 type Label = { name: string; color: string };
@@ -15,14 +16,15 @@ export type Meta = {
   license?: string;
   topics?: string[];
   pushedAt?: string;
-  readme?: string; // the first 40 lines, raw
+  readme?: string;
+  content?: string;
   number?: number;
   state?: "open" | "closed" | "merged" | "draft";
   labels?: Label[];
   comments?: number;
   tag?: string;
   files?: string[];
-  code?: string; // the first file's first 20 lines
+  code?: string; // the first file's content
 };
 
 type Link = { kind: Kind; id: string; url: string; api: string; owner?: string; repo?: string };
@@ -57,21 +59,30 @@ const lines = (text: string | undefined, n: number) => text?.split("\n").slice(0
 
 function item(l: Link, d: any, readme?: string): Item {
   const at = { externalId: l.id, url: l.url };
-  if (l.kind === "repo") return { ...at, title: d.name, text: d.description ?? "", author: d.owner?.login, createdAt: d.created_at, meta: {
-    kind: "repo", repo: d.full_name, avatar: d.owner?.avatar_url, language: d.language ?? undefined, stars: d.stargazers_count, forks: d.forks_count,
-    issues: d.open_issues_count, license: d.license?.spdx_id !== "NOASSERTION" ? d.license?.spdx_id : undefined, topics: d.topics, pushedAt: d.pushed_at, readme: lines(readme?.replace(/<[^>]*>/g, "").replaceAll("&nbsp;", " ").replace(/\n{3,}/g, "\n\n").trim(), 40),
-  } satisfies Meta };
-  if (l.kind === "release") return { ...at, title: d.name || d.tag_name, text: d.body ?? "", author: d.author?.login, createdAt: d.published_at ?? d.created_at,
-    meta: { kind: "release", repo: l.repo, avatar: d.author?.avatar_url, tag: d.tag_name } satisfies Meta };
+  if (l.kind === "repo") {
+    const branch = encodeURIComponent(d.default_branch ?? "main");
+    const rich = articleContent(readme ?? "", `${l.url}/blob/${branch}/`, { imageBase: `https://raw.githubusercontent.com/${l.repo}/${branch}/` });
+    return { ...at, title: d.name, text: d.description ?? "", author: d.owner?.login, createdAt: d.created_at, attachments: rich.attachments, meta: {
+      kind: "repo", repo: d.full_name, avatar: d.owner?.avatar_url, language: d.language ?? undefined, stars: d.stargazers_count, forks: d.forks_count,
+      issues: d.open_issues_count, license: d.license?.spdx_id !== "NOASSERTION" ? d.license?.spdx_id : undefined, topics: d.topics, pushedAt: d.pushed_at,
+      readme: readme?.trim(), content: rich.content,
+    } satisfies Meta };
+  }
+  if (l.kind === "release") {
+    const rich = articleContent(d.body ?? "", l.url);
+    return { ...at, title: d.name || d.tag_name, text: d.body ?? "", author: d.author?.login, createdAt: d.published_at ?? d.created_at, attachments: rich.attachments,
+      meta: { kind: "release", repo: l.repo, avatar: d.author?.avatar_url, tag: d.tag_name, content: rich.content } satisfies Meta };
+  }
   if (l.kind === "gist") {
     const files = Object.values(d.files ?? {}) as { filename: string; content?: string }[];
-    const code = lines(files[0]?.content, 20);
-    return { ...at, title: d.description || files[0]?.filename, text: code ?? "", author: d.owner?.login, createdAt: d.created_at,
+    const code = files[0]?.content;
+    return { ...at, title: d.description || files[0]?.filename, text: files.map((f) => f.content).filter(Boolean).join("\n\n"), author: d.owner?.login, createdAt: d.created_at,
       meta: { kind: "gist", repo: d.owner?.login, avatar: d.owner?.avatar_url, files: files.map((f) => f.filename), code } satisfies Meta };
   }
   const pull = d.pull_request;
-  return { ...at, url: `https://github.com/${l.repo}/${pull ? "pull" : "issues"}/${d.number}`, title: d.title, text: d.body ?? "", author: d.user?.login, createdAt: d.created_at, meta: {
-    kind: pull ? "pull" : "issue", repo: l.repo, avatar: d.user?.avatar_url, number: d.number, comments: d.comments,
+  const rich = articleContent(d.body ?? "", at.url);
+  return { ...at, url: `https://github.com/${l.repo}/${pull ? "pull" : "issues"}/${d.number}`, title: d.title, text: d.body ?? "", author: d.user?.login, createdAt: d.created_at, attachments: rich.attachments, meta: {
+    content: rich.content, kind: pull ? "pull" : "issue", repo: l.repo, avatar: d.user?.avatar_url, number: d.number, comments: d.comments,
     state: pull?.merged_at ? "merged" : d.state === "closed" ? "closed" : d.draft ? "draft" : "open",
     labels: (d.labels ?? []).map((x: Label) => ({ name: x.name, color: x.color })),
   } satisfies Meta };
@@ -190,9 +201,10 @@ export default {
       ${head(b, m)}
       <h3 class="github-title" dir="auto">${b.title}</h3>
       ${chips(m)}
-      ${m.code ? html`<pre class="github-code"><code>${m.code}</code></pre>` : b.text && html`<p class="text" dir="auto">${b.text}</p>`}
-      ${view === "detail" && m.readme && html`<pre class="github-code github-readme">${m.readme}</pre>`}
-      ${image && html`<div class="github-image"><img src="${mediaSrc(image)}" alt="" width="1200" height="628" loading="lazy" /></div>`}
+      ${m.code ? html`<pre class="github-code"><code>${view === "detail" ? m.code : lines(m.code, 20)}</code></pre>`
+        : b.text && (view === "card" || m.kind === "repo" || !m.content) && html`<p class="text" dir="auto">${b.text}</p>`}
+      ${view === "detail" && (m.content ? renderArticle(m.content, b.attachments) : m.readme && html`<pre class="github-code github-readme">${m.readme}</pre>`)}
+      ${image && (view === "card" || !m.content) && html`<div class="github-image"><img src="${mediaSrc(image)}" alt="" width="1200" height="628" loading="lazy" /></div>`}
       ${metrics(b, m)}
     </article>`;
   },

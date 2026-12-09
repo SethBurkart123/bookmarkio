@@ -59,9 +59,11 @@ async function fromUrl(url: URL, page: LinkMeta): Promise<Item | undefined> {
   ]);
   if (s.status === "rejected") {
     const extract = page.description ?? "";
+    const archive = page.extractArticle?.();
     return {
       externalId: `${a.lang}:${a.title}`, url: link(a.lang, a.title), title: page.title, text: extract,
-      attachments: page.image ? [{ type: "image", url: page.image }] : [],
+      article: archive?.article,
+      attachments: [...page.image ? [{ type: "image" as const, url: page.image }] : [], ...archive?.attachments?.filter(a => a.url !== page.image) ?? []],
       meta: { lang: a.lang, extract, disambiguation: false } satisfies Meta,
     };
   }
@@ -69,12 +71,14 @@ async function fromUrl(url: URL, page: LinkMeta): Promise<Item | undefined> {
   if (d.namespace.id !== 0) return;
   const extract = (lead.status === "fulfilled" && lead.value?.trim()) || d.extract || "";
   const picture = d.originalimage ?? d.thumbnail;
+  const archive = d.type !== "disambiguation" ? page.extractArticle?.() : undefined;
   return {
     externalId: `${a.lang}:${d.titles.canonical}`,
     url: link(a.lang, d.titles.canonical),
     title: d.title,
     text: [d.description, extract].filter(Boolean).join("\n\n"),
-    attachments: picture ? [{ type: "image", url: picture.source }] : [],
+    article: archive?.article,
+    attachments: [...picture ? [{ type: "image" as const, url: picture.source }] : [], ...archive?.attachments?.filter(a => a.url !== picture?.source) ?? []],
     meta: { lang: a.lang, description: d.description, extract, disambiguation: d.type === "disambiguation", coordinates: d.coordinates } satisfies Meta,
   };
 }

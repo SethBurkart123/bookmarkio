@@ -7,7 +7,7 @@ type Props = Omit<ComponentProps<"div">, "ref"> & {
   ref?: RefCallback<HTMLDivElement>;
 };
 
-export function PluginMarkup({ html, inline, ref, ...props }: Props) {
+export function PluginMarkup({ html, inline, ref, onClick, ...props }: Props) {
   const mount = useCallback((el: HTMLElement | null) => {
     if (!el) return;
     if (html.includes("data-plugin-style")) {
@@ -23,7 +23,19 @@ export function PluginMarkup({ html, inline, ref, ...props }: Props) {
     if (ref) return ref(el as HTMLDivElement) ?? (() => { ref(null); });
   }, [html, ref]);
   const Tag = inline ? "span" : "div";
-  return <Tag {...props} ref={mount} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <Tag {...props} ref={mount} onClick={e => {
+    const button = (e.target as Element).closest<HTMLButtonElement>("button.thread-toggle");
+    const list = button?.nextElementSibling;
+    if (button && list instanceof HTMLElement && list.classList.contains("thread-list")) {
+      list.hidden = !list.hidden;
+      button.setAttribute("aria-expanded", String(!list.hidden));
+      if (button.parentElement?.classList.contains("thread-more")) {
+        button.hidden = true;
+        list.querySelector<HTMLElement>("a, button")?.focus();
+      }
+    }
+    onClick?.(e);
+  }} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /** Map the shared style vocabulary to individual browser style properties. */

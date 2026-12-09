@@ -6,7 +6,11 @@ import soundcloud from "../plugins/soundcloud";
 // Synthetic oEmbed and page tags in SoundCloud's shape; content invented.
 const embed = (kind: string) => ({ version: 1.0, type: "rich", provider_name: "SoundCloud", title: "Tidal Loops by Wave Club", description: "Recorded at the pier,&nbsp;<a href=\"https://example.com\">notes</a> &amp; more", thumbnail_url: "https://i1.sndcdn.com/artworks-1-t500x500.jpg", html: `<iframe src="https://w.soundcloud.com/player/?visual=true&url=https%3A%2F%2Fapi.soundcloud.com%2F${kind}%2F42&show_artwork=true"></iframe>`, author_name: "Wave Club", author_url: "https://soundcloud.com/waveclub" });
 const PAGE = `<meta property="soundcloud:play_count" content="12345" /><meta property="soundcloud:like_count" content="678" /><meta property="soundcloud:comments_count" content="9" />
-<time pubdate>2019-06-01T08:00:00Z</time><meta itemprop="duration" content="PT00H04M05S" /><time pubdate>2024-01-01T00:00:00Z</time>`;
+<time pubdate>2019-06-01T08:00:00Z</time><meta itemprop="duration" content="PT00H04M05S" /><section class="comments">
+<h2>Comment by <a href="/listener">Listener &amp; Co</a></h2>
+<p>Love this &lt;3</p>
+<time pubdate>2024-01-01T00:00:00Z</time>
+</section>`;
 
 const realFetch = globalThis.fetch;
 const requested: string[] = [];
@@ -37,7 +41,7 @@ for (const link of ["https://soundcloud.com/waveclub/tidal-loops", "https://m.so
       author: "Wave Club",
       createdAt: "2019-06-01T08:00:00Z",
       attachments: [{ type: "image", url: "https://i1.sndcdn.com/artworks-1-t500x500.jpg" }],
-      meta: { kind: "track", authorUrl: "https://soundcloud.com/waveclub", duration: 245, plays: 12345, likes: 678, comments: 9 },
+      meta: { kind: "track", authorUrl: "https://soundcloud.com/waveclub", duration: 245, plays: 12345, likes: 678, comments: 9, thread: [{ author: "Listener & Co", text: "Love this <3", date: "2024-01-01T00:00:00Z" }] },
     });
   });
 

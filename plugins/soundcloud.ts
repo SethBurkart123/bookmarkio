@@ -1,7 +1,9 @@
+import { parseHTML } from "linkedom";
 import { html, mediaSrc, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
 
-export type Meta = { kind: "track" | "set"; authorUrl?: string; duration?: number; plays?: number; likes?: number; comments?: number };
+type Comment = { author: string; text: string; date?: string };
+export type Meta = { kind: "track" | "set"; authorUrl?: string; duration?: number; plays?: number; likes?: number; comments?: number; thread?: Comment[] };
 
 type OEmbed = { title?: string; author_name?: string; author_url?: string; description?: string; thumbnail_url?: string; html?: string };
 
@@ -17,8 +19,17 @@ const get = (url: string) => fetchPublic(url, { headers: { "User-Agent": "bookma
 function facts(page = "") {
   const count = (name: string) => Number(page.match(new RegExp(`"soundcloud:${name}" content="(\\d+)"`))?.[1] ?? NaN) || undefined;
   const [, h, m, s] = page.match(/itemprop="duration" content="PT(\d+)H(\d+)M(\d+)S"/)?.map(Number) ?? [];
+  const { document } = parseHTML(page);
+  const thread: Comment[] = [];
+  for (const heading of document.querySelectorAll("section.comments > h2")) {
+    const author = heading.querySelector("a")?.textContent?.trim();
+    const body = heading.nextElementSibling;
+    const text = body?.localName === "p" ? body.textContent?.trim() : undefined;
+    const date = body?.nextElementSibling;
+    if (author && text) thread.push({ author, text, date: date?.localName === "time" ? date.textContent?.trim() : undefined });
+  }
   return {
-    meta: { duration: s != null ? h! * 3600 + m! * 60 + s : undefined, plays: count("play_count"), likes: count("like_count"), comments: count("comments_count") },
+    meta: { thread: thread.length ? thread : undefined, duration: s != null ? h! * 3600 + m! * 60 + s : undefined, plays: count("play_count"), likes: count("like_count"), comments: count("comments_count") },
     createdAt: page.match(/<time pubdate>([^<]+)<\/time>/)?.[1],
   };
 }
@@ -107,6 +118,12 @@ export default {
         ${metrics}
       </div>
       ${detail && b.text && html`<p class="text" dir="auto">${b.text}</p>`}
+      ${detail && !!m.thread?.length && html`<section class="text"><h4>Comments</h4>
+        ${m.thread.map((comment) => html`<article>
+          <p class="meta"><b dir="auto">${comment.author}</b> ${comment.date && html`<time datetime="${comment.date}">${comment.date.slice(0, 10)}</time>`}</p>
+          <p dir="auto">${comment.text}</p>
+        </article>`)}
+      </section>`}
     </article>`;
   },
 } satisfies Plugin;

@@ -37,7 +37,7 @@ export default {
       author: o.author_name ?? page.author,
       // shortcut: upload_date has no zone and is read as UTC; Vimeo's may be US Eastern, so the time can be off by hours.
       createdAt: o.upload_date ? new Date(`${o.upload_date.replace(" ", "T")}Z`).toISOString() : page.publishedAt,
-      attachments: poster ? [{ type: "image", url: poster }] : [],
+      attachments: [...poster ? [{ type: "image" as const, url: poster }] : [], { type: "video", url: href }],
       meta: { authorUrl: o.author_url, duration: o.duration } satisfies Meta,
     };
   },
@@ -50,6 +50,7 @@ export default {
 .plugin-body[data-view="detail"] .vimeo { display: block; }
 .plugin-body[data-view="detail"] .vimeo > * + * { margin-top: 12px; }
 .vimeo-poster { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: var(--muted); }
+video.vimeo-poster { width: 100%; height: auto; }
 .plugin-body .vimeo-poster img { position: absolute; inset: 0; height: 100%; }
 .vimeo-play, .vimeo-time { position: absolute; color: #fff; background: rgb(0 0 0 / 0.65); }
 .vimeo-play { inset: 0; display: grid; place-items: center; width: 40px; height: 40px; margin: auto; border-radius: 9999px; }
@@ -63,12 +64,16 @@ export default {
     const m = b.meta as Meta;
     const poster = b.attachments.find((a) => a.type === "image");
     const detail = view === "detail";
+    const index = b.attachments.findIndex((a) => a.type === "video");
+    const video = b.attachments[index];
     return html`<article class="vimeo">
-      <a class="vimeo-poster" href="${b.url}" data-play="" aria-label="Play ${b.title} on Vimeo">
+      ${detail && video?.path
+        ? html`<video class="vimeo-poster" src="${mediaSrc(video)}" poster="${poster ? mediaSrc(poster) : undefined}" width="1280" height="720" controls preload="none"></video>`
+        : html`<a class="vimeo-poster" href="${b.url}" data-play="${detail && index >= 0 ? String(index) : ""}" aria-label="Play ${b.title}">
         ${poster && html`<img src="${mediaSrc(poster)}" alt="" width="1280" height="720" loading="lazy" />`}
         <span class="vimeo-play">${play}</span>
         ${m.duration != null && html`<span class="vimeo-time">${clock(m.duration)}</span>`}
-      </a>
+      </a>`}
       <div class="vimeo-info">
         <h3 class="vimeo-title" dir="auto">${b.title}</h3>
         ${b.author && (detail && m.authorUrl ? html`<p><a href="${m.authorUrl}">${b.author}</a></p>` : html`<p class="meta" dir="auto">${b.author}</p>`)}

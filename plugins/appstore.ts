@@ -22,6 +22,7 @@ type App = {
   primaryGenreName?: string;
   screenshotUrls?: string[];
   ipadScreenshotUrls?: string[];
+  appletvScreenshotUrls?: string[];
   description?: string;
   version?: string;
   releaseDate?: string;
@@ -42,7 +43,7 @@ export function parse(a: App, id: string, url: string): Item {
     updatedAt: a.currentVersionReleaseDate,
     description: a.description ?? "",
   };
-  const shots = a.screenshotUrls?.length ? a.screenshotUrls : (a.ipadScreenshotUrls ?? []);
+  const shots = new Set([...(a.screenshotUrls ?? []), ...(a.ipadScreenshotUrls ?? []), ...(a.appletvScreenshotUrls ?? [])]);
   return {
     externalId: id,
     url,

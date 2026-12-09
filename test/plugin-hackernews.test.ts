@@ -12,7 +12,8 @@ const algolia: Record<string, unknown> = {
     children: [
       node({ id: 101, type: "comment", author: "carol", text: "First by id<p>See <a href=\"https:&#x2F;&#x2F;example.org&#x2F;a\" rel=\"nofollow\">https:&#x2F;&#x2F;example.org&#x2F;...</a>" }),
       node({ id: 102, type: "comment", author: "dave", text: "Ranked first<p><pre><code>  let x = 1;\n  x &lt; 2\n</code></pre>after", children: [reply] }),
-      node({ id: 104, type: "comment" }),
+      node({ id: 104, type: "comment", children: [node({ id: 105, author: "eve", text: "Below deleted parent" })] }),
+      ...Array.from({ length: 8 }, (_, i) => node({ id: 110 + i, author: "reader", text: `Tail comment ${i}` })),
     ] }),
   101: node({ id: 101, type: "comment", author: "carol", text: "A saved comment", children: [reply] }),
 };
@@ -33,15 +34,16 @@ afterAll(() => {
 const page = (url: string): LinkMeta => ({ url, title: "Page title", siteName: "Hacker News", description: "Page text" });
 const from = (href: string) => hn.fromUrl(new URL(href), page(href));
 
-test("a story: ranked top comments with their first reply, HN's HTML as text", async () => {
+test("a story: ranked comments and replies, HN's HTML as text", async () => {
   const item = (await from("https://news.ycombinator.com/item?id=100"))!;
   expect(item).toMatchObject({ externalId: "100", url: "https://news.ycombinator.com/item?id=100", author: "alice", title: "A <img src=x onerror=alert(1)> tool" });
   expect(item.meta).toMatchObject({ type: "story", link: "https://www.example.com/post", points: 42, comments: 3 });
-  const top = (item.meta as { top: { id: number; paragraphs: string[]; reply?: { author: string } }[] }).top;
-  expect(top.map((c) => c.id)).toEqual([102, 101]);
+  const top = (item.meta as { top: { id: number; paragraphs: string[]; replies?: { author: string }[] }[] }).top;
+  expect(top.map((c) => c.id)).toEqual([102, 101, 105, 110, 111, 112, 113, 114, 115, 116, 117]);
   expect(top[0]!.paragraphs).toEqual(["Ranked first", "  let x = 1;\n  x < 2", "after"]);
-  expect(top[0]!.reply?.author).toBe("bob");
+  expect(top[0]!.replies?.[0]?.author).toBe("bob");
   expect(top[1]!.paragraphs).toEqual(["First by id", "See https://example.org/a"]);
+  expect(item.text).toContain("Tail comment 7");
   expect(item.text).toContain("Agreed & more");
 });
 
@@ -66,5 +68,17 @@ test("render escapes hostile text", async () => {
     const out = hn.render(b, view).value;
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    if (view === "detail") expect(out).toContain("Tail comment 7");
+    else expect(out).not.toContain("Tail comment 7");
   }
+});
+
+test("detail: comments past the first eight wait behind a disclosure, a legacy record's single reply still renders", async () => {
+  const item = (await from("https://news.ycombinator.com/item?id=100"))!;
+  const legacy = { id: 1, author: "old", createdAt: "2020-01-01T00:00:00Z", paragraphs: ["Old top"], reply: { id: 2, author: "kid", createdAt: "2020-01-01T00:00:00Z", paragraphs: ["Old reply"] } };
+  const b = { ...item, id: "a:100", accountId: "a", plugin: "hackernews", savedAt: "", attachments: [], collections: [], tags: [], meta: { ...item.meta!, top: [...(item.meta!.top as unknown[]), legacy] } } as Bookmark;
+  const out = hn.render(b, "detail").value;
+  expect(out).toContain("<span>4 more comments</span>"); // 12 top-level comments, 8 shown
+  expect(out.match(/class="thread-toggle" aria-expanded="true"/g)).toHaveLength(2);
+  expect(out).toContain("Old reply");
 });

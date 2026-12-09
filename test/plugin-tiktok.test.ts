@@ -30,7 +30,7 @@ for (const link of [CANONICAL, `https://m.tiktok.com/@beanlab/video/${ID}?lang=e
       text: OEMBED.title,
       author: "Bean Lab",
       createdAt: "2022-03-17T23:33:53.000Z",
-      attachments: [{ type: "image", url: OEMBED.thumbnail_url }],
+      attachments: [{ type: "image", url: OEMBED.thumbnail_url }, { type: "video", url: CANONICAL }],
       meta: { kind: "video", name: "Bean Lab", handle: "beanlab" },
     });
   });
@@ -51,7 +51,7 @@ test("the page fills in when the API fails", async () => {
   apiDown = true;
   const item = await tiktok.fromUrl(new URL(CANONICAL), page(CANONICAL));
   apiDown = false;
-  expect(item).toMatchObject({ externalId: ID, url: CANONICAL, text: "Bean Lab on TikTok", attachments: [{ url: "https://p16.tiktokcdn.com/og.jpeg" }], meta: { handle: "beanlab" } });
+  expect(item).toMatchObject({ externalId: ID, url: CANONICAL, text: "Bean Lab on TikTok", attachments: [{ url: "https://p16.tiktokcdn.com/og.jpeg" }, { type: "video", url: CANONICAL }], meta: { handle: "beanlab" } });
 });
 
 test("render escapes hostile text and links hashtags", async () => {

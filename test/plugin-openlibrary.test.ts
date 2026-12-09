@@ -8,7 +8,7 @@ const WORK = {
   title: "The Teacup Atlas", key: "/works/OL1W",
   authors: [{ author: { key: "/authors/OL9A" }, type: { key: "/type/author_role" } }],
   description: { type: "/type/text", value: "A map of every teacup." },
-  covers: [-1, 42], subjects: ["Teacups", "Maps"], first_publish_date: "March 1999",
+  covers: [-1, 42, 23, 42], subjects: ["Teacups", "Maps"], first_publish_date: "March 1999",
 };
 
 const realFetch = globalThis.fetch;
@@ -32,7 +32,10 @@ test("work and edition links become books", async () => {
     expect(item.externalId).toBe(id);
     expect(item.title).toBe("The Teacup Atlas");
     expect(item.author).toBe("Ada Example");
-    expect(item.attachments).toEqual([{ type: "image", url: "https://covers.openlibrary.org/b/id/42-M.jpg" }]);
+    expect(item.attachments).toEqual([
+      { type: "image", url: "https://covers.openlibrary.org/b/id/42-M.jpg" },
+      { type: "image", url: "https://covers.openlibrary.org/b/id/23-M.jpg" },
+    ]);
     expect(item.meta).toEqual({ description: "A map of every teacup.", subjects: ["Teacups", "Maps"], year: "1999" } satisfies Meta);
   }
 });
@@ -54,5 +57,5 @@ test("falls back to the page when the API fails", async () => {
 
 test("render escapes hostile text", () => {
   const b = { title: `<img src=x onerror=alert(1)>`, url: "https://openlibrary.org/works/OL1W", attachments: [], meta: { description: "", subjects: [] } } as unknown as Bookmark;
-  expect(String(openlibrary.render!(b))).not.toContain("<img src=x");
+  expect(String(openlibrary.render(b, "detail"))).not.toContain("<img src=x");
 });

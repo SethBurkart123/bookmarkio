@@ -1,18 +1,19 @@
-import { html, type Bookmark, type Html, type Item, type Plugin } from "../src/contracts";
+import { html, type Bookmark, type Item, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { thread, threadCss } from "./shared/thread";
 
 const origin = "https://lobste.rs";
 const story = (id: string) => `${origin}/s/${id}`;
 const user = (name: string) => `${origin}/~${encodeURIComponent(name)}`;
 
-type Comment = { id: string; author: string; createdAt: string; score: number; text: string; reply?: Comment };
+type Comment = { id: string; author: string; createdAt: string; score: number; text: string; replies?: Comment[]; reply?: Comment };
 export type Meta = {
   link?: string; // the article; absent for a text post
   score?: number;
   comments?: number;
   tags: string[];
   description: string;
-  top: Comment[]; // the first 8 top-level comments (Lobsters' order), each with its first reply
+  top: Comment[];
 };
 
 /** lobste.rs/s/<id>.json */
@@ -31,18 +32,20 @@ async function read(id: string): Promise<Item> {
   const live = s.comments.filter((c) => !c.is_deleted && !c.is_moderated);
   const comment = (c: Raw["comments"][number]): Comment =>
     ({ id: c.short_id, author: c.commenting_user, createdAt: c.created_at, score: c.score, text: c.comment_plain.replace(/\r\n/g, "\n").trim() });
-  const top = live.filter((c) => c.depth === 0).slice(0, 8).map((c) => {
-    const reply = live.find((r) => r.parent_comment === c.short_id);
-    return { ...comment(c), reply: reply && comment(reply) };
-  });
+  const byId = new Map(live.map((c) => [c.short_id, comment(c)]));
+  const top: Comment[] = [];
+  for (const c of live) {
+    const parent = c.parent_comment && byId.get(c.parent_comment);
+    const siblings = parent ? (parent.replies ??= []) : top;
+    siblings.push(byId.get(c.short_id)!);
+  }
   const meta: Meta = {
     link: /^https?:\/\//i.test(s.url) ? s.url : undefined, score: s.score, comments: s.comment_count, tags: s.tags,
     description: s.description_plain.replace(/\r\n/g, "\n").trim(), top,
   };
-  const replies = top.flatMap((c) => [c, ...(c.reply ? [c.reply] : [])]);
   return {
     externalId: id, url: story(id), title: s.title, author: s.submitter_user, createdAt: s.created_at, attachments: [], meta,
-    text: [meta.description, ...replies.map((c) => c.text)].filter(Boolean).join("\n\n"),
+    text: [meta.description, ...Array.from(byId.values(), (c) => c.text)].filter(Boolean).join("\n\n"),
   };
 }
 
@@ -71,11 +74,8 @@ function when(iso: string, view: View) {
 
 const prose = (text: string) => text && html`<p class="lobsters-text" dir="auto">${text}</p>`;
 
-const thread = (c: Comment): Html => html`<div class="lobsters-comment">
-  <p class="meta"><a href="${user(c.author)}">${c.author}</a><a href="${origin}/c/${c.id}">${when(c.createdAt, "card")}</a><span title="${full.format(c.score)} points">${icon("score", "points")}${compact.format(c.score)}</span></p>
-  ${prose(c.text)}
-  ${c.reply && html`<div class="lobsters-reply">${thread(c.reply)}</div>`}
-</div>`;
+const comment = (c: Comment) => html`<p class="meta"><a href="${user(c.author)}">${c.author}</a><a href="${origin}/c/${c.id}">${when(c.createdAt, "card")}</a><span title="${full.format(c.score)} points">${icon("score", "points")}${compact.format(c.score)}</span></p>
+  ${prose(c.text)}`;
 
 function metrics(b: Bookmark, m: Meta, view: View) {
   const count = (name: keyof typeof ICONS, n: number | undefined, label: string, href?: string) => {
@@ -118,18 +118,11 @@ export default {
 .plugin-body[data-view="card"] :is(.lobsters-title, .lobsters-text) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .plugin-body[data-view="card"] .lobsters-text { font-size: 14px; color: color-mix(in srgb, var(--foreground) 85%, var(--muted-foreground)); }
 .plugin-body .metrics a { color: inherit; }
-.lobsters-comments { margin-top: 16px; border-top: 1px solid var(--border); }
-.lobsters-comments > .lobsters-comment { padding-top: 14px; }
-.lobsters-comments > .lobsters-comment + .lobsters-comment { margin-top: 14px; border-top: 1px solid var(--border); }
-.lobsters-comment > * + * { margin-top: 6px; }
-.plugin-body .lobsters-comment .meta { display: flex; align-items: center; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
-.plugin-body .lobsters-comment .meta a { color: inherit; }
-.plugin-body .lobsters-comment .meta a:first-child { color: var(--foreground); font-weight: 500; }
-.plugin-body .lobsters-comment .meta span { display: inline-flex; align-items: center; gap: 2px; }
-.plugin-body .lobsters-comment .meta .icon { width: 14px; height: 14px; }
-.lobsters-comment .lobsters-text { font-size: 14px; overflow-wrap: anywhere; }
-.lobsters-reply { margin-top: 12px; padding-inline-start: 14px; border-inline-start: 2px solid var(--border); }
-`,
+.lobsters-comments { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.plugin-body .thread-comment .meta span { display: inline-flex; align-items: center; gap: 2px; }
+.plugin-body .thread-comment .meta .icon { width: 14px; height: 14px; }
+.thread-comment .lobsters-text { font-size: 14px; overflow-wrap: anywhere; }
+${threadCss}`,
   render(b, view) {
     const m = b.meta as Meta;
     const site = m.link && URL.parse(m.link)?.hostname.replace(/^www\./, "");
@@ -138,7 +131,7 @@ export default {
       ${m.tags.length > 0 && html`<ul class="lobsters-tags">${m.tags.map((t) => html`<li>${t}</li>`)}</ul>`}
       ${prose(m.description)}
       ${metrics(b, m, view)}
-      ${view === "detail" && m.top.length > 0 && html`<section class="lobsters-comments">${m.top.map(thread)}</section>`}
+      ${view === "detail" && m.top.length > 0 && html`<section class="lobsters-comments">${thread(m.top, (c) => c.replies ?? (c.reply ? [c.reply] : []), comment)}</section>`}
     </article>`;
   },
 } satisfies Plugin;

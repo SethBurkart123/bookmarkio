@@ -179,7 +179,7 @@ export async function addFile(deps: Deps, file: Blob, name: string) {
 export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?: boolean }) {
   const stored = bookmark(id);
   const plugin = await loadPlugin(stored.plugin);
-  if (plugin.id === "web") {
+  if (!plugin.fetch && plugin.fromUrl) {
     const item = await readHandoff(stored, plugin).catch(e => { throw new HTTPException(502, { message: message(e) }); });
     if (!item) throw new HTTPException(502, { message: "Could not read the page" });
     const updated = merge(bookmark(id), item);
@@ -338,7 +338,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/plugins", async (c) =>
-    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canSync: !!p.sync, canImport: !!p.importFile, browser: p.browser, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) }))),
+    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canRefreshPublic: p.fromUrl && !p.fetch ? true : undefined, canSync: !!p.sync, canImport: !!p.importFile, browser: p.browser, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) }))),
   );
   app.put("/api/plugins/:id/settings", async (c) => c.json(await saveSettingsOf(deps, c.req.param("id"), await body(c, SettingValues))));
 

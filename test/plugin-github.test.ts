@@ -51,7 +51,7 @@ test("a release and a gist", async () => {
   expect(await from("https://github.com/acme/widget/releases/tag/v1.0")).toMatchObject({ externalId: "acme/widget@v1.0", title: "First", meta: { tag: "v1.0" } });
   const gist = (await from("https://gist.github.com/octo-dev/AA11bb22cc33dd44ee55"))!;
   expect(gist).toMatchObject({ externalId: "gist:aa11bb22cc33dd44ee55", title: "a.ts", meta: { files: ["a.ts", "b.md"] } });
-  expect((gist.meta as { code: string }).code.split("\n")).toHaveLength(20);
+  expect((gist.meta as { code: string }).code.split("\n")).toHaveLength(30);
 });
 
 test("foreign links pass without a request; a failing API falls back to the page", async () => {

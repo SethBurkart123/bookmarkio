@@ -4,7 +4,7 @@ import { fetchPublic } from "../src/outbound";
 type Kind = "song" | "album" | "artist" | "podcast";
 export type Meta = { kind: Kind; artist?: string; genre?: string; year?: string; count?: number };
 
-type Result = { collectionName?: string; trackName?: string; artistName?: string; artworkUrl100?: string; primaryGenreName?: string; releaseDate?: string; trackCount?: number };
+type Result = { collectionName?: string; trackName?: string; artistName?: string; artworkUrl100?: string; previewUrl?: string; primaryGenreName?: string; releaseDate?: string; trackCount?: number };
 
 const MUSIC = /^\/([a-z]{2})\/(album|artist)\/(?:[^/]+\/)?(\d+)/;
 const PODCAST = /^\/([a-z]{2})\/podcast\/(?:[^/]+\/)?id(\d+)/;
@@ -42,6 +42,7 @@ export default {
       .then((j) => j.results?.[0], () => undefined);
     const meta: Meta = { kind, artist: kind === "artist" ? undefined : r?.artistName, genre: r?.primaryGenreName, year: r?.releaseDate?.slice(0, 4), count: kind === "album" ? r?.trackCount : undefined };
     const cover = r?.artworkUrl100?.replace(/100x100/, "600x600") ?? page.image;
+    const preview = kind === "song" ? r?.previewUrl : undefined;
     return {
       externalId: `${kind}:${id}`,
       url: kind === "podcast" ? `https://podcasts.apple.com/${cc}/podcast/id${id}` : kind === "song" ? `https://music.apple.com/${cc}/song/${id}` : `https://music.apple.com/${cc}/${kind}/${id}`,
@@ -49,7 +50,7 @@ export default {
       text: page.description ?? "",
       author: meta.artist,
       createdAt: r?.releaseDate ?? page.publishedAt,
-      attachments: cover ? [{ type: "image", url: cover }] : [],
+      attachments: [...cover ? [{ type: "image" as const, url: cover }] : [], ...preview ? [{ type: "other" as const, url: preview }] : []],
       meta,
     };
   },
@@ -68,15 +69,17 @@ export default {
 .applemusic-title > .icon { color: var(--muted-foreground); }
 .applemusic-line { display: flex; flex-wrap: wrap; gap: 0 12px; min-width: 0; font-variant-numeric: tabular-nums; }
 `,
-  render(b) {
+  render(b, view) {
     const m = b.meta as Meta;
     const cover = b.attachments.find((a) => a.type === "image");
+    const preview = view === "detail" && b.attachments.find((a) => a.type === "other");
     const facts = [m.artist, m.genre, m.year, m.count && `${m.count} tracks`].filter(Boolean);
     return html`<article class="applemusic applemusic-${m.kind}">
       <div class="applemusic-cover">${cover && html`<img src="${mediaSrc(cover)}" alt="" width="300" height="300" loading="lazy" />`}</div>
       <div class="applemusic-body">
         <h3 class="applemusic-title"><svg class="icon" viewBox="0 0 24 24" role="img" aria-label="${m.kind}">${ICONS[m.kind].map((d) => html`<path d="${d}" />`)}</svg><span dir="auto">${b.title}</span></h3>
         ${facts.length > 0 && html`<p class="meta applemusic-line">${facts.map((s) => html`<span dir="auto">${s}</span>`)}</p>`}
+        ${preview && html`<audio src="${mediaSrc(preview)}" controls preload="none" aria-label="Song preview"></audio>`}
       </div>
     </article>`;
   },

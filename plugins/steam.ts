@@ -1,5 +1,6 @@
 import { html, mediaSrc, type Item, type LinkMeta, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { articleContent, articleText, renderArticle } from "./shared/article";
 
 type Platform = "windows" | "mac" | "linux";
 
@@ -15,11 +16,15 @@ export type Meta = {
   metacritic?: number;
   recommendations?: number;
   description: string;
+  body?: string;
+  media?: string[];
 };
 
 type App = {
   name: string;
   short_description?: string;
+  detailed_description?: string;
+  about_the_game?: string;
   header_image?: string;
   developers?: string[];
   publishers?: string[];
@@ -30,7 +35,8 @@ type App = {
   platforms?: Record<Platform, boolean>;
   metacritic?: { score: number };
   recommendations?: { total: number };
-  screenshots?: { path_thumbnail: string }[];
+  screenshots?: { path_full?: string; path_thumbnail?: string }[];
+  movies?: { mp4?: { max?: string; 480?: string }; webm?: { max?: string; 480?: string }; hls_h264?: string; dash_h264?: string }[];
 };
 
 const LINK = /^\/app\/(\d+)(?:\/|$)/;
@@ -42,6 +48,7 @@ export function parse(d: App, id: string, url: string): Item {
   const p = d.price_overview;
   const released = d.release_date?.date || undefined;
   const at = !d.release_date?.coming_soon && released ? Date.parse(`${released} UTC`) : NaN;
+  const { content, attachments: inline } = articleContent(d.detailed_description || d.about_the_game || "", url, { html: true });
   const meta: Meta = {
     developers: d.developers ?? [],
     publishers: d.publishers ?? [],
@@ -55,15 +62,22 @@ export function parse(d: App, id: string, url: string): Item {
     recommendations: d.recommendations?.total,
     description: plain(d.short_description),
   };
-  const images = [d.header_image, ...(d.screenshots ?? []).map((s) => s.path_thumbnail)].filter((u) => u !== undefined);
+  const images = [d.header_image, ...(d.screenshots ?? []).map((s) => s.path_full || s.path_thumbnail)].filter((url): url is string => !!url);
+  const trailers = (d.movies ?? []).map((m) => m.mp4?.max || m.mp4?.[480] || m.webm?.max || m.webm?.[480] || m.hls_h264 || m.dash_h264).filter((url): url is string => !!url);
+  const gallery = [
+    ...images.map((url) => ({ type: "image" as const, url })),
+    ...trailers.map((url) => ({ type: "video" as const, url })),
+  ];
+  if (content) meta.body = content;
+  if (inline?.length) meta.media = gallery.map((a) => a.url);
   return {
     externalId: id,
     url,
     title: d.name,
     author: meta.developers[0],
     createdAt: Number.isNaN(at) ? undefined : new Date(at).toISOString(),
-    text: [d.name, meta.developers.join(", "), meta.genres.join(", "), meta.description].join("\n"),
-    attachments: images.map((u) => ({ type: "image", url: u })),
+    text: [d.name, meta.developers.join(", "), meta.genres.join(", "), articleText(content) || meta.description].join("\n"),
+    attachments: [...new Map([...gallery, ...(inline ?? [])].map((a) => [a.url, a])).values()],
     meta,
   };
 }
@@ -132,7 +146,13 @@ export default {
 `,
   render(b, view) {
     const m = b.meta as Meta;
-    const [art, ...shots] = b.attachments.filter((a) => a.type === "image");
+    const [art, ...shots] = b.attachments.filter((a) => a.type === "image" && (!m.media || m.media.includes(a.url)));
+    const trailers = view === "detail" ? b.attachments.map((a, index) => {
+      if (a.type !== "video" || (m.media && !m.media.includes(a.url))) return;
+      return !a.path && /\.(m3u8|mpd)(?:[?#]|$)/i.test(a.url)
+        ? html`<button type="button" data-play="${index}">Download trailer</button>`
+        : html`<video src="${mediaSrc(a)}" width="1280" height="720" style="width: 100%; height: auto; aspect-ratio: 16 / 9" controls preload="none"></video>`;
+    }) : [];
     const maker = view === "card" ? m.developers[0] : [...new Set([...m.developers, ...m.publishers])].join(", ");
     const metrics = html`<p class="metrics">
       ${m.price && html`<span class="steam-price">${icon("price")}${m.was && html`<s>${m.was}</s>`}<b class="${m.discount ? "steam-sale" : ""}">${m.price}</b></span>`}
@@ -146,9 +166,10 @@ export default {
       <div class="steam-body">
         <h3 class="steam-title" dir="auto">${b.title}</h3>
         ${(maker || m.genres.length > 0) && html`<p class="meta steam-line">${maker && html`<span dir="auto">${maker}</span>`}${m.genres.map((g) => html`<span class="steam-chip">${g}</span>`)}</p>`}
-        ${view === "detail" && m.description && html`<p class="text" dir="auto">${m.description}</p>`}
+        ${view === "detail" && (m.body ? renderArticle(m.body, b.attachments) : m.description && html`<p class="text" dir="auto">${m.description}</p>`)}
         ${metrics}
       </div>
+      ${trailers}
       ${view === "detail" && shots.length > 0 && html`<div class="media">${shots.map((s) => html`<img src="${mediaSrc(s)}" alt="" width="600" height="338" loading="lazy" />`)}</div>`}
     </article>`;
   },

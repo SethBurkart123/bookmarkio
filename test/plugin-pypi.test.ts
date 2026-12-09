@@ -45,7 +45,7 @@ test.each(["https://pypi.org/project/tea-cup/", "https://pypi.org/project/Tea_Cu
   expect(requested).toEqual(["https://pypi.org/pypi/tea-cup/json"]);
   expect(item).toMatchObject({ externalId: "tea-cup", url: "https://pypi.org/project/tea-cup/", title: "Tea_Cup", author: "Ada Example", createdAt: "2025-03-04T05:06:07.123456Z" });
   expect(item.text).toContain("Folds teacups.");
-  expect(item.meta).toEqual({
+  expect(item.meta).toMatchObject({
     name: "Tea_Cup",
     version: "2.1.0",
     description: "Fold teacups fast",
@@ -53,7 +53,6 @@ test.each(["https://pypi.org/project/tea-cup/", "https://pypi.org/project/Tea_Cu
     repository: "https://github.com/example/teacup",
     homepage: undefined,
     keywords: ["Kitchen", "Utilities"],
-    readme: [{ text: "Tea Cup" }, { text: "Folds teacups." }, { code: true, text: "$ pip install tea-cup" }],
   } satisfies Meta);
 });
 

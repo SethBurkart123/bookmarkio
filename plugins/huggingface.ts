@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { html, type Item, type LinkMeta, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { articleContent, articleText, renderArticle } from "./shared/article";
 
 type Kind = "model" | "dataset" | "space";
 export type Meta = {
@@ -13,7 +14,9 @@ export type Meta = {
   updatedAt?: string;
   tags: string[];
   stage?: string; // a Space's runtime stage, lower case
-  card: { text: string; kind?: "code" | "heading" }[]; // the README's opening blocks
+  content?: string;
+  lead?: string;
+  card?: { text: string; kind?: "code" | "heading" }[];
 };
 
 // First path segments that are site pages, not model owners.
@@ -45,28 +48,6 @@ const api = z.object({
   runtime: z.object({ stage: z.string() }).optional(),
 });
 
-/** Front matter dropped; headings and prose as plain text (links to their text, images, HTML and tables gone), fences as code; about 1500 characters. */
-export function readme(md: string) {
-  const blocks: Meta["card"] = [];
-  let size = 0;
-  for (const [i, part] of md.replace(/^\s*---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "").split(/^\s*```.*$/m).entries()) {
-    const found = i % 2 ? [{ text: part.replace(/^\n+|\s+$/g, ""), kind: "code" as const }] : part
-      .replace(/<!--[\s\S]*?-->|<[^>]+>|!\[[^\]]*\]\([^)]*\)/g, "")
-      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/^#+[ \t]*(.*)$/gm, "\n\n#$1\n\n")
-      .split(/\n\s*\n/)
-      .map((p) => p.trim().replace(/\*\*|__/g, "").replace(/\s*\n\s*(?!\s*(?:[-*+]|\d+\.)\s)/g, " "))
-      .filter((p) => p && p !== "#" && !p.startsWith("|"))
-      .map((p) => (p.startsWith("#") ? { text: p.slice(1), kind: "heading" as const } : { text: p }));
-    for (const b of found) {
-      if (size > 1500 || !b.text) continue;
-      blocks.push(b);
-      size += b.text.length;
-    }
-  }
-  return blocks;
-}
-
 const get = (href: string) => fetchPublic(href, { headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8000) });
 
 async function fromUrl(url: URL, page: LinkMeta): Promise<Item | undefined> {
@@ -81,21 +62,24 @@ async function fromUrl(url: URL, page: LinkMeta): Promise<Item | undefined> {
   if (info.status === "fulfilled" && (info.value === 401 || info.value === 404)) return;
   if (info.status === "rejected" || typeof info.value === "number") {
     const text = page.description ?? "";
-    return { externalId: PREFIX[r.kind] + r.id, url: base + r.id, title: page.title, text, meta: { kind: r.kind, tags: [], card: text ? [{ text }] : [] } satisfies Meta };
+    return { externalId: PREFIX[r.kind] + r.id, url: base + r.id, title: page.title, text, meta: { kind: r.kind, tags: [], lead: text } satisfies Meta };
   }
   const d = info.value;
   const tag = (key: string) => d.tags.find((t) => t.startsWith(`${key}:`))?.slice(key.length + 1);
   const task = d.pipeline_tag ?? tag("task_categories");
   const library = d.library_name ?? d.sdk;
-  const card = readme(md.status === "fulfilled" ? md.value : "");
+  const source = md.status === "fulfilled" ? md.value.replace(/^\s*---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "") : "";
+  const rich = articleContent(source, `${base}${d.id}/blob/main/`, { imageBase: `${base}${d.id}/resolve/main/` });
+  const text = articleText(rich.content);
   const meta: Meta = {
     kind: r.kind, task, library, license: tag("license"), likes: d.likes, downloads: d.downloads, updatedAt: d.lastModified,
     tags: d.tags.filter((t) => !t.includes(":") && t !== task && t !== library),
-    stage: d.runtime?.stage.toLowerCase(), card,
+    stage: d.runtime?.stage.toLowerCase(), content: rich.content,
+    lead: articleText(rich.content, "p") || text,
   };
   return {
     externalId: PREFIX[r.kind] + d.id, url: base + d.id, title: d.id, author: d.author ?? d.id.split("/")[0], createdAt: d.createdAt,
-    text: [d.id, task, ...card.map((b) => b.text)].filter(Boolean).join("\n\n"), meta,
+    text: [d.id, task, text].filter(Boolean).join("\n\n"), meta, attachments: rich.attachments,
   };
 }
 
@@ -155,13 +139,13 @@ export default {
       ${count("likes", m.likes, "likes")}${count("downloads", m.downloads, "downloads last month")}
       ${m.updatedAt && html`<span>${icon("updated", "Updated")}<time datetime="${m.updatedAt}">${day.format(new Date(m.updatedAt))}</time></span>`}
     </p>`;
-    const lead = m.card.find((c) => !c.kind && !/^(?:[-*+]|\d+\.)\s/.test(c.text));
+    const lead = m.lead ?? m.card?.find((c) => !c.kind && !/^(?:[-*+]|\d+\.)\s/.test(c.text))?.text;
     return html`<article class="hf-repo">
       ${title}
       ${chips.length > 0 && html`<ul class="hf-chips">${chips.map((c) => html`<li>${c}</li>`)}</ul>`}
       ${view === "card"
-        ? lead && html`<p class="text" dir="auto">${lead.text}</p>`
-        : m.card.length > 0 && html`<div class="hf-card" dir="auto">${m.card.map((c) => (c.kind === "code" ? html`<pre><code>${c.text}</code></pre>` : c.kind === "heading" ? html`<h4>${c.text}</h4>` : html`<p class="text">${c.text}</p>`))}</div>`}
+        ? lead && html`<p class="text" dir="auto">${lead}</p>`
+        : m.content ? renderArticle(m.content, b.attachments) : m.card?.length && html`<div class="hf-card" dir="auto">${m.card.map((c) => (c.kind === "code" ? html`<pre><code>${c.text}</code></pre>` : c.kind === "heading" ? html`<h4>${c.text}</h4>` : html`<p class="text">${c.text}</p>`))}</div>`}
       ${metrics}
     </article>`;
   },

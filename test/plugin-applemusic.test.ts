@@ -4,7 +4,7 @@ import { outbound } from "../src/outbound";
 import applemusic, { type Meta } from "../plugins/applemusic";
 
 // Shape copied from itunes.apple.com/lookup; content invented.
-const RESULT = { collectionName: "Teacup Sessions", trackName: "Folding Song", artistName: "Ada Example", artworkUrl100: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg", primaryGenreName: "Jazz", releaseDate: "2021-03-04T08:00:00Z", trackCount: 9 };
+const RESULT = { collectionName: "Teacup Sessions", trackName: "Folding Song", artistName: "Ada Example", artworkUrl100: "https://is1-ssl.mzstatic.com/a/100x100bb.jpg", previewUrl: "https://audio-ssl.itunes.apple.com/preview.m4a", primaryGenreName: "Jazz", releaseDate: "2021-03-04T08:00:00Z", trackCount: 9 };
 
 const realFetch = globalThis.fetch;
 const requested: string[] = [];
@@ -20,10 +20,10 @@ afterAll(() => {
 
 const page: LinkMeta = { url: "https://music.apple.com/", siteName: "Apple Music", title: "Page title", image: "https://example.com/og.jpg" };
 
-test("a song link becomes a song with 600px artwork", async () => {
+test("a song saves its 600px artwork and preview", async () => {
   const item = await applemusic.fromUrl(new URL("https://music.apple.com/us/album/teacup-sessions/111?i=222"), page);
   expect(requested.at(-1)).toBe("https://itunes.apple.com/lookup?id=222&country=us");
-  expect(item).toMatchObject({ externalId: "song:222", title: "Folding Song", author: "Ada Example", attachments: [{ type: "image", url: "https://is1-ssl.mzstatic.com/a/600x600bb.jpg" }] });
+  expect(item).toMatchObject({ externalId: "song:222", title: "Folding Song", author: "Ada Example", attachments: [{ type: "image", url: "https://is1-ssl.mzstatic.com/a/600x600bb.jpg" }, { type: "other", url: "https://audio-ssl.itunes.apple.com/preview.m4a" }] });
   expect(item!.meta).toEqual({ kind: "song", artist: "Ada Example", genre: "Jazz", year: "2021", count: undefined });
 });
 
@@ -46,6 +46,6 @@ test("a failed lookup falls back to the page", async () => {
 });
 
 test("render escapes hostile text", () => {
-  const out = String(applemusic.render({ title: "<img onerror=alert(1)>", attachments: [], meta: { kind: "album" } satisfies Meta } as unknown as Bookmark));
+  const out = String(applemusic.render({ title: "<img onerror=alert(1)>", attachments: [], meta: { kind: "album" } satisfies Meta } as unknown as Bookmark, "detail"));
   expect(out).not.toContain("<img onerror");
 });

@@ -31,8 +31,8 @@ const identity = ({ entity, id }: Key) => JSON.stringify([entity, id]);
 // Plugin documents are open-ended. Only named presentation fields travel between devices.
 const displayKeys = new Set(
   `kind name type bytes title text description url id createdAt author authorUrl authorId
-  avatar handle verified quoted counts likes replies reposts views bookmarks quotes boosts favourites media
-  entities language replyingTo card image parents thread threadIndex inThread repostedBy start end href
+  avatar handle verified quoted counts likes replies moreReplies reposts views bookmarks quotes boosts favourites media
+  entities language replyingTo card image parent parents thread threadIndex inThread repostedBy start end href
   index width height caption poster duration durationSeconds durationText count plays comments score
   channel channelId channelUrl channelHandle channelAvatar subscribersText viewCount viewCountText likeCount liked
   publishedText autoCaptions isShort isLive unavailable playlistPosition siteName favicon screenshotPending
@@ -42,11 +42,11 @@ const displayKeys = new Set(
   topics pushedAt readme number state labels files code artist album genre year owner show listeners
   authors journal doi abstract categories subjects seller developers publishers genres platforms num alt
   date licenses downloads version keywords dependencies homepage repository package summary
-  photo attachment attachmentIndex preview src expanded display accepted activity answers aspect blocks body
+  photo attachment attachmentIndex videoAttachment preview src expanded display accepted activity answers aspect blocks body kids content discussion lead
   category citations comment coordinates cover disambiguation discount durationMs extract focus host installs
   instance lang lat library logo lon metacritic minutes monthly paid paragraphs points post price project
   publication pulls question rating ratings reactions recent recommendations released runtimes site stage
-  story subtitle task top updatedAt user venue was words`.split(/\s+/),
+  story subtitle task reply top updatedAt user venue was words`.split(/\s+/),
 );
 function displayMetadata(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(displayMetadata);

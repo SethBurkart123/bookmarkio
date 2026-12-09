@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { html, Html, mediaSrc, NeedsAuth, type Attachment, type Bookmark, type Item, type Plugin, type SyncContext } from "../src/contracts";
+import { thread as tree, threadCss } from "./shared/thread";
 
 const origin = "https://www.reddit.com";
 const loginUrl = origin + "/user/me/saved/";
 
+type Comment = { author?: string; url: string; markdown: string; replies: Comment[] };
 type Meta = {
   kind: "post" | "comment";
   subreddit: string;
@@ -13,6 +15,7 @@ type Meta = {
   score?: number;
   upvoteRatio?: number;
   commentCount?: number;
+  replies?: Comment[];
   awardCount?: number;
   flair?: { text: string; background?: string; color?: string };
   nsfw?: boolean;
@@ -66,6 +69,32 @@ const listing = z.object({
     })),
   }),
 });
+
+const comments = z.object({
+  kind: z.literal("Listing"),
+  data: z.object({
+    get children() {
+      return z.array(z.union([
+        z.object({ kind: z.literal("more") }),
+        z.object({ kind: z.literal("t1"), data: record.extend({
+          get replies(): z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<"">, typeof comments]>> {
+            return z.union([z.literal(""), comments]).optional();
+          },
+        }) }),
+      ]));
+    },
+  }),
+});
+
+function discussion(list: z.infer<typeof comments>): Comment[] {
+  return list.data.children.flatMap((row) => {
+    if (row.kind !== "t1") return [];
+    const d = row.data;
+    const replies = d.replies ? discussion(d.replies) : [];
+    if (!d.body || /^\[(deleted|removed)\]$/.test(d.body)) return replies;
+    return [{ author: d.author ?? undefined, url: permalink(d.permalink), markdown: d.body, replies }];
+  });
+}
 
 function mediaUrl(...urls: (string | null | undefined)[]) {
   return urls.find(url => url && /^https?:\/\//i.test(url))?.replaceAll("&amp;", "&");
@@ -231,22 +260,24 @@ async function fetchItem({ page }: SyncContext, url: URL) {
   const json = await readJSON(page, origin + link.path + ".json?raw_json=1&sr_detail=1&context=0&depth=1&limit=1", true);
   if (json === null) return;
   // context=0 puts the requested comment at the top level. Reddit also returns "more" placeholders.
-  const comments = z.object({ kind: z.literal("Listing"), data: z.object({
-    children: z.array(z.union([z.object({ kind: z.literal("more") }), z.object({ kind: z.literal("t1"), data: record })])),
-  }) });
   const [posts, replies] = z.tuple([listing, comments]).parse(json);
   const post = posts.data.children[0];
   if (!post) return;
   if (post.kind !== "t3" || post.data.name !== "t3_" + link.post) throw new Error("Unexpected Reddit parent post");
   let entry = post;
+  let conversation = replies;
   if (link.externalId !== post.data.name) {
     const reply = replies.data.children.find(row => row.kind === "t1" && row.data.name === link.externalId);
     if (reply?.kind !== "t1") return;
-    entry = { kind: "t1", data: { ...reply.data, link_title: post.data.title, link_permalink: post.data.permalink,
+    conversation = reply.data.replies || { kind: "Listing", data: { children: [] } };
+    entry = { kind: "t1", data: { ...reply.data, link_id: post.data.name, link_title: post.data.title, link_permalink: post.data.permalink,
       link_author: post.data.author, sr_detail: reply.data.sr_detail ?? post.data.sr_detail } };
   }
   const result = item(entry);
-  if (!result.meta?.deleted && !result.meta?.removed) return result;
+  if (result.meta?.deleted || result.meta?.removed) return;
+  const loaded = discussion(conversation);
+  if (result.meta && loaded.length) result.meta.replies = loaded;
+  return result;
 }
 
 type View = "card" | "detail";
@@ -415,6 +446,8 @@ function crosspost(b: Bookmark, m: Meta, parent: NonNullable<Meta["parentPost"]>
   </div>`;
 }
 
+const reply = (c: Comment) => html`<p class="meta"><a href="${c.url}">${named(c.author) ? "u/" + c.author : "Comment"}</a></p>${prose(c.markdown)}`;
+
 // The owner's own votes and saves are coloured, as on Reddit; zero shows as the bare icon.
 function metrics(b: Bookmark, m: Meta, view: View) {
   const count = (name: keyof typeof ICONS, n: number | undefined, label: string, on = false) =>
@@ -530,10 +563,12 @@ export default {
 .reddit-quote { overflow: hidden; }
 .reddit-quote > .reddit-edge { margin: 12px -12px -12px; border-top: 1px solid var(--border); }
 .plugin-body .reddit-edge :is(img, video, .media, .reddit-video, .reddit-veiled) { border-radius: 0; outline: none; }
+.plugin-body .reddit-replies { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
+.reddit-replies > h3 + * { margin-top: 12px; }
 .plugin-body .metrics .reddit-on { color: var(--tag-orange); }
 .plugin-body .reddit-on .icon, .plugin-body .reddit-saved .icon { fill: currentColor; }
 .plugin-body .metrics .reddit-saved { color: var(--tag-blue); }
-`,
+${threadCss}`,
   render(b, view) {
     const m = b.meta as Meta;
     const parent = m.parentPost;
@@ -546,6 +581,9 @@ export default {
       ${m.kind === "post" && parent ? crosspost(b, m, parent, view) : media(b, m, view)}
       ${m.poll && poll(m.poll)}
       ${metrics(b, m, view)}
+      ${view === "detail" && !!m.replies?.length && html`<section class="reddit-replies">
+        <h3>Comments</h3>${tree(m.replies, (c) => c.replies, reply)}
+      </section>`}
     </article>`;
   },
 } satisfies Plugin;

@@ -1,7 +1,8 @@
-import { html, mediaSrc, type Plugin } from "../src/contracts";
+import { parseHTML } from "linkedom";
+import { html, mediaSrc, type Attachment, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
 
-type Meta = { channel: string; name: string; avatar?: string; views?: string; photo?: boolean };
+type Meta = { channel: string; name: string; avatar?: string; views?: string; media?: { attachment: number; poster?: string }[] };
 
 const POST = /^\/(?:s\/)?(\w{4,})\/(\d+)\/?$/;
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
@@ -25,16 +26,29 @@ export default {
     const body = pick(page, /class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/);
     const name = text(pick(page, /class="tgme_widget_message_owner_name"[^>]*>([\s\S]*?)<\/a>/));
     if (!name) return;
-    const photo = pick(page, /tgme_widget_message_photo_wrap[^"]*"[^>]*background-image:url\('([^']+)'\)/);
+    const { document } = parseHTML(page);
+    const attachments: Attachment[] = [];
+    const media: NonNullable<Meta["media"]> = [];
+    const background = (el?: Element | null) => el?.getAttribute("style")?.match(/background-image:\s*url\(['"]?([^)'"]+)/i)?.[1];
+    for (const el of document.querySelectorAll(".tgme_widget_message_photo_wrap, video.tgme_widget_message_video")) {
+      const video = el.localName === "video";
+      const src = video ? el.getAttribute("src") : background(el);
+      if (!src || !/^https?:\/\//i.test(src)) continue;
+      const thumb = video && (el.getAttribute("poster") || background(el.closest(".tgme_widget_message_video_player")?.querySelector(".tgme_widget_message_video_thumb")));
+      const poster = thumb && /^https?:\/\//i.test(thumb) ? thumb : undefined;
+      media.push({ attachment: attachments.length, poster });
+      attachments.push({ type: video ? "video" : "image", url: src });
+      if (poster) attachments.push({ type: "image", url: poster });
+    }
     const meta: Meta = {
-      channel, name, photo: !!photo,
+      channel, name, media,
       avatar: pick(page, /tgme_widget_message_user_photo[^>]*>\s*<img src="([^"]+)"/),
       views: text(pick(page, /class="tgme_widget_message_views">([^<]*)</)) || undefined,
     };
     return {
       externalId: `${channel}/${id}`, url: `https://t.me/${channel}/${id}`, author: `${name} (@${channel})`,
       createdAt: pick(page, /<time[^>]*datetime="([^"]+)"/), text: text(body),
-      attachments: photo ? [{ type: "image", url: photo }] : [], meta,
+      attachments, meta,
     };
   },
   css: `
@@ -45,14 +59,22 @@ export default {
 `,
   render(b, view) {
     const m = b.meta as Meta;
-    const photo = m.photo && b.attachments[0];
+    const media: NonNullable<Meta["media"]> = m.media ?? b.attachments.map((_, attachment) => ({ attachment }));
+    const visible = view === "detail" ? media : media.slice(0, 1);
     return html`<article class="telegram-post">
       <header class="telegram-head">
         ${m.avatar ? html`<img class="avatar" src="${m.avatar}" alt="" width="36" height="36" loading="lazy" />` : html`<span class="avatar"></span>`}
         <b>${m.name}</b>
       </header>
       ${b.text && html`<p class="text" dir="auto">${b.text}</p>`}
-      ${photo && html`<div class="photo"><img src="${mediaSrc(photo)}" alt="" width="4" height="3" loading="lazy" /></div>`}
+      ${visible.map(({ attachment, poster }) => {
+        const a = b.attachments[attachment];
+        if (!a) return;
+        const thumb = poster && b.attachments.find(image => image.url === poster);
+        return a.type === "image"
+          ? html`<div class="photo"><img src="${mediaSrc(a)}" alt="" width="4" height="3" loading="lazy" /></div>`
+          : a.type === "video" && html`<video src="${mediaSrc(a)}" ${thumb && html`poster="${mediaSrc(thumb)}"`} controls preload="none"></video>`;
+      })}
       <footer class="metrics">${m.views && html`<span>${m.views}</span>`}${b.createdAt && html`<time datetime="${b.createdAt}">${day.format(new Date(b.createdAt))}</time>`}</footer>
     </article>`;
   },

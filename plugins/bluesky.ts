@@ -5,7 +5,7 @@ import { fetchPublic } from "../src/outbound";
 type Raw = Record<string, any>;
 type Author = { name: string; handle: string; avatar?: string; verified: boolean };
 type Entity = { start: number; end: number; kind: "link" | "mention" | "hashtag"; url: string };
-type Media = { attachment: number; type: "photo" | "video"; poster?: string; width?: number; height?: number; alt?: string };
+type Media = { attachment: number; type: "photo" | "video"; poster?: string; videoAttachment?: number; width?: number; height?: number; alt?: string };
 type Post = {
   quoted?: Post; // One level of quoting, with media indexed into the same attachments.
   id: string; url: string; author: Author; text: string; createdAt: string;
@@ -15,6 +15,7 @@ type Post = {
 };
 export type Meta = Omit<Post, "id" | "url" | "createdAt"> & {
   // Entity offsets are UTF-16 indices into each post's own text, as in X's Meta.
+  replies?: (Post & { parent: string })[];
   parents?: Post[]; // Ancestors in a mixed-author conversation, root to direct parent.
   thread?: Post[]; // Other posts in the author's self-reply chain, in reading order.
   threadIndex?: number; // Zero-based position of the focal post in the full chain.
@@ -61,8 +62,10 @@ function post(v: Raw, attachments: Attachment[], nested = false): Post {
   for (const i of e?.images ?? []) {
     p.media.push({ attachment: attachments.push({ type: "image", url: i.fullsize }) - 1, type: "photo", width: i.aspectRatio?.width, height: i.aspectRatio?.height, alt: i.alt || undefined });
   }
-  if (e?.$type === "app.bsky.embed.video#view" && e.thumbnail) {
-    p.media.push({ attachment: attachments.push({ type: "image", url: e.thumbnail }) - 1, type: "video", poster: e.thumbnail, width: e.aspectRatio?.width, height: e.aspectRatio?.height, alt: e.alt || undefined });
+  if (e?.$type === "app.bsky.embed.video#view" && (e.thumbnail || e.playlist)) {
+    const attachment = e.thumbnail ? attachments.push({ type: "image", url: e.thumbnail }) - 1 : -1;
+    const videoAttachment = e.playlist ? attachments.push({ type: "video", url: p.url }) - 1 : undefined;
+    p.media.push({ attachment, videoAttachment, type: "video", poster: e.thumbnail, width: e.aspectRatio?.width, height: e.aspectRatio?.height, alt: e.alt || undefined });
   }
   if (e?.external) p.card = { title: e.external.title, description: e.external.description, image: e.external.thumb, url: e.external.uri };
   if (!nested && quote?.$type === "app.bsky.embed.record#viewRecord") p.quoted = post(quote, attachments, true);
@@ -86,7 +89,16 @@ async function read(actor: string, rkey: string): Promise<Item> {
   const self = ancestors.every((a) => a.author.did === did);
   const meta: Meta = { ...focal, replyingTo: thread.parent?.post?.author.handle,
     parents: self ? undefined : parts(ancestors), thread: parts(self ? [...ancestors, ...below] : below), threadIndex: self ? ancestors.length : 0 };
-  const related = [...meta.parents ?? [], ...meta.thread ?? []].flatMap((p) => [p, ...(p.quoted ? [p.quoted] : [])]);
+  const chain = new Set(below);
+  function collectReplies(node: Raw) {
+    for (const child of node.replies ?? []) {
+      if (!child.post) continue;
+      if (!chain.has(child.post)) (meta.replies ??= []).push({ ...post(child.post, attachments), parent: node.post.uri });
+      collectReplies(child);
+    }
+  }
+  collectReplies(thread);
+  const related = [...meta.parents ?? [], ...meta.thread ?? [], ...meta.replies ?? []].flatMap((p) => [p, ...(p.quoted ? [p.quoted] : [])]);
   return { externalId: id, url, createdAt, author: `${focal.author.name} (@${focal.author.handle})`, attachments, meta,
     text: [focal.text, ...[focal.quoted, ...related].filter((p) => p !== undefined).map(attributed)].filter(Boolean).join("\n\n") };
 }
@@ -144,16 +156,21 @@ function header(p: Post, view: View, quoted: boolean, thread?: number) {
   </span></header>`;
 }
 
-/** Bluesky's grid: one image at its own shape, 2 to 4 in a 16:9 box. Videos show their poster with a play cue and open the post. */
-function media(p: Post, b: Bookmark) {
+function media(p: Post, b: Bookmark, view: View) {
   if (!p.media.length) return;
   const cell = (m: Media) => {
-    const a = b.attachments[m.attachment];
+    const image = b.attachments[m.attachment];
     const [width, height] = m.width && m.height ? [m.width, m.height] : [16, 9];
-    const img = a && html`<img src="${mediaSrc(a)}" alt="${m.alt ?? ""}" width="${width}" height="${height}" loading="lazy" />`;
-    return m.type === "photo"
-      ? html`<a class="bsky-m" href="${a?.url}">${img}</a>`
-      : html`<a class="bsky-m" href="${p.url}">${img}<span class="bsky-play">${icon("play", "Video")}</span></a>`;
+    const src = image?.type === "image" ? mediaSrc(image) : web(m.poster);
+    const img = src && html`<img src="${src}" alt="${m.alt ?? ""}" width="${width}" height="${height}" loading="lazy" />`;
+    if (m.type === "photo") return html`<a class="bsky-m" href="${image?.url}">${img}</a>`;
+    const video = m.videoAttachment === undefined ? undefined : b.attachments[m.videoAttachment];
+    if (view === "detail" && video?.path)
+      return html`<video src="${mediaSrc(video)}" poster="${src}" width="${width}" height="${height}" controls preload="none" aria-label="${m.alt ?? "Video"}"></video>`;
+    const poster = html`${img}<span class="bsky-play">${icon("play", "Video")}</span>`;
+    return view === "detail" && video?.type === "video"
+      ? html`<div class="bsky-m bsky-video" data-play="${m.videoAttachment}">${poster}</div>`
+      : html`<a class="bsky-m bsky-video" data-play="" href="${p.url}">${poster}</a>`;
   };
   return html`<div class="media bsky-n${p.media.length}">${p.media.map(cell)}</div>`;
 }
@@ -171,8 +188,8 @@ function preview(card: NonNullable<Post["card"]>, view: View) {
   </a>`;
 }
 
-const content = (p: Post, b: Bookmark, view: View) => html`${text(p)}${media(p, b)}${p.card && preview(p.card, view)}
-  ${p.quoted && html`<div class="quote">${header(p.quoted, view, true)}${text(p.quoted)}${media(p.quoted, b)}${p.quoted.card && preview(p.quoted.card, view)}</div>`}`;
+const content = (p: Post, b: Bookmark, view: View) => html`${text(p)}${media(p, b, view)}${p.card && preview(p.card, view)}
+  ${p.quoted && html`<div class="quote">${header(p.quoted, view, true)}${text(p.quoted)}${media(p.quoted, b, view)}${p.quoted.card && preview(p.quoted.card, view)}</div>`}`;
 
 const metrics = (p: Post) => html`<footer class="metrics">${METRICS.map(([key, label]) => {
   const n = p.counts[key];
@@ -196,7 +213,7 @@ export default {
   },
   // Card: avatar gutter + content column. Detail: header row, content full width; parents and thread joined by a line.
   css: `
-.bsky-post, .bsky-parent { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; }
+.bsky-post, .bsky-parent, .bsky-reply { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; }
 .bsky-head { display: contents; }
 .bsky-head > .avatar { grid-column: 1; grid-row: span 2; }
 .bsky-who, .bsky-body { grid-column: 2; }
@@ -235,7 +252,12 @@ export default {
 .bsky-n2, .bsky-n3, .bsky-n4 { aspect-ratio: 16 / 9; grid-template-rows: minmax(0, 1fr); }
 .bsky-n3, .bsky-n4 { grid-template-rows: repeat(2, minmax(0, 1fr)); }
 .bsky-n3 > :first-child { grid-row: span 2; }
-.plugin-body a.bsky-m { position: relative; display: block; min-height: 0; background: var(--muted); }
+.plugin-body .bsky-m { position: relative; display: block; min-height: 0; }
+.bsky-video:not(:has(img)) { aspect-ratio: 16 / 9; }
+.plugin-body .bsky-replies { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
+.plugin-body .bsky-replies ol { margin-top: 16px; padding: 0; list-style: none; }
+.plugin-body .bsky-replies ol ol { padding-inline-start: 16px; border-inline-start: 2px solid var(--border); }
+.bsky-replies li + li { margin-top: 20px; }
 .bsky-play { position: absolute; top: 50%; left: 50%; display: grid; place-items: center; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 9999px; color: var(--color-white, #fff); background: color-mix(in srgb, var(--color-black, #000) 65%, transparent); }
 .plugin-body .bsky-play .icon { width: 18px; height: 18px; fill: currentColor; stroke: none; }
 .plugin-body a.bsky-card { display: block; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; color: inherit; text-decoration: none; }
@@ -251,6 +273,15 @@ export default {
     const at = Math.min(Math.max(m.threadIndex ?? 0, 0), m.thread?.length ?? 0);
     const thread = detail && m.thread?.length ? [...m.thread.slice(0, at), p, ...m.thread.slice(at)] : undefined;
     const parents = detail ? m.parents ?? [] : [];
+    const replies = detail ? m.replies ?? [] : [];
+    const replyIds = new Set(replies.map((r) => r.id));
+    const children = Map.groupBy(replies, (r) => replyIds.has(r.parent) ? r.parent : undefined);
+    const branch = (r: Post): Html => {
+      const nested = children.get(r.id);
+      return html`<li><article class="bsky-reply">${header(r, "card", false)}
+        <div class="bsky-body">${content(r, b, "detail")}${metrics(r)}</div>
+      </article>${nested && html`<ol>${nested.map(branch)}</ol>`}</li>`;
+    };
     const replyTo = !parents.length && m.replyingTo !== m.author.handle && m.replyingTo;
     const own = html`${detail && p.createdAt && html`<time class="meta" datetime="${p.createdAt}">${moment.format(new Date(p.createdAt))}</time>`}${metrics(p)}`;
     return html`${parents.map((q) => html`<article class="bsky-parent">${header(q, "card", false)}<div class="bsky-body">${content(q, b, view)}</div></article>`)}
@@ -260,6 +291,9 @@ export default {
       ${thread
         ? html`<ol class="bsky-thread">${thread.map((t) => html`<li>${content(t, b, view)}${t === p && own}</li>`)}</ol>`
         : html`<div class="bsky-body">${content(p, b, view)}${own}</div>`}
-    </article>`;
+    </article>
+    ${replies.length > 0 && html`<section class="bsky-replies">
+      <h3>Replies</h3><ol>${children.get(undefined)?.map(branch)}</ol>
+    </section>`}`;
   },
 } satisfies Plugin;

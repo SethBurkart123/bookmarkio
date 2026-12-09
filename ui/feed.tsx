@@ -65,7 +65,6 @@ const row = (id?: string) => (id ? document.querySelector<HTMLElement>(`article[
 export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, view, onAdd }: Props) {
   // The search, the open post and the sort live in the address; a new filter or search closes the post there.
   const { q, post: selected, sort } = useNav();
-  const [sheet, setSheet] = useState(!!selected);
   const [reach, setReach] = useState<Reach>();
   const [edits, setEdits] = useState<Record<string, Bookmark>>({});
   const wide = useMediaQuery("(min-width: 1100px)");
@@ -95,11 +94,9 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   const click = (id: string, to?: Reach) => {
     navigate({ post: id });
     setReach(to);
-    if (!wide) setSheet(true);
   };
   const close = () => {
-    if (wide) leave({ post: undefined });
-    else setSheet(false);
+    leave({ post: undefined });
     // The table's pane covers the rows, so closing it hands focus back to the row it showed.
     if (view === "table") row(selected)?.focus({ preventScroll: true });
   };
@@ -147,7 +144,7 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
         e.preventDefault();
         return setPicked(new Set(t.items.map((b) => b.id)));
       }
-      if (e.metaKey || e.ctrlKey || e.altKey || (sheet && !wide)) return; // the sheet handles its own Escape
+      if (e.metaKey || e.ctrlKey || e.altKey || (selected && !wide)) return; // the sheet handles its own Escape
       if (typing(e)) return e.key === "Escape" && !e.defaultPrevented && el.blur(); // an editor menu that took the Escape keeps the caret
       if (e.key === "Escape" && picked.size) {
         if (e.defaultPrevented || el.closest("[role=menu]")) return;
@@ -161,15 +158,14 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
         if (!id) return;
         navigate({ post: id });
         // The post already open takes focus now; another one once its pane mounts.
-        if (!wide) setSheet(true);
-        else if (id === selected) pane.current?.focus();
-        else focusPane.current = true;
+        if (wide && id === selected) pane.current?.focus();
+        else if (wide) focusPane.current = true;
       } else return;
       e.preventDefault();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [selected, sheet, wide, picked, t.items]);
+  }, [selected, wide, picked, t.items]);
   // Picked posts have the selection bar's lists; otherwise the open post's picker (tags: the pane's when focus is there, else the selected row's own).
   const inBar = (list: string) => document.querySelector<HTMLElement>(`[aria-label="Selected posts"] [data-list="${list}"]`);
   const post = t.items.find((b) => b.id === selected);
@@ -285,6 +281,7 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
         </List>
         {wide && shown && (
           <aside
+            key={shown}
             ref={pane}
             inert={!open}
             tabIndex={-1}
@@ -303,16 +300,16 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
       </Actions>
       {!wide && (
         <Sheet
-          open={sheet && !!selected}
+          open={!!selected}
           onOpenChange={(open) => {
             if (open) return;
-            setSheet(false);
+            leave({ post: undefined });
             row(selected)?.focus();
           }}
         >
           <SheetPopup className="max-w-140 max-md:w-full max-md:max-w-none">
             <SheetTitle className="sr-only">Post</SheetTitle>
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-popover">{detail}</div>
+            <div key={shown} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-popover">{detail}</div>
           </SheetPopup>
         </Sheet>
       )}

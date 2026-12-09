@@ -61,6 +61,7 @@ export default {
       ${title}
       ${(b.author || published) && html`<p class="meta web-facts">${b.author && html`<span>${b.author}</span>`}${published && html`<span>${published}</span>`}</p>`}
       ${description}
+      ${b.attachments.filter(a => a.type === "video").map(a => html`<a href="${mediaSrc(a)}">Watch video</a>`)}
     </article>`;
   },
 } satisfies Plugin;

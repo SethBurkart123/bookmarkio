@@ -1,10 +1,11 @@
-import { html, mediaSrc, type Bookmark, type Item, type Plugin } from "../src/contracts";
+import { html, mediaSrc, type Attachment, type Bookmark, type Item, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
 
 type Raw = Record<string, any>;
 type View = "card" | "detail";
 type Run = string | { text: string; href: string };
-type Block = { kind: "p" | "h" | "quote" | "code"; runs: Run[] };
+type TextBlock = { kind: "p" | "h" | "quote" | "code"; runs: Run[] };
+type Block = TextBlock | { kind: "media"; attachment: number; alt?: string; poster?: string };
 type Post = { number: number; url: string; name: string; user: string; avatar?: string; createdAt: string; likes: number; blocks: Block[] };
 export type Meta = {
   host: string;
@@ -14,7 +15,7 @@ export type Meta = {
   replies: number;
   likes: number;
   post: Post; // the first post, or the linked one
-  top: Post[]; // the most liked replies loaded with it, at most 5
+  top: Post[]; // loaded replies, ordered by likes
 };
 
 // /t/<id>[/<post>] and /t/<slug>/<id>[/<post>], under any path prefix (a forum in a subfolder).
@@ -31,19 +32,24 @@ const SKIP = /class="[^"]*\b(meta|onebox-metadata|quote-controls)\b/;
 const push = (runs: Run[], r: Run) => (typeof r === "string" && typeof runs.at(-1) === "string" ? (runs[runs.length - 1] += r) : runs.push(r));
 
 /** Discourse's cooked HTML as paragraphs, headings, quotes and code, with their links. */
-function blocks(cooked: string): Block[] {
+function blocks(cooked: string, base: string, attach: (type: Attachment["type"], url: string) => number): Block[] {
   const out: Block[] = [];
   const open: string[] = []; // open elements; a skipped one is "-name"
   let link: { text: string; href: string } | undefined;
   let next = true; // a block boundary passed
-  const target = (kind: Block["kind"]) => {
+  let video: { poster?: string; hasSource: boolean } | undefined;
+  const url = (value: string | undefined) => {
+    const u = value && URL.parse(decode(value), base);
+    return u && /^https?:$/.test(u.protocol) ? u.href : undefined;
+  };
+  const target = (kind: TextBlock["kind"]): TextBlock => {
     let b = out.at(-1);
     if (next && kind === "quote" && b?.kind === "quote") push(b.runs, "\n\n");
     else if (next || b?.kind !== kind) out.push((b = { kind, runs: [] }));
     next = false;
     return b!;
   };
-  const kind = (): Block["kind"] =>
+  const kind = (): TextBlock["kind"] =>
     open.includes("pre") ? "code" : open.some((e) => e === "blockquote" || e === "aside") ? "quote" : open.some((e) => /^h\d$/.test(e)) ? "h" : "p";
   for (const [, close, tag = "", attrs = "", text] of cooked.matchAll(/<(\/?)(\w+)([^>]*)>|<[^>]*>|([^<]+)/g)) {
     const name = tag.toLowerCase();
@@ -54,11 +60,13 @@ function blocks(cooked: string): Block[] {
       if (link) link.text += s;
       else if (s.trim() || (!next && out.at(-1)?.kind === k)) push(target(k).runs, s);
     } else if (name === "br") {
-      if (!next && out.length) push(out.at(-1)!.runs, "\n");
+      const last = out.at(-1);
+      if (!next && last && last.kind !== "media") push(last.runs, "\n");
     } else if (close) {
       const at = Math.max(open.lastIndexOf(name), open.lastIndexOf(`-${name}`));
       if (at >= 0) open.length = at;
       if (BLOCK.test(name)) next = true;
+      if (name === "video") video = undefined;
       if (name === "a" && link) {
         const done = link;
         link = undefined;
@@ -67,18 +75,31 @@ function blocks(cooked: string): Block[] {
     } else if (name) {
       if (!VOID.test(name)) open.push(SKIP.test(attrs) ? `-${name}` : name);
       if (BLOCK.test(name)) next = true;
-      const href = name === "a" && decode(attrs.match(/href="([^"]*)"/)?.[1] ?? "");
-      if (href && /^https?:\/\//i.test(href) && !open.some((e) => e[0] === "-")) link = { text: "", href };
+      if (open.some((e) => e[0] === "-")) continue;
+      const attr = (key: string) => attrs.match(new RegExp(`(?:^|\\s)${key}="([^"]*)"`))?.[1];
+      const href = name === "a" && url(attr("href"));
+      if (href) link = { text: "", href };
+      if (name === "video") video = { poster: url(attr("poster")), hasSource: false };
+      if (name === "img" || (video && !video.hasSource && (name === "video" || name === "source"))) {
+        const src = url(attr("src"));
+        if (!src) continue;
+        if (name !== "img") video!.hasSource = true;
+        const alt = attr("alt");
+        out.push({ kind: "media", attachment: attach(name === "img" ? "image" : "video", src),
+          alt: alt && decode(alt), poster: name === "img" ? undefined : video?.poster });
+        next = true;
+      }
     }
   }
   for (const b of out) {
+    if (b.kind === "media") continue;
     const [first, last] = [0, b.runs.length - 1];
     if (typeof b.runs[first] === "string") b.runs[first] = b.kind === "code" ? b.runs[first].replace(/^\n+/, "") : b.runs[first].trimStart();
     if (typeof b.runs[last] === "string") b.runs[last] = b.runs[last].trimEnd();
   }
-  return out.filter((b) => b.runs.some((r) => r !== ""));
+  return out.filter((b) => b.kind === "media" || b.runs.some((r) => r !== ""));
 }
-const plain = (bs: Block[]) => bs.map((b) => b.runs.map((r) => (typeof r === "string" ? r : r.text)).join("")).join("\n\n");
+const plain = (bs: Block[]) => bs.map((b) => b.kind === "media" ? b.alt : b.runs.map((r) => (typeof r === "string" ? r : r.text)).join("")).filter(Boolean).join("\n\n");
 
 async function get(url: string): Promise<Raw | undefined> {
   // Any site may have this path: a foreign one costs one short failed request before Links takes the link.
@@ -86,10 +107,10 @@ async function get(url: string): Promise<Raw | undefined> {
   return res?.ok ? res.json().catch(() => undefined) : void (await res?.body?.cancel());
 }
 
-const post = (p: Raw, origin: string): Post => ({
-  number: p.post_number, url: new URL(p.post_url ?? "", origin).href, name: p.name || p.username, user: p.username, createdAt: p.created_at,
-  avatar: p.avatar_template ? new URL(String(p.avatar_template).replace("{size}", "96"), origin).href : undefined,
-  likes: p.actions_summary?.find((a: Raw) => a.id === 2)?.count ?? 0, blocks: blocks(p.cooked),
+const post = (p: Raw, topic: string, attach: Parameters<typeof blocks>[2]): Post => ({
+  number: p.post_number, url: new URL(p.post_url || `${topic}/${p.post_number}`, topic).href, name: p.name || p.username, user: p.username, createdAt: p.created_at,
+  avatar: p.avatar_template ? new URL(String(p.avatar_template).replace("{size}", "96"), topic).href : undefined,
+  likes: p.actions_summary?.find((a: Raw) => a.id === 2)?.count ?? 0, blocks: blocks(p.cooked, topic, attach),
 });
 
 const ICONS = {
@@ -103,7 +124,16 @@ const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumF
 const full = new Intl.NumberFormat();
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
-const prose = (bs: Block[]) => bs.length > 0 && html`<div class="discourse-text" dir="auto">${bs.map((b) => {
+const prose = (bs: Block[], bookmark: Bookmark, view: View) => bs.length > 0 && html`<div class="discourse-text" dir="auto">${bs.map((b) => {
+  if (b.kind === "media") {
+    const a = bookmark.attachments[b.attachment];
+    if (!a || view === "card") return;
+    if (a.type === "image") return html`<img src="${mediaSrc(a)}" alt="${b.alt ?? ""}" loading="lazy" />`;
+    if (a.path) return html`<video src="${mediaSrc(a)}" poster="${b.poster}" controls preload="none"></video>`;
+    return html`<button type="button" class="discourse-video" data-play="${b.attachment}">
+      ${b.poster && html`<img src="${b.poster}" alt="" loading="lazy" />`}<span>Play video</span>
+    </button>`;
+  }
   const inner = b.runs.map((r) => (typeof r === "string" ? r : html`<a href="${r.href}">${r.text}</a>`));
   return b.kind === "code" ? html`<pre>${inner}</pre>` : b.kind === "quote" ? html`<blockquote>${inner}</blockquote>` : b.kind === "h" ? html`<h4>${inner}</h4>` : html`<p>${inner}</p>`;
 })}</div>`;
@@ -138,19 +168,31 @@ export default {
     const focal = posts.find((p) => p.post_number === n) ?? posts[0];
     if (!focal) return;
     const c = t.category_id != null ? (await get(`${base}/c/${t.category_id}/show.json`))?.category : undefined;
+    const topic = `${base}/t/${t.slug || "topic"}/${t.id}`;
+    const attachments: Attachment[] = [];
+    const indices = new Map<string, number>();
+    const attach = (type: Attachment["type"], url: string) => {
+      const key = type + ":" + url;
+      const existing = indices.get(key);
+      if (existing !== undefined) return existing;
+      const index = attachments.push({ type, url }) - 1;
+      indices.set(key, index);
+      return index;
+    };
+    if (t.image_url) attach("image", new URL(t.image_url, url.origin).href);
     const meta: Meta = {
       host: url.hostname,
       category: typeof c?.name === "string" ? { name: c.name, color: /^[\da-f]{6}$/i.test(c.color) ? c.color : undefined } : undefined,
       tags: (t.tags ?? []).map((g: string | Raw) => (typeof g === "string" ? g : g.name)),
       views: t.views ?? 0, replies: Math.max(0, t.posts_count - 1), likes: t.like_count ?? 0,
-      post: post(focal, url.origin),
-      top: posts.filter((p) => p !== focal && p.post_number > 1 && p.post_type === 1).map((p) => post(p, url.origin)).sort((a, b) => b.likes - a.likes).slice(0, 5),
+      post: post(focal, topic, attach),
+      top: posts.filter((p) => p !== focal && p.post_number > 1 && p.post_type === 1).map((p) => post(p, topic, attach)).sort((a, b) => b.likes - a.likes),
     };
-    const at = `${t.id}${n > 1 ? `/${n}` : ""}`;
+    const suffix = n > 1 ? `/${n}` : "";
     return {
-      externalId: `${base}/t/${at}`, url: `${base}/t/${t.slug || "topic"}/${at}`, title: t.title, author: meta.post.user, createdAt: meta.post.createdAt,
+      externalId: `${base}/t/${t.id}${suffix}`, url: topic + suffix, title: t.title, author: meta.post.user, createdAt: meta.post.createdAt,
       text: [meta.post, ...meta.top].map((p) => plain(p.blocks)).join("\n\n"),
-      attachments: t.image_url ? [{ type: "image", url: new URL(t.image_url, url.origin).href }] : [],
+      attachments,
       meta,
     } satisfies Item;
   },
@@ -180,21 +222,25 @@ export default {
 .discourse-replies > article { padding-top: 14px; }
 .discourse-replies > article + article { margin-top: 14px; border-top: 1px solid var(--border); }
 .discourse-replies > article > * + * { margin-top: 6px; }
+.discourse-video { display: grid; place-items: center; min-height: 84px; width: 100%; color: white; border-radius: 8px; overflow: hidden; }
+.discourse-video img, .discourse-video span { grid-area: 1 / 1; }
+.discourse-video span { z-index: 1; padding: 4px 8px; border-radius: 4px; background: #18181b; }
 .discourse-replies .discourse-text { font-size: 14px; }
 `,
   render(b, view) {
     const m = b.meta as Meta;
     const image = b.attachments[0];
+    const hasInlineCover = [m.post, ...m.top].some((p) => p.blocks.some((block) => block.kind === "media" && block.attachment === 0));
     return html`<article class="discourse-post">
       <p class="meta discourse-where"><span>${m.host}</span>
         ${m.category && html`<span class="discourse-chip">${m.category.color && html`<svg class="discourse-swatch" viewBox="0 0 1 1" aria-hidden="true"><rect width="1" height="1" fill="#${m.category.color}" /></svg>`}${m.category.name}</span>`}
         ${m.tags.map((t) => html`<span class="discourse-tag">${t}</span>`)}</p>
       <h3 class="discourse-title" dir="auto">${view === "detail" ? html`<a href="${b.url}">${b.title}</a>` : b.title}</h3>
       ${view === "detail" && byline(m.post)}
-      ${prose(m.post.blocks)}
-      ${image && html`<img src="${mediaSrc(image)}" alt="" width="16" height="9" loading="lazy" />`}
+      ${prose(m.post.blocks, b, view)}
+      ${image?.type === "image" && (view === "card" || !hasInlineCover) && html`<img src="${mediaSrc(image)}" alt="" width="16" height="9" loading="lazy" />`}
       ${metrics(b, m, view)}
-      ${view === "detail" && m.top.length > 0 && html`<section class="discourse-replies">${m.top.map((p) => html`<article>${byline(p)}${prose(p.blocks)}</article>`)}</section>`}
+      ${view === "detail" && m.top.length > 0 && html`<section class="discourse-replies">${m.top.map((p) => html`<article>${byline(p)}${prose(p.blocks, b, view)}</article>`)}</section>`}
     </article>`;
   },
 } satisfies Plugin;

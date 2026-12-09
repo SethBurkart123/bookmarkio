@@ -124,6 +124,7 @@ export interface LinkMeta {
   siteName: string; // else the hostname
   description?: string;
   image?: string;
+  video?: string;
   favicon?: string;
   author?: string;
   publishedAt?: string;
@@ -509,7 +510,7 @@ export interface Api {
   "DELETE /api/device-sync/shares/:id": {};
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
-  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canSync?: boolean; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };
+  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canRefreshPublic?: boolean; canSync?: boolean; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };
   /** Any plugin with a settings declaration: a platform, a search engine or a reranker. Keys left out stay; 400 for an unknown key, a wrong type or a value outside a select's options. Out: every value. */
   "PUT /api/plugins/:id/settings": { in: Settings; out: Settings };
   "GET /api/search": { out: SearchState };

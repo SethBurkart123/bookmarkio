@@ -1,11 +1,12 @@
-import { html, type Bookmark, type Html, type Item, type Plugin } from "../src/contracts";
+import { html, type Bookmark, type Item, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { thread, threadCss } from "./shared/thread";
 
 const origin = "https://news.ycombinator.com";
 const discussion = (id: number | string) => `${origin}/item?id=${id}`;
 const user = (name: string) => `${origin}/user?id=${encodeURIComponent(name)}`;
 
-type Comment = { id: number; author: string; createdAt: string; paragraphs: string[]; reply?: Comment };
+type Comment = { id: number; author: string; createdAt: string; paragraphs: string[]; replies?: Comment[]; reply?: Comment };
 export type Meta = {
   type: "story" | "job" | "poll" | "comment";
   link?: string; // the article; absent when the post is its own discussion (Ask HN, a comment)
@@ -14,7 +15,7 @@ export type Meta = {
   paragraphs: string[]; // HN's HTML as plain text; a paragraph with line breaks is a code block
   poll?: { text: string; points: number }[];
   story?: { id: number; title: string }; // a saved comment's story
-  top: Comment[]; // the first 8 top-level comments (HN's ranking), each with its first reply
+  top: Comment[];
 };
 
 /** Algolia's item: the post with its whole comment tree. */
@@ -49,11 +50,15 @@ async function read(id: string): Promise<Item> {
   // Firebase has the story's title for a comment, and for a story its comment count and comments in HN's ranked order.
   const story = await get(`https://hacker-news.firebaseio.com/v0/item/${isComment ? n.story_id : id}.json`).catch(() => undefined);
   const rank: number[] = isComment ? [] : story?.kids ?? [];
-  const at = (c: Node) => (rank.includes(c.id) ? rank.indexOf(c.id) : rank.length);
-  const top = n.children.filter(live).sort((a, b) => at(a) - at(b)).slice(0, 8).map((c) => {
-    const reply = c.children.find(live);
-    return { ...comment(c), reply: reply && comment(reply) };
-  });
+  const order = new Map(rank.map((id, i) => [id, i]));
+  const bodies: string[] = [];
+  function branch(n: Node): Comment[] {
+    const c = live(n) ? comment(n) : undefined;
+    if (c) bodies.push(...c.paragraphs);
+    const replies = (n.children ?? []).flatMap(branch);
+    return c ? [{ ...c, replies }] : replies;
+  }
+  const top = n.children.sort((a, b) => (order.get(a.id) ?? rank.length) - (order.get(b.id) ?? rank.length)).flatMap(branch);
   const meta: Meta = {
     type: isComment ? "comment" : n.type === "job" || n.type === "poll" ? n.type : "story",
     link: n.url && /^https?:\/\//i.test(n.url) ? n.url : undefined,
@@ -64,11 +69,10 @@ async function read(id: string): Promise<Item> {
     story: isComment && story?.title ? { id: n.story_id, title: story.title } : undefined,
     top,
   };
-  const replies = top.flatMap((c) => [c, ...(c.reply ? [c.reply] : [])]);
   return {
     externalId: id, url: discussion(id), title: (isComment ? meta.story?.title : n.title) ?? undefined,
     author: n.author ?? undefined, createdAt: n.created_at, attachments: [], meta,
-    text: [...meta.paragraphs, ...(meta.poll ?? []).map((o) => o.text), ...replies.flatMap((c) => c.paragraphs)].join("\n\n"),
+    text: [...meta.paragraphs, ...(meta.poll ?? []).map((o) => o.text), ...bodies].join("\n\n"),
   };
 }
 
@@ -99,11 +103,8 @@ function when(iso: string, view: View) {
 const prose = (paragraphs: string[]) => paragraphs.length > 0 &&
   html`<div class="hackernews-text" dir="auto">${paragraphs.map((p) => (p.includes("\n") ? html`<pre>${p}</pre>` : html`<p>${p}</p>`))}</div>`;
 
-const thread = (c: Comment): Html => html`<div class="hackernews-comment">
-  <p class="meta"><a href="${user(c.author)}">${c.author}</a><a href="${discussion(c.id)}">${when(c.createdAt, "card")}</a></p>
-  ${prose(c.paragraphs)}
-  ${c.reply && html`<div class="hackernews-reply">${thread(c.reply)}</div>`}
-</div>`;
+const entry = (c: Comment) => html`<p class="meta"><a href="${user(c.author)}">${c.author}</a><a href="${discussion(c.id)}">${when(c.createdAt, "card")}</a></p>
+  ${prose(c.paragraphs)}`;
 
 function metrics(b: Bookmark, m: Meta, view: View) {
   const count = (name: keyof typeof ICONS, n: number | undefined, label: string, href?: string) => {
@@ -159,16 +160,9 @@ export default {
 .hackernews-poll { display: grid; gap: 6px; padding: 0; list-style: none; }
 .hackernews-poll li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; }
 .hackernews-poll b { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
-.hackernews-comments { margin-top: 16px; border-top: 1px solid var(--border); }
-.hackernews-comments > .hackernews-comment { padding-top: 14px; }
-.hackernews-comments > .hackernews-comment + .hackernews-comment { margin-top: 14px; border-top: 1px solid var(--border); }
-.hackernews-comment > * + * { margin-top: 6px; }
-.plugin-body .hackernews-comment .meta { display: flex; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
-.plugin-body .hackernews-comment .meta a { color: inherit; }
-.plugin-body .hackernews-comment .meta a:first-child { color: var(--foreground); font-weight: 500; }
-.hackernews-comment .hackernews-text { font-size: 14px; overflow-wrap: anywhere; }
-.hackernews-reply { margin-top: 12px; padding-inline-start: 14px; border-inline-start: 2px solid var(--border); }
-`,
+.hackernews-comments { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.thread-comment .hackernews-text { font-size: 14px; overflow-wrap: anywhere; }
+${threadCss}`,
   render(b, view) {
     const m = b.meta as Meta;
     return html`<article class="hackernews-post">
@@ -176,7 +170,7 @@ export default {
       ${prose(m.paragraphs)}
       ${view === "detail" && m.poll && html`<ul class="hackernews-poll">${m.poll.map((o) => html`<li><span>${o.text}</span><b>${full.format(o.points)}</b></li>`)}</ul>`}
       ${metrics(b, m, view)}
-      ${view === "detail" && m.top.length > 0 && html`<section class="hackernews-comments">${m.top.map(thread)}</section>`}
+      ${view === "detail" && m.top.length > 0 && html`<section class="hackernews-comments">${thread(m.top, (c) => c.replies ?? (c.reply ? [c.reply] : []), entry)}</section>`}
     </article>`;
   },
 } satisfies Plugin;

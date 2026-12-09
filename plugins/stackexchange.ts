@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { html, Html, type Item, type Plugin } from "../src/contracts";
+import { html, Html, mediaSrc, type Item, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
 
 /** A post body as SE's whitelisted HTML, rebuilt as a tree of known tags; only these are ever rendered. */
@@ -43,15 +43,17 @@ function parse(body: string, base: string): Node[] {
   }
   return root.kids;
 }
-const plain = (nodes: Node[]): string => nodes.map((n) => (typeof n === "string" ? n : plain(n.kids))).join("");
+const plain = (nodes: Node[]): string => nodes.map((n) => (typeof n === "string" ? n : plain(n.kids ?? []))).join("");
 const images = (nodes: Node[]): string[] => nodes.flatMap((n) => (typeof n === "string" ? [] : n.tag === "img" && n.src ? [n.src] : images(n.kids)));
-const node = (n: Node): Html | string | undefined =>
-  typeof n === "string" ? n
-  : !TAGS.has(n.tag) ? html`${n.kids.map(node)}`
-  : n.tag === "a" && n.href ? html`<a href="${n.href}" rel="noreferrer">${n.kids.map(node)}</a>`
-  : n.tag === "img" ? n.src && html`<img src="${n.src}" alt="${n.alt}" loading="lazy" />`
-  : VOID.has(n.tag) ? new Html(`<${n.tag} />`)
-  : html`${new Html(`<${n.tag}>`)}${n.kids.map(node)}${new Html(`</${n.tag}>`)}`;
+function node(n: Node, sources: ReadonlyMap<string, string>): Html | string | undefined {
+  if (typeof n === "string") return n;
+  const children = (n.kids ?? []).map((child) => node(child, sources));
+  if (!TAGS.has(n.tag)) return html`${children}`;
+  if (n.tag === "a" && n.href) return html`<a href="${n.href}" rel="noreferrer">${children}</a>`;
+  if (n.tag === "img") return n.src && html`<img src="${sources.get(n.src) ?? n.src}" alt="${n.alt}" loading="lazy" />`;
+  if (VOID.has(n.tag)) return new Html(`<${n.tag} />`);
+  return html`${new Html(`<${n.tag}>`)}${children}${new Html(`</${n.tag}>`)}`;
+}
 
 const owner = z.object({ display_name: z.string(), profile_image: z.string().optional() }).optional();
 const post = z.object({ body: z.string(), score: z.number(), creation_date: z.number(), owner });
@@ -115,12 +117,12 @@ const count = (name: keyof typeof ICONS, n: number | undefined, label: string, o
 const head = (p: Post, site?: string) => html`<header class="se-head">
   ${p.avatar && html`<img class="avatar" src="${p.avatar}" alt="" width="20" height="20" loading="lazy" />`}${p.author && html`<b>${p.author}</b>`}${site && html`<span class="meta">${site}</span>`}${p.createdAt && html`<time class="meta" datetime="${p.createdAt}">${day.format(new Date(p.createdAt))}</time>`}
 </header>`;
-const body = (p: Post, view: "card" | "detail") =>
-  view === "card" ? html`<p class="se-excerpt" dir="auto">${plain(p.body)}</p>` : html`<div class="se-body" dir="auto">${p.body.map(node)}</div>`;
+const body = (p: Post, view: "card" | "detail", sources: ReadonlyMap<string, string>) =>
+  view === "card" ? html`<p class="se-excerpt" dir="auto">${plain(p.body)}</p>` : html`<div class="se-body" dir="auto">${p.body.map((n) => node(n, sources))}</div>`;
 const tags = (t: string[]) => t.length > 0 && html`<ul class="se-tags">${t.map((tag) => html`<li>${tag}</li>`)}</ul>`;
 const votes = (a: Post) =>
   html`<footer class="metrics">${count("score", a.score, "votes")}${a.accepted && html`<span class="se-on">${icon("accepted", "Accepted")}</span>`}</footer>`;
-const answerView = (a: Post, view: "card" | "detail") => html`<section class="se-answer">${head(a)}${body(a, view)}${votes(a)}</section>`;
+const answerView = (a: Post, sources: ReadonlyMap<string, string>) => html`<section class="se-answer">${head(a)}${body(a, "detail", sources)}${votes(a)}</section>`;
 
 export default {
   id: "stackexchange",
@@ -138,7 +140,7 @@ export default {
       return {
         externalId, url: canonical, title: m.question.title, author: focal.author, createdAt: focal.createdAt,
         text: posts.map((p) => plain(p.body).trim()).join("\n\n"),
-        attachments: images(focal.body).map((src) => ({ type: "image" as const, url: src })),
+        attachments: Array.from(new Set(posts.flatMap((p) => images(p.body))), (url) => ({ type: "image" as const, url })),
         meta: m,
       } satisfies Item;
     } catch {
@@ -180,16 +182,17 @@ export default {
   render(b, view) {
     const m = b.meta as Meta;
     const q = m.question;
+    const sources = new Map(b.attachments.map((a) => [a.url, mediaSrc(a)]));
     const focal = m.answers.find((a) => a.id === m.focus);
     const title = html`<h3 class="se-title" dir="auto">${view === "detail" ? html`<a href="${q.id ? `https://${m.site}/q/${q.id}` : b.url}">${q.title}</a>` : q.title}</h3>`;
     if (focal && view === "card")
-      return html`<article class="se-post">${head(focal, m.site)}<p class="se-context">${icon("reply")}<span dir="auto">${q.title}</span></p>${body(focal, view)}${votes(focal)}</article>`;
+      return html`<article class="se-post">${head(focal, m.site)}<p class="se-context">${icon("reply")}<span dir="auto">${q.title}</span></p>${body(focal, view, sources)}${votes(focal)}</article>`;
     if (focal)
-      return html`<article class="se-post"><div class="quote se-question">${head(q, m.site)}${title}${tags(q.tags)}${body(q, "card")}</div>${answerView(focal, view)}</article>`;
+      return html`<article class="se-post"><div class="quote se-question">${head(q, m.site)}${title}${tags(q.tags)}${body(q, view, sources)}</div>${answerView(focal, sources)}</article>`;
     return html`<article class="se-post">
-      ${head(q, m.site)}${title}${body(q, view)}${tags(q.tags)}
+      ${head(q, m.site)}${title}${body(q, view, sources)}${tags(q.tags)}
       <footer class="metrics">${count("score", q.score, "votes")}${count(q.accepted ? "accepted" : "answers", q.answers, "answers", q.accepted)}${count("views", q.views, "views")}</footer>
-      ${view === "detail" && m.answers.length > 0 && html`<div class="se-answers">${m.answers.map((a) => answerView(a, view))}</div>`}
+      ${view === "detail" && m.answers.length > 0 && html`<div class="se-answers">${m.answers.map((a) => answerView(a, sources))}</div>`}
     </article>`;
   },
 } satisfies Plugin;

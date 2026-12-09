@@ -50,7 +50,7 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
   const name = createHash("sha1").update(a.url).digest("hex");
   await mkdir(dir, { recursive: true });
 
-  if (a.type === "video" && contentType.startsWith("text/html")) {
+  if (a.type === "video" && (contentType.startsWith("text/html") || /\.(m3u8|mpd)$/i.test(new URL(a.url).pathname))) {
     await res.body.cancel();
     return ytdlp(a.url, dir, name, maxBytes);
   }
@@ -81,18 +81,20 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
   }
 }
 
-/** A video URL that is a web page (YouTube etc.): let yt-dlp find the file, if it is installed. At most 720p, H.264 mp4 first, which every WebView plays. */
+/** A watch page or streaming manifest: let yt-dlp find the file, if it is installed. At most 720p, H.264 mp4 first, which every WebView plays. */
 async function ytdlp(url: string, dir: string, name: string, maxBytes: number): Promise<string> {
-  if (!Bun.which("yt-dlp")) throw new Error("video page and no yt-dlp");
+  if (!Bun.which("yt-dlp")) throw new Error("video download requires yt-dlp");
   const proc = Bun.spawn(
     ["yt-dlp", "--no-playlist", "--max-filesize", String(maxBytes), "-S", "res:720,vcodec:h264,ext:mp4:m4a", "--print", "after_move:filename", "-o", `${name}.%(ext)s`, "-P", dir, "--", url],
     { stdout: "pipe", stderr: "pipe" },
   );
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   const printed = out.trim().split(/[/\\]/).pop() ?? "";
-  if ((await proc.exited) === 0 && /^[0-9a-f]{40}\.[a-z0-9]+$/.test(printed)) return printed;
+  const downloaded = (await proc.exited) === 0 && /^[0-9a-f]{40}\.[a-z0-9]+$/.test(printed);
+  const oversized = downloaded && Bun.file(join(dir, printed)).size > maxBytes;
+  if (downloaded && !oversized) return printed;
   for (const leftover of new Bun.Glob(`${name}.*`).scanSync(dir)) await rm(join(dir, leftover), { force: true });
-  throw new Error(err.match(/ERROR: (.*)/)?.[1] ?? "yt-dlp saved nothing (too big or unsupported)");
+  throw new Error(oversized ? "over the size limit" : (err.match(/ERROR: (.*)/)?.[1] ?? "yt-dlp saved nothing (too big or unsupported)"));
 }
 
 /** Puts saved files on the stored bookmark. Re-reads it: sync may have updated it meanwhile, or its account may be gone. */

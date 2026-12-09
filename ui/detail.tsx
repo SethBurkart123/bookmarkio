@@ -82,7 +82,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
   useEffect(() => edit && setB((prev) => (prev?.id === edit.id ? { ...prev, ...edit } : prev)), [edit]);
 
   // Hooks sit above the early returns: copy and loadFull are defined below, and only called once the post has loaded.
-  const canLoad = !!b && !!platform(b.plugin).canFetch && !!b.partial;
+  const canLoad = !!b && (platform(b.plugin).canRefreshPublic ? !b.article : !!platform(b.plugin).canFetch && !!b.partial);
   useAction("copy", b ? () => void copy() : undefined);
   useAction("reload", canLoad ? () => void loadFull() : undefined);
 
@@ -188,7 +188,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
           <TooltipGroup>
             {retry}
             {canLoad && (
-              <IconButton label={site.full ? `Load full post: ${site.full.join(", ")}` : "Load full post"} action="reload" disabled={reloading === b.id} onClick={loadFull}>
+              <IconButton label={site.full ? `Load full post: ${site.full.join(", ")}` : "Refresh post"} action="reload" disabled={reloading === b.id} onClick={loadFull}>
                 <RefreshCwIcon className={cn(reloading === b.id && "animate-spin")} />
               </IconButton>
             )}
