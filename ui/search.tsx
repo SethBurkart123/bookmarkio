@@ -129,7 +129,7 @@ function Models({ engine: e, search }: { engine: Engine; search: Search }) {
               const m = models.find(m => m.id === id);
               return <ComboboxItem value={id}>
                 <span className="flex-1 truncate">{m?.name ?? id}</span>
-                <span className="text-muted-foreground text-xs">{m?.active ? "Active" : m?.installed ? "Installed" : ""}</span>
+                <span className="text-muted-foreground text-xs">{m?.installed && !m.active ? "Installed" : ""}</span>
               </ComboboxItem>;
             }}</ComboboxList>
           </ComboboxContent>
