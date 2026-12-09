@@ -65,7 +65,7 @@ export function Pane({ icon, title, meta, actions, children }: { icon: ReactNode
 export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="grid gap-2">
-      <div className="flex h-7 items-center justify-between ps-1">
+      <div data-setting={title} className="flex h-7 items-center justify-between rounded-lg ps-1">
         <h3 className="font-medium text-muted-foreground text-sm">{title}</h3>
         {action}
       </div>
@@ -75,9 +75,11 @@ export function Section({ title, action, children }: { title: string; action?: R
 }
 
 /** A settings row: an optional icon and the label on the left, the control on the right. As a label, the whole row drives its control. */
-export function SettingRow({ label, icon, as: Row = "div", className, children }: { label: ReactNode; icon?: ReactNode; as?: "div" | "label"; className?: string; children?: ReactNode }) {
+export function SettingRow({ label, icon, as: Row = "div", className, children, searchOptions }: { searchOptions?: string; label: ReactNode; icon?: ReactNode; as?: "div" | "label"; className?: string; children?: ReactNode }) {
   return (
     <Row
+      data-setting={typeof label === "string" ? label : ""}
+      data-setting-options={searchOptions}
       className={cn(
         "flex min-h-12 items-center gap-3 px-4 py-2 has-data-disabled:text-muted-foreground [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground",
         Row === "label" && "hover:bg-hover has-data-disabled:hover:bg-transparent",
@@ -85,7 +87,7 @@ export function SettingRow({ label, icon, as: Row = "div", className, children }
       )}
     >
       {icon}
-      <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+      <span data-setting-label="" className="min-w-0 flex-1 truncate text-sm">{label}</span>
       {children && <div className="flex items-center gap-2">{children}</div>}
     </Row>
   );
@@ -94,7 +96,7 @@ export function SettingRow({ label, icon, as: Row = "div", className, children }
 /** A settings row that is a switch: label left, track right, a click anywhere on it toggles. */
 export function SwitchRow({ icon, className, ...props }: { icon?: ReactNode } & ComponentProps<typeof Switch>) {
   return (
-    <div className="relative [&>svg]:pointer-events-none [&>svg]:absolute [&>svg]:start-4 [&>svg]:top-1/2 [&>svg]:z-20 [&>svg]:size-4 [&>svg]:-translate-y-1/2 [&>svg]:text-muted-foreground">
+    <div data-setting={typeof props.label === "string" ? props.label : ""} className="relative [&>svg]:pointer-events-none [&>svg]:absolute [&>svg]:start-4 [&>svg]:top-1/2 [&>svg]:z-20 [&>svg]:size-4 [&>svg]:-translate-y-1/2 [&>svg]:text-muted-foreground">
       {icon}
       <Switch className={cn("min-h-12 flex-row-reverse justify-between px-4 hover:bg-hover", icon && "ps-11", className)} {...props} />
     </div>
@@ -204,7 +206,7 @@ export function Fields({ fields, values, onChange }: { fields: SettingField[]; v
   return fields.map((f) => {
     const value = String(values[f.key] ?? f.default);
     return (
-      <SettingRow key={f.key} as="label" label={f.label}>
+      <SettingRow key={f.key} as="label" label={f.label} searchOptions={f.options.map(o => o.label).join("\n")}>
         <Select size="compact" value={value} onValueChange={(next) => next && next !== value && onChange({ [f.key]: next })}>
           <SelectTrigger aria-label={f.label} />
           <SelectContent>

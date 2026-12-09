@@ -1,5 +1,6 @@
-import { BotIcon, ChevronLeftIcon, HardDriveIcon, KeyboardIcon, MonitorSmartphoneIcon, PlusIcon, SearchIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { BotIcon, ChevronLeftIcon, HardDriveIcon, KeyboardIcon, MonitorSmartphoneIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { flushSync } from "react-dom";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Connections } from "./connections.tsx";
@@ -14,9 +15,11 @@ import { Storage } from "./storage.tsx";
 import { Button } from "@/components/fluid/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/fluid/dialog";
 import { Switch } from "@/components/fluid/switch";
-import { Tabs, TabsPanel, TabsPrimitive } from "@/components/ui/tabs";
+import { SidebarInput, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/fluid/sidebar";
 import { cn } from "@/lib/utils";
 
+type Entry = { value: string; icon: ReactNode; label: string; after?: ReactNode; dim?: boolean; toggle?: { label: string; on: boolean; onToggle(): void } };
+type Hit = { el: HTMLElement; tab: string; label: string };
 type Props = { accounts: Api["GET /api/accounts"]["out"]; plugins: Plugin[]; apply(e: AppEvent): void; section?: string };
 
 // WebKit does not focus a clicked button, so the dialog cannot tell what opened it: note the last control pressed outside a dialog and give focus back to it on close.
@@ -62,106 +65,151 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   const search = useSearch();
   // Enabled engines first, then A to Z, as platforms.
   const engines = search.engines.toSorted((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
+  const [query, setQuery] = useState<string>(); // undefined while not searching
+  const [hits, setHits] = useState<Hit[]>([]);
+  const navRef = useRef<HTMLElement>(null);
+  const panesRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const signIn = (account: Account) => {
     setWaiting((ids) => [...ids, account.id]);
     apply({ type: "account", account });
   };
 
+  const q = query?.trim().toLowerCase() ?? "";
+  const matches = (text: string) => text.toLowerCase().includes(q);
+  // While searching every pane is mounted, so the search reads the labels each one renders, plugin settings and shortcuts included.
+  useEffect(() => {
+    const panes = panesRef.current;
+    if (!q || !panes) return setHits([]);
+    const collect = () => {
+      const found: Hit[] = [];
+      for (const el of panes.querySelectorAll<HTMLElement>("[data-setting]")) {
+        const label = el.dataset.setting || (el.querySelector("[data-setting-label]") ?? el).textContent.trim();
+        const tab = el.closest<HTMLElement>("[data-tab]")!.dataset.tab!;
+        if (matches(label)) found.push({ el, tab, label });
+        else for (const option of el.dataset.settingOptions?.split("\n") ?? []) {
+          if (matches(option)) found.push({ el, tab, label: label + " · " + option });
+        }
+      }
+      setHits(found);
+    };
+    collect();
+    const observer = new MutationObserver(collect);
+    observer.observe(panes, { childList: true, subtree: true, characterData: true });
+    return () => observer.disconnect();
+  }, [q]);
+
+  const go = (value: string) => {
+    setTab(value);
+    setOpened(true);
+  };
+  const reveal = ({ el, tab }: Hit) => {
+    flushSync(() => go(tab));
+    el.scrollIntoView({ block: "center" });
+    el.animate({ backgroundColor: ["var(--color-hover)", "transparent"] }, { duration: 1200, easing: "ease-out" });
+  };
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      if (hits[0]) reveal(hits[0]);
+      else navRef.current?.querySelector<HTMLButtonElement>("[data-sidebar=menu-button]")?.click();
+    }
+    if (e.key === "ArrowDown") (navRef.current?.querySelector("[data-sidebar=menu-button]") as HTMLElement | null)?.focus();
+    if (e.key !== "Escape") return;
+    e.stopPropagation(); // the first Escape clears, the second leaves search; neither closes the dialog
+    if (query) return setQuery("");
+    setQuery(undefined);
+    toggleRef.current?.focus();
+  };
+
   // after: a cue left of the switch, which only toggleable rows have.
-  const row = (value: string, icon: ReactNode, label: string, after?: ReactNode, dim?: boolean, toggle?: { label: string; on: boolean; onToggle(): void }) => (
-    <div key={value} className="relative">
-      <TabsPrimitive.Tab
-        value={value}
-        onClick={() => setOpened(true)}
-        className="flex h-8 w-full max-sm:h-10 items-center gap-2.5 rounded-lg px-2 font-medium text-[13px] text-muted-foreground outline-none transition-colors duration-80 hover:bg-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-(--focus-ring) data-active:bg-active data-active:text-foreground [&_svg]:size-4"
-      >
-        <span className={cn("contents", dim && "*:opacity-48")}>
-          {icon}
-          <span className="truncate">{label}</span>
+  const row = (e: Entry) => (
+    <SidebarMenuItem key={e.value}>
+      <SidebarMenuButton isActive={e.value === tab} className="[&_svg]:size-4 [&_svg]:shrink-0" onClick={() => go(e.value)}>
+        <span className={cn("contents", e.dim && "*:opacity-48")}>
+          {e.icon}
+          <span className="min-w-0 flex-1 truncate">{e.label}</span>
         </span>
-        {after && <span className={cn("ms-auto flex", toggle && "me-10")}>{after}</span>}
-      </TabsPrimitive.Tab>
-      {toggle && <Switch className="absolute end-2 top-1/2 -translate-y-1/2 p-0 [&>span:last-child]:sr-only" size="compact" checked={toggle.on} label={toggle.label} onToggle={toggle.onToggle} />}
+        {e.after && <span className={cn("flex", e.toggle && "me-10")}>{e.after}</span>}
+      </SidebarMenuButton>
+      {e.toggle && <Switch className="absolute end-2 top-1/2 z-20 -translate-y-1/2 p-0 [&>span:last-child]:sr-only" size="compact" checked={e.toggle.on} label={e.toggle.label} onToggle={e.toggle.onToggle} />}
+    </SidebarMenuItem>
+  );
+  // A matching setting sits under its pane, its label aligned with the pane's.
+  const hitRow = (h: Hit, i: number) => (
+    <SidebarMenuItem key={`${h.tab} ${i}`}>
+      <SidebarMenuButton className="pl-8" onClick={() => reveal(h)}>
+        {h.label}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+  const entry = (p: Plugin): Entry => ({ value: p.id, icon: <PlatformIcon plugin={p} />, label: p.name, after: cue(accounts.filter((a) => a.plugin === p.id), waiting) });
+  const groups: [string, Entry[]][] = [
+    ["App", [
+      { value: "storage", icon: <HardDriveIcon />, label: "Storage" },
+      { value: "connections", icon: <BotIcon />, label: "AI connections" },
+      { value: "devices", icon: <MonitorSmartphoneIcon />, label: "Devices" },
+      { value: "keyboard", icon: <KeyboardIcon />, label: "Keyboard" },
+    ]],
+    ["Search", [
+      { value: "search", icon: <SearchIcon />, label: "Search" },
+      ...engines.map((e) => ({ value: `search:${e.id}`, icon: <EngineIcon engine={e} />, label: e.name, after: engineCue(e), dim: !e.enabled, toggle: { label: `Use ${e.name}`, on: e.enabled, onToggle: () => search.toggle(e) } })),
+      { value: "add-search", icon: <PlusIcon />, label: "Add search plugin" },
+    ]],
+    ["Platforms", [{ value: "add", icon: <PlusIcon />, label: "Add platform" }, ...platforms.map(entry)]],
+    ["Browsers", browsers.map(entry)],
+    ["Sources", handlers.map(entry)],
+  ];
+  const shown = groups.map(([title, entries]) => [title, entries.flatMap((e) => {
+    const found = hits.filter((h) => h.tab === e.value);
+    return !q || matches(e.label) || found.length ? [row(e), ...found.map(hitRow)] : [];
+  })] as const).filter(([, rows]) => rows.length);
+
+  // Each pane is mounted while it shows, and all of them while searching.
+  const pane = (value: string, children: ReactNode) => (
+    <div key={value} data-tab={value} hidden={value !== tab} className={PANEL}>
+      {(query !== undefined || value === tab) && children}
     </div>
   );
 
-  const entry = (p: Plugin) => row(p.id, <PlatformIcon plugin={p} />, p.name, cue(accounts.filter((a) => a.plugin === p.id), waiting));
-
   return (
-    <Tabs value={tab} onValueChange={setTab} orientation="vertical" className="min-h-0 flex-1 gap-0">
-      <nav className={cn("flex w-60 shrink-0 flex-col gap-5 overflow-y-auto border-e bg-sidebar p-3 max-sm:w-full max-sm:border-0 sm:pt-6", opened && "max-sm:hidden")}>
-        <DialogTitle className="flex h-10 items-center px-2 font-semibold text-base">Settings</DialogTitle>
-        <TabsPrimitive.List activateOnFocus className="grid grid-cols-1 gap-5">
-          <div className="grid grid-cols-1 gap-0.5">
-            <Heading>App</Heading>
-            {row("storage", <HardDriveIcon />, "Storage")}
-            {row("connections", <BotIcon />, "AI connections")}
-            {row("devices", <MonitorSmartphoneIcon />, "Devices")}
-            {row("keyboard", <KeyboardIcon />, "Keyboard")}
-          </div>
-          <div className="grid grid-cols-1 gap-0.5">
-            <Heading>Search</Heading>
-            {row("search", <SearchIcon />, "Search")}
-            {engines.map((e) => row(`search:${e.id}`, <EngineIcon engine={e} />, e.name, engineCue(e), !e.enabled, { label: `Use ${e.name}`, on: e.enabled, onToggle: () => search.toggle(e) }))}
-            {row("add-search", <PlusIcon />, "Add search plugin")}
-          </div>
-          <div className="grid grid-cols-1 gap-0.5">
-            <Heading>Platforms</Heading>
-            {row("add", <PlusIcon />, "Add platform")}
-            {platforms.map(entry)}
-          </div>
-          {browsers.length > 0 && (
-            <div className="grid grid-cols-1 gap-0.5">
-              <Heading>Browsers</Heading>
-              {browsers.map(entry)}
+    <div className="flex min-h-0 flex-1">
+      <nav ref={navRef} className={cn("flex w-60 shrink-0 flex-col gap-5 overflow-y-auto border-e bg-sidebar p-3 max-sm:w-full max-sm:border-0 sm:pt-6", opened && "max-sm:hidden")}>
+        <div className="flex h-10 items-center gap-1">
+          <DialogTitle className={cn("flex-1 px-2 font-semibold text-base", query !== undefined && "sr-only")}>Settings</DialogTitle>
+          {query !== undefined && (
+            <div className="relative flex-1">
+              <SearchIcon className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <SidebarInput autoFocus aria-label="Search settings" placeholder="Search" className="ps-8" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} />
             </div>
           )}
-          {handlers.length > 0 && (
-            <div className="grid grid-cols-1 gap-0.5">
-              <Heading>Sources</Heading>
-              {handlers.map(entry)}
-            </div>
-          )}
-        </TabsPrimitive.List>
+          <Button ref={toggleRef} variant="ghost" size="icon-compact" aria-label={query === undefined ? "Search settings" : "Close search"} onClick={() => setQuery(query === undefined ? "" : undefined)}>
+            {query === undefined ? <SearchIcon /> : <XIcon />}
+          </Button>
+        </div>
+        {shown.map(([title, rows]) => (
+          <div key={title} className="grid grid-cols-1 gap-0.5">
+            <Heading>{title}</Heading>
+            <SidebarMenu>{rows}</SidebarMenu>
+          </div>
+        ))}
+        {!shown.length && <p className="px-2 text-muted-foreground text-sm">No results</p>}
       </nav>
 
-      <div className={cn("flex min-w-0 flex-1 flex-col", !opened && "max-sm:hidden")}>
+      <div ref={panesRef} className={cn("flex min-w-0 flex-1 flex-col", !opened && "max-sm:hidden")}>
         <Button variant="ghost" size="compact" className="ms-3 mt-3 self-start sm:hidden" leadingIcon={ChevronLeftIcon} onClick={() => setOpened(false)}>
           Settings
         </Button>
-        {list.map((p) => (
-          <TabsPanel key={p.id} value={p.id} className={PANEL}>
-            <Platform plugin={p} accounts={accounts.filter((a) => a.plugin === p.id)} all={accounts} plugins={list} waiting={waiting} update={update} signIn={signIn} apply={apply} />
-          </TabsPanel>
-        ))}
-        <TabsPanel value="add" className={PANEL}>
-          <AddPlatform plugins={list} accounts={accounts} open={setTab} signIn={signIn} />
-        </TabsPanel>
-        <TabsPanel value="search" className={PANEL}>
-          <SearchPane search={search} />
-        </TabsPanel>
-        {engines.map((e) => (
-          <TabsPanel key={e.id} value={`search:${e.id}`} className={PANEL}>
-            <EnginePane engine={e} search={search} />
-          </TabsPanel>
-        ))}
-        <TabsPanel value="add-search" className={PANEL}>
-          <AddPlatform search plugins={engines} accounts={accounts} open={(id) => setTab(`search:${id}`)} signIn={signIn} />
-        </TabsPanel>
-        <TabsPanel value="connections" className={PANEL}>
-          <Connections />
-        </TabsPanel>
-        <TabsPanel value="devices" className={PANEL}>
-          <Devices plugins={plugins} />
-        </TabsPanel>
-        <TabsPanel value="keyboard" className={PANEL}>
-          <Keyboard />
-        </TabsPanel>
-        <TabsPanel value="storage" className={PANEL}>
-          <Storage accounts={accounts} plugins={plugins} />
-        </TabsPanel>
+        {list.map((p) => pane(p.id, <Platform plugin={p} accounts={accounts.filter((a) => a.plugin === p.id)} all={accounts} plugins={list} waiting={waiting} update={update} signIn={signIn} apply={apply} />))}
+        {pane("add", <AddPlatform plugins={list} accounts={accounts} open={go} signIn={signIn} />)}
+        {pane("search", <SearchPane search={search} />)}
+        {engines.map((e) => pane(`search:${e.id}`, <EnginePane engine={e} search={search} />))}
+        {pane("add-search", <AddPlatform search plugins={engines} accounts={accounts} open={(id) => go(`search:${id}`)} signIn={signIn} />)}
+        {pane("connections", <Connections />)}
+        {pane("devices", <Devices plugins={plugins} />)}
+        {pane("keyboard", <Keyboard />)}
+        {pane("storage", <Storage accounts={accounts} plugins={plugins} />)}
       </div>
-    </Tabs>
+    </div>
   );
 }
 
