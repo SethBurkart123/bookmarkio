@@ -183,14 +183,16 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   return (
     <div className="flex min-h-0 flex-1">
       <nav ref={navRef} className={cn("flex w-60 shrink-0 flex-col gap-5 overflow-y-auto border-e bg-sidebar p-3 max-sm:w-full max-sm:border-0 sm:pt-6", opened && "max-sm:hidden")}>
-        <div className="flex h-10 items-center gap-1">
-          <DialogTitle className={cn("flex-1 px-2 font-semibold text-base", query !== undefined && "sr-only")}>Settings</DialogTitle>
-          {query !== undefined && (
-            <div className="relative flex-1">
-              <SearchIcon className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <SidebarInput ref={inputRef} autoFocus aria-label="Search settings" placeholder="Search" className="ps-8" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} />
-            </div>
-          )}
+        <div className="flex h-10 shrink-0 items-center gap-1">
+          <div className="relative min-w-0 flex-1">
+            <DialogTitle className={cn("px-2 font-semibold text-base", query !== undefined && "opacity-0")}>Settings</DialogTitle>
+            {query !== undefined && (
+              <div className="absolute inset-x-0 top-1/2 -translate-y-1/2">
+                <SearchIcon className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <SidebarInput ref={inputRef} autoFocus aria-label="Search settings" placeholder="Search" className="ps-8" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} />
+              </div>
+            )}
+          </div>
           <Button ref={toggleRef} variant="ghost" size="icon-compact" aria-label={query === undefined ? "Search settings" : "Close search"} onClick={() => setQuery(query === undefined ? "" : undefined)}>
             {query === undefined ? <SearchIcon /> : <XIcon />}
           </Button>
