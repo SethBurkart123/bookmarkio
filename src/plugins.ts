@@ -1,6 +1,8 @@
 import { mkdirSync, readdirSync, statSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { plugin } from "bun";
+import { articleContent, renderArticle } from "../plugins/shared/article";
+import { thread, threadCss } from "../plugins/shared/thread";
 import * as contracts from "./contracts";
 import type { Plugin, Reranker, SearchEngine, SettingField, Settings } from "./contracts";
 import { fetchPublic } from "./outbound";
@@ -11,7 +13,7 @@ import { emit, store, subscribe } from "./store";
 plugin({
   name: "bookmarkest",
   setup(build) {
-    build.module("bookmarkest", () => ({ exports: { ...contracts, fetchPublic }, loader: "object" }));
+    build.module("bookmarkest", () => ({ exports: { ...contracts, fetchPublic, thread, threadCss, articleContent, renderArticle }, loader: "object" }));
   },
 });
 

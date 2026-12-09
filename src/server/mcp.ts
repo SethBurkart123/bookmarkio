@@ -37,6 +37,11 @@ Rules: plugins run on a real person's account.
 - Never hard-code tokens, cookies, query ids or usernames: read them from the signed-in page at run time.
 - Logged out: throw new NeedsAuth(). Site shape changed: throw an Error saying exactly what was expected and what came back.
 - render builds with html\`\`: no scripts (use <details>, <video controls>, links). Prefix every CSS class with the plugin id.
+- To render comments, import thread and threadCss from "bookmarkest". Save every returned comment and its replies in item.meta.
+  Include threadCss in the plugin's css and call thread(roots, c => c.replies ?? [], renderComment), where renderComment(c)
+  returns Html for a single author's byline and body. The shared renderer handles nesting, folding and showing more replies.
+  For rich bodies, import articleContent and renderArticle from "bookmarkest". articleContent(source, postUrl) parses Markdown
+  (pass { html: true } for HTML). Save its content and attachments, then use renderArticle(content, attachments) in renderComment.
 
 A. Repair a paused account
 1. inspect_account: its error, last sync log and plugin source.
