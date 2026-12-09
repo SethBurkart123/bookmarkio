@@ -1,5 +1,4 @@
-export interface Bookmark { id: string; url: string; tags: string[]; note?: string; collections: string[]; customCollections?: string[] }
-export interface Collection { id: string; name: string }
+export interface Bookmark { id: string; url: string; tags: string[]; note?: string; collections: string[] }
 export interface Facets {
   plugins: { id: string; collections: { name: string }[] }[];
   tags: { name: string; color?: string }[];

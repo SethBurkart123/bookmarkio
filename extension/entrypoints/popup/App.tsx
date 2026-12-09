@@ -1,6 +1,6 @@
-import { CheckIcon, FolderIcon, LibraryIcon, PlugZapIcon, XIcon } from "lucide-react";
+import { CheckIcon, FolderIcon, PlugZapIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
-import { address, api, appendHighlight, save, type Bookmark, type Collection, type Facets } from "../../api";
+import { address, api, appendHighlight, save, type Bookmark, type Facets } from "../../api";
 
 const ADDED = "Added"; // where every hand-added link lands already, so it is no suggestion
 const FIELD = "w-full rounded-lg border border-input bg-background px-2.5 outline-none placeholder:text-muted-foreground focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20";
@@ -15,8 +15,6 @@ export function App() {
   const [draft, setDraft] = useState("");
   const [note, setNote] = useState("");
   const [collection, setCollection] = useState("");
-  const [custom, setCustom] = useState<Collection[]>([]);
-  const [members, setMembers] = useState<string[]>([]);
   const [highlight, setHighlight] = useState("");
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string>();
@@ -28,19 +26,13 @@ export function App() {
     const url = new URL(current?.url ?? "about:blank");
     url.hash = "";
     try {
-      const [f, [b], c] = await Promise.all([
-        api<Facets>("/api/facets"),
-        api<Bookmark[]>(`/api/bookmarks?limit=1&url=${encodeURIComponent(url.href)}`),
-        api<Collection[]>("/api/collections").catch(() => []),
-      ]);
+      const [f, [b]] = await Promise.all([api<Facets>("/api/facets"), api<Bookmark[]>(`/api/bookmarks?limit=1&url=${encodeURIComponent(url.href)}`)]);
       setFacets(f);
-      setCustom(c);
       setDown(false);
       if (b) {
         setStored(b);
         setTags(b.tags);
         setNote(b.note ?? "");
-        setMembers(b.customCollections ?? []);
       }
     } catch {
       setDown(true);
@@ -87,14 +79,6 @@ export function App() {
             body: { addTags: all.filter((t) => !stored.tags.includes(t)), removeTags: stored.tags.filter((t) => !all.includes(t)), ...(note !== (stored.note ?? "") && { note, expectedNote: stored.note ?? "" }) },
           })
         : await save(tab!.url!, { tags: all, note: note || undefined, collections: collection.trim() ? [collection.trim()] : undefined });
-      // Only what was toggled here, so memberships changed elsewhere meanwhile survive.
-      const before = stored?.customCollections ?? [];
-      const added = members.filter((id) => !before.includes(id));
-      const removed = before.filter((id) => !members.includes(id));
-      for (const id of added) await api("/api/bookmarks/bulk", { method: "POST", body: { ids: [b.id], addCollection: id } });
-      for (const id of removed) await api("/api/bookmarks/bulk", { method: "POST", body: { ids: [b.id], removeCollection: id } });
-      b.customCollections = [...new Set([...(b.customCollections ?? []), ...added])].filter((id) => !removed.includes(id));
-      setMembers(b.customCollections);
       if (highlight) {
         b.note = (await appendHighlight(b.id, highlight)).bookmark.note;
         setNote(b.note ?? "");
@@ -185,27 +169,6 @@ export function App() {
             {collections.map((c) => <option key={c} value={c} />)}
           </datalist>
         </label>
-      )}
-
-      {stored && custom.length > 0 && (
-        <div role="group" aria-label="Collections" className="flex flex-wrap items-center gap-1.5">
-          <LibraryIcon className="size-4 shrink-0 text-muted-foreground" />
-          {custom.map((c) => {
-            const on = members.includes(c.id);
-            return (
-              <button
-                key={c.id}
-                type="button"
-                aria-pressed={on}
-                onClick={() => edit(setMembers)(on ? members.filter((id) => id !== c.id) : [...members, c.id])}
-                className="inline-flex h-7 max-w-full items-center gap-1 rounded-full border px-2.5 font-medium text-[13px] text-muted-foreground aria-pressed:border-primary/40 aria-pressed:bg-primary/10 aria-pressed:text-foreground"
-              >
-                {on && <CheckIcon className="size-3" strokeWidth={3} />}
-                <span className="truncate">{c.name}</span>
-              </button>
-            );
-          })}
-        </div>
       )}
 
       {highlight && (
