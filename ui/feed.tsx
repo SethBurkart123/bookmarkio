@@ -5,7 +5,7 @@ import type { Account, Api, Bookmark, BulkEdit, Facets, RenderedBookmark } from 
 import { api, totals } from "./api.ts";
 import { Actions, applyEdit, rowId } from "./bulk.tsx";
 import { typing } from "./keys.ts";
-import { useAction } from "./shortcuts.ts";
+import { useAction, useCaps } from "./shortcuts.ts";
 import { Detail, IconButton } from "./detail.tsx";
 import { importBookmarks } from "./integrations.tsx";
 import { PlatformIcon } from "./filters.tsx";
@@ -22,7 +22,7 @@ import { Card } from "@/components/fluid/card";
 import { Checkbox } from "@/components/fluid/checkbox";
 import { DropdownContent, DropdownMenu, DropdownSeparator, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
-import { KeyCap } from "@/lib/key-cap";
+import { KeyCaps } from "@/lib/key-cap";
 import { TooltipGroup } from "@/components/fluid/tooltip";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
@@ -45,7 +45,7 @@ export type Filter = { scope?: string | string[]; tag?: string | string[]; autho
 type Query = Omit<Api["GET /api/bookmarks"]["query"], "offset" | "limit">;
 /** Unset is the server's order: newest saved first, or best match first while searching. */
 export type Sort = Pick<Query, "sort" | "dir">;
-export type Plugin = { id: string; name: string; loginUrl?: string; site?: string; canFetch?: boolean; full?: string[]; browser?: boolean; available?: boolean };
+export type Plugin = { id: string; name: string; loginUrl?: string; site?: string; canFetch?: boolean; canRefreshPublic?: boolean; full?: string[]; browser?: boolean; available?: boolean };
 type Props = {
   plugins: Plugin[];
   accounts: Account[];
@@ -338,6 +338,7 @@ const STARTERS = ["x", "youtube", "reddit"];
 
 /** The empty library: one step to each way in. A connected platform opens in Settings, where its sign-in and first sync show. */
 function Welcome({ plugins, onAdd }: { plugins: Plugin[]; onAdd(): void }) {
+  const addKeys = useCaps("add-link");
   const [busy, setBusy] = useState<string>();
   const connect = (id: string) => {
     setBusy(id);
@@ -398,7 +399,7 @@ function Welcome({ plugins, onAdd }: { plugins: Plugin[]; onAdd(): void }) {
           </>
         )}
         <button type="button" className={ROW} onClick={onAdd}>
-          {row(<LinkIcon />, "Add a link", <KeyCap>A</KeyCap>)}
+          {row(<LinkIcon />, "Add a link", <KeyCaps keys={addKeys} />)}
         </button>
       </Card>
     </Notice>

@@ -46,16 +46,7 @@ export function Keyboard() {
   );
 }
 
-// Raised caps in a recessed tray (measured from the macOS keycap reference): a 1px top
-// highlight and a 1.5-2px darker lip under each cap; the tray is inset, not outlined.
-const TRAY = [
-  "inline-flex items-center gap-0.5 rounded-[10px] p-[3px] pb-1 outline-none",
-  "bg-[#dcdcda] ring-1 ring-[#cfcfcd] ring-inset dark:bg-[#191919] dark:shadow-[inset_0_2px_3px_#000] dark:ring-[#2a2a2a]",
-  "focus-visible:ring-2 focus-visible:ring-ring",
-  "[&_kbd]:h-[22px] [&_kbd]:min-w-[22px] [&_kbd]:rounded-[7px] [&_kbd]:px-1.5 [&_kbd]:text-xs [&_kbd]:ring-0",
-  "[&_kbd]:bg-linear-to-b [&_kbd]:from-[#f6f5f1] [&_kbd]:to-[#f1f0ec] [&_kbd]:text-[#2a2a2a] [&_kbd]:shadow-[inset_0_1px_0_#fff,0_1.5px_0_#c9c7c3]",
-  "dark:[&_kbd]:from-[#272727] dark:[&_kbd]:to-[#1e1e1e] dark:[&_kbd]:text-[#e5e5e5] dark:[&_kbd]:shadow-[inset_0_1px_0_rgb(255_255_255/0.16),0_2px_0_#090909]",
-].join(" ");
+const KEYS = "inline-flex items-center gap-1 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring [&_kbd]:h-[22px] [&_kbd]:min-w-[22px] [&_kbd]:rounded-md [&_kbd]:px-1.5 [&_kbd]:text-xs";
 
 function Row({ id, label, recording, why, onRecord }: { id: ActionId; label: string; recording: boolean; why?: string; onRecord(): void }) {
   const keys = useBinding(id);
@@ -65,12 +56,12 @@ function Row({ id, label, recording, why, onRecord }: { id: ActionId; label: str
     <SettingRow label={label}>
       {why && <span role="alert" className="text-destructive-foreground text-xs">{why}</span>}
       {edited && <Button variant="ghost" size="icon-compact" aria-label={`Reset ${label}`} onClick={() => resetBinding(id)}><RotateCcwIcon /></Button>}
-      {/* The keys are the control: raised caps in a recessed tray, no button around them. */}
+      {/* The caps themselves are the control. */}
       <button
         type="button"
         aria-label={`Change keys for ${label}`}
         onClick={onRecord}
-        className={TRAY}
+        className={KEYS}
         aria-expanded={recording}
       >
         {recording ? <span className="inline-flex h-[22px] items-center px-2 text-muted-foreground text-xs motion-safe:animate-pulse">Press keys</span> : keys ? <KeyCaps keys={formatShortcut(keys, mac)} className="gap-1" /> : <span className="inline-flex h-[22px] items-center px-2 text-muted-foreground text-xs">None</span>}

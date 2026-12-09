@@ -1,14 +1,15 @@
 import { forwardRef, type HTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-// One look for every keystroke: an 18px filled cap, no outline. `inverted`
-// is the same cap on a dark surface (a tooltip, a toast, a primary button).
+// One look for every keystroke: an 18px raised cap, a top highlight and a darker lip under it, tinted so it sits on any surface.
+// `inverted` is the same cap on a dark surface (a tooltip, a toast, a primary button).
 const cap =
-  "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[2px] px-1 font-mono text-[length:var(--fs-micro,11px)] leading-none";
+  "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[5px] px-1 font-mono text-[length:var(--fs-micro,11px)] leading-none";
 
 const tones = {
-  default: "bg-foreground/[0.08] text-muted-foreground",
-  inverted: "bg-background/15 text-background",
+  default:
+    "bg-white text-foreground shadow-[inset_0_1px_0_#fff,0_0_0_1px_rgb(0_0_0/0.06),0_1.5px_0_rgb(0_0_0/0.18)] dark:bg-foreground/10 dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_0_0_1px_rgb(0_0_0/0.25),0_1.5px_0_rgb(0_0_0/0.5)]",
+  inverted: "bg-background/15 text-background shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1.5px_0_rgb(0_0_0/0.4)]",
 };
 
 // The mono face draws ⌘ and the arrows smaller than its letters; the sans
