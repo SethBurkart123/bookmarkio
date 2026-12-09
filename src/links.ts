@@ -209,6 +209,7 @@ export async function readHandoff(b: Bookmark, plugin: Plugin): Promise<Item | u
 
 // Signed-in reads of pasted links for two minutes, by plugin and link, so the save after a preview does not load the page again.
 const reads = new Map<string, Item>();
+const previews = new Map<string, Promise<Partial<Item> | undefined>>();
 
 /**
  * What a pasted link would be stored as, and every platform plugin that claims it; stores nothing. The chosen claimant
@@ -257,7 +258,19 @@ export async function resolveLink(href: string, access: Access | undefined, prev
     // Under the plugin's account when there is one, so the link merges with its synced copy.
     const accountId = store.accounts().find((a) => a.plugin === plugin.id)?.id ?? plugin.id;
     const saved = bulk && plugin.fetch ? { ...item, partial: true as const } : item;
-    return { bookmark: added(saved, plugin.id, accountId, !bulk && plugin.id === "web" && !!item.article, !!bulk), claims, unread: quick && !!account };
+    const bookmark = added(saved, plugin.id, accountId, !bulk && plugin.id === "web" && !!item.article, !!bulk);
+    if (!bulk && plugin.previewDetails) {
+      const cacheKey = key(plugin);
+      let pending = previews.get(cacheKey);
+      if (!pending) {
+        pending = plugin.previewDetails(bookmark).catch(() => undefined);
+        previews.set(cacheKey, pending);
+        setTimeout(() => previews.delete(cacheKey), 120_000).unref();
+      }
+      const patch = await pending;
+      if (patch) return { bookmark: { ...bookmark, ...patch, meta: { ...bookmark.meta, ...patch.meta } }, claims };
+    }
+    return { bookmark, claims, unread: quick && !!account };
   }
   throw new Error("No plugin takes links: plugins/web.ts is missing");
 }

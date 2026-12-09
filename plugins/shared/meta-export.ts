@@ -17,6 +17,7 @@ export function metaExport(id: string, name: string, members: RegExp, read: (dat
       if (socialMediaUrl(url)) return /\/reels?\//.test(url.pathname) ? name + " reel" : name + " post";
       if (id === "facebook" && (/\/(?:posts|permalink)\/[^/]+/.test(url.pathname) || /^\/(?:story|permalink|photo)\.php$/.test(url.pathname))) return "Facebook post";
     }),
+    previewDetails: socialMediaDetails,
     enrich: socialMediaDetails,
   };
 }

@@ -160,6 +160,8 @@ export interface Plugin {
    * if it claims the link, fetch reads the post and the public page is never loaded.
    * May read the platform's public API through fetchPublic; must return undefined at once for links that are not its own.
    */
+  /** Optional public metadata for the selected link before preview or save. Bulk imports enrich later. */
+  previewDetails?(bookmark: Bookmark): Promise<Partial<Item> | undefined>;
   fromUrl?(url: URL, page: LinkMeta): Item | undefined | Promise<Item | undefined>;
   /**
    * One post, complete (a thread, exact dates), read through the signed-in page: refreshes a stored post and reads pasted links.
