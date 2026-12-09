@@ -113,7 +113,7 @@ export async function signIn(deps: Deps, id: string) {
 }
 
 function tagEditor() {
-  const known = [...store.facets().tags.map((t) => t.name), ...Object.keys(store.setting<Record<string, TagStyle>>("tags", {}))];
+  const known = [...store.tagCounts().map((t) => t.name), ...Object.keys(store.setting<Record<string, TagStyle>>("tags", {}))];
   const spell = tagSpelling(known);
   return (b: Bookmark, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[] }) => {
     const drop = new Set(patch.removeTags?.map(spell));
@@ -127,13 +127,13 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; add
     const b = bookmark(id);
     if (patch.expectedNote !== undefined && patch.expectedNote !== (b.note ?? ""))
       throw new HTTPException(409, { message: "Bookmark note changed since this edit started" });
-    tagEditor()(b, patch);
+    if (patch.tags || patch.addTags || patch.removeTags) tagEditor()(b, patch);
     if (patch.note === "") delete b.note;
     else if (patch.note !== undefined) b.note = patch.note;
     store.saveBookmark(b);
     return b;
   }).immediate();
-  await deps.index.upsert(b); // search covers tags and notes
+  void deps.index.upsert(b); // The edit is durable. Search engines process the queued update independently.
   return b;
 }
 
@@ -561,7 +561,7 @@ export function serve(deps: Deps, port = PORT) {
       if (patch.delete) {
         emit({ type: "bookmark", id: b.id, accountId: b.accountId });
         await deps.index.remove(b.id);
-      } else if (patch.addTags || patch.removeTags) await deps.index.upsert(b);
+      } else if (patch.addTags || patch.removeTags) void deps.index.upsert(b);
     }
     return { count: items.length };
   };
@@ -569,7 +569,7 @@ export function serve(deps: Deps, port = PORT) {
   app.get("/api/auto-tags", async c => c.json(await suggestions(deps.index)));
   app.post("/api/auto-tags", async c => {
     const input = await body(c, z.object({ suggestions: z.array(z.object({id: z.string(), tag: z.string().min(1)})).max(100) }));
-    const known = new Set([...store.facets().tags.map(t => t.name), ...Object.keys(store.setting("tags", {}))]);
+    const known = new Set([...store.tagCounts().map(t => t.name), ...Object.keys(store.setting("tags", {}))]);
     const changed = db.transaction(() => input.suggestions.flatMap(({id,tag}) => {
       const b = store.bookmark(id);
       if (!b || b.tags.length || !known.has(tag)) return [];
@@ -723,7 +723,7 @@ export function serve(deps: Deps, port = PORT) {
     const key = c.req.param("name").toLowerCase();
     const styles = store.setting<Record<string, TagStyle>>("tags", {});
     store.setSetting("tags", Object.fromEntries(Object.entries(styles).filter(([name]) => name.toLowerCase() !== key)));
-    for (const { name } of store.facets().tags.filter((t) => t.name.toLowerCase() === key))
+    for (const { name } of store.tagCounts().filter((t) => t.name.toLowerCase() === key))
       for (const b of store.bookmarks({ tag: name })) await edit(deps, b.id, { removeTags: [name] });
     return c.json({});
   });

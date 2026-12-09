@@ -27,6 +27,7 @@ db.run("PRAGMA journal_mode = WAL");
 db.run("CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, doc TEXT NOT NULL)");
 db.run(`CREATE TABLE IF NOT EXISTS bookmarks (
   id TEXT PRIMARY KEY, account_id TEXT NOT NULL, plugin TEXT NOT NULL, saved_at TEXT NOT NULL, doc TEXT NOT NULL)`);
+db.run("CREATE INDEX IF NOT EXISTS tagged_bookmarks ON bookmarks(json_extract(doc, '$.tags'), id) WHERE json_array_length(doc, '$.tags') > 0");
 db.run("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 
 db.run("CREATE TABLE IF NOT EXISTS smart_views (id TEXT PRIMARY KEY, name TEXT NOT NULL, query TEXT NOT NULL)");
@@ -338,11 +339,13 @@ export const store = {
       .query<{ id: string; count: number }, []>("SELECT plugin AS id, count(DISTINCT bookmark) AS count FROM memberships GROUP BY plugin ORDER BY plugin")
       .all()
       .map((p) => ({ ...p, collections: collections.filter((c) => c.plugin === p.id).map(({ name, count }) => ({ name, count })) }));
-    const tags = db
-      .query<Count, []>(`SELECT t.value AS name, count(DISTINCT b.id) AS count
-        FROM bookmarks b, json_each(b.doc, '$.tags') t GROUP BY t.value ORDER BY count DESC, name`)
-      .all();
-    return cachedFacets = { plugins, tags };
+    return cachedFacets = { plugins, tags: store.tagCounts() };
+  },
+
+  tagCounts(): Count[] {
+    return cachedFacets?.tags ?? db.query<Count, []>(`SELECT t.value AS name, count(DISTINCT b.id) AS count
+      FROM bookmarks b, json_each(json_extract(b.doc, '$.tags')) t
+      WHERE json_array_length(b.doc, '$.tags') > 0 GROUP BY t.value ORDER BY count DESC, name`).all();
   },
 
   setting<T>(key: string, fallback: T): T {

@@ -27,6 +27,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS changes (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, owner INTEGER NOT NULL REFERENCES users, entity TEXT NOT NULL, id TEXT NOT NULL,
     field TEXT NOT NULL, value TEXT NOT NULL, stamp TEXT NOT NULL, UNIQUE(owner,entity,id,field));
+  CREATE INDEX IF NOT EXISTS active_bookmark_tags ON changes(owner,field)
+    WHERE entity='bookmark' AND field GLOB 'tag:*' AND value='true';
   CREATE INDEX IF NOT EXISTS owner_cursor ON changes(owner,seq);
   CREATE TABLE IF NOT EXISTS shares (id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users,
     plugin TEXT NOT NULL, collection TEXT NOT NULL, UNIQUE(owner,plugin,collection));
