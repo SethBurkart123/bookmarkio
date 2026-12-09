@@ -22,7 +22,7 @@ const optionsOf = ({ title, description, slug, includeNotes }: CollectionShare):
 const BLANK: Required<ShareOptions> = { title: "", description: "", slug: "", includeNotes: false };
 export const targetOf = (s: CollectionShare): ShareInput => (s.kind === "source" ? { kind: "source", plugin: s.plugin, collection: s.collection } : { kind: s.kind, targetId: s.targetId });
 
-/** Share… for a source collection, a custom collection or a note page: what goes public, its page details, and the switch that publishes or revokes it. */
+/** Share… for a source collection, a tag or a note page: what goes public, its page details, and the switch that publishes or revokes it. */
 export function ShareDialog({ request, onClose }: { request?: ShareRequest; onClose(): void }) {
   return (
     <Dialog open={!!request} onOpenChange={(open) => !open && onClose()}>

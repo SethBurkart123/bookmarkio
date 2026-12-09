@@ -8,7 +8,6 @@ export const ACTIONS = [
   { id: "archive", label: "Archive post", group: "Posts", combo: "e" },
   { id: "delete", label: "Delete post", group: "Posts", combo: "backspace" },
   { id: "tag", label: "Add tag", group: "Posts", combo: "t" },
-  { id: "collection", label: "Add to collection", group: "Posts", combo: "c" },
   { id: "note", label: "Edit note", group: "Posts", combo: "n" },
   { id: "copy", label: "Copy link", group: "Posts", combo: "l" },
   { id: "open", label: "Open original", group: "Posts", combo: "o" },

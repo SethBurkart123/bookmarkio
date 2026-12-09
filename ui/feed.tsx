@@ -1,5 +1,5 @@
 import { PluginMarkup } from "./plugin-markup";
-import { AppWindowIcon, ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, FileUpIcon, LibraryIcon, LinkIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
+import { AppWindowIcon, ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, FileUpIcon, LinkIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useContext, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { Account, Api, Bookmark, BulkEdit, Facets, RenderedBookmark } from "../src/contracts.ts";
 import { api, totals } from "./api.ts";
@@ -41,7 +41,7 @@ const STEPS: Record<string, number> = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }
 const number = new Intl.NumberFormat();
 
 /** scope is a plugin id or "<plugin id>/<collection>"; several values mean any of the scopes and every tag. */
-export type Filter = { scope?: string | string[]; tag?: string | string[]; author?: string; customCollection?: string; status?: "inbox" | "archive" };
+export type Filter = { scope?: string | string[]; tag?: string | string[]; author?: string; status?: "inbox" | "archive" };
 type Query = Omit<Api["GET /api/bookmarks"]["query"], "offset" | "limit">;
 /** Unset is the server's order: newest saved first, or best match first while searching. */
 export type Sort = Pick<Query, "sort" | "dir">;
@@ -126,7 +126,6 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
       const leaves =
         e.delete ||
         (filter.status && e.archived !== undefined && e.archived !== (filter.status === "archive")) ||
-        (e.removeCollection && e.removeCollection === filter.customCollection) ||
         e.removeTags?.some((tag) => [filter.tag ?? []].flat().includes(tag));
       if (!leaves) return;
       t.drop(e.ids);
@@ -171,7 +170,6 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   const post = t.items.find((b) => b.id === selected);
   useAction("select", selected ? () => !document.activeElement?.closest("tr[data-row-id]") && pick(selected) : undefined); // a table row's X is the table's own
   useAction("tag", selected || picked.size ? () => (picked.size ? inBar("Tag") : pane.current?.contains(document.activeElement) ? document.getElementById("tags") : row(selected)?.querySelector<HTMLElement>('[aria-label="Add tag"]'))?.click() : undefined);
-  useAction("collection", selected || picked.size ? () => (picked.size ? inBar("Collection") : document.getElementById("collections"))?.click() : undefined);
   useAction("note", selected ? () => click(selected, "note") : undefined);
   useAction("open", post ? () => window.open(post.url, "_blank", "noreferrer") : undefined);
   // The pane mounts with the selection, so Enter's focus waits for it.
@@ -220,7 +218,6 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
     );
   else if (t.items.length > 0) end = null;
   else if (syncing && !q) end = <Notice icon={<Spinner />} text={`Syncing ${platform(syncing.plugin).name}`} />;
-  else if (!q && filter.customCollection) end = <Notice icon={<LibraryIcon />} text="Nothing in this collection yet" />;
   else if (q || Object.values(filter).some(Boolean))
     end = (
       <Notice icon={<SearchIcon />} text={q ? `No posts match “${q}”` : "No posts match"}>
@@ -244,7 +241,7 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
       )}
       {/* The chips sit under the post's pane, which slides over them and the list. The list never moves or resizes: opening a post only slides the pane in over the right. */}
       <DataTableFilterChips table={bar} size="compact" className="min-h-11 shrink-0 border-b px-3 py-1.5" />
-      <Actions get={get} picked={picked} onPick={(ids) => setPicked(new Set(ids))} selected={selected} from={filter.customCollection} tags={tags}>
+      <Actions get={get} picked={picked} onPick={(ids) => setPicked(new Set(ids))} selected={selected} tags={tags}>
       <div
         className="min-h-0 flex-1"
         onClickCapture={(e) => {

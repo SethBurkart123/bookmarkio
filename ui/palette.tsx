@@ -1,19 +1,17 @@
 import {
-  ArchiveIcon, ArrowUpRightIcon, FileTextIcon, FolderIcon, HardDriveIcon, InboxIcon, KeyboardIcon, LayersIcon, LayoutGridIcon, LayoutListIcon, LibraryIcon, LinkIcon,
-  ListFilterIcon, NetworkIcon, NotebookIcon, NotebookPenIcon, PanelLeftIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, Table2Icon, TagIcon, Trash2Icon,
+  ArchiveIcon, ArrowUpRightIcon, FileTextIcon, FolderIcon, HardDriveIcon, InboxIcon, KeyboardIcon, LayersIcon, LayoutGridIcon, LayoutListIcon, LinkIcon,
+  NetworkIcon, NotebookIcon, NotebookPenIcon, PanelLeftIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, Table2Icon, TagIcon, Trash2Icon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { Account, Facets } from "../src/contracts.ts";
 import { link } from "./add.tsx";
 import { api } from "./api.ts";
-import { useCollections } from "./collections.tsx";
 import type { Plugin } from "./feed.tsx";
 import { collectionIcon, ownCollections, PlatformIcon, type Single } from "./filters.tsx";
 import { createPage, openPage, pageTitle, usePages } from "./notes/pages.ts";
 import { runtime } from "./runtime.ts";
 import { ACTIONS, combo, run, useAvailable, useBinding, useBindings, type ActionId } from "./shortcuts.ts";
 import { navigate } from "./url.ts";
-import { openView, useViews } from "./views.tsx";
 import { CommandMenu, CommandMenuDialog, CommandMenuEmpty, CommandMenuFooter, CommandMenuInput, CommandMenuList, type CommandMenuItemData } from "@/components/fluid/command-menu";
 
 type Props = {
@@ -28,14 +26,12 @@ type Props = {
 const VIEWS = [["feed", "feed", LayoutListIcon], ["table", "table", Table2Icon], ["grid", "grid", LayoutGridIcon]] as const;
 // Actions on the posts at hand and on the window: a row appears only while something answers its key.
 const DOES: [ActionId, CommandMenuItemData["icon"]][] = [
-  ["archive", ArchiveIcon], ["delete", Trash2Icon], ["tag", TagIcon], ["collection", LibraryIcon], ["note", NotebookPenIcon],
+  ["archive", ArchiveIcon], ["delete", Trash2Icon], ["tag", TagIcon], ["note", NotebookPenIcon],
   ["copy", LinkIcon], ["open", ArrowUpRightIcon], ["reload", RefreshCwIcon], ["view", LayoutListIcon], ["sidebar", PanelLeftIcon],
 ];
 
 /** ⌘K: everything the app can do, as rows; the top bar's search stays for finding posts. */
 export function Palette({ facets, accounts, plugins, onAdd, onFilters, onSettings }: Props) {
-  const collections = useCollections();
-  const views = useViews();
   const pages = usePages();
   const bindings = useBindings();
   const available = useAvailable();
@@ -76,12 +72,10 @@ export function Palette({ facets, accounts, plugins, onAdd, onFilters, onSetting
         ...ownCollections(p).map((c) => ({ value: `plugin:${p.id}/${c.name}`, group: "Platforms", label: `Filter by ${c.name}`, description: p.name, icon: collectionIcon(c.name), onSelect: () => onFilters([{ plugin: p.id, collection: c.name }]) })),
       ]),
       ...(facets?.tags ?? []).filter((t) => t.count).map((t): CommandMenuItemData => ({ value: `tag:${t.name}`, group: "Tags", label: `Filter by tag ${t.name}`, icon: TagIcon, onSelect: () => onFilters([{ tag: t.name }]) })),
-      ...collections.map((c): CommandMenuItemData => ({ value: `collection:${c.id}`, group: "Collections", label: `Filter by ${c.name}`, icon: LibraryIcon, onSelect: () => onFilters([{ customCollection: c.id }]) })),
-      ...views.map((v): CommandMenuItemData => ({ value: `view:saved:${v.id}`, group: "Smart views", label: `Open smart view ${v.name}`, icon: ListFilterIcon, onSelect: () => openView(v) })),
       ...(pages ?? []).map((p): CommandMenuItemData => ({ value: `page:${p.id}`, group: "Notes", label: `Open ${p.kind === "folder" ? "folder" : "page"} ${pageTitle(p)}`, icon: p.kind === "folder" ? FolderIcon : FileTextIcon, onSelect: () => openPage(p.id) })),
     ];
     return list;
-  }, [facets, accounts, plugins, collections, views, pages, bindings, available]); // the callbacks hold no state, so a new identity must not reset the highlight
+  }, [facets, accounts, plugins, pages, bindings, available]); // the callbacks hold no state, so a new identity must not reset the highlight
 
   // A link typed or pasted offers to be added, whatever else matches.
   const url = link(query.trim());

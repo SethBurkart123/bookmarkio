@@ -67,6 +67,13 @@ const ICONS: Record<string, LucideIcon> = {
   globe: GlobeIcon,
 };
 
+// shortcut: api() only fills ":id"; use api("PUT /api/tags/:name") once it fills any ":param".
+export const send = (method: "PUT" | "DELETE", name: string, body?: Api["PUT /api/tags/:name"]["in"]) =>
+  fetch(`/api/tags/${encodeURIComponent(name)}`, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) }).then((res) => {
+    if (!res.ok) throw new Error(`Couldn't change ${name}.`);
+    dispatchEvent(new Event("bookmarkest:tags"));
+  });
+
 /** The app's one pill: 28 px tall, 13 px medium text, a 14 px dot or icon, then the label. */
 export const PILL = "inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full border bg-background px-2.5 font-medium text-[13px] text-foreground";
 
@@ -131,12 +138,6 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
   const style = (name: string): TagStyle =>
     styles[name] ?? tags.find((t) => t.name === name) ?? (name === fresh ? { color: TAG_COLORS[used.indexOf(Math.min(...used))] } : {});
 
-  // shortcut: api() only fills ":id"; use api("PUT /api/tags/:name") once it fills any ":param".
-  const send = (method: "PUT" | "DELETE", name: string, body?: Api["PUT /api/tags/:name"]["in"]) =>
-    fetch(`/api/tags/${encodeURIComponent(name)}`, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) }).then((res) => {
-      if (!res.ok) throw new Error(`Couldn't change ${name}.`);
-      dispatchEvent(new Event("bookmarkest:tags"));
-    });
   const save = (name: string, next: TagStyle) => send("PUT", name, { color: next.color ?? null, icon: next.icon ?? null });
   const restyle = (name: string, next: TagStyle) => {
     setStyles((all) => ({ ...all, [name]: next }));
@@ -286,11 +287,12 @@ type EditorProps = {
   posts?: number;
   onStyle(next: TagStyle): void;
   onDelete(): void;
-  onBack(): void;
+  /** Unset where the editor stands alone, with no list to go back to. */
+  onBack?(): void;
 };
 
 /** Nine colours and the icon set for one tag. Picking applies at once; picking the current icon again removes it. */
-function Editor({ name, style, posts, onStyle, onDelete, onBack }: EditorProps) {
+export function Editor({ name, style, posts, onStyle, onDelete, onBack }: EditorProps) {
   const [sure, setSure] = useState(false);
   return (
     <div
@@ -313,9 +315,11 @@ function Editor({ name, style, posts, onStyle, onDelete, onBack }: EditorProps) 
       }}
     >
       <div className="flex items-center gap-2">
-        <Button variant="ghost" size="icon-xs" className="rounded-full text-muted-foreground" aria-label="Back to tags" onClick={onBack}>
-          <ChevronLeftIcon />
-        </Button>
+        {onBack && (
+          <Button variant="ghost" size="icon-xs" className="rounded-full text-muted-foreground" aria-label="Back to tags" onClick={onBack}>
+            <ChevronLeftIcon />
+          </Button>
+        )}
         <TagPill name={name} style={style} />
       </div>
       <div className="grid grid-cols-9 gap-1" role="group" aria-label="Colour">

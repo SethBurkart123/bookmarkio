@@ -1,8 +1,7 @@
-import { ArchiveIcon, CircleCheckIcon, FolderInputIcon, InboxIcon, LibraryIcon, TagIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArchiveIcon, CircleCheckIcon, InboxIcon, PlusIcon, TagIcon, Trash2Icon, XIcon } from "lucide-react";
 import { useState, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import type { Bookmark, BulkEdit } from "../src/contracts.ts";
 import { api } from "./api.ts";
-import { CollectionItems, loadCollections, PickItems } from "./collections.tsx";
 import { ConfirmPopup } from "./controls.tsx";
 import { IconButton } from "./detail.tsx";
 import { useAction, useCaps } from "./shortcuts.ts";
@@ -10,7 +9,7 @@ import type { Tag } from "./tags.tsx";
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/fluid/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/fluid/context-menu";
-import { DropdownContent, DropdownMenu, DropdownSeparator, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from "@/components/fluid/dropdown";
+import { DropdownContent, DropdownEmpty, DropdownMenu, DropdownSearch, DropdownSeparator, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
 
 export type Edit = Omit<BulkEdit, "ids">;
@@ -20,7 +19,6 @@ export function bulk(edit: BulkEdit) {
   return api("POST /api/bookmarks/bulk", { body: edit }).then(() => {
     dispatchEvent(new CustomEvent("bookmarkest:edit", { detail: edit }));
     dispatchEvent(new Event("bookmarkest:tags")); // the sidebar's counts moved
-    void loadCollections();
   });
 }
 
@@ -28,7 +26,6 @@ export function bulk(edit: BulkEdit) {
 export const applyEdit = <B extends Bookmark>(b: B, e: Edit): B => ({
   ...b,
   tags: [...new Set([...b.tags, ...(e.addTags ?? [])])].filter((t) => !e.removeTags?.includes(t)),
-  customCollections: [...new Set([...(b.customCollections ?? []), ...(e.addCollection ? [e.addCollection] : [])])].filter((c) => c !== e.removeCollection),
   archived: e.archived ?? b.archived,
 });
 
@@ -38,6 +35,37 @@ export const rowId = (el: EventTarget | null) => {
   return row?.dataset.id ?? row?.dataset.rowId;
 };
 
+type Option = { id: string; name: string };
+
+/** A menu's searchable list: pick one, or type a name that isn't there to create it. checked marks the ones already applied. */
+function PickItems({ options, checked, onPick, onCreate }: { options: Option[]; checked?(id: string): boolean; onPick(id: string): void; onCreate(name: string): void }) {
+  const [query, setQuery] = useState("");
+  const q = query.trim();
+  const shown = options.filter((o) => o.name.toLowerCase().includes(q.toLowerCase()));
+  const fresh = q && !options.some((o) => o.name.toLowerCase() === q.toLowerCase());
+  return (
+    <>
+      <DropdownSearch
+        value={query}
+        onValueChange={setQuery}
+        placeholder="Find or create…"
+        // Enter takes the typed name: a new one is created, else the first match is picked.
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || !q) return;
+          if (fresh) onCreate(q);
+          else if (shown[0]) onPick(shown[0].id);
+          setQuery("");
+        }}
+      />
+      {shown.map((o, i) => (
+        <MenuItem key={o.id} index={i} icon={TagIcon} label={o.name} checked={checked?.(o.id)} onSelect={() => onPick(o.id)} />
+      ))}
+      {fresh && <MenuItem index={shown.length} icon={PlusIcon} label={`Create “${q}”`} onSelect={() => onCreate(q)} />}
+      {!shown.length && !fresh && <DropdownEmpty>Type a name to create one</DropdownEmpty>}
+    </>
+  );
+}
+
 type Props = {
   /** The posts shown, by id, with their latest edits. */
   get(id: string): Bookmark | undefined;
@@ -45,15 +73,13 @@ type Props = {
   onPick(ids: string[]): void;
   /** The open post: what the keys act on when nothing is picked. */
   selected?: string;
-  /** The custom collection being shown, which "Move to" moves out of. */
-  from?: string;
   tags: Tag[];
   /** The list, which a right-click on a row opens the menu over. */
   children: ReactElement<HTMLAttributes<HTMLElement>>;
 };
 
 /** What can be done to posts: the right-click menu on a row, the bar over a selection, and the keys for archiving and deleting them. */
-export function Actions({ get, picked, onPick, selected, from, tags, children }: Props) {
+export function Actions({ get, picked, onPick, selected, tags, children }: Props) {
   const [aimed, setAimed] = useState<string[]>([]);
   const [deleting, setDeleting] = useState<string[]>();
   const posts = (ids: string[]) => ids.flatMap((id) => get(id) ?? []);
@@ -83,12 +109,12 @@ export function Actions({ get, picked, onPick, selected, from, tags, children }:
         />
         <ContextMenuContent className="w-56">
           {one && <MenuItem index={0} icon={CircleCheckIcon} label={picked.has(one) ? "Deselect" : "Select"} shortcut={select} onSelect={() => onPick(picked.has(one) ? shown.filter((id) => id !== one) : [...shown, one])} />}
-          <Menu ids={aimed} posts={posts(aimed)} from={from} tags={tags} first={one ? 1 : 0} sub onArchive={() => archive(aimed)} onDelete={() => setDeleting(aimed)} />
+          <Menu ids={aimed} posts={posts(aimed)} tags={tags} first={one ? 1 : 0} sub onArchive={() => archive(aimed)} onDelete={() => setDeleting(aimed)} />
         </ContextMenuContent>
       </ContextMenu>
 
       <SelectionBar noun="post" count={shown.length} onClear={() => onPick([])}>
-        <Menu ids={shown} posts={posts(shown)} from={from} tags={tags} onArchive={() => archive(shown)} onDelete={() => setDeleting(shown)} />
+        <Menu ids={shown} posts={posts(shown)} tags={tags} onArchive={() => archive(shown)} onDelete={() => setDeleting(shown)} />
       </SelectionBar>
 
       <DeleteConfirm
@@ -128,27 +154,24 @@ export function DeleteConfirm({ question, description, onClose, onConfirm }: { q
   );
 }
 
-type MenuProps = { ids: string[]; posts: Bookmark[]; from?: string; tags: Tag[]; onArchive(): void; onDelete(): void };
+type MenuProps = { ids: string[]; posts: Bookmark[]; tags: Tag[]; onArchive(): void; onDelete(): void };
 
 /**
  * The actions on some posts, twice over: as a context menu's items (sub, numbered from first) or as the selection bar's buttons.
- * Tags and collections are toggles: picking one every post has takes it off them all, any other puts it on them all.
+ * Tags are toggles: picking one every post has takes it off them all, any other puts it on them all.
  */
-function Menu({ ids, posts, from, tags, sub, first = 0, onArchive, onDelete }: MenuProps & { sub?: boolean; first?: number }) {
+function Menu({ ids, posts, tags, sub, first = 0, onArchive, onDelete }: MenuProps & { sub?: boolean; first?: number }) {
   const every = (has: (b: Bookmark) => boolean) => posts.length > 0 && posts.every(has);
   const edit = (e: Edit) => void bulk({ ids, ...e });
   const inTag = (name: string) => every((b) => b.tags.includes(name));
-  const inCollection = (id: string) => every((b) => !!b.customCollections?.includes(id));
   const archived = every((b) => !!b.archived);
   // A list of toggles opens with checkedIndices, which makes its rows checkboxes that stay open as they toggle.
   const lists: [icon: typeof TagIcon, label: string, items: ReactNode, toggles?: number[]][] = [
-    [TagIcon, "Tag", <PickItems options={tags.map((t) => ({ id: t.name, name: t.name }))} icon={TagIcon} checked={inTag} onPick={(t) => edit(inTag(t) ? { removeTags: [t] } : { addTags: [t] })} onCreate={(t) => edit({ addTags: [t] })} />, []],
-    [LibraryIcon, "Collection", <CollectionItems checked={inCollection} onPick={(c) => edit(inCollection(c) ? { removeCollection: c } : { addCollection: c })} />, []],
+    [TagIcon, "Tag", <PickItems options={tags.map((t) => ({ id: t.name, name: t.name }))} checked={inTag} onPick={(t) => edit(inTag(t) ? { removeTags: [t] } : { addTags: [t] })} onCreate={(t) => edit({ addTags: [t] })} />, []],
   ];
-  if (from) lists.push([FolderInputIcon, "Move to", <CollectionItems except={from} onPick={(c) => edit({ addCollection: c, removeCollection: from })} />]);
   const archiveLabel = archived ? "Move to Inbox" : "Archive";
   const [archiveKeys, deleteKeys] = [useCaps("archive"), useCaps("delete")];
-  const listKeys: Record<string, readonly string[]> = { Tag: useCaps("tag"), Collection: useCaps("collection") };
+  const listKeys: Record<string, readonly string[]> = { Tag: useCaps("tag") };
   const ArchiveGlyph = archived ? InboxIcon : ArchiveIcon;
 
   if (sub)

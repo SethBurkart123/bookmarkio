@@ -12,7 +12,6 @@ import {
   InboxIcon,
   LayersIcon,
   ListIcon,
-  SparklesIcon,
   Repeat2Icon,
   ThumbsUpIcon,
   TriangleAlertIcon,
@@ -21,13 +20,10 @@ import {
 import { useState, type ReactNode } from "react";
 import type { Account, Api, Attachment, Facets } from "../src/contracts.ts";
 import type { Filter } from "./feed.tsx";
-import { AutoTagDialog } from "./autotag.tsx";
-import { CollectionsGroup } from "./collections.tsx";
 import { ShareMenu } from "./share.tsx";
-import { TagMark } from "./tags.tsx";
+import { TagRow } from "./tag-row.tsx";
 import {
   SidebarGroup,
-  SidebarGroupAction,
   SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
@@ -60,7 +56,7 @@ const COLLECTION_ICONS: Record<string, LucideIcon> = {
  * the rest: not in a platform or without a tag, part of an author's name, days posted or saved ("<from>..<to>"), a kind of media. */
 export type Single = {
   plugin?: string; collection?: string; tag?: string; author?: string; not?: boolean; authorHas?: string; posted?: string; saved?: string; media?: Attachment["type"];
-  customCollection?: string; status?: "inbox" | "archive";
+  status?: "inbox" | "archive";
 };
 /** The selection as one query: a bookmark must be in any of the scopes (a platform, or one of its collections), carry every tag,
  * and be in none of the scopes and carry none of the tags picked with not. */
@@ -71,7 +67,7 @@ export function combine(filters: Single[]): Filter & Omit<Api["GET /api/bookmark
   };
   const [not, is] = [filters.filter((f) => f.not), filters.filter((f) => !f.not)];
   const scopes = (list: Single[]) => all(list.flatMap((f) => (f.plugin ? [f.collection ? `${f.plugin}/${f.collection}` : f.plugin] : [])));
-  const one = <K extends "author" | "authorHas" | "posted" | "saved" | "customCollection" | "status">(key: K) => filters.find((f) => f[key])?.[key]; // a post has one author and day, so a second would match nothing
+  const one = <K extends "author" | "authorHas" | "posted" | "saved" | "status">(key: K) => filters.find((f) => f[key])?.[key]; // a post has one author and day, so a second would match nothing
   return {
     scope: scopes(is),
     notScope: scopes(not),
@@ -82,12 +78,11 @@ export function combine(filters: Single[]): Filter & Omit<Api["GET /api/bookmark
     posted: one("posted"),
     saved: one("saved"),
     media: all(filters.flatMap((f) => f.media ?? [])),
-    customCollection: one("customCollection"),
     status: one("status"),
   };
 }
-/** children: a section shown between All posts and the platforms (the Notes tree). */
-type FiltersProps = { facets: Facets; filter: Single; onFilter(filter: Single): void; accounts?: Account[]; plugins?: Plugin[]; children?: ReactNode };
+/** children: a section shown between All posts and the tags (the Notes tree). archived: how many posts are archived; Inbox and Archive show once there are any. */
+type FiltersProps = { facets: Facets; archived?: number; filter: Single; onFilter(filter: Single): void; accounts?: Account[]; plugins?: Plugin[]; children?: ReactNode };
 type Plugin = { id: string; name: string; loginUrl?: string; site?: string };
 
 /** A platform's collections, minus a lone one holding every post of the platform: it would only repeat the platform. */
@@ -95,7 +90,7 @@ export const collectionIcon = (name: string) => COLLECTION_ICONS[name.toLowerCas
 
 export const ownCollections = (p: Facets["plugins"][number]) => (p.collections.length === 1 && p.collections[0]!.count === p.count ? [] : p.collections);
 
-export function Filters({ facets, filter, onFilter, accounts = [], plugins = [], children }: FiltersProps) {
+export function Filters({ facets, archived = 0, filter, onFilter, accounts = [], plugins = [], children }: FiltersProps) {
   const { setOpenMobile } = useSidebar();
   const [closed, setClosed] = useState<string[]>(() => {
     try {
@@ -105,7 +100,6 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
     }
   });
   const [allTags, setAllTags] = useState(false);
-  const [tagging, setTagging] = useState(false);
   const pick = (next: Single) => {
     onFilter(next);
     setOpenMobile(false);
@@ -134,7 +128,7 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
               <Choice name="All posts" count={total} />
             </SidebarMenuButton>
           </SidebarMenuItem>
-          {STATUSES.map(([status, icon, name]) => (
+          {(archived ? STATUSES : []).map(([status, icon, name]) => (
             <SidebarMenuItem key={status}>
               <SidebarMenuButton icon={icon} isActive={at({ status })} aria-pressed={at({ status })} onClick={() => pick({ status })}>
                 <Choice name={name} />
@@ -144,7 +138,25 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
         </SidebarMenu>
       </SidebarGroup>
       {children}
-      <CollectionsGroup selected={at({ customCollection: filter.customCollection }) ? filter.customCollection : undefined} onPick={(id) => pick(id ? { customCollection: id } : {})} />
+      {tags.length > 0 && (
+        <SidebarGroup collapsible open={tagsOpen} onOpenChange={() => toggle(TAGS)}>
+          <SidebarGroupLabel>Tags</SidebarGroupLabel>
+          <SidebarMenu className="gap-0">
+            {tags
+              .filter((t, i) => allTags || i < 8 || t.name === tag)
+              .map((t) => (
+                <TagRow key={t.name} tag={t} pressed={at({ tag: t.name })} onPick={(name) => pick(name ? { tag: name } : {})} />
+              ))}
+            {tags.length > 8 && (
+              <SidebarMenuItem>
+                <SidebarMenuButton icon={allTags ? ChevronUpIcon : ChevronDownIcon} onClick={() => setAllTags(!allTags)}>
+                  {allTags ? "Show fewer" : `Show all ${number.format(tags.length)}`}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+          </SidebarMenu>
+        </SidebarGroup>
+      )}
       <SidebarGroup>
         <SidebarGroupLabel>Platforms</SidebarGroupLabel>
         <SidebarMenu className="gap-0">
@@ -219,40 +231,6 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
           })}
         </SidebarMenu>
       </SidebarGroup>
-      {tags.length > 0 && (
-        <SidebarGroup collapsible open={tagsOpen} onOpenChange={() => toggle(TAGS)}>
-          <SidebarGroupLabel>Tags</SidebarGroupLabel>
-          <SidebarGroupAction aria-label="Auto-tag untagged" title="Auto-tag untagged" onClick={() => setTagging(true)}>
-            <SparklesIcon />
-          </SidebarGroupAction>
-          <SidebarMenu className="gap-0">
-            {tags
-              .filter((t, i) => allTags || i < 8 || t.name === tag)
-              .map((t) => (
-                <SidebarMenuItem key={t.name}>
-                  <SidebarMenuButton
-                    isActive={at({ tag: t.name })}
-                    aria-pressed={at({ tag: t.name })}
-                    onClick={() => pick({ tag: t.name })}
-                  >
-                    <span className="grid size-4 place-items-center">
-                      <TagMark {...t} />
-                    </span>
-                    <Choice name={t.name} count={t.count} />
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            {tags.length > 8 && (
-              <SidebarMenuItem>
-                <SidebarMenuButton icon={allTags ? ChevronUpIcon : ChevronDownIcon} onClick={() => setAllTags(!allTags)}>
-                  {allTags ? "Show fewer" : `Show all ${number.format(tags.length)}`}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
-          </SidebarMenu>
-        </SidebarGroup>
-      )}
-      <AutoTagDialog open={tagging} onOpenChange={setTagging} />
     </>
   );
 }

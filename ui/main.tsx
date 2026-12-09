@@ -5,9 +5,8 @@ import { createRoot } from "react-dom/client";
 import type { Api, AppEvent, Facets } from "../src/contracts.ts";
 import { Add } from "./add.tsx";
 import { Auth } from "./auth.tsx";
-import { api } from "./api.ts";
+import { api, totals } from "./api.ts";
 import { BrandLockup } from "./brand.tsx";
-import { loadCollections, useCollections } from "./collections.tsx";
 import { Feed, type Filter } from "./feed.tsx";
 import { MediaViewer } from "./media.tsx";
 import { FilterBar, useFilterBar } from "./filterbar.tsx";
@@ -28,7 +27,6 @@ import { Palette } from "./palette.tsx";
 import { TopBar } from "./topbar.tsx";
 import { runtime } from "./runtime.ts";
 import { leave, navigate, shared, useNav } from "./url.ts";
-import { loadViews, ViewsGroup } from "./views.tsx";
 import {
   Sidebar,
   SidebarContent,
@@ -50,12 +48,14 @@ function App() {
   const [plugins, setPlugins] = useState<Api["GET /api/plugins"]["out"]>([]);
   const [accounts, setAccounts] = useState<Api["GET /api/accounts"]["out"]>();
   const [facets, setFacets] = useState<Facets>();
+  const [archived, setArchived] = useState(0); // Inbox and Archive appear once something is archived
   // The selection (in the order it was made: one sidebar row, or what the search combined), the open page and Settings section live in the address.
   const nav = useNav();
   const { filters, page, settings } = nav;
   const filter = useMemo(() => combine(filters), [filters]);
   const bar = useFilterBar(facets);
   const [bookmarksChanged, setBookmarksChanged] = useState(0);
+  const [tagsChanged, setTagsChanged] = useState(0); // a renamed or deleted tag is on posts the feed already shows, which a refresh keeps as they are
   const [online, setOnline] = useState(true);
   const view = nav.view ?? "feed";
   const pages = usePages();
@@ -63,8 +63,7 @@ function App() {
   const browsing = page === "notes" || pages?.find((p) => p.id === page)?.kind === "folder";
   const [before, setBefore] = useState<string>();
   if (page && page !== "graph" && !browsing && pages && page !== before) setBefore(page);
-  const collections = useCollections();
-  const label = (f: Single) => f.collection ?? f.tag ?? f.author ?? collections.find((c) => c.id === f.customCollection)?.name ?? (f.status && STATUS[f.status]) ?? plugins.find((p) => p.id === f.plugin)?.name;
+  const label = (f: Single) => f.collection ?? f.tag ?? f.author ?? (f.status && STATUS[f.status]) ?? plugins.find((p) => p.id === f.plugin)?.name;
   const name = page ? pages?.find((p) => p.id === page)?.title : filters.map(label).filter(Boolean).join(", ");
   useEffect(() => void (document.title = name || "Bookmarkio"), [name]);
   const [adding, setAdding] = useState(!!shared);
@@ -109,9 +108,7 @@ function App() {
       setAccounts((list = []) => list.filter((x) => x.id !== e.id));
       setBookmarksChanged((n) => n + 1);
     } else if (e.type === "search") dispatchEvent(new CustomEvent("bookmarkest:engines", { detail: e.search })); // for the Search settings pane
-    else if (e.type === "tags") loadFacets();
-    else if (e.type === "collections") loadCollections();
-    else if (e.type === "views") loadViews();
+    else if (e.type === "tags") (loadFacets(), setTagsChanged((n) => n + 1));
   }
 
   const openSettings = (section = "") => {
@@ -125,11 +122,12 @@ function App() {
   useAction("sidebar", toggleSidebar);
   useAction("view", !page || browsing ? () => navigate({ view: views[(views.indexOf(view) + 1) % views.length] }) : undefined);
 
-  const loadFacets = () => api("GET /api/facets").then(setFacets);
+  const loadFacets = () => {
+    void api("GET /api/facets").then(setFacets);
+    void api("GET /api/bookmarks", { query: { status: "archive", limit: 1 } }).then((r) => setArchived(totals.get(r) ?? 0));
+  };
   useEffect(() => {
     loadFacets();
-    loadCollections(); // their counts move with the posts
-    loadViews();
     if (bookmarksChanged) api("GET /api/accounts").then(setAccounts); // their saved counts moved
   }, [bookmarksChanged]);
 
@@ -206,8 +204,7 @@ function App() {
         <SidebarContent>
           {/* While notes are open, or the search combined several, no library row is the selection. */}
           {facets && (
-            <Filters facets={facets} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter}>
-              <ViewsGroup />
+            <Filters facets={facets} archived={archived} accounts={accounts} plugins={plugins} filter={page || filters.length > 1 ? { plugin: "" } : (filters[0] ?? {})} onFilter={pickFilter}>
               <NotesTree selected={page} />
             </Filters>
           )}
@@ -254,7 +251,7 @@ function App() {
             </Pane>
           ) : accounts && (
             <FilterBar.Provider value={bar}>
-              <Feed plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} facets={facets} refresh={bookmarksChanged} view={view} onAdd={() => setAdding(true)} />
+              <Feed key={tagsChanged} plugins={plugins} accounts={accounts} filter={filter} onFilter={fromFeed} facets={facets} refresh={bookmarksChanged} view={view} onAdd={() => setAdding(true)} />
             </FilterBar.Provider>
           )}
         </div>

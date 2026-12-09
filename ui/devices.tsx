@@ -1,8 +1,7 @@
-import { CreditCardIcon, ExternalLinkIcon, FileTextIcon, GlobeIcon, HardDriveIcon, KeyRoundIcon, LibraryIcon, Link2Icon, LogOutIcon, MonitorSmartphoneIcon, RefreshCwIcon, TriangleAlertIcon, UserIcon, UserXIcon } from "lucide-react";
+import { CreditCardIcon, ExternalLinkIcon, FileTextIcon, GlobeIcon, HardDriveIcon, KeyRoundIcon, Link2Icon, LogOutIcon, MonitorSmartphoneIcon, RefreshCwIcon, TagIcon, TriangleAlertIcon, UserIcon, UserXIcon } from "lucide-react";
 import { Fragment, useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import type { CollectionShare, DeviceSyncProgress, DeviceSyncState, SyncAccount } from "../src/contracts.ts";
 import { ago, api, send } from "./api.ts";
-import { useCollections } from "./collections.tsx";
 import { Confirm, Pane, Section, SettingRow } from "./controls.tsx";
 import { collectionIcon } from "./filters.tsx";
 import { CopyButton, type Plugin } from "./integrations.tsx";
@@ -97,7 +96,6 @@ export function HostedAccount({ plugins, email }: { plugins: Plugin[]; email: st
 function Shared({ plugins }: { plugins: Plugin[] }) {
   const [shares, setShares] = useState<CollectionShare[]>([]);
   const [sharing, setSharing] = useState<ShareRequest>();
-  const collections = useCollections();
   const pages = usePages() ?? [];
   const loadShares = () => api("GET /api/device-sync/shares").then(setShares, fail);
   useEffect(() => void loadShares(), []);
@@ -109,7 +107,7 @@ function Shared({ plugins }: { plugins: Plugin[] }) {
           {shares.map((s) => {
             const [name, detail, Icon] =
               s.kind === "source" ? [s.collection, nameOf(s.plugin), collectionIcon(s.collection)]
-              : s.kind === "custom" ? [collections.find((c) => c.id === s.targetId)?.name ?? "Collection", "Collection", LibraryIcon]
+              : s.kind === "tag" ? [s.targetId, "Tag", TagIcon]
               : [pageTitle(pages.find((p) => p.id === s.targetId) ?? { title: "" }), "Page", FileTextIcon];
             return (
               <SettingRow key={s.id} icon={<Icon />} label={<>{s.title || name} <span className="text-muted-foreground">{detail}</span></>}>

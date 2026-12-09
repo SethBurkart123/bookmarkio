@@ -8,7 +8,7 @@ import type { View } from "./topbar.tsx";
 export type Nav = { filters: Single[]; q: string; sort: Sort; post?: string; page?: string; view?: View; settings?: string };
 
 /** Filters that are their value alone, as the API takes them. */
-const PLAIN = ["authorHas", "posted", "saved", "media", "customCollection", "status"] as const;
+const PLAIN = ["authorHas", "posted", "saved", "media", "status"] as const;
 
 /** `?scope=x%2FLikes&notTag=cat&author=x%2Fjack&posted=2026-01-01..&q=rust&post=<id>&page=<id>&view=grid&sort=title&dir=asc&settings=` */
 export function parse(search: string): Nav {

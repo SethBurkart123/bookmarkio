@@ -6,7 +6,6 @@ import type { Bookmark, Facets, Moment, RenderedBookmark } from "../src/contract
 import { api } from "./api.ts";
 import { applyEdit, bulk, type Edit } from "./bulk.tsx";
 import { SelectionBar, Transcript } from "./clip.tsx";
-import { CollectionPicker } from "./collections.tsx";
 import type { Plugin, Reach } from "./feed.tsx";
 import { Confirm, SwapIcon } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
@@ -231,9 +230,6 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
                 // Sent as a change, so a tag another writer added since this view loaded stays.
                 onChange={retag}
               />
-            </Group>
-            <Group label="Collections">
-              <CollectionPicker value={b.customCollections ?? []} onAdd={(id) => change({ addCollection: id })} onRemove={(id) => change({ removeCollection: id })} onMove={(from, to) => change({ removeCollection: from, addCollection: to })} />
             </Group>
             <Group label="Note">
               <Note id={b.id} note={b.note ?? ""} onSaved={saved} />
