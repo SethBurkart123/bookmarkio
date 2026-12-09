@@ -127,6 +127,7 @@ import {
   useIsMac,
   type CommandMenuItemData,
 } from "@/components/fluid/command-menu";
+import { matchesShortcut, parseShortcut } from "@/components/fluid/command-menu";
 import { Elevated } from "@/lib/elevated";
 import { Autocomplete, AutocompleteItem, AutocompleteList, AutocompletePopup, AutocompletePrimitive } from "@/components/ui/autocomplete";
 import { badgeColors, type BadgeColor } from "@/components/fluid/badge";
@@ -613,6 +614,8 @@ interface DataTableProps<TData> {
    *  stop: ↑ / ↓ and Home / End move between them, Enter or Space opens
    *  one. */
   onRowClick?: (row: Row<TData>) => void;
+  /** The shortcut that toggles the focused row. Default "x". */
+  selectKey?: string;
   /** Whether the row under the pointer takes the gliding hover fill.
    *  Unset, it follows the table: on where a row answers a click (it
    *  opens, selects, has a menu, moves, opens sub-rows, or its cells
@@ -919,6 +922,7 @@ function DataTable<TData>({
   size,
   empty,
   onRowClick,
+  selectKey = "x",
   resizeColumns = false,
   reorderColumns = false,
   cellAlign = "auto",
@@ -2147,6 +2151,10 @@ function DataTable<TData>({
       dragSelectListeners.delete(key);
     };
   }, [table.getState]);
+  const isSelectKey = (e: Pick<globalThis.KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">) =>
+    matchesShortcut(e, parseShortcut(selectKey));
+  const isSelectKeyRef = useRef(isSelectKey);
+  isSelectKeyRef.current = isSelectKey;
   const rowsFocusable = hasSelection || !!onRowClick || !!onRowReorder || table.getCanSomeRowsExpand();
   // The hover fill says "this row does something". Where nothing does (no
   // click, no box, no menu, no handle, no sub-rows, no editors), there is
@@ -2303,7 +2311,7 @@ function DataTable<TData>({
     // on a link or the row menu keeps its own meaning.
     const onBox = !!target.closest("[role=checkbox], [data-select-hit]");
     const key = e.key.toLowerCase();
-    if (hasSelection && !e.repeat && (key === "x" || (key === "enter" && (onRow || onBox)))) {
+    if (hasSelection && !e.repeat && (isSelectKey(e) || (key === "enter" && (onRow || onBox)))) {
       e.preventDefault();
       toggleRow(id);
       return;
@@ -2408,9 +2416,10 @@ function DataTable<TData>({
       if (wrapRef.current?.contains(e.target as Node)) pointerFresh = true;
     };
     window.addEventListener("pointermove", onPointerMove, { passive: true });
-    const ROW_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Enter", " ", "x", "X", "Escape", "a", "A"]);
+    const ROW_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Enter", " ", "Escape", "a", "A"]);
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || !ROW_KEYS.has(e.key)) return;
+      const isSelect = isSelectKeyRef.current(e);
+      if (e.defaultPrevented || e.isComposing || !(ROW_KEYS.has(e.key) || isSelect)) return;
       const mod = e.metaKey || e.ctrlKey;
       // Alt + ↑ / ↓ moves the row under the pointer, where rows reorder.
       const move =
@@ -2421,7 +2430,7 @@ function DataTable<TData>({
       // closes what the page has open.
       if (mod && !hasSelection) return;
       // X selects; without a selection column it's the page's.
-      if ((e.key === "x" || e.key === "X") && !hasSelection) return;
+      if (isSelect && !hasSelection) return;
       if (e.key === "Escape" && !(hasSelection && Object.keys(table.getState().rowSelection).length)) return;
       const wrap = wrapRef.current;
       if (!wrap) return;

@@ -7,6 +7,7 @@ import { PlatformIcon } from "./filters.tsx";
 import { card, date } from "./grid.tsx";
 import { TagPill } from "./tags.tsx";
 import { typing } from "./keys.ts";
+import { useBinding } from "./shortcuts.ts";
 import { DataTable, DataTableViewOptions, ROW_HEIGHT, selectColumn, useDataTable, type ColumnDef, type DataTableInstance } from "@/components/fluid/data-table";
 import { cn } from "@/lib/utils";
 
@@ -240,9 +241,10 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
     return () => removeEventListener("keydown", onKey);
   }, []);
 
+  const selectKey = useBinding("select");
   let body: ReactNode = children;
   if (data.length > 0 || (!t.done && !t.failed))
-    body = <DataTable table={table} fill resizeColumns reorderColumns loading={data.length === 0} onRowClick={(row) => onClick(row.id)} />;
+    body = <DataTable table={table} selectKey={selectKey} fill resizeColumns reorderColumns loading={data.length === 0} onRowClick={(row) => onClick(row.id)} />;
   return (
     <div
       ref={box}
