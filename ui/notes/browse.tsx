@@ -1,14 +1,15 @@
-import { ChevronRightIcon, FileTextIcon, FolderIcon, FolderPlusIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ChevronRightIcon, CircleCheckIcon, FileTextIcon, FolderIcon, FolderPlusIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
-import { ConfirmPopup } from "../controls.tsx";
-import { IconButton } from "../detail.tsx";
+import { DeleteConfirm, rowId, SelectionBar } from "../bulk.tsx";
+import { useAction, useBinding, useCaps } from "../shortcuts.ts";
 import type { View } from "../topbar.tsx";
 import { createPage, openPage, pageTitle, usePages } from "./pages.ts";
 import { Button } from "@/components/fluid/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
-import { AlertDialog } from "@/components/ui/alert-dialog";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/fluid/context-menu";
+import { MenuItem } from "@/components/fluid/menu-item";
 import { DataTable, selectColumn, useDataTable, type ColumnDef } from "@/components/fluid/data-table";
 import { cn } from "@/lib/utils";
 
@@ -218,35 +219,50 @@ function Table({ items, kids, path }: ListProps) {
   // manualPagination: every row on one page, as the library's table (which pages through the server instead).
   const table = useDataTable({ data, columns, getRowId: (p) => p.id, manualPagination: true, enableSorting: false, enableColumnFilters: false, enableColumnPinning: false, enableHiding: false });
   const picked = Object.keys(table.getState().rowSelection);
-  const [deleting, setDeleting] = useState(false);
+  const [aimed, setAimed] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState<string[]>();
+  const [selectKey, selectCaps, deleteCaps] = [useBinding("select"), useCaps("select"), useCaps("delete")];
+  useAction("delete", picked.length ? () => setDeleting(picked) : undefined);
   // A folder takes its contents with it, so a picked page inside one may already be gone: its 404 is fine.
-  const remove = () => {
-    setDeleting(false);
+  const remove = (ids: string[]) => {
     table.resetRowSelection();
-    void Promise.allSettled(picked.map((id) => api("DELETE /api/pages/:id", { id })));
+    void Promise.allSettled(ids.map((id) => api("DELETE /api/pages/:id", { id })));
   };
+  // A right-click on a picked row acts on every picked one; on any other row, on that row alone.
+  const aim = (e: { target: EventTarget }) => {
+    const id = rowId(e.target);
+    if (id) setAimed(picked.includes(id) ? picked : [id]);
+  };
+  const one = aimed.length === 1 && aimed[0]!;
   return (
-    // The library table's row marks: square, on the sidebar's surfaces.
-    <div className="relative flex h-full min-w-0 flex-col [&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden [&_.table-row-highlight]:max-w-full [&_.table-row-highlight]:rounded-none! [&_.table-row-highlight]:bg-sidebar-accent/50">
-      <DataTable table={table} fill resizeColumns onRowClick={(row) => openPage(row.id)} />
-      {picked.length > 0 && (
-        <div role="toolbar" aria-label="Selected notes" className="absolute inset-x-0 bottom-4 z-30 mx-auto flex w-fit items-center gap-0.5 rounded-full border bg-popover p-1 ps-4 shadow-lg">
-          <span className="me-2 whitespace-nowrap font-medium text-sm tabular-nums">{picked.length} selected</span>
-          <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="rounded-full hover:text-destructive-foreground" onClick={() => setDeleting(true)}>
-            Delete
-          </Button>
-          <IconButton label="Clear selection" onClick={() => table.resetRowSelection()}>
-            <XIcon />
-          </IconButton>
-        </div>
-      )}
-      <AlertDialog open={deleting} onOpenChange={setDeleting}>
-        <ConfirmPopup question={`Delete ${picked.length} ${picked.length === 1 ? "note" : "notes"}?`} description="Anything inside a folder goes with it.">
-          <Button variant="destructive" onClick={remove}>
-            Delete
-          </Button>
-        </ConfirmPopup>
-      </AlertDialog>
-    </div>
+    <>
+      <ContextMenu>
+        <ContextMenuTrigger
+          // The library table's row marks: square, on the sidebar's surfaces.
+          render={
+            <div className="relative flex h-full min-w-0 flex-col [&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden [&_.table-row-highlight]:max-w-full [&_.table-row-highlight]:rounded-none! [&_.table-row-highlight]:bg-sidebar-accent/50">
+              <DataTable table={table} selectKey={selectKey} fill resizeColumns onRowClick={(row) => openPage(row.id)} />
+              <SelectionBar noun="note" count={picked.length} onClear={() => table.resetRowSelection()}>
+                <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="rounded-full hover:text-destructive-foreground" shortcut={deleteCaps} onClick={() => setDeleting(picked)}>
+                  Delete
+                </Button>
+              </SelectionBar>
+            </div>
+          }
+          filter={(t) => !!rowId(t)}
+          onContextMenu={aim}
+        />
+        <ContextMenuContent className="w-56">
+          {one && <MenuItem index={0} icon={CircleCheckIcon} label={picked.includes(one) ? "Deselect" : "Select"} shortcut={selectCaps} onSelect={() => table.getRow(one).toggleSelected()} />}
+          <MenuItem index={one ? 1 : 0} icon={Trash2Icon} label="Delete" destructive shortcut={deleteCaps} onSelect={() => setDeleting(aimed)} />
+        </ContextMenuContent>
+      </ContextMenu>
+      <DeleteConfirm
+        question={deleting && `Delete ${deleting.length === 1 ? "this note" : `${deleting.length} notes`}?`}
+        description="Anything inside a folder goes with it."
+        onClose={() => setDeleting(undefined)}
+        onConfirm={() => remove(deleting!)}
+      />
+    </>
   );
 }

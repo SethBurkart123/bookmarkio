@@ -87,30 +87,44 @@ export function Actions({ get, picked, onPick, selected, from, tags, children }:
         </ContextMenuContent>
       </ContextMenu>
 
-      {shown.length > 0 && (
-        <div role="toolbar" aria-label="Selected posts" className="absolute inset-x-0 bottom-4 z-30 mx-auto flex w-fit max-w-[calc(100%-2rem)] items-center gap-0.5 rounded-full border bg-popover p-1 ps-4 shadow-lg">
-          <span className="me-2 whitespace-nowrap font-medium text-sm tabular-nums">{shown.length} selected</span>
-          <Menu ids={shown} posts={posts(shown)} from={from} tags={tags} onArchive={() => archive(shown)} onDelete={() => setDeleting(shown)} />
-          <IconButton label="Clear selection" onClick={() => onPick([])}>
-            <XIcon />
-          </IconButton>
-        </div>
-      )}
+      <SelectionBar noun="post" count={shown.length} onClear={() => onPick([])}>
+        <Menu ids={shown} posts={posts(shown)} from={from} tags={tags} onArchive={() => archive(shown)} onDelete={() => setDeleting(shown)} />
+      </SelectionBar>
 
-      <AlertDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(undefined)}>
-        <ConfirmPopup question={deleting?.length === 1 ? "Delete this post?" : `Delete ${deleting?.length} posts?`} description="Their tags and notes go with them.">
-          <Button
-            variant="destructive"
-            onClick={() => {
-              void bulk({ ids: deleting!, delete: true });
-              setDeleting(undefined);
-            }}
-          >
-            Delete
-          </Button>
-        </ConfirmPopup>
-      </AlertDialog>
+      <DeleteConfirm
+        question={deleting && (deleting.length === 1 ? "Delete this post?" : `Delete ${deleting.length} posts?`)}
+        description="Their tags and notes go with them."
+        onClose={() => setDeleting(undefined)}
+        onConfirm={() => void bulk({ ids: deleting!, delete: true })}
+      />
     </>
+  );
+}
+
+/** The bar over a selection: how many are picked, the actions that apply to them, and a way to clear them. */
+export function SelectionBar({ noun, count, onClear, children }: { noun: string; count: number; onClear(): void; children: ReactNode }) {
+  if (!count) return null;
+  return (
+    <div role="toolbar" aria-label={`Selected ${noun}s`} className="absolute inset-x-0 bottom-4 z-30 mx-auto flex w-fit max-w-[calc(100%-2rem)] items-center gap-0.5 rounded-full border bg-popover p-1 ps-4 shadow-lg">
+      <span className="me-2 whitespace-nowrap font-medium text-sm tabular-nums">{count} selected</span>
+      {children}
+      <IconButton label="Clear selection" onClick={onClear}>
+        <XIcon />
+      </IconButton>
+    </div>
+  );
+}
+
+/** Asks before deleting; open while there is a question. */
+export function DeleteConfirm({ question, description, onClose, onConfirm }: { question?: string; description?: string; onClose(): void; onConfirm(): void }) {
+  return (
+    <AlertDialog open={!!question} onOpenChange={(open) => open || onClose()}>
+      <ConfirmPopup question={question ?? ""} description={description}>
+        <Button variant="destructive" onClick={() => (onConfirm(), onClose())}>
+          Delete
+        </Button>
+      </ConfirmPopup>
+    </AlertDialog>
   );
 }
 
