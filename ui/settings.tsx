@@ -1,4 +1,4 @@
-import { BotIcon, ChevronLeftIcon, HardDriveIcon, KeyboardIcon, MonitorSmartphoneIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { BotIcon, ChevronLeftIcon, HardDriveIcon, KeyboardIcon, MonitorSmartphoneIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { flushSync } from "react-dom";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
@@ -7,7 +7,8 @@ import { api } from "./api.ts";
 import { Connections } from "./connections.tsx";
 import { Devices, HostedAccount } from "./devices.tsx";
 import { Keyboard } from "./keyboard.tsx";
-import { useAction } from "./shortcuts.ts";
+import { KeyCaps } from "@/lib/key-cap";
+import { useAction, useCaps } from "./shortcuts.ts";
 import { PlatformIcon } from "./filters.tsx";
 import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
 import { EngineIcon, EnginePane, engineCue, SearchPane, useSearch } from "./search.tsx";
@@ -17,7 +18,7 @@ import { Storage } from "./storage.tsx";
 import { Button } from "@/components/fluid/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/fluid/dialog";
 import { Switch } from "@/components/fluid/switch";
-import { SidebarInput, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/fluid/sidebar";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/fluid/sidebar";
 import { cn } from "@/lib/utils";
 
 type Entry = { value: string; icon: ReactNode; label: string; after?: ReactNode; dim?: boolean; toggle?: { label: string; on: boolean; onToggle(): void } };
@@ -67,22 +68,22 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   const search = useSearch();
   // Enabled engines first, then A to Z, as platforms.
   const engines = search.engines.toSorted((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
-  const [query, setQuery] = useState<string>(); // undefined while not searching
+  const [query, setQuery] = useState("");
+  const searchKeys = useCaps("search");
   const [hits, setHits] = useState<Hit[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   useAction("search", () => {
-    flushSync(() => { setOpened(false); setQuery(current => current ?? ""); });
+    flushSync(() => setOpened(false));
     inputRef.current?.select();
   });
   const navRef = useRef<HTMLElement>(null);
   const panesRef = useRef<HTMLDivElement>(null);
-  const toggleRef = useRef<HTMLButtonElement>(null);
   const signIn = (account: Account) => {
     setWaiting((ids) => [...ids, account.id]);
     apply({ type: "account", account });
   };
 
-  const q = query?.trim().toLowerCase() ?? "";
+  const q = query.trim().toLowerCase();
   const matches = (text: string) => settingMatch(text, q);
   // While searching every pane is mounted, so the search reads the labels each one renders, plugin settings and shortcuts included.
   useEffect(() => {
@@ -123,11 +124,9 @@ function Panes({ accounts, plugins, apply, section }: Props) {
       else navRef.current?.querySelector<HTMLButtonElement>("[data-sidebar=menu-button]")?.click();
     }
     if (e.key === "ArrowDown") (navRef.current?.querySelector("[data-sidebar=menu-button]") as HTMLElement | null)?.focus();
-    if (e.key !== "Escape") return;
-    e.stopPropagation(); // the first Escape clears, the second leaves search; neither closes the dialog
-    if (query) return setQuery("");
-    setQuery(undefined);
-    toggleRef.current?.focus();
+    if (e.key !== "Escape" || !query) return;
+    e.stopPropagation();
+    setQuery("");
   };
 
   // after: a cue left of the switch, which only toggleable rows have.
@@ -176,26 +175,20 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   // Each pane is mounted while it shows, and all of them while searching.
   const pane = (value: string, children: ReactNode) => (
     <div key={value} data-tab={value} hidden={value !== tab} className={PANEL}>
-      {(query !== undefined || value === tab) && children}
+      {(q || value === tab) && children}
     </div>
   );
 
   return (
     <div className="flex min-h-0 flex-1">
       <nav ref={navRef} className={cn("flex w-60 shrink-0 flex-col gap-5 overflow-y-auto border-e bg-sidebar p-3 max-sm:w-full max-sm:border-0 sm:pt-6", opened && "max-sm:hidden")}>
-        <div className="flex h-10 shrink-0 items-center gap-1">
-          <div className="relative min-w-0 flex-1">
-            <DialogTitle className={cn("px-2 font-semibold text-base", query !== undefined && "opacity-0")}>Settings</DialogTitle>
-            {query !== undefined && (
-              <div className="absolute inset-x-0 top-1/2 -translate-y-1/2">
-                <SearchIcon className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <SidebarInput ref={inputRef} autoFocus aria-label="Search settings" placeholder="Search" className="ps-8" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} />
-              </div>
-            )}
-          </div>
-          <Button ref={toggleRef} variant="ghost" size="icon-compact" aria-label={query === undefined ? "Search settings" : "Close search"} onClick={() => setQuery(query === undefined ? "" : undefined)}>
-            {query === undefined ? <SearchIcon /> : <XIcon />}
-          </Button>
+        <DialogTitle className="sr-only">Settings</DialogTitle>
+        <div className="flex h-10 shrink-0 items-center">
+          <label className="group/field flex h-8 w-full min-w-0 cursor-text items-center gap-2 rounded-lg border border-transparent bg-muted ps-2.5 pe-1.5 text-sm transition-colors focus-within:border-input focus-within:bg-background">
+            <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
+            <input ref={inputRef} aria-label="Search settings" placeholder="Search settings" className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={onSearchKey} />
+            <KeyCaps keys={searchKeys} className="group-focus-within/field:hidden" />
+          </label>
         </div>
         {shown.map(([title, rows]) => (
           <div key={title} className="grid grid-cols-1 gap-0.5">
