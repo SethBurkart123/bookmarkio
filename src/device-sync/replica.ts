@@ -211,7 +211,8 @@ export class Replica {
           )
           .all(JSON.stringify(keys.map(({ entity, id }) => [entity, entity === "tag" ? "" : id])))
       : this.db.query<Dirty, []>("SELECT * FROM replica_dirty LIMIT 64").all();
-    const deletions = this.db.query<{ name: string }, []>("SELECT name FROM pending_tag_deletions").all();
+    const deletions = this.db.query<{ name: string }, []>(`SELECT name FROM pending_tag_deletions d WHERE NOT EXISTS (
+      SELECT 1 FROM replica_fields f WHERE f.entity='tag' AND f.id=d.name AND f.field='$alive' AND f.value='false' AND f.pending=1)`).all();
     if (!dirty.length && !deletions.length) return 0;
     const { device, clock } = this.db.query<{ device: string; clock: number }, []>("SELECT device,clock FROM replica_state").get()!;
     const time = Math.max(Date.now(), clock + 1);
@@ -227,6 +228,7 @@ export class Replica {
       if (!old && !now.$alive && entity !== "tag") write.run(entity, key, "$alive", "false", stamp);
       for (const field of new Set([...Object.keys(now), ...Object.keys(before)])) {
         if (entity === "bookmark" && field.startsWith("custom:")) continue;
+        if (entity === "tag" && field === "$alive" && this.db.query("SELECT 1 FROM pending_tag_deletions WHERE name=?").get(id)) continue;
         const value = JSON.stringify(now[field] ?? (field === "$alive" ? false : null));
         if (value === JSON.stringify(before[field] ?? null)) continue;
         if (field === "markdown" || field === "note") {
@@ -249,7 +251,6 @@ export class Replica {
       this.db.query("DELETE FROM replica_dirty WHERE entity=? AND id=?").run(entity, id);
     }
     for (const { name } of deletions) write.run("tag", name, "$alive", "false", String(time).padStart(16, "0") + "-" + device);
-    if (deletions.length) this.db.exec("DELETE FROM pending_tag_deletions");
     this.db.query("UPDATE replica_state SET clock=?").run(time);
     return dirty.length + deletions.length;
   }
@@ -293,7 +294,15 @@ export class Replica {
         this.capture([...received, ...sent].map(({ entity, id }) => ({ entity, id: entity === "bookmark" ? this.localId(id) : id }))); // Includes edits made while the request was in flight.
         const touched = new Map<string, Key>();
         const ack = this.db.query("UPDATE replica_fields SET pending=0 WHERE entity=? AND id=? AND field=? AND stamp=?");
-        for (const c of sent) ack.run(c.entity, c.id, c.field, c.stamp);
+        for (const c of sent) {
+          if (!ack.run(c.entity, c.id, c.field, c.stamp).changes || c.entity !== "tag" || c.field !== "$alive" || c.value !== false) continue;
+          if (this.db.query("DELETE FROM pending_tag_deletions WHERE name=?").run(c.id).changes && Object.hasOwn(this.styles(), c.id)) {
+            // A tag recreated offline must be published after the relay revokes its old share.
+            this.db.query("DELETE FROM replica_shadow WHERE entity='tag' AND id=?").run(c.id);
+            this.db.run("INSERT OR REPLACE INTO replica_dirty VALUES ('tag','',0)");
+            this.capture([{entity: "tag", id: c.id}]);
+          }
+        }
         const merge = this.db.query(`INSERT INTO replica_fields VALUES (?,?,?,?,?,0) ON CONFLICT(entity,id,field)
         DO UPDATE SET value=excluded.value,stamp=excluded.stamp,pending=0 WHERE excluded.stamp>replica_fields.stamp`);
         let clock = 0;
