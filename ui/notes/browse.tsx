@@ -1,11 +1,11 @@
 import { ChevronRightIcon, CircleCheckIcon, FileTextIcon, FolderIcon, FolderPlusIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
-import { DeleteConfirm, rowId, SelectionBar } from "../bulk.tsx";
+import { DeleteConfirm, SelectionBar } from "../bulk.tsx";
 import { useAction, useBinding, useCaps } from "../shortcuts.ts";
 import type { View } from "../topbar.tsx";
-import { createPage, openPage, pageTitle, usePages } from "./pages.ts";
+import { createPage, movePages, openPage, pageTitle, usePages } from "./pages.ts";
 import { Button } from "@/components/fluid/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/components/ui/empty";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/fluid/context-menu";
@@ -21,7 +21,12 @@ const date = (iso: string) => (new Date(iso).getFullYear() === thisYear ? short 
 const order = (a: PageSummary, b: PageSummary) =>
   Number(!a.kind) - Number(!b.kind) || a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
 // The library's row marks: the sidebar's selected surface at half on hover, a ring on keyboard focus.
-const MARK = "cursor-pointer text-start outline-none hover:bg-sidebar-accent/50 focus-visible:ring-2 focus-visible:ring-ring";
+const MARK = "cursor-pointer text-start outline-none hover:bg-sidebar-accent/50 focus-visible:ring-2 focus-visible:ring-ring data-picked:bg-sidebar-accent data-drop:ring-2 data-drop:ring-primary data-drop:ring-inset";
+/** A row, tile or table row of the list, by the element in it. */
+const idOf = (el: EventTarget | null) => {
+  const row = (el as Element | null)?.closest?.<HTMLElement>("[data-page], tr[data-row-id]");
+  return row?.dataset.page ?? row?.dataset.rowId;
+};
 
 function PageIcon({ p, className }: { p: PageSummary; className?: string }) {
   if (p.icon) return <span className={cn("shrink-0 leading-none", className)}>{p.icon}</span>;
@@ -44,9 +49,91 @@ export function Browse({ folder, view }: { folder?: string; view: View }) {
   for (let p = byId.get(folder!); p; p = byId.get(p.parentId!)) chain.unshift(p);
   const path = chain.map(pageTitle).join(" / ");
 
+  // Several can be picked (⌘-click, shift-click, the boxes, the select key) to delete or drag into a folder together.
+  const [picked, setPicked] = useState<string[]>([]);
+  const [aimed, setAimed] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState<string[]>();
+  const anchor = useRef<string>(undefined);
+  const dragged = useRef<string[]>([]);
+  const over = useRef<HTMLElement>(undefined);
+  const [selectCaps, deleteCaps] = [useCaps("select"), useCaps("delete")];
+  useEffect(() => setPicked([]), [folder, view]);
+  const toggle = (id: string) => ((anchor.current = id), setPicked((ps) => (ps.includes(id) ? ps.filter((x) => x !== id) : [...ps, id])));
+  const click = (e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }, id: string) => {
+    if (e.metaKey || e.ctrlKey) return toggle(id);
+    const ids = items.map((p) => p.id);
+    const [a, b] = [ids.indexOf(anchor.current!), ids.indexOf(id)].sort((x, y) => x - y);
+    if (e.shiftKey && a! >= 0) return setPicked(ids.slice(a, b! + 1));
+    anchor.current = id;
+    setPicked([]);
+    openPage(id);
+  };
+  useAction("delete", picked.length ? () => setDeleting(picked) : undefined);
+  // A table row's own key is the table's.
+  useAction("select", () => {
+    const at = document.activeElement;
+    const id = idOf(at);
+    if (id && !at?.closest("tr")) toggle(id);
+  });
+  // A folder takes its contents with it, so a picked page inside one may already be gone: its 404 is fine.
+  const remove = (ids: string[]) => {
+    setPicked([]);
+    void Promise.allSettled(ids.map((id) => api("DELETE /api/pages/:id", { id })));
+  };
+  // A page can't go under itself or anything below it.
+  const under = (id: string, of: string[]) => {
+    for (let p = byId.get(id); p; p = byId.get(p.parentId!)) if (of.includes(p.id)) return true;
+    return false;
+  };
+  const clearOver = () => (over.current?.removeAttribute("data-drop"), (over.current = undefined));
+  const drag = {
+    // A table row only drags from its cells, not from its box, which drags a run of rows to select them.
+    onMouseDownCapture: (e: MouseEvent) => {
+      const row = (e.target as Element).closest<HTMLElement>("tr[data-row-id]");
+      if (row && !(e.target as Element).closest("[role=checkbox], [data-select-hit]")) row.draggable = true;
+    },
+    onDragStart: (e: DragEvent) => {
+      const id = idOf(e.target);
+      if (!id) return;
+      dragged.current = picked.includes(id) ? picked : [id];
+      e.dataTransfer.effectAllowed = "move";
+    },
+    onDragOver: (e: DragEvent) => {
+      const id = idOf(e.target);
+      const el = (e.target as Element).closest<HTMLElement>("[data-page], tr[data-row-id]");
+      if (!id || !el || !dragged.current.length || under(id, dragged.current)) return clearOver();
+      e.preventDefault();
+      if (over.current === el) return;
+      clearOver();
+      el.setAttribute("data-drop", "");
+      over.current = el;
+    },
+    onDragLeave: (e: DragEvent) => e.currentTarget.contains(e.relatedTarget as Node) || clearOver(),
+    onDrop: (e: DragEvent) => {
+      const id = idOf(e.target);
+      const ids = dragged.current;
+      clearOver();
+      dragged.current = [];
+      if (!id || ids.length === 0 || under(id, ids)) return;
+      e.preventDefault();
+      movePages(ids.map((d) => ({ id: d, parentId: id })));
+      setPicked([]);
+    },
+    onDragEnd: (e: DragEvent) => {
+      clearOver();
+      dragged.current = [];
+      (e.target as HTMLElement).draggable = (e.target as HTMLElement).tagName !== "TR";
+    },
+  };
+  const aim = (e: { target: EventTarget }) => {
+    const id = idOf(e.target);
+    if (id) setAimed(picked.includes(id) ? picked : [id]);
+  };
+  const one = aimed.length === 1 && aimed[0]!;
+
   const List = { feed: Rows, table: Table, grid: Tiles }[view];
   let body: ReactNode = null;
-  if (items.length > 0) body = <List items={items} kids={kids} path={path} />;
+  if (items.length > 0) body = <List items={items} kids={kids} path={path} picked={picked} onPicked={setPicked} onClick={click} />;
   else if (pages)
     body = (
       <Empty className="gap-4 md:py-12">
@@ -62,7 +149,36 @@ export function Browse({ folder, view }: { folder?: string; view: View }) {
       </Empty>
     );
 
-  return <div className="h-full min-w-0 overflow-y-auto overscroll-contain">{body}</div>;
+  return (
+    <div className="relative h-full min-w-0">
+      <ContextMenu>
+        <ContextMenuTrigger
+          render={
+            <div className="h-full min-w-0 overflow-y-auto overscroll-contain" {...drag}>
+              {body}
+            </div>
+          }
+          filter={(t) => !!idOf(t)}
+          onContextMenu={aim}
+        />
+        <ContextMenuContent className="w-56">
+          {one && <MenuItem index={0} icon={CircleCheckIcon} label={picked.includes(one) ? "Deselect" : "Select"} shortcut={selectCaps} onSelect={() => toggle(one)} />}
+          <MenuItem index={one ? 1 : 0} icon={Trash2Icon} label="Delete" destructive shortcut={aimed.every((id) => picked.includes(id)) ? deleteCaps : undefined} onSelect={() => setDeleting(aimed)} />
+        </ContextMenuContent>
+      </ContextMenu>
+      <SelectionBar noun="note" count={picked.length} onClear={() => setPicked([])}>
+        <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="rounded-full hover:text-destructive-foreground" shortcut={deleteCaps} onClick={() => setDeleting(picked)}>
+          Delete
+        </Button>
+      </SelectionBar>
+      <DeleteConfirm
+        question={deleting && `Delete ${deleting.length === 1 ? "this note" : `${deleting.length} notes`}?`}
+        description="Anything inside a folder goes with it."
+        onClose={() => setDeleting(undefined)}
+        onConfirm={() => remove(deleting!)}
+      />
+    </div>
+  );
 }
 
 /** A folder's New page and New folder, for the top bar. */
@@ -114,7 +230,15 @@ export function Breadcrumb({ pages, id }: { pages: PageSummary[]; id: string }) 
   );
 }
 
-type ListProps = { items: PageSummary[]; kids: Map<string | undefined, PageSummary[]>; path: string };
+type ListProps = {
+  items: PageSummary[];
+  kids: Map<string | undefined, PageSummary[]>;
+  path: string;
+  picked: string[];
+  onPicked(ids: string[]): void;
+  /** A row's click: ⌘ toggles, shift extends, otherwise it opens. */
+  onClick(e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }, id: string): void;
+};
 
 /** The title, and after a folder's its count of direct children under a folder glyph: the folder cue in every view. */
 function Title({ p, count, className }: { p: PageSummary; count?: number; className?: string }) {
@@ -147,12 +271,12 @@ const tileWidth = () => {
   }
 };
 
-function Tiles({ items, kids }: ListProps) {
+function Tiles({ items, kids, picked, onClick }: ListProps) {
   const width = useSyncExternalStore(onTile, tileWidth);
   return (
     <div className="grid gap-2 p-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${width}px, 1fr))` }}>
       {items.map((p) => (
-        <button key={p.id} type="button" className={cn(MARK, "flex min-w-0 flex-col gap-2 rounded-xl p-2")} onClick={() => openPage(p.id)}>
+        <button key={p.id} type="button" draggable data-page={p.id} data-picked={picked.includes(p.id) || undefined} className={cn(MARK, "flex min-w-0 flex-col gap-2 rounded-xl p-2")} onClick={(e) => onClick(e, p.id)}>
           {/* Where a bookmark tile has its picture: the page's start, or what the folder holds. */}
           <div className="flex aspect-video w-full flex-col gap-2 overflow-hidden rounded-lg bg-muted/50 p-3 outline outline-border -outline-offset-1">
             <PageIcon p={p} className={p.icon ? "text-2xl" : "size-6"} />
@@ -180,13 +304,13 @@ function Tiles({ items, kids }: ListProps) {
   );
 }
 
-function Rows({ items, kids }: ListProps) {
+function Rows({ items, kids, picked, onClick }: ListProps) {
   return (
     <div className="mx-auto min-h-full max-w-170 min-[800px]:border-x">
       {items.map((p) => {
         const excerpt = p.kind ? kids.get(p.id)?.map(pageTitle).join(", ") : p.excerpt;
         return (
-          <button key={p.id} type="button" className={cn(MARK, "flex w-full items-center gap-3 border-b p-4 focus-visible:ring-inset")} onClick={() => openPage(p.id)}>
+          <button key={p.id} type="button" draggable data-page={p.id} data-picked={picked.includes(p.id) || undefined} className={cn(MARK, "flex w-full items-center gap-3 border-b p-4 focus-visible:ring-inset")} onClick={(e) => onClick(e, p.id)}>
             <PageIcon p={p} className={p.icon ? "w-5 text-center text-lg" : "size-5"} />
             <span className="grid min-w-0 flex-1 gap-0.5">
               <Title p={p} count={kids.get(p.id)?.length} className="font-medium text-sm" />
@@ -214,56 +338,33 @@ const columns = (selectKey: string): ColumnDef<PageSummary & { path: string; cou
   { id: "updated", header: "Updated", accessorFn: (p) => p.updatedAt, size: 112, meta: { className: "text-right tabular-nums" }, cell: ({ getValue }) => date(getValue() as string) },
 ];
 
-function Table({ items, kids, path }: ListProps) {
+function Table({ items, kids, path, picked, onPicked }: ListProps) {
   const data = useMemo(() => items.map((p) => ({ ...p, path, count: kids.get(p.id)?.length })), [items, kids, path]);
-  // manualPagination: every row on one page, as the library's table (which pages through the server instead).
   const selectKey = useBinding("select");
-  const table = useDataTable({ data, columns: useMemo(() => columns(selectKey), [selectKey]), getRowId: (p) => p.id, manualPagination: true, enableSorting: false, enableColumnFilters: false, enableColumnPinning: false, enableHiding: false });
-  const picked = Object.keys(table.getState().rowSelection);
-  const [aimed, setAimed] = useState<string[]>([]);
-  const [deleting, setDeleting] = useState<string[]>();
-  const [selectCaps, deleteCaps] = [useCaps("select"), useCaps("delete")];
-  useAction("delete", picked.length ? () => setDeleting(picked) : undefined);
-  // A folder takes its contents with it, so a picked page inside one may already be gone: its 404 is fine.
-  const remove = (ids: string[]) => {
-    table.resetRowSelection();
-    void Promise.allSettled(ids.map((id) => api("DELETE /api/pages/:id", { id })));
-  };
-  // A right-click on a picked row acts on every picked one; on any other row, on that row alone.
-  const aim = (e: { target: EventTarget }) => {
-    const id = rowId(e.target);
-    if (id) setAimed(picked.includes(id) ? picked : [id]);
-  };
-  const one = aimed.length === 1 && aimed[0]!;
+  // The boxes, keys and select-all say which rows are picked; the list above holds them.
+  const rowSelection = useMemo(() => Object.fromEntries(picked.map((id) => [id, true])), [picked]);
+  const now = useRef(rowSelection);
+  now.current = rowSelection;
+  // manualPagination: every row on one page, as the library's table (which pages through the server instead).
+  const table = useDataTable({
+    data,
+    columns: useMemo(() => columns(selectKey), [selectKey]),
+    getRowId: (p) => p.id,
+    manualPagination: true,
+    enableSorting: false,
+    enableColumnFilters: false,
+    enableColumnPinning: false,
+    enableHiding: false,
+    state: { rowSelection },
+    onRowSelectionChange: (next) => {
+      now.current = typeof next === "function" ? next(now.current) : next;
+      onPicked(Object.keys(now.current).filter((id) => now.current[id]));
+    },
+  });
   return (
-    <>
-      <ContextMenu>
-        <ContextMenuTrigger
-          // The library table's row marks: square, on the sidebar's surfaces.
-          render={
-            <div className="relative flex h-full min-w-0 flex-col [&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden [&_.table-row-highlight]:max-w-full [&_.table-row-highlight]:rounded-none! [&_.table-row-highlight]:bg-sidebar-accent/50">
-              <DataTable table={table} selectKey={selectKey} fill resizeColumns onRowClick={(row) => openPage(row.id)} />
-              <SelectionBar noun="note" count={picked.length} onClear={() => table.resetRowSelection()}>
-                <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="rounded-full hover:text-destructive-foreground" shortcut={deleteCaps} onClick={() => setDeleting(picked)}>
-                  Delete
-                </Button>
-              </SelectionBar>
-            </div>
-          }
-          filter={(t) => !!rowId(t)}
-          onContextMenu={aim}
-        />
-        <ContextMenuContent className="w-56">
-          {one && <MenuItem index={0} icon={CircleCheckIcon} label={picked.includes(one) ? "Deselect" : "Select"} shortcut={selectCaps} onSelect={() => table.getRow(one).toggleSelected()} />}
-          <MenuItem index={one ? 1 : 0} icon={Trash2Icon} label="Delete" destructive shortcut={deleteCaps} onSelect={() => setDeleting(aimed)} />
-        </ContextMenuContent>
-      </ContextMenu>
-      <DeleteConfirm
-        question={deleting && `Delete ${deleting.length === 1 ? "this note" : `${deleting.length} notes`}?`}
-        description="Anything inside a folder goes with it."
-        onClose={() => setDeleting(undefined)}
-        onConfirm={() => remove(deleting!)}
-      />
-    </>
+    // The library table's row marks: square, on the sidebar's surfaces.
+    <div className="flex h-full min-w-0 flex-col [&_.ff-fade-l]:hidden [&_.ff-fade-r]:hidden [&_.table-row-highlight]:max-w-full [&_.table-row-highlight]:rounded-none! [&_.table-row-highlight]:bg-sidebar-accent/50 [&_tr[data-drop]_td]:bg-primary/15">
+      <DataTable table={table} selectKey={selectKey} fill resizeColumns onRowClick={(row) => openPage(row.id)} />
+    </div>
   );
 }

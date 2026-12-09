@@ -46,6 +46,12 @@ export const usePages = () => useSyncExternalStore(subscribe, () => pages);
 
 export const pageTitle = (p: { title: string }) => p.title || "Untitled";
 
+/** Moves pages in the list at once, then on the server (no parent is the top level, no position the end); a refused move reloads the list. */
+export function movePages(moves: { id: string; parentId?: string; position?: number }[]) {
+  if (pages) set(pages.map((p) => { const m = moves.find((x) => x.id === p.id); return m ? { ...p, parentId: m.parentId, position: m.position ?? p.position } : p; }));
+  Promise.all(moves.map((m) => api("PATCH /api/pages/:id", { id: m.id, body: { parentId: m.parentId ?? null, position: m.position } }))).catch(() => api("GET /api/pages").then(set));
+}
+
 /** Shows a page in the main area; no id goes back to the library. */
 export const openPage = (id?: string) => void dispatchEvent(new CustomEvent("bookmarkest:open-page", { detail: id }));
 

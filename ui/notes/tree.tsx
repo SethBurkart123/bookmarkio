@@ -22,7 +22,7 @@ import { api } from "../api.ts";
 import { DeleteConfirm } from "../bulk.tsx";
 import { useAction, useCaps } from "../shortcuts.ts";
 import { ShareDialog, type ShareRequest } from "../share.tsx";
-import { createPage, openPage, pageTitle, usePages } from "./pages.ts";
+import { createPage, movePages, openPage, pageTitle, usePages } from "./pages.ts";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/fluid/context-menu";
 import { Button } from "@/components/fluid/button";
 import { DropdownContent, DropdownEmpty, DropdownMenu, DropdownSearch, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from "@/components/fluid/dropdown";
@@ -137,7 +137,7 @@ export function NotesTree({ selected }: { selected?: string }) {
   // The server refuses a move under the page's own subtree; the tree then simply stays as it was.
   const move = (id: string, parentId?: string, position?: number) => {
     if (parentId) expand(parentId);
-    api("PATCH /api/pages/:id", { id, body: { parentId: parentId ?? null, position } }).catch(() => {});
+    movePages([{ id, parentId, position }]);
   };
   const rename = (p: PageSummary, title: string) => {
     setRenaming(undefined);
