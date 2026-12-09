@@ -10,7 +10,7 @@ const change = z.object({ entity: z.enum(["bookmark","page","tag","collection","
 const result = z.object({ cursor: z.number().int().nonnegative(), more: z.boolean(), changes: z.array(change).max(256) });
 const share = z.object({
   id: z.string().min(1), plugin: z.string(), collection: z.string(),
-  kind: z.enum(["source", "custom", "page"]).default("source"), targetId: z.string().default(""),
+  kind: z.enum(["source", "tag", "page"]).default("source"), targetId: z.string().default(""),
   title: z.string().default(""), description: z.string().default(""), slug: z.string().default(""), includeNotes: z.boolean().default(false),
 });
 const incomingAttachments = z.array(z.object({
@@ -74,7 +74,7 @@ export class DeviceSync {
 
   constructor(private index: SearchIndex) {
     this.unsubscribe = subscribe(event => {
-      if (["bookmark","page","page.deleted","account.deleted","tags","collections"].includes(event.type) && this.session && !this.run && !this.failures) this.schedule(500);
+      if (["bookmark","page","page.deleted","account.deleted","tags"].includes(event.type) && this.session && !this.run && !this.failures) this.schedule(500);
     });
     if (this.session) this.schedule(0);
   }
@@ -88,8 +88,6 @@ export class DeviceSync {
   private local() {
     return this.replica ??= new Replica(db, (entity, id) => {
       if (entity === "page") return notifyPage(id);
-      if (entity === "view") { emit({ type: "views" }); return; }
-      if (entity === "collection") { emit({ type: "collections" }); return; }
       if (entity === "tag") { emit({ type: "tags" }); return; }
       const b = store.bookmark(id);
       emit({ type: "bookmark", id, accountId: b?.accountId ?? "" });
@@ -251,8 +249,8 @@ export class DeviceSync {
     return { ...s, url: this.requireSession().remote + "/s/" + encodeURIComponent(s.slug || s.id) };
   }
   async shares() {
-    const data = z.object({ shares: z.array(share) }).parse(await (await this.fetch("/v1/shares")).json());
-    return data.shares.map(s => this.withUrl(s));
+    const data = z.object({ shares: z.array(z.union([share, z.object({kind:z.literal("custom")})])) }).parse(await (await this.fetch("/v1/shares")).json());
+    return data.shares.flatMap(s => s.kind === "custom" ? [] : [this.withUrl(s)]);
   }
   async share(input: unknown) {
     await this.sync();
