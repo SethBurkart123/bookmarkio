@@ -5,13 +5,14 @@ import { thread as tree, threadCss } from "./shared/thread";
 const origin = "https://www.reddit.com";
 const loginUrl = origin + "/user/me/saved/";
 
-type Comment = { author?: string; url: string; markdown: string; replies: Comment[] };
+type Comment = { author?: string; url: string; markdown: string; bodyHtml?: string; replies: Comment[] };
 type Meta = {
   kind: "post" | "comment";
   subreddit: string;
   subredditIcon?: string;
   postType?: "self" | "link" | "image" | "gallery" | "video" | "crosspost" | "poll";
   markdown: string; // Original selftext or comment body.
+  bodyHtml?: string;
   score?: number;
   upvoteRatio?: number;
   commentCount?: number;
@@ -42,7 +43,7 @@ const embed = z.object({
 });
 const record = z.object({
   name: z.string(), permalink: z.string().startsWith("/"), subreddit: z.string(),
-  title: str, author: str, created_utc: num, body: str, selftext: str,
+  title: str, author: str, created_utc: num, body: str, body_html: str, selftext: str, selftext_html: str,
   link_title: str, link_permalink: str, link_id: str, link_author: str, link_flair_text: str,
   link_flair_background_color: str, link_flair_text_color: str, subreddit_icon: str,
   sr_detail: z.object({ community_icon: str, icon_img: str }).nullish(),
@@ -86,13 +87,14 @@ const comments = z.object({
   }),
 });
 
-function discussion(list: z.infer<typeof comments>): Comment[] {
+function discussion(list: z.infer<typeof comments>, text: string[]): Comment[] {
   return list.data.children.flatMap((row) => {
     if (row.kind !== "t1") return [];
     const d = row.data;
-    const replies = d.replies ? discussion(d.replies) : [];
-    if (!d.body || /^\[(deleted|removed)\]$/.test(d.body)) return replies;
-    return [{ author: d.author ?? undefined, url: permalink(d.permalink), markdown: d.body, replies }];
+    const body = d.body && !/^\[(deleted|removed)\]$/.test(d.body) ? d.body : undefined;
+    if (body) text.push(body);
+    const replies = d.replies ? discussion(d.replies, text) : [];
+    return body ? [{ author: d.author ?? undefined, url: permalink(d.permalink), markdown: body, bodyHtml: d.body_html ?? undefined, replies }] : replies;
   });
 }
 
@@ -123,7 +125,7 @@ function item({ kind, data: d }: z.infer<typeof listing>["data"]["children"][num
   const type = post.is_gallery || post.gallery_data ? "gallery" : hosted || post.is_video || media?.oembed ? "video"
     : post.poll_data ? "poll" : post.is_self ? "self" : image ? "image" : "link";
   const meta: Meta = {
-    kind: comment ? "comment" : "post", markdown, subreddit: d.subreddit,
+    kind: comment ? "comment" : "post", markdown, bodyHtml: (comment ? d.body_html : d.selftext_html) ?? undefined, subreddit: d.subreddit,
     subredditIcon: mediaUrl(d.sr_detail?.community_icon, d.sr_detail?.icon_img, d.subreddit_icon),
     postType: comment ? undefined : parent || d.crosspost_parent ? "crosspost" : type,
     score: d.score ?? undefined, upvoteRatio: d.upvote_ratio ?? undefined, commentCount: d.num_comments ?? undefined,
@@ -189,6 +191,7 @@ async function readJSON(page: SyncContext["page"], url: string, single = false):
     (result.status === 403 && result.data?.reason === "private"))) return null;
   if (result.login || [401, 403].includes(result.status)) throw new NeedsAuth("Sign in to Reddit to access this resource");
   if (result.status !== 200) throw new Error(`Reddit returned HTTP ${result.status}`);
+  if (result.data === undefined) throw new Error("Reddit returned a page instead of the requested JSON");
   return result.data;
 }
 
@@ -257,7 +260,7 @@ async function fetchItem({ page }: SyncContext, url: URL) {
   const link = redditLink(url);
   if (!link) return;
   await signedInUser(page);
-  const json = await readJSON(page, origin + link.path + ".json?raw_json=1&sr_detail=1&context=0&depth=1&limit=1", true);
+  const json = await readJSON(page, origin + link.path + ".json?raw_json=1&sr_detail=1&context=0&limit=500", true);
   if (json === null) return;
   // context=0 puts the requested comment at the top level. Reddit also returns "more" placeholders.
   const [posts, replies] = z.tuple([listing, comments]).parse(json);
@@ -275,7 +278,9 @@ async function fetchItem({ page }: SyncContext, url: URL) {
   }
   const result = item(entry);
   if (result.meta?.deleted || result.meta?.removed) return;
-  const loaded = discussion(conversation);
+  const text = result.text ? [result.text] : [];
+  const loaded = discussion(conversation, text);
+  result.text = text.join("\n\n");
   if (result.meta && loaded.length) result.meta.replies = loaded;
   return result;
 }
@@ -481,9 +486,10 @@ export default {
   fromUrl(url, page) {
     const link = redditLink(url);
     if (!link) return;
+    const challenge = /^(?:Reddit\s*[-–—]\s*)?Prove your humanity$/i.test(page.title.trim());
     const meta: Meta = { kind: link.externalId.startsWith("t1_") ? "comment" : "post", subreddit: link.subreddit ?? "",
-      markdown: page.description ?? "", removed: false, deleted: false, media: [] };
-    return { externalId: link.externalId, url: origin + link.path, title: page.title, author: page.author, text: meta.markdown, meta };
+      markdown: challenge ? "" : page.description ?? "", removed: false, deleted: false, media: [] };
+    return { externalId: link.externalId, url: origin + link.path, title: challenge ? undefined : page.title, author: challenge ? undefined : page.author, text: meta.markdown, meta };
   },
   // One column: community line, title, then text / media / link, then the counts.
   css: `

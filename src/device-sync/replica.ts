@@ -36,7 +36,7 @@ const displayKeys = new Set(
   index width height caption poster duration durationSeconds durationText count plays comments score
   channel channelId channelUrl channelHandle channelAvatar subscribersText viewCount viewCountText likeCount liked
   publishedText autoCaptions isShort isLive unavailable playlistPosition siteName favicon screenshotPending
-  subreddit subredditIcon postType markdown upvoteRatio commentCount awardCount flair background color nsfw
+  subreddit subredditIcon postType markdown bodyHtml upvoteRatio commentCount awardCount flair background color nsfw
   spoiler locked archived removed deleted link domain embedUrl parentPost permalink poll options totalVotes
   endsAt runs warning sensitive voters closed votes tag tags repo stars forks issues license
   topics pushedAt readme number state labels files code artist album genre year owner show listeners
