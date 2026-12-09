@@ -116,12 +116,6 @@ export function createWriter(db: Database, validate: (c: Change) => void, writeC
       }
       for (const tag of names(creating ? data.tags : data.addTags, "tags")) changes["tag:" + tag] = true;
       for (const tag of names(data.removeTags, "tags")) changes["tag:" + tag] = null;
-      const additions = creating && data.collection !== undefined ? [data.collection] : data.addCollections;
-      for (const collection of names(additions, "collections")) {
-        if (!live.get(owner, "collection", collection)) throw new WriteError(400, "Unknown collection");
-        changes["custom:" + collection] = true;
-      }
-      for (const collection of names(data.removeCollections, "collections")) changes["custom:" + collection] = null;
       if (data.note !== undefined) setText(fields, changes, "note", data.note, data.baseNote, creating);
     } else {
       if (data.revision !== undefined && data.revision !== existing.reduce((seq, r) => Math.max(seq, r.seq), 0))

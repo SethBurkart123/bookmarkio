@@ -49,9 +49,7 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
     if (!row) throw new WriteError(404,"Unknown bookmark");
     return rendered(row.detail,view);
   };
-  const named = db.query<{id:string;name:string}, [number,string]>(`SELECT a.id,n.value->>'$' name FROM changes a JOIN changes n USING(owner,entity,id)
-    WHERE a.owner=? AND a.entity=? AND a.field='$alive' AND a.value='true' AND n.field='name' ORDER BY name COLLATE NOCASE`);
-  const count = (owner: number, field: "scopes" | "tags" | "customCollections") =>
+  const count = (owner: number, field: "scopes" | "tags") =>
     db.query<{name:string;count:number},[number]>(`SELECT j.value name,count(*) count FROM library_items,json_each(summary,'$.${field}') j
     WHERE owner=? AND entity='bookmark' GROUP BY j.value ORDER BY name COLLATE NOCASE`).all(owner);
 
@@ -62,8 +60,8 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
   return async (owner: number, req: Request, url: URL) => {
     const [resource, raw, action, extra] = url.pathname.slice(5).split("/");
     if (extra !== undefined || (action && (resource !== "bookmarks" || req.method !== "POST" || !["clips","media"].includes(action)))) return;
-    if (!["bookmarks","facets","views","tags","collections","plugins","accounts","creators","search","auto-tags"].includes(resource ?? "")) return;
-    if (raw && !["bookmarks","views","collections","tags"].includes(resource!)) return;
+    if (!["bookmarks","facets","tags","plugins","accounts","creators","search","auto-tags"].includes(resource ?? "")) return;
+    if (raw && !["bookmarks","tags"].includes(resource!)) return;
     let id: string | undefined;
     try { id = raw && decodeURIComponent(raw); } catch { throw new WriteError(400,"Invalid URL encoding"); }
     const params = url.searchParams;
@@ -81,11 +79,6 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
         return json(items.map((row: {id:string;moments?:unknown}) => ({...bookmark(owner,row.id,"card"),moments:row.moments})),total);
       }
       if (id && resource !== "bookmarks") return;
-      if (resource === "views") return library.handle(owner,new URL("/v1/views",url));
-      if (resource === "collections") {
-        const counts = new Map(count(owner,"customCollections").map(r=>[r.name,r.count]));
-        return json(named.all(owner,"collection").map(r=>({...r,count:counts.get(r.id) ?? 0})));
-      }
       if (resource === "accounts") {
         const accounts = db.query<{id:string;plugin:string;count:number},[number,number]>(`WITH filings AS (
           SELECT l.id bookmark, json_extract(substr(f.field,8),'$[0]') account, json_extract(substr(f.field,8),'$[1]') plugin
@@ -124,25 +117,35 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
       if (resource === "search") return json({engines:[{id:"fulltext",name:"Full text",enabled:true,weight:1,values:{}}],rerankers:[],semantic:{models:[]}});
       return;
     }
-    if (resource === "views" || resource === "collections") {
-      const entity = resource === "views" ? "view" : "collection";
-      if (id && !live.get(owner,entity,id)) throw new WriteError(404,"Unknown " + entity);
-      if (req.method === "DELETE" && id) { change(owner,entity,id,{$alive:false}); return json({}); }
-      if ((req.method === "POST" && !id) || (req.method === "PATCH" && id)) {
-        const data = await body(req), key = id || crypto.randomUUID(), name = string(data.name,256);
-        const values: Fields = {$alive:true,name};
-        if (entity === "view" && !id) values.query = typeof data.query === "string" && data.query.length <= 8192 ? data.query : string(data.query,8192);
-        db.transaction(()=>change(owner,entity,key,values)).immediate();
-        return json(entity === "view" ? (await library.handle(owner,new URL("/v1/views",url))!.json()).find((v:{id:string})=>v.id===key) :
-          { id:key,name,count:count(owner,"customCollections").find(r=>r.name===key)?.count ?? 0 });
-      }
-    }
-    if (resource === "tags" && id && (req.method === "PUT" || req.method === "DELETE")) {
-      const data = req.method === "PUT" ? await body(req) : {};
+    if (resource === "tags" && id && ["PUT","PATCH","DELETE"].includes(req.method)) {
+      const data = req.method === "DELETE" ? {} : await body(req);
+      const source = string(id), target = req.method === "DELETE" ? undefined : req.method === "PATCH" ? string(data.name,256) : source;
+      const style: Fields = {};
+      for (const key of ["color","icon"]) if (key in data)
+        style[key] = data[key] === null ? null : string(data[key],128);
       db.transaction(()=>{
-        change(owner,"tag",string(id),{$alive:req.method==="PUT",...Object.fromEntries(["color","icon"].filter(k=>k in data).map(k=>[k,data[k] === null ? null : string(data[k],128)]))});
-        if (req.method === "DELETE") for (const row of db.query<{id:string},[number,string]>("SELECT id FROM changes WHERE owner=? AND entity='bookmark' AND field=? AND value='true'").all(owner,"tag:"+id))
-          change(owner,"bookmark",row.id,{["tag:"+id]:null});
+        if (req.method !== "PUT") {
+          const known = knownTags(owner);
+          const previous = known.filter(name=>name.toLowerCase() === source.toLowerCase());
+          if (!previous.length) throw new WriteError(404,"Unknown tag");
+          if (target && known.some(name=>!previous.includes(name) && name.toLowerCase() === target.toLowerCase()))
+            throw new WriteError(409,"A tag with that name already exists");
+          for (const old of previous) {
+            if (old === target) continue;
+            const updated: Fields = {["tag:"+old]:null};
+            if (target) {
+              updated["tag:"+target] = true;
+              const fields = db.query<{field:string;value:string},[number,string]>(
+                "SELECT field,value FROM changes WHERE owner=? AND entity='tag' AND id=? AND field IN ('color','icon')"
+              ).all(owner,old);
+              for (const field of fields) if (!(field.field in style)) style[field.field] = JSON.parse(field.value);
+            }
+            for (const row of db.query<{id:string},[number,string]>("SELECT id FROM changes WHERE owner=? AND entity='bookmark' AND field=? AND value='true'").all(owner,"tag:"+old))
+              change(owner,"bookmark",row.id,updated);
+            change(owner,"tag",old,{$alive:false,color:null,icon:null});
+          }
+        }
+        if (target) change(owner,"tag",target,{$alive:true,...style});
       }).immediate();
       return json({});
     }
@@ -181,7 +184,7 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
         savedAt:new Date().toISOString(),collections:[],tags:[],title:href.hostname,text:""}));
     }
     if (req.method === "POST" && !id) {
-      const {id:key} = await mutate(owner,"bookmark",null,{...data,addCollections:data.collections});
+      const {id:key} = await mutate(owner,"bookmark",null,data);
       return json(bookmark(owner,key));
     }
     if (req.method === "POST" && id === "bulk") {
@@ -197,11 +200,6 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
         const tags = data[key] ?? [];
         if (!Array.isArray(tags) || tags.length > 256) throw new WriteError(400,"Invalid tags");
         for (const tag of tags) values["tag:"+string(tag)] = value;
-      }
-      for (const [key,value] of [["removeCollection",null],["addCollection",true]] as const) if (data[key]) {
-        const collection = string(data[key]);
-        if (!live.get(owner,"collection",collection)) throw new WriteError(400,"Unknown collection");
-        values["custom:"+collection] = value;
       }
       if (!Object.keys(values).length) throw new WriteError(400,"Missing bookmark action");
       db.transaction(()=>{

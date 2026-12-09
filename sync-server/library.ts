@@ -1,7 +1,6 @@
 import { decode, excerpt, refs } from "./page-model";
 import type { Page, PageSummary } from "../src/contracts";
 import type { Database, SQLQueryBindings } from "bun:sqlite";
-import { viewParams } from "./view-query";
 import { textDocument } from "./text";
 
 type Fields = Record<string, unknown>;
@@ -50,9 +49,6 @@ export function createLibrary(db: Database) {
   const fields = db.query<{ field: string; value: string; seq: number }, [number, string, string]>(
     "SELECT field,value,seq FROM changes WHERE owner=? AND entity=? AND id=? ORDER BY field",
   );
-  const collectionRemoved = db.query(
-    "SELECT 1 FROM changes WHERE owner=? AND entity='collection' AND id=? AND field='$alive' AND value='false'",
-  );
   function document(owner: number, entity: string, id: string) {
     const rows = fields.all(owner, entity, id);
     const f: Fields = Object.fromEntries(rows.map((r) => [r.field, JSON.parse(r.value)]));
@@ -90,7 +86,6 @@ export function createLibrary(db: Database) {
       };
     }
     const tags = members(f, "tag:");
-    const customCollections = members(f, "custom:").filter((c) => !collectionRemoved.get(owner, c));
     const collections = new Set(members(f, "collection:"));
     const scopes = new Set<string>();
     for (const filing of members(f, "filing:")) {
@@ -132,7 +127,6 @@ export function createLibrary(db: Database) {
       thumbnail: attachments.find(a => a.type === "image" && a.href)?.href,
       tags,
       collections: [...collections],
-      customCollections,
     };
     const detail = {
       ...summary,
@@ -161,14 +155,9 @@ export function createLibrary(db: Database) {
     const last =
       db.query<{ seq: number | null }, [number]>("SELECT max(seq) AS seq FROM changes WHERE owner=?").get(owner)?.seq ?? 0;
     if (cursor === last) return;
-    const touched = db
-      .query<Key, [number, number, number, number, number]>(
-        `
-      SELECT entity,id FROM changes WHERE owner=? AND seq>? AND entity IN ('bookmark','page')
-      UNION SELECT 'bookmark',b.id FROM changes c JOIN changes b ON b.owner=c.owner AND b.entity='bookmark' AND b.field='custom:'||c.id
-      WHERE c.owner=? AND c.seq>? AND c.seq<=? AND c.entity='collection' AND c.field='$alive'`,
-      )
-      .all(owner, cursor, owner, cursor, last);
+    const touched = db.query<Key, [number,number]>(
+      "SELECT DISTINCT entity,id FROM changes WHERE owner=? AND seq>? AND entity IN ('bookmark','page')"
+    ).all(owner,cursor);
     for (const { entity, id } of touched) {
       const old = db
         .query<{ row: number; first_cue: number | null; last_cue: number | null }, [number, string, string]>(
@@ -224,7 +213,7 @@ export function createLibrary(db: Database) {
         where.push("instr(lower(summary->>'$.author'),lower(?))>0");
         args.push(p.get("authorHas"));
       }
-      for (const [key, field] of [["tag","tags"],["notTag","tags"],["customCollection","customCollections"]] as const) {
+      for (const [key, field] of [["tag","tags"],["notTag","tags"]] as const) {
         for (const value of p.getAll(key)) {
           where.push(`${key === "notTag" ? "NOT " : ""}EXISTS(SELECT 1 FROM json_each(summary,'$.${field}') WHERE value=?)`);
           args.push(value);
@@ -242,7 +231,7 @@ export function createLibrary(db: Database) {
       } else if (collection === "Downloaded") {
         where.push("EXISTS(SELECT 1 FROM json_each(summary,'$.scopes') WHERE value=(summary->>'$.plugin')||'/Downloaded')");
       } else if (collection) {
-        where.push("? IN (SELECT value FROM json_each(summary,'$.collections') UNION ALL SELECT value FROM json_each(summary,'$.customCollections'))");
+        where.push("? IN (SELECT value FROM json_each(summary,'$.collections'))");
         args.push(p.get("collection"));
       }
       for (const [key, field] of [["posted","createdAt"],["saved","savedAt"]] as const) {
@@ -282,6 +271,7 @@ export function createLibrary(db: Database) {
       total,
       items: rows.map((r) => {
         const item = JSON.parse(r.summary);
+        delete item.customCollections; // Cached summaries from earlier relay versions.
         if (terms && r.first_cue !== null)
           item.moments = db
             .query(
@@ -294,28 +284,9 @@ export function createLibrary(db: Database) {
   }
 
   function handle(owner: number, url: URL): Response | undefined {
-    const views = (id: string | null = null) => db.query<{id: string; name: string; query: string}, [number,string | null,string | null]>(
-      `SELECT a.id,n.value->>'$' AS name,q.value->>'$' AS query FROM changes a
-       JOIN changes n USING(owner,entity,id) JOIN changes q USING(owner,entity,id)
-       WHERE a.owner=? AND a.entity='view' AND a.field='$alive' AND a.value='true'
-       AND n.field='name' AND q.field='query' AND json_type(q.value)='text' AND json_type(n.value)='text'
-       AND (? IS NULL OR a.id=?) ORDER BY name COLLATE NOCASE,a.id`
-    ).all(owner,id,id);
-    if (url.pathname === "/v1/views") {
-      refresh.immediate(owner);
-      return json(views().map(v => ({ ...v, count: matches(owner, "bookmark", viewParams(v.query)).total })));
-    }
     const route = url.pathname.slice("/v1/library/".length);
     if (!url.pathname.startsWith("/v1/library/") || !["bookmarks", "pages", "bookmark", "page", "facets"].includes(route)) return;
     refresh.immediate(owner);
-    if (route === "bookmarks" && url.searchParams.has("view")) {
-      const [view] = views(url.searchParams.get("view"));
-      if (!view) return json({ error: "Unknown view" }, 404);
-      const params = viewParams(view.query);
-      if (!params.has("sort") && !params.get("q")) params.set("sort", "posted");
-      for (const key of ["offset","limit"]) if (url.searchParams.has(key)) params.set(key, url.searchParams.get(key)!);
-      return list(owner, "bookmark", params);
-    }
     if (route === "bookmarks" || route === "pages") return list(owner, route.slice(0, -1), url.searchParams);
     if (route !== "facets") {
       const item = document(owner, route, url.searchParams.get("id") ?? "");
@@ -335,15 +306,7 @@ export function createLibrary(db: Database) {
     const feed = values(
       "SELECT DISTINCT j.value FROM library_items,json_each(summary,'$.collections') j WHERE owner=? ORDER BY j.value",
     );
-    const collections = new Map(feed.map((name) => [name, { id: name, name, custom: false }]));
-    for (const { id, name } of db
-      .query<{ id: string; name: string }, [number]>(
-        `SELECT a.id,n.value->>'$' AS name FROM changes a JOIN changes n USING(owner,entity,id)
-      WHERE a.owner=? AND a.entity='collection' AND a.field='$alive' AND a.value='true' AND n.field='name' AND json_type(n.value)='text'`,
-      )
-      .all(owner))
-      collections.set(id, { id, name, custom: true });
-    return json({ plugins, tags, collections: [...collections.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+    return json({ plugins, tags, collections: feed.map(name => ({ id:name, name, custom:false })) });
   }
   function pageSummary(owner: number, { markdown, ...page }: Page, names = new Map<string, string>()) {
     const head = markdown.slice(0, 2000);

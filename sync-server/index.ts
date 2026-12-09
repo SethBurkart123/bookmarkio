@@ -54,11 +54,16 @@ type Change = { entity: string; id: string; field: string; stamp: string; value:
 const write = db.query(`INSERT INTO changes(owner,entity,id,field,value,stamp) VALUES(?,?,?,?,?,?)
   ON CONFLICT(owner,entity,id,field) DO UPDATE SET seq=excluded.seq,value=excluded.value,stamp=excluded.stamp
   WHERE excluded.stamp > changes.stamp`);
+function writeChange(owner: number, c: Change) {
+  const result = write.run(owner,c.entity,c.id,c.field,JSON.stringify(c.value),c.stamp);
+  if (result.changes && c.entity === "tag" && c.field === "$alive" && c.value === false)
+    db.query("DELETE FROM shares WHERE owner=? AND kind='tag' AND targetId=?").run(owner,c.id);
+}
 const read = db.query<{ seq: number; entity: string; id: string; field: string; value: string; stamp: string }, [number, number]>(
   "SELECT seq,entity,id,field,value,stamp FROM changes WHERE owner=? AND seq>? ORDER BY seq LIMIT 257",
 );
 const exchange = db.transaction((owner: number, cursor: number, changes: Change[]) => {
-  for (const c of changes) write.run(owner, c.entity, c.id, c.field, JSON.stringify(c.value), c.stamp);
+  for (const c of changes) writeChange(owner,c);
   const rows = read.iterate(owner, cursor);
   let more = false;
   let bytes = 0;
@@ -244,10 +249,10 @@ async function body(req: Request) {
 }
 const library = createLibrary(db);
 const events = hostedEvents(db, library);
-const mutate = createWriter(db, validate, (owner, c) => write.run(owner, c.entity, c.id, c.field, JSON.stringify(c.value), c.stamp));
+const mutate = createWriter(db, validate, writeChange);
 const hosted = hostedLibrary(db, library, mutate, (owner, change) => {
   validate(change);
-  write.run(owner, change.entity, change.id, change.field, JSON.stringify(change.value), change.stamp);
+  writeChange(owner,change);
 }, body);
 const pages = hostedPages(db, library, mutate, (owner, id) => {
   const { stamp } = db.query<{ stamp: string }, [number, string]>(
@@ -290,7 +295,7 @@ const server = Bun.serve({
       const accountRoute = ["/v1/account","/v1/password","/v1/billing/checkout","/v1/billing/portal"].includes(path);
       const resetRoute = ["/v1/password-reset/request","/v1/password-reset/confirm"].includes(path);
       const bearer = req.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1];
-      const browser = path.startsWith("/api/") || accountRoute || resetRoute || path === "/v1/views" || path.startsWith("/web/") || path.startsWith("/media/") || path.startsWith("/v1/library/") || path === "/v1/shares" || path.startsWith("/v1/shares/");
+      const browser = path.startsWith("/api/") || accountRoute || resetRoute || path.startsWith("/web/") || path.startsWith("/media/") || path.startsWith("/v1/library/") || path === "/v1/shares" || path.startsWith("/v1/shares/");
       if (browser && !safe && (!bearer || path.startsWith("/web/"))) {
         const nativeReset = resetRoute && !["origin","cookie","sec-fetch-site"].some(name => req.headers.has(name));
         if (!nativeReset && (req.headers.get("origin") !== browserOrigin(req) || req.headers.get("sec-fetch-site") === "cross-site"))
