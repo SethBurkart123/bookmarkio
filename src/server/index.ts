@@ -337,10 +337,14 @@ export function serve(deps: Deps, port = PORT) {
       const matches = c.req.header("If-None-Match")?.split(",").some((tag) => tag.trim() === "*" || tag.trim().replace(/^W\//, "") === version);
       if (matches) return new Response(null, { status: 304, headers });
     }
+    // An upload is stored by its hash; its bookmark keeps the name it was given, for the PDF viewer's title and a download.
+    const sha = file.slice(root.length + 1).match(new RegExp(`^${FILES}/([a-f0-9]{64})\\.[a-z0-9]+$`))?.[1];
+    const name = sha && store.bookmark(`${FILES}:${sha}`)?.meta.name;
+    const filename = typeof name === "string" ? `; filename*=UTF-8''${encodeURIComponent(name)}` : "";
     if (!PASSIVE.test(blob.type)) {
       headers.set("Content-Type", "application/octet-stream");
-      headers.set("Content-Disposition", "attachment");
-    }
+      headers.set("Content-Disposition", `attachment${filename}`);
+    } else if (filename) headers.set("Content-Disposition", `inline${filename}`);
     return new Response(blob, { headers }); // Bun answers Range requests for file bodies itself
   });
 
