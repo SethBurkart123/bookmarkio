@@ -440,10 +440,11 @@ const bookmarkMenu = menu({
       run(editor, range) {
         const chosen = typed?.editor === editor && typed.pos === range.from ? typed.display : undefined;
         // On a line of its own the mention offers its other displays; amid text it stays a mention.
+        const base = editor.state.doc;
         const $from = editor.state.doc.resolve(range.from);
         const alone = !$from.parent.textBetween(0, $from.parentOffset).trim() && !$from.parent.textBetween(editor.state.doc.resolve(range.to).parentOffset, $from.parent.content.size).trim();
         insertRef(editor, range, b.id, chosen ?? 0);
-        if (chosen === undefined && alone) offerDisplays(editor, range.from);
+        if (chosen === undefined && alone) offerDisplays(editor, base, range, b.id);
         typed = undefined;
       },
     }));

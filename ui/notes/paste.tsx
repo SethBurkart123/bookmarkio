@@ -1,6 +1,8 @@
 import { autoUpdate, computePosition, flip, offset, type Placement, type ReferenceElement, shift } from "@floating-ui/dom";
 import { Extension, type Editor as Tiptap } from "@tiptap/core";
-import { NodeSelection, Plugin as ProseMirrorPlugin, type Transaction } from "@tiptap/pm/state";
+import type { Range } from "@tiptap/core";
+import type { Node } from "@tiptap/pm/model";
+import { NodeSelection, Plugin as ProseMirrorPlugin, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ReactRenderer } from "@tiptap/react";
 import { BookmarkPlus, Check, ChevronDown, LinkIcon, type LucideIcon } from "lucide-react";
@@ -48,7 +50,7 @@ function popup(
   editor: Tiptap,
   anchor: ReferenceElement,
   placement: Placement,
-  menu: Pick<Props, "title" | "choices" | "checked" | "pick"> & { stay(transaction: Transaction): boolean },
+  menu: Pick<Props, "title" | "choices" | "checked" | "pick"> & { stay(transaction: Transaction): boolean; preview?(i: number): void; cancel?(): void },
 ) {
   active?.close();
   let props: Props = { ...menu, active: menu.checked ?? 0, hover: (i) => set({ active: i }) };
@@ -57,11 +59,11 @@ function popup(
   const renderer = new ReactRenderer(Menu, { editor, props, className: "fixed top-0 left-0 z-50 w-56" });
   const el = renderer.element as HTMLElement;
   document.body.append(el);
-  const stop = autoUpdate(anchor, el, () =>
+  const place = () =>
     void computePosition(anchor, el, { strategy: "fixed", placement, middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })] }).then(({ x, y }) =>
       Object.assign(el.style, { left: `${x}px`, top: `${y}px` }),
-    ),
-  );
+    );
+  const stop = autoUpdate(anchor, el, place);
 
   const track = ({ transaction }: { transaction: Transaction }) => menu.stay(transaction) || close();
   const close = () => {
@@ -75,14 +77,18 @@ function popup(
   const handle = {
     close,
     set,
+    place,
     busy: () => props.busy,
     key(event: KeyboardEvent) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const step = event.key === "ArrowDown" ? 1 : -1;
-        set({ active: (props.active + step + props.choices.length) % props.choices.length });
+        const next = (props.active + step + props.choices.length) % props.choices.length;
+        set({ active: next });
+        menu.preview?.(next);
       }
       else if (event.key === "Enter") props.pick(props.active);
       else {
+        if (event.key === "Escape") menu.cancel?.();
         close();
         // Esc only dismisses, and not the sheet around the editor too; any other key goes on into the document.
         if (event.key === "Escape") event.stopPropagation();
@@ -99,29 +105,64 @@ function popup(
 // URL leads, so Enter keeps the paste as it is; only "Save as bookmark" adds to the library.
 const PASTE_AS: Choice[] = [{ label: "URL", icon: LinkIcon }, ...DISPLAYS, { label: "Save as bookmark", icon: BookmarkPlus }];
 
-/** After a lone link is pasted, offers to turn it into a bookmark reference. Any other key, click or caret move dismisses it. */
+let previewing = false;
+
+/** The document as `base` was, with the bookmark `id` shown in display `display` in place of `range`; no id leaves `base`. The caret ends after it. */
+function preview(editor: Tiptap, base: Node, range: Range, id: string | undefined, display: number) {
+  previewing = true; // the menu's own edits must not close it
+  try {
+    const { doc, tr } = editor.state;
+    const start = base.content.findDiffStart(doc.content);
+    if (start !== null) {
+      const end = base.content.findDiffEnd(doc.content)!;
+      const overlap = start - Math.min(end.a, end.b);
+      tr.replace(start, end.b + Math.max(overlap, 0), base.slice(start, end.a + Math.max(overlap, 0)));
+    }
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, range.to)));
+    if (id) insertRef(editor, range, id, display);
+  } finally {
+    previewing = false;
+  }
+}
+
+/** The caret's line, where the menus hang from; it follows the caret as a preview moves it. */
+const caretAnchor = (editor: Tiptap) => ({ contextElement: editor.view.dom, getBoundingClientRect: () => rect(editor, editor.state.selection.from) });
+
+/** After a lone link is pasted, offers to turn it into a bookmark reference, shown as ↑↓ moves over it. Any other key, click or caret move dismisses it. */
 function open(editor: Tiptap, url: string, start: number) {
-  let from = start;
-  let to = start + url.length;
+  const base = editor.state.doc;
+  const range = { from: start, to: start + url.length };
+  let { from, to } = range;
+  let caret = to;
   const lookup = api("GET /api/bookmarks", { query: { url, limit: 1 } }).then(([b]) => (b?.url === url ? b.id : undefined));
-  lookup.catch(() => {});
-  const anchor = { contextElement: editor.view.dom, getBoundingClientRect: () => rect(editor, to) };
-  const menu = popup(editor, anchor, "bottom-start", {
+  let known: string | undefined;
+  lookup.then((id) => (known = id), () => {});
+  // Only a bookmark already in the library can be shown; "Save as bookmark" waits for Enter.
+  const show = (i: number) => {
+    preview(editor, base, range, i > 0 && i <= DISPLAYS.length ? known : undefined, i - 1);
+    caret = editor.state.selection.from;
+    menu.place();
+  };
+  const menu = popup(editor, caretAnchor(editor), "bottom-start", {
     title: "Paste as",
     choices: PASTE_AS,
     pick: (i) => void pick(i),
+    preview: show,
+    cancel: () => show(0),
     stay: ({ mapping, selection }) => {
+      if (previewing) return true;
       from = mapping.map(from, -1);
       to = mapping.map(to);
-      return selection.from === to && selection.empty;
+      return selection.from === caret && selection.empty;
     },
   });
 
   async function pick(i: number) {
-    if (!i) return menu.close();
+    if (!i) return show(0), menu.close();
     if (menu.busy() !== undefined) return;
-    menu.set({ busy: i });
     const save = i > DISPLAYS.length;
+    if (!save && known) return show(i), menu.close();
+    menu.set({ busy: i });
     const id = await lookup
       .catch(() => undefined)
       .then((found) => found ?? (save ? api("POST /api/bookmarks", { body: { url } }).then((b) => b.id) : undefined))
@@ -142,23 +183,22 @@ const rect = (editor: Tiptap, pos: number) => {
   return new DOMRect(left, top, 0, bottom - top);
 };
 
-/** After a bookmark is mentioned on a line of its own, offers its other displays; Enter on Mention or any other key keeps it. */
-export function offerDisplays(editor: Tiptap, at: number) {
-  let pos = at;
+/** After a bookmark is mentioned on a line of its own (`base` is the document before it went in, `range` what it replaced), offers its other displays, shown as ↑↓ moves over them; Enter keeps the one shown, Esc goes back to the mention. */
+export function offerDisplays(editor: Tiptap, base: Node, range: Range, id: string) {
   let caret = editor.state.selection.from;
-  const menu = popup(editor, { contextElement: editor.view.dom, getBoundingClientRect: () => rect(editor, caret) }, "bottom-start", {
+  const show = (i: number) => {
+    preview(editor, base, range, id, i);
+    caret = editor.state.selection.from;
+    menu.place();
+  };
+  const menu = popup(editor, caretAnchor(editor), "bottom-start", {
     title: "Show as",
     choices: DISPLAYS,
     checked: 0,
-    pick: (i) => {
-      menu.close();
-      if (i && displayOf(editor.state.doc.nodeAt(pos)) === 0) switchRef(editor, pos, i);
-    },
-    stay: ({ mapping, selection }) => {
-      pos = mapping.map(pos, -1);
-      caret = mapping.map(caret);
-      return selection.from === caret && selection.empty;
-    },
+    pick: (i) => (show(i), menu.close()),
+    preview: show,
+    cancel: () => show(0),
+    stay: ({ selection }) => previewing || (selection.from === caret && selection.empty),
   });
 }
 
