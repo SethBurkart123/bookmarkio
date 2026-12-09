@@ -6,7 +6,7 @@ import { thread as tree, threadCss } from "./shared/thread";
 const origin = "https://www.reddit.com";
 const loginUrl = origin + "/user/me/saved/";
 
-type Comment = { author?: string; url: string; markdown: string; bodyHtml?: string; replies: Comment[] };
+type Comment = { author?: string; avatarUrl?: string; url: string; markdown: string; bodyHtml?: string; replies: Comment[] };
 type Meta = {
   kind: "post" | "comment";
   subreddit: string;
@@ -44,7 +44,7 @@ const embed = z.object({
 });
 const record = z.object({
   name: z.string(), permalink: z.string().startsWith("/"), subreddit: z.string(),
-  title: str, author: str, created_utc: num, body: str, body_html: str, selftext: str, selftext_html: str,
+  title: str, author: str, author_fullname: str, created_utc: num, body: str, body_html: str, selftext: str, selftext_html: str,
   link_title: str, link_permalink: str, link_id: str, link_author: str, link_flair_text: str,
   link_flair_background_color: str, link_flair_text_color: str, subreddit_icon: str,
   sr_detail: z.object({ community_icon: str, icon_img: str }).nullish(),
@@ -88,14 +88,21 @@ const comments = z.object({
   }),
 });
 
-function discussion(list: z.infer<typeof comments>, text: string[]): Comment[] {
+function discussion(list: z.infer<typeof comments>, text: string[], authors: Map<string, Comment[]>): Comment[] {
   return list.data.children.flatMap((row) => {
     if (row.kind !== "t1") return [];
     const d = row.data;
     const body = d.body && !/^\[(deleted|removed)\]$/.test(d.body) ? d.body : undefined;
     if (body) text.push(body);
-    const replies = d.replies ? discussion(d.replies, text) : [];
-    return body ? [{ author: d.author ?? undefined, url: permalink(d.permalink), markdown: body, bodyHtml: d.body_html ?? undefined, replies }] : replies;
+    const replies = d.replies ? discussion(d.replies, text, authors) : [];
+    if (!body) return replies;
+    const comment: Comment = { author: d.author ?? undefined, url: permalink(d.permalink), markdown: body, bodyHtml: d.body_html ?? undefined, replies };
+    if (d.author_fullname && /^t2_[a-z0-9]+$/i.test(d.author_fullname)) {
+      const byAuthor = authors.get(d.author_fullname);
+      if (byAuthor) byAuthor.push(comment);
+      else authors.set(d.author_fullname, [comment]);
+    }
+    return [comment];
   });
 }
 
@@ -280,7 +287,20 @@ async function fetchItem({ page }: SyncContext, url: URL) {
   const result = item(entry);
   if (result.meta?.deleted || result.meta?.removed) return;
   const text = result.text ? [result.text] : [];
-  const loaded = discussion(conversation, text);
+  const authors = new Map<string, Comment[]>();
+  const loaded = discussion(conversation, text, authors);
+  const ids = [...authors.keys()];
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100);
+    try {
+      const profiles = z.record(z.string(), z.object({ profile_img: str })).parse(
+        await readJSON(page, origin + "/api/user_data_by_account_ids.json?raw_json=1&ids=" + batch.join(",")));
+      for (const id of batch) {
+        const avatarUrl = mediaUrl(profiles[id]?.profile_img);
+        if (avatarUrl) for (const comment of authors.get(id)!) comment.avatarUrl = avatarUrl;
+      }
+    } catch { break; } // Profiles are optional, including when Reddit rate-limits the lookup.
+  }
   result.text = text.join("\n\n");
   if (result.meta && loaded.length) result.meta.replies = loaded;
   return result;
@@ -595,7 +615,7 @@ ${threadCss}`,
       ${m.poll && poll(m.poll)}
       ${metrics(b, m, view)}
       ${view === "detail" && !!m.replies?.length && html`<section class="reddit-replies">
-        <h3>Comments</h3>${tree(m.replies, (c) => c.replies, reply)}
+        <h3>Comments</h3>${tree(m.replies, (c) => c.replies, reply, (c) => ({ name: named(c.author), avatar: c.avatarUrl }))}
       </section>`}
     </article>`;
   },

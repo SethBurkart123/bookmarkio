@@ -39,7 +39,7 @@ Rules: plugins run on a real person's account.
 - render builds with html\`\`: no scripts (use <details>, <video controls>, links). Prefix every CSS class with the plugin id.
 - To render comments, import thread and threadCss from "bookmarkest". Save every returned comment and its replies in item.meta.
   Include threadCss in the plugin's css and call thread(roots, c => c.replies ?? [], renderComment), where renderComment(c)
-  returns Html for a single author's byline and body. The shared renderer handles nesting, folding and showing more replies.
+  returns Html for a single author's byline and body. An optional fourth callback returns { name, avatar } for the author. The shared renderer handles nesting, folding and showing more replies.
   For rich bodies, import articleContent and renderArticle from "bookmarkest". articleContent(source, postUrl) parses Markdown
   (pass { html: true } for HTML). Save its content and attachments, then use renderArticle(content, attachments) in renderComment.
 

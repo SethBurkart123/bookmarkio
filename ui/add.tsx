@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 /** initial: a link to start with, one shared to the web app. */
 type Props = { open: boolean; onOpenChange(open: boolean): void; onSaved(bookmark: Bookmark): void; initial?: string };
-type Preview = { url: string; post?: RenderedBookmark & { claims?: Claim[] }; error?: string };
+type Preview = { url: string; post?: RenderedBookmark & { claims?: Claim[]; needsAuthenticatedPreview?: boolean }; error?: string };
 type Claim = { id: string; name: string; loginUrl?: string };
 
 export const link = (text: string) => (/^https?:\/\/\S+$/.test(text) ? text : undefined);
@@ -94,9 +94,9 @@ export function Add({ open, onOpenChange, onSaved, initial = "" }: Props) {
     let live = true; // only the newest link's answers are shown
     // The public page answers in about a second; the signed-in read replaces it if it lands within 20 s, and fails silently.
     const timer = setTimeout(async () => {
-      const until = Date.now() + 20_000;
+      let post: Preview["post"];
       try {
-        const post = await api("POST /api/bookmarks/preview", { body: { url, plugin, quick: true } });
+        post = await api("POST /api/bookmarks/preview", { body: { url, plugin, quick: true } });
         if (!live) return;
         setPreview({ url, post });
         if (!post.needsAuthenticatedPreview) return;
@@ -104,11 +104,12 @@ export function Add({ open, onOpenChange, onSaved, initial = "" }: Props) {
         if (!live) return;
         setPreview({ url, error: plain(e as Error) });
       }
-      if (Date.now() > until) return;
-      try {
-        const post = await api("POST /api/bookmarks/preview", { body: { url, plugin } });
-        if (live && Date.now() <= until) setPreview({ url, post });
-      } catch { /* Keep the public preview. */ }
+      // On failure or timeout the public preview stays, without its pending section.
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<never>((_, reject) => { deadline = setTimeout(reject, 20_000); });
+      const full = await Promise.race([api("POST /api/bookmarks/preview", { body: { url, plugin } }), late]).catch(() => post && { ...post, needsAuthenticatedPreview: undefined });
+      clearTimeout(deadline);
+      if (live && full) setPreview({ url, post: full });
     }, pasted.current ? 0 : 400);
     return () => {
       clearTimeout(timer);
@@ -238,14 +239,19 @@ export function Add({ open, onOpenChange, onSaved, initial = "" }: Props) {
                 <div className="reveal-swap">
                   {/* Shaped like a link card (site, title, description); only a video host gets the big media block. */}
                   <div className="flex flex-col gap-2.5" aria-busy aria-hidden>
-                    <Skeleton className="h-3.5 w-32" />
+                    <p className="truncate text-muted-foreground text-sm">{url!.split("/")[2]!.replace(/^www\./, "")}</p>
                     {VIDEO.test(url!) && <Skeleton className="aspect-video w-full rounded-xl" />}
                     <Skeleton className="h-5 w-11/12" />
                     <Skeleton className="h-5 w-2/3" />
                     <Skeleton className="mt-1 h-4 w-full" />
                     <Skeleton className="h-4 w-4/5" />
                   </div>
-                  {post && <PluginMarkup data-plugin={post.plugin} data-view="detail" className="plugin-body" html={post.html} />}
+                  {post && (
+                    <div className="flex flex-col gap-4">
+                      <PluginMarkup data-plugin={post.plugin} data-view="detail" className="plugin-body" html={post.html} />
+                      {post.needsAuthenticatedPreview && <Pending />}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -253,6 +259,17 @@ export function Add({ open, onOpenChange, onSaved, initial = "" }: Props) {
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The part of a post still being read through the signed-in account, under what has already arrived. */
+export function Pending() {
+  return (
+    <div className="reveal-items flex flex-col gap-2.5" aria-busy aria-label="Loading the rest of the post">
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-4/5" />
+      <Skeleton className="h-4 w-2/3" />
+    </div>
   );
 }
 

@@ -1,3 +1,4 @@
+import { Pending } from "./add.tsx";
 import { PluginMarkup } from "./plugin-markup";
 import { ArchiveIcon, ArrowUpRightIcon, CheckIcon, ChevronsRightIcon, FileSearchIcon, InboxIcon, LinkIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -215,6 +216,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
             ) : (
               <PluginMarkup data-plugin={b.plugin} ref={setBody} data-view="detail" data-id={b.id} className="plugin-body min-w-0" onClick={act} html={b.html} />
             )}
+            {b.loadingFullPost && <Pending />}
             {!!b.transcript?.length && <Transcript b={b} transcript={b.transcript} body={body} onSaved={saved} />}
           </div>
           <Players body={body} moments={moments} transcript={b.transcript} />

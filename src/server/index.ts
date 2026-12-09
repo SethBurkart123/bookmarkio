@@ -140,6 +140,8 @@ export async function edit(deps: Deps, id: string, patch: { tags?: string[]; add
 /** A pasted link's bookmark; a bad or unreachable link is the caller's error. */
 const link = (deps: Deps, url: string, preview = false, plugin?: string, quick?: boolean) => resolveLink(url, deps.access, preview, plugin, quick).catch(badRequest);
 
+const loadingFullPosts = new Set<string>();
+
 /**
  * Saves a pasted link (REST and MCP) like a synced item; an already saved link gains the tags (and note) and the Added collection.
  * Never waits on a signed-in read: without a recent one from a preview, the public page is saved and the read completes it in the background.
@@ -152,7 +154,15 @@ export async function add(deps: Deps, input: { url: string; plugin?: string; tag
   store.saveBookmark(b);
   void deps.media.save(b);
   const saved = await edit(deps, b.id, { addTags: input.tags, note: input.note });
-  if (unread) void refreshBookmark(deps, b.id).catch((e) => console.warn(`${b.plugin} could not read ${b.url}: ${message(e)}`));
+  if (unread && !loadingFullPosts.has(b.id)) {
+    loadingFullPosts.add(b.id);
+    void refreshBookmark(deps, b.id)
+      .catch((e) => console.warn(`${b.plugin} could not read ${b.url}: ${message(e)}`))
+      .finally(() => {
+        loadingFullPosts.delete(b.id);
+        emit({ type: "bookmark", id: b.id, accountId: b.accountId });
+      });
+  }
   return saved;
 }
 
@@ -606,7 +616,10 @@ export function serve(deps: Deps, port = PORT) {
 
   app.get("/api/bookmarks/:id", async (c) => {
     if (c.req.query("view") !== "card") enrichFirst(c.req.param("id"));
-    return c.json((await render([bookmark(c.req.param("id"))], c.req.query("view") === "card" ? "card" : "detail"))[0]);
+    const b = bookmark(c.req.param("id"));
+    const loadingFullPost = loadingFullPosts.has(b.id) || undefined;
+    const [rendered] = await render([b], c.req.query("view") === "card" ? "card" : "detail");
+    return c.json({ ...rendered, loadingFullPost });
   });
 
   app.patch("/api/bookmarks/:id", async (c) => {
@@ -712,13 +725,42 @@ export function serve(deps: Deps, port = PORT) {
     });
   });
 
-  /** Removes a tag from every post and forgets its style. */
-  app.delete("/api/tags/:name", async (c) => {
-    const key = c.req.param("name").toLowerCase();
-    const styles = store.setting<Record<string, TagStyle>>("tags", {});
-    store.setSetting("tags", Object.fromEntries(Object.entries(styles).filter(([name]) => name.toLowerCase() !== key)));
-    for (const { name } of store.tagCounts().filter((t) => t.name.toLowerCase() === key))
-      for (const b of store.bookmarks({ tag: name })) await edit(deps, b.id, { removeTags: [name] });
+  function changeTag(name: string, next?: string) {
+    const changed = db.transaction(() => {
+      const styles = store.setting<Record<string, TagStyle>>("tags", {});
+      const known = [...new Set([...store.tagCounts().map(t => t.name), ...Object.keys(styles)])];
+      const previous = known.filter(t => t.toLowerCase() === name.toLowerCase());
+      if (!previous.length) throw new HTTPException(404, { message: "Unknown tag" });
+      if (next && known.some(t => !previous.includes(t) && t.toLowerCase() === next.toLowerCase()))
+        throw new HTTPException(409, { message: "A tag with that name already exists" });
+      if (previous.length === 1 && previous[0] === next) return [];
+      const edits = new Map<string, Bookmark>();
+      for (const old of previous) {
+        for (const post of store.bookmarks({ tag: old })) edits.set(post.id, post);
+        if (next && Object.hasOwn(styles, old)) Object.defineProperty(styles, next, { value: styles[old], enumerable: true, configurable: true, writable: true });
+        if (old !== next) {
+          delete styles[old];
+          store.markTagDeleted(old);
+        }
+      }
+      store.setSetting("tags", styles);
+      for (const post of edits.values()) {
+        post.tags = [...new Set(post.tags.flatMap(t => previous.includes(t) ? next ? [next] : [] : [t]))];
+        store.saveBookmark(post);
+      }
+      return [...edits.values()];
+    }).immediate();
+    for (const b of changed) void deps.index.upsert(b);
+    emit({ type: "tags" });
+  }
+
+  app.patch("/api/tags/:id", async c => {
+    const { name } = await body(c, z.object({name: z.string().trim().min(1).max(256)}));
+    changeTag(c.req.param("id"), name);
+    return c.json({});
+  });
+  app.delete("/api/tags/:name", c => {
+    changeTag(c.req.param("name"));
     return c.json({});
   });
 

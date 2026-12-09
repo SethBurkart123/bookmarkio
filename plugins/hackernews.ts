@@ -170,7 +170,7 @@ ${threadCss}`,
       ${prose(m.paragraphs)}
       ${view === "detail" && m.poll && html`<ul class="hackernews-poll">${m.poll.map((o) => html`<li><span>${o.text}</span><b>${full.format(o.points)}</b></li>`)}</ul>`}
       ${metrics(b, m, view)}
-      ${view === "detail" && m.top.length > 0 && html`<section class="hackernews-comments">${thread(m.top, (c) => c.replies ?? (c.reply ? [c.reply] : []), entry)}</section>`}
+      ${view === "detail" && m.top.length > 0 && html`<section class="hackernews-comments">${thread(m.top, (c) => c.replies ?? (c.reply ? [c.reply] : []), entry, (c) => ({ name: c.author }))}</section>`}
     </article>`;
   },
 } satisfies Plugin;

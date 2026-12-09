@@ -379,8 +379,6 @@ export interface Sync {
 // ---- HTTP API: the server implements it, the UI consumes it ----
 
 export type AppEvent =
-  | { type: "views" }
-  | { type: "collections" }
   | { type: "tags" }
   | { type: "plugins" }
   | { type: "account"; account: Account }
@@ -390,10 +388,8 @@ export type AppEvent =
   | { type: "page"; page: PageSummary } // created or changed (title, icon, document, parent, position)
   | { type: "page.deleted"; ids: string[] }; // the page and every page under it
 
-export type RenderedBookmark = Bookmark & { html: string; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
-export type SmartView = { id: string; name: string; query: string; count: number };
-export type CustomCollection = { id: string; name: string; count: number };
-export type BulkEdit = { ids: string[]; addCollection?: string; removeCollection?: string; archived?: boolean; addTags?: string[]; removeTags?: string[]; delete?: boolean };
+export type RenderedBookmark = Bookmark & { html: string; loadingFullPost?: boolean; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
+export type BulkEdit = { ids: string[]; archived?: boolean; addTags?: string[]; removeTags?: string[]; delete?: boolean };
 export type BookmarkSort = "posted" | "saved" | "title" | "author";
 
 /** A note page. Pages nest to any depth through parentId. */
@@ -480,10 +476,10 @@ export type SyncAccount = {
 export type ShareOptions = { title?: string; description?: string; slug?: string; includeNotes?: boolean };
 export type ShareInput = ShareOptions & (
   | { kind?: "source"; plugin: string; collection: string }
-  | { kind: "custom" | "page"; targetId: string }
+  | { kind: "tag" | "page"; targetId: string }
 );
 export type CollectionShare = Required<ShareOptions> & {
-  id: string; url: string; kind: "source" | "custom" | "page"; plugin: string; collection: string; targetId: string;
+  id: string; url: string; kind: "source" | "tag" | "page"; plugin: string; collection: string; targetId: string;
 };
 
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp (Bearer key of a Connection). */
@@ -546,14 +542,6 @@ export interface Api {
    * (UTC), both included, either may be left out. media repeats: an attachment of any of these types.
    * The X-Total-Count header holds the number of matches before offset and limit. html is the card view.
    */
-  "GET /api/views": { out: SmartView[] };
-  "POST /api/views": { in: { name: string; query: string }; out: SmartView };
-  "PATCH /api/views/:id": { in: { name: string }; out: SmartView };
-  "DELETE /api/views/:id": {};
-  "GET /api/collections": { out: CustomCollection[] };
-  "POST /api/collections": { in: { name: string }; out: CustomCollection };
-  "PATCH /api/collections/:id": { in: { name: string }; out: CustomCollection };
-  "DELETE /api/collections/:id": {};
   /** Untagged bookmarks with the existing tag that fits each best. */
   "GET /api/auto-tags": { out: { id: string; title: string; tag: string; score: number }[] };
   "POST /api/auto-tags": { in: { suggestions: { id: string; tag: string }[] }; out: { applied: number } };
@@ -561,7 +549,7 @@ export interface Api {
   "DELETE /api/bookmarks/:id": {};
   "GET /api/bookmarks": {
     query: {
-      q?: string; customCollection?: string; status?: "inbox" | "archive"; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; author?: string;
+      q?: string; status?: "inbox" | "archive"; plugin?: string; collection?: string; scope?: string | string[]; tag?: string | string[]; url?: string; author?: string;
       notScope?: string | string[]; notTag?: string | string[]; authorHas?: string; posted?: string; saved?: string; media?: Attachment["type"] | Attachment["type"][];
       sort?: BookmarkSort; dir?: "asc" | "desc"; offset?: number; limit?: number;
     };
@@ -588,6 +576,7 @@ export interface Api {
   "GET /api/facets": { out: Facets };
   /** A key left out stays as it is; null clears it. The tag need not be on any bookmark yet. */
   "PUT /api/tags/:name": { in: { color?: TagColor | null; icon?: string | null }; out: {} };
+  "PATCH /api/tags/:id": { in: { name: string }; out: {} };
   "DELETE /api/tags/:name": {};
   "GET /api/media/policy": { out: MediaPolicy };
   "PUT /api/media/policy": { in: MediaPolicy; out: MediaPolicy };

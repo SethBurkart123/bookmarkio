@@ -131,7 +131,7 @@ ${threadCss}`,
       ${m.tags.length > 0 && html`<ul class="lobsters-tags">${m.tags.map((t) => html`<li>${t}</li>`)}</ul>`}
       ${prose(m.description)}
       ${metrics(b, m, view)}
-      ${view === "detail" && m.top.length > 0 && html`<section class="lobsters-comments">${thread(m.top, (c) => c.replies ?? (c.reply ? [c.reply] : []), comment)}</section>`}
+      ${view === "detail" && m.top.length > 0 && html`<section class="lobsters-comments">${thread(m.top, (c) => c.replies ?? (c.reply ? [c.reply] : []), comment, (c) => ({ name: c.author }))}</section>`}
     </article>`;
   },
 } satisfies Plugin;
