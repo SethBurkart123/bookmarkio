@@ -192,19 +192,16 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
   const media = b.attachments.find((a) => a.type !== "other");
   // A dead thumbnail leaves the row without one rather than showing a broken image.
   const [dead, setDead] = useState<string>();
-  const src = media && mediaSrc(media);
+  const doc = useMemo(() => new DOMParser().parseFromString(b.html, "text/html"), [b.html]);
+  // A video shows its poster from the card, never the file: a <video> here would draw the browser's own controls over the row.
+  const src = media?.type === "video" ? (doc.querySelector("video[poster]")?.getAttribute("poster") ?? doc.querySelector("[data-play] img")?.getAttribute("src")) : media && mediaSrc(media);
   const thumb = src !== dead && src;
   const date = b.createdAt ?? b.savedAt;
   // The plugin's own counts line from its card, as the grid's tiles read it (shortcut: copied from grid.tsx card(), fold into one export).
-  const metrics = useMemo(() => [...new DOMParser().parseFromString(b.html, "text/html").querySelectorAll(".metrics")].at(-1)?.outerHTML, [b.html]);
+  const metrics = [...doc.querySelectorAll(".metrics")].at(-1)?.outerHTML;
   return (
     <div className={ROW}>
-      {thumb &&
-        (media.type === "video" ? (
-          <video src={thumb} preload="metadata" muted className={THUMB} onError={() => setDead(thumb)} />
-        ) : (
-          <img src={thumb} alt="" className={THUMB} onError={() => setDead(thumb)} />
-        ))}
+      {thumb && <img src={thumb} alt="" className={THUMB} onError={() => setDead(thumb)} />}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="line-clamp-2 font-medium leading-5">{postLabel(b)}</span>
         {b.author && <span className="truncate text-muted-foreground text-sm">{oneLine(b.author)}</span>}
@@ -229,7 +226,6 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
   );
 }
 
-// A thumbnail video has no controls, so a click on it opens the post.
 const INTERACTIVE = "a, button, details, video[controls], audio, input, label";
 
 /** A plugin card clamped like a timeline row, with a fade marking the cut, and its dead images removed. */
