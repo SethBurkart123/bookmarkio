@@ -4,10 +4,11 @@ import { Node, type Extensions, type Range, type Editor as Tiptap } from "@tipta
 import { NodeSelection } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { BookmarkXIcon } from "lucide-react";
-import { type FC, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FC, type MouseEvent, type PointerEvent, type ReactElement, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { mediaSrc, type RenderedBookmark } from "../../src/contracts.ts";
-import { hideBroken } from "../add.tsx";
+import type { Meta } from "../../plugins/files.ts";
+import { type Attachment, mediaSrc, type RenderedBookmark } from "../../src/contracts.ts";
+import { fileIcon, hideBroken } from "../add.tsx";
 import { ago, api } from "../api.ts";
 import { Skeleton } from "../components/ui/skeleton.tsx";
 import type { Plugin } from "../feed.tsx";
@@ -22,7 +23,7 @@ import { offerDisplays, switchDisplay } from "./paste.tsx";
 
 // One fetch per bookmark however many references a page has. Only answers are kept: a failure is retried on the next mount.
 const bookmarks = new Map<string, Promise<RenderedBookmark | null | "failed">>();
-function bookmark(id: string) {
+export function bookmark(id: string) {
   if (id.length > 512) return Promise.resolve(null);
   let b = bookmarks.get(id);
   if (!b) {
@@ -67,7 +68,7 @@ function useBookmark(id: string) {
 }
 
 const oneLine = (text = "") => text.replace(/\s+/g, " ").trim();
-const host = (url: string) => URL.parse(url)?.hostname.replace(/^www\./, "") ?? url;
+const host = (url: string) => URL.parse(url)?.hostname.replace(/^www\./, "") ?? ""; // an uploaded file's /media path is no site
 /** What identifies the post: its title, else its text. */
 const postLabel = (b: RenderedBookmark) => oneLine(b.title) || oneLine(b.text) || host(b.url);
 const openPost = (id: string) => dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: id }));
@@ -125,10 +126,12 @@ function MentionLabel({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
   const title = clip(postLabel(b), 60);
   const word = author ? "" : (title.split(" ")[0] ?? "");
   const underline = "font-medium underline decoration-border underline-offset-4";
+  const icon = "mr-1.5 inline-grid size-[1.1em] rounded-[3px] align-[-0.15em]";
+  const File = b.plugin === "files" && fileIcon(String(b.meta.type));
   return (
     <>
       <span className="whitespace-nowrap">
-        <PlatformIcon plugin={plugin} className="mr-1.5 inline-grid size-[1.1em] rounded-[3px] align-[-0.15em]" />
+        {File ? <File className={cn(icon, "text-muted-foreground")} /> : <PlatformIcon plugin={plugin} className={icon} />}
         {author ? <span className="text-muted-foreground">{author}</span> : <span className={underline}>{word}</span>}
       </span>
       {author && " "}
@@ -185,7 +188,8 @@ function Mention({ node }: ReactNodeViewProps) {
 }
 
 const ROW = "flex h-[5.625rem] items-center gap-4";
-const THUMB = "h-full w-40 shrink-0 rounded-lg bg-muted object-cover outline outline-border -outline-offset-1";
+// Fits the box whole: a portrait page shows narrower, never cropped.
+const THUMB = "max-h-full max-w-40 shrink-0 rounded-lg bg-muted outline outline-border -outline-offset-1";
 
 /** Every plugin gets the same row from its generic fields: thumbnail, title, author, then its own counts line (else the host) and when. */
 function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
@@ -239,11 +243,81 @@ function fitCard(el: HTMLDivElement) {
   };
 }
 
-function Embed({ node }: ReactNodeViewProps) {
+const MEDIA = "block w-full rounded-lg";
+
+/** An uploaded file itself, bare, for its full view: undefined when it has nothing to show but its tile. */
+function fileMedia(b: RenderedBookmark) {
+  const [file, preview] = b.attachments as [Attachment, Attachment?];
+  const { name, type, preview: size } = b.meta as Meta;
+  const src = mediaSrc(file);
+  const poster = preview && mediaSrc(preview);
+  if (file.type === "image") return <img src={src} alt="" className={MEDIA} />;
+  if (file.type === "video") return <video src={src} poster={poster} controls preload="metadata" className={cn(MEDIA, "bg-muted")} />;
+  if (type.startsWith("audio/")) return <audio src={src} controls preload="metadata" className="block w-full" />;
+  // Just the pages, no viewer chrome; as tall as the first page at this width, so one page fits and the rest scrolls inside.
+  if (type === "application/pdf") return <iframe src={`${src}#toolbar=0`} title={name} className={cn(MEDIA, "bg-muted")} style={{ aspectRatio: size ? `${size[0]} / ${size[1]}` : "8.5 / 11" }} />;
+  if (poster) return <img src={poster} alt="" className={MEDIA} />;
+  if (b.text) return <div className="line-clamp-8 whitespace-pre-wrap rounded-lg bg-muted px-4 py-3 text-sm">{b.text.slice(0, 1000)}</div>;
+}
+
+/** A file in full view: bare in the column, its edge handles resizing it about its centre from 80px to the column's width. */
+function Resizable({ node, selected, updateAttributes, children }: ReactNodeViewProps & { children: ReactElement }) {
+  const [width, setWidth] = useState<number>();
+  const drag = useRef<{ x: number; w: number; max: number; side: number }>(undefined);
+  const grab = (e: PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault(); // no text selection, and ProseMirror never sees the press
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const box = e.currentTarget.closest<HTMLElement>("[data-ref]")!;
+    drag.current = { x: e.clientX, w: box.offsetWidth, max: box.parentElement!.clientWidth, side: e.currentTarget.dataset.side === "left" ? -1 : 1 };
+  };
+  const move = (e: PointerEvent) => {
+    const d = drag.current;
+    if (d) setWidth(Math.round(Math.min(d.max, Math.max(80, d.w + 2 * d.side * (e.clientX - d.x)))));
+  };
+  const drop = () => {
+    if (width) updateAttributes({ width });
+    drag.current = undefined;
+    setWidth(undefined);
+  };
+  const handle = "absolute inset-y-0 flex w-5 cursor-ew-resize items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 group-data-selected:opacity-100 group-data-resizing:opacity-100";
+  return (
+    <NodeViewWrapper
+      data-ref
+      data-drag-handle
+      contentEditable={false}
+      data-selected={(selected && width === undefined) || undefined}
+      data-resizing={width !== undefined || undefined}
+      // A picture keeps its own width until resized; everything else spans the column.
+      className={cn(
+        "group relative mx-auto my-2 max-w-full cursor-pointer select-none rounded-lg data-selected:outline-2 data-selected:outline-ring data-selected:outline-offset-2",
+        children.type === "img" ? "w-fit" : "w-full",
+      )}
+      style={{ width: width ?? node.attrs.width ?? undefined }}
+      onClick={(e: MouseEvent) => !(e.target as Element).closest(INTERACTIVE) && openPost(node.attrs.id)}
+    >
+      {children}
+      {/* Not direct children: a selected reference's buttons take its fill. */}
+      <div className="contents">
+        {(["left", "right"] as const).map((side) => (
+          <button key={side} type="button" tabIndex={-1} aria-label="Resize" data-side={side}
+            className={cn(handle, side === "left" ? "-left-2.5" : "-right-2.5")}
+            onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
+            <span className="h-12 max-h-1/2 w-1.5 rounded-full bg-white shadow-sm ring-1 ring-black/20" />
+          </button>
+        ))}
+      </div>
+    </NodeViewWrapper>
+  );
+}
+
+function Embed(props: ReactNodeViewProps) {
+  const { node } = props;
   const ref = useBookmark(node.attrs.id);
   const found = ref && ref !== "failed" ? ref : undefined;
   const gone = ref !== undefined && !found;
   const compact = node.attrs.view === "compact";
+  const media = found?.b.plugin === "files" && !compact ? fileMedia(found.b) : undefined;
+  if (media) return <Resizable {...props}>{media}</Resizable>;
   return (
     <NodeViewWrapper
       data-ref
@@ -352,12 +426,12 @@ function decode(id: string) {
   }
 }
 
-/** A node written in markdown as `${syntax}<id>]]`, or `${syntax}<id>|compact]]` for a compact view; a block one only when it stands alone on its line. */
+/** A node written in markdown as `${syntax}<id>]]`, `${syntax}<id>|compact]]` for a compact view, or `${syntax}<id>|480]]` for a width; a block one only when it stands alone on its line. */
 function reference(name: string, syntax: string, block: boolean, view: FC<ReactNodeViewProps>, open: (id: string) => void) {
   const attr = `data-${name.toLowerCase()}`;
   const tag = block ? "div" : "span";
   const escaped = syntax.replace(/[![\]]/g, "\\$&");
-  const pattern = new RegExp(`^${escaped}([^\\]\\s|]+)(\\|compact)?\\]\\]${block ? "[^\\S\\n]*(?:\\n+|$)" : ""}`);
+  const pattern = new RegExp(`^${escaped}([^\\]\\s|]+)(?:\\|(compact|\\d+))?\\]\\]${block ? "[^\\S\\n]*(?:\\n+|$)" : ""}`);
   const start = block ? new RegExp(`^${escaped}`, "m") : undefined;
   return Node.create({
     name,
@@ -383,11 +457,11 @@ function reference(name: string, syntax: string, block: boolean, view: FC<ReactN
       start: (src: string) => (start ? src.search(start) : src.indexOf(syntax)),
       tokenize: (src: string) => {
         const m = pattern.exec(src);
-        return m ? { type: name, raw: m[0], id: m[1], view: m[2] && "compact" } : undefined;
+        return m ? { type: name, raw: m[0], id: m[1], suffix: m[2] } : undefined;
       },
     },
-    parseMarkdown: (token) => ({ type: name, attrs: { id: decode(token.id), view: token.view } }),
-    renderMarkdown: (node) => `${syntax}${encode(node.attrs?.id ?? "")}${node.attrs?.view === "compact" ? "|compact" : ""}]]`,
+    parseMarkdown: (token) => ({ type: name, attrs: { id: decode(token.id), view: token.suffix === "compact" ? "compact" : undefined, width: Number(token.suffix) || null } }),
+    renderMarkdown: (node) => `${syntax}${encode(node.attrs?.id ?? "")}${node.attrs?.view === "compact" ? "|compact" : node.attrs?.width ? `|${node.attrs.width}` : ""}]]`,
   });
 }
 
@@ -456,7 +530,11 @@ export const references: Extensions = [
   reference("bookmarkMention", "[[bookmark:", false, Mention, openPost),
   reference("bookmarkEmbed", "![[bookmark:", true, Embed, openPost).extend({
     addAttributes() {
-      return { ...this.parent?.(), view: { default: "card", parseHTML: (el) => el.getAttribute("data-view") ?? "card", renderHTML: (a) => ({ "data-view": a.view }) } };
+      return {
+        ...this.parent?.(),
+        view: { default: "card", parseHTML: (el) => el.getAttribute("data-view") ?? "card", renderHTML: (a) => ({ "data-view": a.view }) },
+        width: { default: null, parseHTML: (el) => Number(el.getAttribute("data-width")) || null, renderHTML: (a) => (a.width ? { "data-width": a.width } : {}) },
+      };
     },
   }),
   reference("pageLink", "[[page:", true, PageLink, openPage),

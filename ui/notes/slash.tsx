@@ -1,11 +1,12 @@
 import type { ChainedCommands } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
-import { Code, FileText, Heading1, Heading2, Heading3, List, ListOrdered, ListTodo, Minus, Quote, Type } from "lucide-react";
+import { Code, FileText, Heading1, Heading2, Heading3, List, ListOrdered, ListTodo, Minus, Paperclip, Quote, Table, Type } from "lucide-react";
 import { api } from "../api.ts";
 import { DISPLAYS } from "./display.tsx";
 import { type MenuItem, menu } from "./menu.tsx";
 import { openPage } from "./pages.ts";
 import { pickBookmark } from "./references.tsx";
+import { pickFiles } from "./upload.tsx";
 
 const SUGGESTED = "Suggested";
 const BASIC = "Basic blocks";
@@ -40,6 +41,7 @@ const BLOCKS = [
   block("Quote", <Quote />, ">", ["blockquote", "citation"], (c) => c.setBlockquote()),
   block("Divider", <Minus />, "---", ["hr", "rule", "line", "separator"], (c) => c.setHorizontalRule()),
   block("Code block", <Code />, "```", ["code", "pre", "snippet"], (c) => c.setCodeBlock()),
+  block("Table", <Table />, undefined, ["grid", "sheet", "spreadsheet", "columns"], (c) => c.insertTable()),
 ];
 
 /** One row per display: each opens the "@" search, and the bookmark picked there is shown in that display. */
@@ -68,6 +70,20 @@ const page = (parentId: string, pageId: () => string | undefined) => ({
   } satisfies MenuItem,
 });
 
+const FILE = {
+  aliases: ["image", "upload", "photo", "picture", "attachment", "media"],
+  item: {
+    key: "file",
+    group: SUGGESTED,
+    label: "File",
+    icon: <Paperclip />,
+    run: (editor, range) => {
+      editor.chain().focus().deleteRange(range).run();
+      pickFiles(editor);
+    },
+  } satisfies MenuItem,
+};
+
 /** The "/" menu. pageId is read when the menu opens, so it follows the page the editor shows; none means no "Page" item. */
 export const slash = (pageId: () => string | undefined) =>
   menu({
@@ -77,7 +93,7 @@ export const slash = (pageId: () => string | undefined) =>
     items: (query) => {
       const id = pageId();
       const q = query.toLowerCase();
-      return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), ...BLOCKS]
+      return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), FILE, ...BLOCKS]
         .filter(({ item, aliases }) => [item.label, ...aliases].some((s) => s.toLowerCase().includes(q)))
         .map(({ item }) => item);
     },

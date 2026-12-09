@@ -1,7 +1,7 @@
 import type { Access, Media, SearchIndex } from "./contracts";
 import { merge, readHandoff } from "./links";
 import { readPdf, savedPdf } from "./media/pdf";
-import { capturePreview } from "./media/preview";
+import { capturePreview, quickLook } from "./media/preview";
 import { loadPlugins } from "./plugins";
 import { store, subscribe } from "./store";
 
@@ -56,7 +56,7 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
             if (next.attachments.some(a => !a.path)) void media?.save(next);
             await index.upsert(next);
           } else {
-            const patch = pdf ? { pdf: await readPdf(pdf) } : await plugin.enrich!(b, () => capturePreview(access, b));
+            const patch = pdf ? { pdf: await readPdf(pdf) } : await plugin.enrich!(b, () => b.plugin === "files" ? quickLook(b) : capturePreview(access, b));
             if (!patch) continue;
             const now = store.bookmark(id);
             if (now && (!pdf || savedPdf(now) === pdf)) {

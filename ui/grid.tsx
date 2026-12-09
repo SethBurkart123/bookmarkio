@@ -35,7 +35,7 @@ export function card(b: RenderedBookmark) {
   const img = doc.querySelector("img:not([class])");
   const ratio = Number(img?.getAttribute("height")) / Number(img?.getAttribute("width")) || 9 / 16;
   c = {
-    src: img?.getAttribute("src") ?? undefined,
+    src: img?.getAttribute("src") ?? doc.querySelector("video[poster]")?.getAttribute("poster") ?? undefined,
     ratio: Math.min(Math.max(ratio, 1 / 2), 4 / 3), // 2:1 to 3:4, so one tall picture cannot own a column
     duration: [...(img?.parentElement?.children ?? [])].map((el) => el.textContent!.trim()).find((t) => DURATION.test(t)),
     // The shallowest one is the post's own; replies and quotes inside the card can carry theirs.

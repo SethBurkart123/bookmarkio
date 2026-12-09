@@ -27,11 +27,11 @@ const plain = (e: Error) =>
   e instanceof TypeError || /\bE[A-Z]{4,}\b/.test(e.message) || /could not reach|unable to connect|fetch failed|timed? ?out/i.test(e.message)
     ? "Couldn't reach that page"
     : e.message;
-const fileIcon = ({ type }: File) =>
+export const fileIcon = (type: string) =>
   type.startsWith("image/") ? ImageIcon : type.startsWith("audio/") ? MusicIcon : type.startsWith("video/") ? VideoIcon : type === "application/pdf" || type.startsWith("text/") ? FileTextIcon : FileIcon;
 
 /** POST /api/files through XHR, the one browser API that reports upload progress (0 to 1). */
-function upload(files: File[], onProgress: (done: number) => void) {
+export function upload(files: File[], onProgress: (done: number) => void) {
   return new Promise<Bookmark[]>((resolve, reject) => {
     const form = new FormData();
     for (const file of files) form.append("file", file);
@@ -214,7 +214,7 @@ export function Add({ open, onOpenChange, onSaved, initial = "" }: Props) {
               {files.length > 0 ? (
                 <div className="flex flex-col gap-3">
                   {files.map((file, i) => {
-                    const Icon = fileIcon(file);
+                    const Icon = fileIcon(file.type);
                     return (
                       <div key={i} className="flex items-center gap-3">
                         {thumbs[i] ? (

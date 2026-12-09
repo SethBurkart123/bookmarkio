@@ -42,7 +42,7 @@ ${href ? `<a class="open" href="${esc(href)}" aria-label="${esc(`${clip(item.tit
 }
 
 // ---- Markdown: a deliberate subset. Input is escaped piecewise; only these constructs emit tags.
-const REF = /(!?)\[\[(item|creator|page|bookmark):([^\]|]+)(?:\|compact)?\]\]/;
+const REF = /(!?)\[\[(item|creator|page|bookmark):([^\]|]+)(?:\|(?:compact|\d+))?\]\]/;
 const INLINE = new RegExp(
   [/`([^`]+)`/, /!\[([^\]]*)\]\((?:[^()\s]|\([^()\s]*\))*\)/, /\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/, /\*\*(.+?)\*\*/, /(?<![\w*])[*_](?![\s*_])(.+?)(?<!\s)[*_](?![\w*])/, REF, /<(https?:\/\/[^>\s]+)>/]
     .map((r) => r.source).join("|"), "g");

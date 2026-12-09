@@ -7,6 +7,7 @@ import {
   ChevronUpIcon,
   ClockIcon,
   DownloadIcon,
+  FileIcon,
   GlobeIcon,
   HeartIcon,
   InboxIcon,
@@ -247,7 +248,8 @@ export function faviconOf(plugin: Plugin) {
 /** The platform's favicon with its initial behind it for when that fails to load; a globe for the plain web. */
 export function PlatformIcon({ plugin, className }: { plugin: Plugin; className?: string }) {
   const favicon = faviconOf(plugin);
-  if (!favicon) return <GlobeIcon className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
+  const Fallback = plugin.id === "files" ? FileIcon : GlobeIcon;
+  if (!favicon) return <Fallback className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
   return (
     <span aria-hidden className={cn("relative grid size-4 shrink-0 place-items-center rounded-sm bg-muted font-medium text-[10px] text-muted-foreground uppercase", className)}>
       {plugin.name[0]}
