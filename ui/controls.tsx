@@ -3,6 +3,7 @@ import { Trash2Icon } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import type { MediaPolicy, SettingField, Settings } from "../src/contracts.ts";
+import { useCaps, type ActionId } from "./shortcuts.ts";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/fluid/select";
 import {
   AlertDialog,
@@ -115,7 +116,7 @@ export function IconButton({ label, children, ...props }: { label: string; child
  * A quiet delete button that asks first; window.confirm is not reliable inside the desktop webview.
  * If onConfirm returns a promise, the dialog stays open with a spinner until it settles.
  */
-export function Confirm({ label, question, description, onConfirm }: { label: string; question: string; description?: string; onConfirm(): void | Promise<unknown> }) {
+export function Confirm({ label, action, question, description, onConfirm }: { label: string; action?: ActionId; question: string; description?: string; onConfirm(): void | Promise<unknown> }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const confirm = () => {
@@ -128,7 +129,7 @@ export function Confirm({ label, question, description, onConfirm }: { label: st
   const trigger: ReactElement = <Button variant="ghost" size="icon-compact" className="hover:text-destructive-foreground" aria-label={label} />;
   return (
     <AlertDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
-      <Tooltip content={label}>
+      <Tooltip content={label} shortcut={useCaps(action, true)}>
         <AlertDialogTrigger render={trigger}>
           <Trash2Icon />
         </AlertDialogTrigger>

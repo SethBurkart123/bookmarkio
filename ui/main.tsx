@@ -21,6 +21,7 @@ import { created, NEW, usePages } from "./notes/pages.ts";
 import { Pane } from "./notes/pane.tsx";
 import { NotesTree } from "./notes/tree.tsx";
 import { Settings } from "./settings.tsx";
+import { useAction } from "./shortcuts.ts";
 import { Syncing } from "./syncing.tsx";
 import { useDeviceSync } from "./devices.tsx";
 import { Palette } from "./palette.tsx";
@@ -67,7 +68,7 @@ function App() {
   const name = page ? pages?.find((p) => p.id === page)?.title : filters.map(label).filter(Boolean).join(", ");
   useEffect(() => void (document.title = name || "Bookmarkio"), [name]);
   const [adding, setAdding] = useState(!!shared);
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, toggleSidebar } = useSidebar();
   // A new selection starts over: the page and the open post close.
   const pickFilters = (next: Single[]) => navigate({ filters: next, page: undefined, post: undefined });
   // A sidebar row replaces the whole selection.
@@ -116,6 +117,12 @@ function App() {
     navigate({ settings: section });
     setOpenMobile(false);
   };
+
+  const views = ["feed", "table", "grid"] as const;
+  useAction("settings", () => openSettings());
+  useAction("keys", () => openSettings("keyboard"));
+  useAction("sidebar", toggleSidebar);
+  useAction("view", !page || browsing ? () => navigate({ view: views[(views.indexOf(view) + 1) % views.length] }) : undefined);
 
   const loadFacets = () => api("GET /api/facets").then(setFacets);
   useEffect(() => {

@@ -5,6 +5,7 @@ import type { Account, Api, Bookmark, BulkEdit, Facets, RenderedBookmark } from 
 import { api, totals } from "./api.ts";
 import { Actions, applyEdit, rowId } from "./bulk.tsx";
 import { typing } from "./keys.ts";
+import { useAction } from "./shortcuts.ts";
 import { Detail, IconButton } from "./detail.tsx";
 import { importBookmarks } from "./integrations.tsx";
 import { PlatformIcon } from "./filters.tsx";
@@ -151,8 +152,7 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
       if (e.key === "Escape" && picked.size) {
         if (e.defaultPrevented || el.closest("[role=menu]")) return;
         setPicked(new Set());
-      } else if (e.key === "x" && selected && !el.closest("tr[data-row-id]")) pick(selected); // a table row's X is the table's own
-      else if (e.key === "Escape") {
+      } else if (e.key === "Escape") {
         // From the pane too: the post closes and its row takes the keys back.
         if (pane.current?.contains(el)) row(selected)?.focus({ preventScroll: true }) ?? el.blur();
         leave({ post: undefined });
@@ -164,17 +164,20 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
         if (!wide) setSheet(true);
         else if (id === selected) pane.current?.focus();
         else focusPane.current = true;
-      } else if (e.key === "t" && selected) {
-        // The picker of whatever holds focus: the pane's, else the selected row's own.
-        const pick = pane.current?.contains(el) ? document.getElementById("tags") : row(selected)?.querySelector<HTMLElement>('[aria-label="Add tag"]');
-        pick?.click();
-      } else if (e.key === "n" && selected) click(selected, "note");
-      else return;
+      } else return;
       e.preventDefault();
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, [selected, sheet, wide, picked, t.items]);
+  // Picked posts have the selection bar's lists; otherwise the open post's picker (tags: the pane's when focus is there, else the selected row's own).
+  const inBar = (list: string) => document.querySelector<HTMLElement>(`[aria-label="Selected posts"] [data-list="${list}"]`);
+  const post = t.items.find((b) => b.id === selected);
+  useAction("select", selected ? () => !document.activeElement?.closest("tr[data-row-id]") && pick(selected) : undefined); // a table row's X is the table's own
+  useAction("tag", selected || picked.size ? () => (picked.size ? inBar("Tag") : pane.current?.contains(document.activeElement) ? document.getElementById("tags") : row(selected)?.querySelector<HTMLElement>('[aria-label="Add tag"]'))?.click() : undefined);
+  useAction("collection", selected || picked.size ? () => (picked.size ? inBar("Collection") : document.getElementById("collections"))?.click() : undefined);
+  useAction("note", selected ? () => click(selected, "note") : undefined);
+  useAction("open", post ? () => window.open(post.url, "_blank", "noreferrer") : undefined);
   // The pane mounts with the selection, so Enter's focus waits for it.
   useEffect(() => {
     if (focusPane.current) pane.current?.focus();
@@ -557,12 +560,11 @@ function Timeline({ t, edits, selected, picked, marks, column, platform, onSelec
   keys.current = (e) => {
     const el = e.target as HTMLElement;
     const step = STEPS[e.key];
-    if ((!step && e.key !== "o") || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+    if (!step || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
     const inList = el === document.body || scroller.current!.contains(el);
     if (e.key.startsWith("Arrow") && !inList) return; // arrows scroll the reading pane when focus is there
     const i = t.items.findIndex((b) => b.id === selected);
     e.preventDefault();
-    if (!step) return void (i >= 0 && Object.assign(document.createElement("a"), { href: t.items[i]!.url, target: "_blank", rel: "noreferrer" }).click());
     const j = Math.min(Math.max(i + step, 0), t.items.length - 1);
     if (j < 0) return;
     const s = scroller.current!;

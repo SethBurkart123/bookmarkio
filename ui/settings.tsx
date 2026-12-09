@@ -1,9 +1,10 @@
-import { BotIcon, ChevronLeftIcon, HardDriveIcon, MonitorSmartphoneIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { BotIcon, ChevronLeftIcon, HardDriveIcon, KeyboardIcon, MonitorSmartphoneIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { Connections } from "./connections.tsx";
 import { Devices, HostedAccount } from "./devices.tsx";
+import { Keyboard } from "./keyboard.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { cue, Platform, type Plugin, type Update } from "./integrations.tsx";
 import { EngineIcon, EnginePane, engineCue, SearchPane, useSearch } from "./search.tsx";
@@ -27,7 +28,7 @@ const note = (e: Event) => {
 addEventListener("pointerdown", note, true);
 addEventListener("keydown", note, true);
 
-/** Search, platforms and storage in one dialog; `section` (a plugin id, "search", "storage" or "add") picks the pane it opens on. */
+/** Search, platforms, keys and storage in one dialog; `section` (a plugin id, "search", "keyboard", "storage" or "add") picks the pane it opens on. */
 export function Settings({ open, onOpenChange, ...props }: Props & { open: boolean; onOpenChange(open: boolean): void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -96,6 +97,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
             {row("storage", <HardDriveIcon />, "Storage")}
             {row("connections", <BotIcon />, "AI connections")}
             {row("devices", <MonitorSmartphoneIcon />, "Devices")}
+            {row("keyboard", <KeyboardIcon />, "Keyboard")}
           </div>
           <div className="grid grid-cols-1 gap-0.5">
             <Heading>Search</Heading>
@@ -151,6 +153,9 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         </TabsPanel>
         <TabsPanel value="devices" className={PANEL}>
           <Devices plugins={plugins} />
+        </TabsPanel>
+        <TabsPanel value="keyboard" className={PANEL}>
+          <Keyboard />
         </TabsPanel>
         <TabsPanel value="storage" className={PANEL}>
           <Storage accounts={accounts} plugins={plugins} />

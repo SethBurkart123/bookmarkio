@@ -65,9 +65,9 @@ export function CollectionItems({ checked, except, onPick }: { checked?(id: stri
 export function CollectionPicker({ value, onAdd, onRemove, onMove }: { value: string[]; onAdd(id: string): void; onRemove(id: string): void; onMove(from: string, to: string): void }) {
   const mine = useCollections().filter((c) => value.includes(c.id));
   const trigger: ReactElement = mine.length ? (
-    <Button variant="ghost" size="icon-xs" className="rounded-full text-muted-foreground" aria-label="Add to collection" />
+    <Button id="collections" variant="ghost" size="icon-xs" className="rounded-full text-muted-foreground" aria-label="Add to collection" />
   ) : (
-    <Button variant="ghost" size="compact" leadingIcon={PlusIcon} className="-ms-2 rounded-full text-muted-foreground" />
+    <Button id="collections" variant="ghost" size="compact" leadingIcon={PlusIcon} className="-ms-2 rounded-full text-muted-foreground" />
   );
   return (
     <div className="flex flex-wrap items-center gap-1.5">

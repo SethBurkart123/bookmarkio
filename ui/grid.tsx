@@ -155,12 +155,11 @@ export function BookmarkGrid({ t, edits, selected, picked, marks, platform, onSe
   keys.current = (e) => {
     const el = e.target as HTMLElement;
     const arrow = ARROWS[e.key];
-    if (!(arrow || e.key === "j" || e.key === "k" || e.key === "o") || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+    if (!(arrow || e.key === "j" || e.key === "k") || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
     const inGrid = el === document.body || scroller.current!.contains(el);
     if (arrow && !inGrid) return; // arrows scroll the reading pane when focus is there
     e.preventDefault();
     const i = data.findIndex((b) => b.id === selected);
-    if (e.key === "o") return void (i >= 0 && Object.assign(document.createElement("a"), { href: data[i]!.url, target: "_blank", rel: "noreferrer" }).click());
     const j = i < 0 ? 0 : arrow ? near(i, arrow) : Math.min(Math.max(i + (e.key === "j" ? 1 : -1), 0), data.length - 1);
     if (!data[j]) return;
     virtual.scrollToIndex(j);

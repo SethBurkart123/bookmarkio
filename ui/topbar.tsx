@@ -2,7 +2,7 @@ import { FileTextIcon, LayoutGridIcon, LayoutListIcon, SearchIcon, Table2Icon } 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Facets, PageSummary, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
-import { typing } from "./keys.ts";
+import { useAction, useCaps } from "./shortcuts.ts";
 import type { Plugin } from "./feed.tsx";
 import { TileSize } from "./grid.tsx";
 import { collectionIcon, combine, ownCollections, PlatformIcon, type Single } from "./filters.tsx";
@@ -24,7 +24,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { SidebarTrigger, useSidebar } from "@/components/fluid/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipGroup } from "@/components/fluid/tooltip";
-import { KeyCap } from "@/lib/key-cap";
+import { KeyCaps } from "@/lib/key-cap";
 
 export type View = "feed" | "table" | "grid";
 type Entry = { key: string; icon: ReactNode; label: string; note?: string; end?: ReactNode; run(): void };
@@ -67,21 +67,13 @@ export function TopBar({ facets, plugins, filters: picked, onFilters, bar, view,
   const query = text.trim();
   const needle = query.toLowerCase();
 
+  const searchKeys = useCaps("search");
+  // The field sits behind an open dialog's backdrop.
+  useAction("search", () => void (document.querySelector("[role=dialog], [role=alertdialog]") || input.current?.select()));
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector("[role=dialog], [role=alertdialog]")) return; // the field sits behind an open dialog's backdrop
-      const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !typing(e);
-      if (!plain || e.key !== "/") return;
-      input.current?.select();
-      e.preventDefault();
-    };
     const onResults = (e: Event) => setResults((e as CustomEvent<Results>).detail);
-    addEventListener("keydown", onKey);
     addEventListener("bookmarkest:results", onResults);
-    return () => {
-      removeEventListener("keydown", onKey);
-      removeEventListener("bookmarkest:results", onResults);
-    };
+    return () => removeEventListener("bookmarkest:results", onResults);
   }, []);
 
   // Back and Forward bring their search back into the field.
@@ -219,7 +211,7 @@ export function TopBar({ facets, plugins, filters: picked, onFilters, bar, view,
             {results?.query ? (
               results.loading ? <Spinner className="size-4 text-muted-foreground" /> : count(results.count)
             ) : (
-              <KeyCap className="group-focus-within/field:hidden">/</KeyCap>
+              <KeyCaps keys={searchKeys} className="group-focus-within/field:hidden" />
             )}
           </label>
           <AutocompletePopup anchor={box} sideOffset={6} className="w-(--anchor-width) rounded-xl *:min-w-0">

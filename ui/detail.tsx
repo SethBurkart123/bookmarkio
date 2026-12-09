@@ -13,6 +13,7 @@ import { Backlinks } from "./notes/backlinks.tsx";
 import { Note } from "./notes/note.tsx";
 import { Players } from "./player.tsx";
 import { Reader } from "./reader.tsx";
+import { useAction, useCaps, type ActionId } from "./shortcuts.ts";
 import { PILL, TagPicker } from "./tags.tsx";
 import { Button } from "@/components/fluid/button";
 import { Tooltip, TooltipGroup } from "@/components/fluid/tooltip";
@@ -80,6 +81,11 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
   }, [reach, shown]);
   useEffect(() => edit && setB((prev) => (prev?.id === edit.id ? { ...prev, ...edit } : prev)), [edit]);
 
+  // Hooks sit above the early returns: copy and loadFull are defined below, and only called once the post has loaded.
+  const canLoad = !!b && !!platform(b.plugin).canFetch && !!b.partial;
+  useAction("copy", b ? () => void copy() : undefined);
+  useAction("reload", canLoad ? () => void loadFull() : undefined);
+
   const close = (
     <IconButton label="Close" onClick={onClose}>
       <ChevronsRightIcon />
@@ -142,6 +148,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
       .finally(() => setReloading((r) => (r === at ? undefined : r)));
   };
   const site = platform(b.plugin);
+  const loadFull = () => reload().catch((e: Error) => void (showing.current === b.id && toastManager.add({ type: "error", title: e.message })));
   // A plugin's <button data-action> (see Plugin.render): busy while it loads, replaced with the post when it arrives,
   // the reason beside it when it fails. The plugin's HTML is not React's, so the button is changed in place.
   const act = (e: React.MouseEvent) => {
@@ -180,23 +187,21 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
         <span className="ms-auto flex gap-1">
           <TooltipGroup>
             {retry}
-            {site.canFetch && b.partial && (
-              <IconButton label={site.full ? `Load full post: ${site.full.join(", ")}` : "Load full post"} disabled={reloading === b.id}
-                onClick={() => reload().catch((e: Error) => void (showing.current === b.id && toastManager.add({ type: "error", title: e.message })))}
-              >
+            {canLoad && (
+              <IconButton label={site.full ? `Load full post: ${site.full.join(", ")}` : "Load full post"} action="reload" disabled={reloading === b.id} onClick={loadFull}>
                 <RefreshCwIcon className={cn(reloading === b.id && "animate-spin")} />
               </IconButton>
             )}
-            <IconButton label={b.archived ? "Move to Inbox" : "Archive"} onClick={() => change({ archived: !b.archived })}>
+            <IconButton label={b.archived ? "Move to Inbox" : "Archive"} action="archive" onClick={() => change({ archived: !b.archived })}>
               {b.archived ? <InboxIcon /> : <ArchiveIcon />}
             </IconButton>
-            <IconButton label="Open original" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
+            <IconButton label="Open original" action="open" render={<a href={b.url} target="_blank" rel="noreferrer" />}>
               <ArrowUpRightIcon />
             </IconButton>
-            <IconButton label="Copy link" onClick={copy}>
+            <IconButton label="Copy link" action="copy" onClick={copy}>
               <SwapIcon from={LinkIcon} to={CheckIcon} copied={copied} />
             </IconButton>
-            <Confirm label="Delete" question="Delete this post?" description="Its tags and notes go with it." onConfirm={() => bulk({ ids: [b.id], delete: true })} />
+            <Confirm label="Delete" action="delete" question="Delete this post?" description="Its tags and notes go with it." onConfirm={() => bulk({ ids: [b.id], delete: true })} />
           </TooltipGroup>
         </span>
       </Bar>
@@ -258,9 +263,9 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function IconButton({ label, ...props }: { label: string } & React.ComponentProps<typeof Button>) {
+export function IconButton({ label, action, ...props }: { label: string; action?: ActionId } & React.ComponentProps<typeof Button>) {
   return (
-    <Tooltip content={label}>
+    <Tooltip content={label} shortcut={useCaps(action, true)}>
       <Button variant="ghost" size="icon-compact" className="rounded-full" aria-label={label} {...props} />
     </Tooltip>
   );

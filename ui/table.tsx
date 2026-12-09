@@ -216,12 +216,10 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
   keys.current = (e) => {
     const el = e.target as HTMLElement;
     const step = STEPS[e.key];
-    if ((!step && e.key !== "o") || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+    if (!step || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
     if (el.closest("tr[data-row-id]")) return; // a focused row's keys are the table's own: arrows move its focus, which the open post follows
     if (e.key.startsWith("Arrow") && el !== document.body && !box.current!.contains(el)) return; // arrows scroll the reading pane when focus is there
     e.preventDefault();
-    const open = data.find((b) => b.id === selected);
-    if (!step) return void (open && Object.assign(document.createElement("a"), { href: open.url, target: "_blank", rel: "noreferrer" }).click());
     const j = Math.min(Math.max(data.findIndex((b) => b.id === selected) + step, 0), data.length - 1);
     const v = viewport();
     if (j < 0 || !v) return;

@@ -1,11 +1,11 @@
 import { ArchiveIcon, CircleCheckIcon, FolderInputIcon, InboxIcon, LibraryIcon, TagIcon, Trash2Icon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { useState, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import type { Bookmark, BulkEdit } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { CollectionItems, loadCollections, PickItems } from "./collections.tsx";
 import { ConfirmPopup } from "./controls.tsx";
 import { IconButton } from "./detail.tsx";
-import { typing } from "./keys.ts";
+import { useAction, useCaps } from "./shortcuts.ts";
 import type { Tag } from "./tags.tsx";
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/fluid/button";
@@ -52,7 +52,7 @@ type Props = {
   children: ReactElement<HTMLAttributes<HTMLElement>>;
 };
 
-/** What can be done to posts: the right-click menu on a row, the bar over a selection, and their keys (E archives, Delete deletes). */
+/** What can be done to posts: the right-click menu on a row, the bar over a selection, and the keys for archiving and deleting them. */
 export function Actions({ get, picked, onPick, selected, from, tags, children }: Props) {
   const [aimed, setAimed] = useState<string[]>([]);
   const [deleting, setDeleting] = useState<string[]>();
@@ -61,20 +61,10 @@ export function Actions({ get, picked, onPick, selected, from, tags, children }:
   const current = () => (shown.length ? shown : selected ? [selected] : []);
   const archive = (ids: string[]) => void bulk({ ids, archived: !posts(ids).every((b) => b.archived) });
 
-  const keys = useRef<(e: KeyboardEvent) => void>(null);
-  keys.current = (e) => {
-    if (typing(e) || e.altKey || (e.target as Element).closest?.("[role=menu]")) return;
-    const ids = current();
-    if (e.key === "e" && !e.metaKey && !e.ctrlKey && ids.length) archive(ids);
-    else if ((e.key === "Delete" || e.key === "Backspace") && ids.length) setDeleting(ids);
-    else return;
-    e.preventDefault();
-  };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => keys.current!(e);
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, []);
+  const ids = current();
+  useAction("archive", ids.length ? () => archive(ids) : undefined);
+  useAction("delete", ids.length ? () => setDeleting(ids) : undefined);
+  const select = useCaps("select");
 
   // A right-click on a picked row acts on every picked one; on any other row, on that row alone.
   const aim = (e: { target: EventTarget }) => {
@@ -92,7 +82,7 @@ export function Actions({ get, picked, onPick, selected, from, tags, children }:
           onKeyDown={(e) => (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && aim(e)}
         />
         <ContextMenuContent className="w-56">
-          {one && <MenuItem index={0} icon={CircleCheckIcon} label={picked.has(one) ? "Deselect" : "Select"} shortcut="X" onSelect={() => onPick(picked.has(one) ? shown.filter((id) => id !== one) : [...shown, one])} />}
+          {one && <MenuItem index={0} icon={CircleCheckIcon} label={picked.has(one) ? "Deselect" : "Select"} shortcut={select} onSelect={() => onPick(picked.has(one) ? shown.filter((id) => id !== one) : [...shown, one])} />}
           <Menu ids={aimed} posts={posts(aimed)} from={from} tags={tags} first={one ? 1 : 0} sub onArchive={() => archive(aimed)} onDelete={() => setDeleting(aimed)} />
         </ContextMenuContent>
       </ContextMenu>
@@ -143,12 +133,14 @@ function Menu({ ids, posts, from, tags, sub, first = 0, onArchive, onDelete }: M
   ];
   if (from) lists.push([FolderInputIcon, "Move to", <CollectionItems except={from} onPick={(c) => edit({ addCollection: c, removeCollection: from })} />]);
   const archiveLabel = archived ? "Move to Inbox" : "Archive";
+  const [archiveKeys, deleteKeys] = [useCaps("archive"), useCaps("delete")];
+  const listKeys: Record<string, readonly string[]> = { Tag: useCaps("tag"), Collection: useCaps("collection") };
   const ArchiveGlyph = archived ? InboxIcon : ArchiveIcon;
 
   if (sub)
     return (
       <>
-        <MenuItem index={first} icon={ArchiveGlyph} label={archiveLabel} shortcut="E" onSelect={onArchive} />
+        <MenuItem index={first} icon={ArchiveGlyph} label={archiveLabel} shortcut={archiveKeys} onSelect={onArchive} />
         {lists.map(([icon, label, items, toggles], i) => (
           <DropdownSub key={label}>
             <DropdownSubTrigger index={first + 1 + i} icon={icon} label={label} />
@@ -158,23 +150,23 @@ function Menu({ ids, posts, from, tags, sub, first = 0, onArchive, onDelete }: M
           </DropdownSub>
         ))}
         <DropdownSeparator />
-        <MenuItem index={first + 1 + lists.length} icon={Trash2Icon} label="Delete" destructive shortcut="⌫" onSelect={onDelete} />
+        <MenuItem index={first + 1 + lists.length} icon={Trash2Icon} label="Delete" destructive shortcut={deleteKeys} onSelect={onDelete} />
       </>
     );
   return (
     <>
       {lists.map(([icon, label, items, toggles]) => (
         <DropdownMenu key={label}>
-          <DropdownTrigger render={<Button variant="ghost" size="compact" leadingIcon={icon} className="rounded-full" />}><span className="max-sm:sr-only">{label}</span></DropdownTrigger>
+          <DropdownTrigger render={<Button variant="ghost" size="compact" leadingIcon={icon} className="rounded-full" shortcut={listKeys[label]} data-list={label} />}><span className="max-sm:sr-only">{label}</span></DropdownTrigger>
           <DropdownContent side="top" className="w-60" checkedIndices={toggles}>
             {items}
           </DropdownContent>
         </DropdownMenu>
       ))}
-      <Button variant="ghost" size="compact" leadingIcon={ArchiveGlyph} className="rounded-full" onClick={onArchive}>
+      <Button variant="ghost" size="compact" leadingIcon={ArchiveGlyph} className="rounded-full" shortcut={archiveKeys} onClick={onArchive}>
         <span className="max-sm:sr-only">{archiveLabel}</span>
       </Button>
-      <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="rounded-full hover:text-destructive-foreground" onClick={onDelete}>
+      <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="rounded-full hover:text-destructive-foreground" shortcut={deleteKeys} onClick={onDelete}>
         <span className="max-sm:sr-only">Delete</span>
       </Button>
     </>
