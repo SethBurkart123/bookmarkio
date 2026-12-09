@@ -144,7 +144,7 @@ export function CollectionsGroup({ selected, onPick }: { selected?: string; onPi
           <PlusIcon />
         </Button>
       </div>
-      <SidebarMenu className="gap-0">
+      <SidebarMenu className="gap-0 empty:hidden">
         {list.map((c) =>
           naming === c.id ? (
             field(c)

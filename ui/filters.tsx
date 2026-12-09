@@ -146,6 +146,7 @@ export function Filters({ facets, filter, onFilter, accounts = [], plugins = [],
       {children}
       <CollectionsGroup selected={at({ customCollection: filter.customCollection }) ? filter.customCollection : undefined} onPick={(id) => pick(id ? { customCollection: id } : {})} />
       <SidebarGroup>
+        <SidebarGroupLabel>Platforms</SidebarGroupLabel>
         <SidebarMenu className="gap-0">
           {facets.plugins.map((p) => {
             const pressed = at({ plugin: p.id });

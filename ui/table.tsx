@@ -7,7 +7,7 @@ import { PlatformIcon } from "./filters.tsx";
 import { card, date } from "./grid.tsx";
 import { TagPill } from "./tags.tsx";
 import { typing } from "./keys.ts";
-import { DataTable, DataTableViewOptions, ROW_HEIGHT, useDataTable, type ColumnDef, type DataTableInstance } from "@/components/fluid/data-table";
+import { DataTable, DataTableViewOptions, ROW_HEIGHT, selectColumn, useDataTable, type ColumnDef, type DataTableInstance } from "@/components/fluid/data-table";
 import { cn } from "@/lib/utils";
 
 const NEAR_END = 1200; // px from the bottom at which the next page loads
@@ -39,21 +39,23 @@ const DATE: Partial<ColumnDef<RenderedBookmark>> = {
 const ordered = (order: ColumnOrderState, ids: string[]) => ids.reduce((o, id, i) => (o.includes(id) ? o : o.toSpliced(o.indexOf(ids[i - 1]!) + 1, 0, id)), order);
 
 /** The library as rows, a sibling of the feed's Timeline: the same loaded items, selection and paging. */
-export function BookmarkTable({ t, edits, selected, picked, marks, platform, onSelect, onClick, onTag, sort, onSort, children }: TimelineProps) {
+export function BookmarkTable({ t, edits, selected, picked, marks, platform, onSelect, onPick, onClick, onTag, sort, onSort, children }: TimelineProps) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Infinity);
   const [layout] = useState(savedLayout);
   const [hidden, setHidden] = useState<VisibilityState>({ saved: false, ...layout.hidden });
   const bar = useContext(FilterBar)!;
-  const data = useMemo(() => t.items.map((b) => (edits[b.id] ? { ...b, ...edits[b.id] } : b)), [t.items, edits]);
+  // The open row is a copy, so it and the one just closed redraw to move the mark.
+  const data = useMemo(() => t.items.map((b) => (edits[b.id] || b.id === selected ? { ...b, ...edits[b.id] } : b)), [t.items, edits, selected]);
   // Cells read these through a ref, so the columns stay the same objects and the table keeps its layout across renders.
-  const live = useRef({ platform, marks, onTag });
-  live.current = { platform, marks, onTag };
+  const live = useRef({ platform, marks, onTag, selected });
+  live.current = { platform, marks, onTag, selected };
   // A header renders with TanStack's own table; the menus need useDataTable's, which adds filters and wrapping.
   const view = useRef<DataTableInstance<RenderedBookmark>>(null);
 
   const columns = useMemo<ColumnDef<RenderedBookmark>[]>(
     () => [
+      selectColumn<RenderedBookmark>(),
       {
         id: "platform",
         header: () => null,
@@ -76,6 +78,7 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
           const src = card(row.original).src;
           return (
             <span className="flex items-center gap-2.5">
+              {row.id === live.current.selected && <i data-open hidden />}
               {src && <img src={src} alt="" loading="lazy" decoding="async" className="h-5 w-8 shrink-0 rounded-sm bg-muted object-cover outline outline-border -outline-offset-1" />}
               <Text>{getValue() as string}</Text>
             </span>
@@ -144,6 +147,9 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
 
   const auto = Object.fromEntries(DROPS.filter(([, below]) => width < below).map(([id]) => [id, false]));
   const sorting = [{ id: sort.sort ?? "posted", desc: sort.dir !== "asc" }]; // the server's default: newest posted first
+  // One click can change the selection twice (its box, then the shift-click's range): each change starts from the last one's result, not from the render's.
+  const picks = useRef<Record<string, boolean>>({});
+  picks.current = Object.fromEntries([...picked].map((id) => [id, true]));
   const own = useDataTable({
     data,
     columns,
@@ -153,7 +159,6 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
     manualSorting: true,
     manualFiltering: true,
     enableSortingRemoval: true,
-    enableMultiRowSelection: false,
     defaultColumn: { enableColumnFilter: false },
     initialState: {
       columnOrder: ordered(layout.order ?? [], columns.map((c) => c.id!)),
@@ -161,10 +166,15 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
       columnPinning: layout.pinning ?? { left: [], right: [] },
     },
     state: {
-      // The open row and the picked ones share the selected fill.
-      rowSelection: Object.fromEntries([...picked, ...(selected ? [selected] : [])].map((id) => [id, true])),
+      rowSelection: picks.current,
       columnVisibility: { ...auto, ...hidden, platform: !!platform },
       sorting,
+    },
+    // The table's boxes, keys and select-all say which rows are picked; the feed's selection holds them.
+    onRowSelectionChange: (next) => {
+      const before = picks.current;
+      const now = (picks.current = typeof next === "function" ? next(before) : next);
+      for (const id of new Set([...Object.keys(before), ...Object.keys(now)])) if (!!now[id] !== !!before[id]) onPick(id);
     },
     onSortingChange: (next) => {
       const [by] = typeof next === "function" ? next(sorting) : next;
@@ -207,6 +217,7 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
     const el = e.target as HTMLElement;
     const step = STEPS[e.key];
     if ((!step && e.key !== "o") || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+    if (el.closest("tr[data-row-id]")) return; // a focused row's keys are the table's own: arrows move its focus, which the open post follows
     if (e.key.startsWith("Arrow") && el !== document.body && !box.current!.contains(el)) return; // arrows scroll the reading pane when focus is there
     e.preventDefault();
     const open = data.find((b) => b.id === selected);
@@ -238,11 +249,18 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
     <div
       ref={box}
       onScrollCapture={loadNear}
+      // With a post open, the row the keys reach is the one open: one place, not a focus and a selection moving apart.
+      onFocusCapture={(e) => {
+        const id = e.target instanceof HTMLTableRowElement ? e.target.dataset.rowId : undefined;
+        if (id && selected && id !== selected) onSelect(id);
+      }}
       className={cn(
         "flex h-full min-w-0 flex-col",
         // The feed's row marks: the sidebar's selected surface, and half of it on hover; square, like the feed's rows.
         "[&_[data-slot=selection-fill]]:rounded-none! [&_[data-slot=selection-fill]]:bg-sidebar-accent",
         "[&_.table-row-highlight]:rounded-none! [&_.table-row-highlight]:bg-sidebar-accent/50",
+        // The open post's row, which is not a picked one: the same surface, with no box checked.
+        "[&_tr:has([data-open])]:bg-sidebar-accent",
         // The fills spring to a new width when the table narrows; held to the box, they can't overflow it for those frames
         // (the scroll area would keep a sideways scrollbar from them).
         "[&_[data-slot=selection-fill]]:max-w-full [&_.table-row-highlight]:max-w-full",

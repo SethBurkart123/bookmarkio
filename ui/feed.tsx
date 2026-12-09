@@ -1,6 +1,6 @@
 import { PluginMarkup } from "./plugin-markup";
 import { AppWindowIcon, ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, FileUpIcon, LibraryIcon, LinkIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useContext, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { Account, Api, Bookmark, BulkEdit, Facets, RenderedBookmark } from "../src/contracts.ts";
 import { api, totals } from "./api.ts";
 import { Actions, applyEdit, rowId } from "./bulk.tsx";
@@ -10,12 +10,15 @@ import { importBookmarks } from "./integrations.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { BookmarkGrid } from "./grid.tsx";
 import { runtime } from "./runtime.ts";
+import { FilterBar } from "./filterbar.tsx";
 import { BookmarkTable } from "./table.tsx";
 import type { View } from "./topbar.tsx";
 import { leave, navigate, useNav } from "./url.ts";
 import { TagPicker, TagPill, type Tag } from "./tags.tsx";
 import { Button } from "@/components/fluid/button";
+import { DataTableFilterChips } from "@/components/fluid/data-table";
 import { Card } from "@/components/fluid/card";
+import { Checkbox } from "@/components/fluid/checkbox";
 import { DropdownContent, DropdownMenu, DropdownSeparator, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
 import { KeyCap } from "@/lib/key-cap";
@@ -32,7 +35,7 @@ const MATCHES = 200; // the server ranks at most this many search results, so th
 const ESTIMATE = 240; // px, a row's height until it has been measured
 const OVERSCAN = 1200; // px rendered, and loaded, beyond the viewport
 // Clicks on these inside a row do their own thing instead of opening the post.
-const INTERACTIVE = "a, button, details, video, audio, input, textarea, select, label";
+const INTERACTIVE = "a, button, [role=checkbox], details, video, audio, input, textarea, select, label";
 const STEPS: Record<string, number> = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 };
 const number = new Intl.NumberFormat();
 
@@ -57,7 +60,7 @@ export type Reach = "note";
 
 const row = (id?: string) => (id ? document.querySelector<HTMLElement>(`article[data-id="${CSS.escape(id)}"], tr[data-row-id="${CSS.escape(id)}"]`) : null);
 
-/** The library: a centred column of posts that slides left to make room for the opened one (a sheet on narrow windows). */
+/** The library: a column of posts with the opened one sliding in beside it (a sheet on narrow windows). */
 export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, view, onAdd }: Props) {
   // The search, the open post and the sort live in the address; a new filter or search closes the post there.
   const { q, post: selected, sort } = useNav();
@@ -71,21 +74,18 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   const t = useTimeline({ q, ...filter, ...sort }, accounts.map((a) => a.id).join(), refresh);
   const tags = facets?.tags ?? [];
   const marks = useMemo(() => Object.fromEntries(tags.map((t) => [t.name, t])), [facets]);
-  // Posts picked for the selection bar: ⌘/Ctrl-click or X toggles one, Shift-click takes the run from the last one.
+  // Posts picked for the selection bar: a row's box, X, or ⌘/Ctrl/Shift-click on a grid tile toggles one.
   const [picked, setPicked] = useState(new Set<string>());
-  const anchor = useRef<string>(undefined);
   useEffect(() => setPicked(new Set()), [t.key]);
-  const pick = (id: string, run?: boolean) => {
-    const ids = t.items.map((b) => b.id);
-    const [from, to] = [ids.indexOf(anchor.current ?? selected ?? id), ids.indexOf(id)];
-    setPicked((prev) => {
-      const next = new Set(prev);
-      if (run && from >= 0) ids.slice(Math.min(from, to), Math.max(from, to) + 1).forEach((x) => next.add(x));
-      else if (!next.delete(id)) next.add(id);
-      return next;
-    });
-    anchor.current = id;
-  };
+  const pick = useCallback(
+    (id: string) =>
+      setPicked((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(id)) next.add(id);
+        return next;
+      }),
+    [],
+  );
   const get = (id: string) => {
     const b = t.items.find((b) => b.id === id);
     return b && { ...b, ...edits[id] };
@@ -151,10 +151,11 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
       if (e.key === "Escape" && picked.size) {
         if (e.defaultPrevented || el.closest("[role=menu]")) return;
         setPicked(new Set());
-      } else if (e.key === "x" && selected) pick(selected);
+      } else if (e.key === "x" && selected && !el.closest("tr[data-row-id]")) pick(selected); // a table row's X is the table's own
       else if (e.key === "Escape") {
-        if (pane.current?.contains(el)) row(selected)?.focus() ?? el.blur();
-        else leave({ post: undefined });
+        // From the pane too: the post closes and its row takes the keys back.
+        if (pane.current?.contains(el)) row(selected)?.focus({ preventScroll: true }) ?? el.blur();
+        leave({ post: undefined });
       } else if (e.key === "Enter") {
         const id = el === document.body ? selected : el.closest<HTMLElement>("article[data-id]")?.dataset.id;
         if (!id) return;
@@ -180,21 +181,30 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
     focusPane.current = false;
   }, [selected]);
 
+  const bar = useContext(FilterBar)!;
   const platform = (id: string) => plugins.find((p) => p.id === id) ?? { id, name: id };
   const syncing = accounts.find((a) => a.status === "syncing");
   const open = wide && !!selected;
+  // The pane keeps its post while it slides out, then lets it go (a video would play on unseen).
+  const [leaving, setLeaving] = useState(selected);
+  useEffect(() => {
+    if (selected) return setLeaving(selected);
+    const timer = setTimeout(() => setLeaving(undefined), 200);
+    return () => clearTimeout(timer);
+  }, [selected]);
+  const shown = selected ?? leaving;
   const List = { feed: Timeline, table: BookmarkTable, grid: BookmarkGrid }[view];
-  const detail = selected && (
+  const detail = shown && (
     <Detail
-      id={selected}
+      id={shown}
       refresh={refresh}
       tags={tags}
       platform={platform}
       reach={reach}
       onReached={() => setReach(undefined)}
       onClose={close}
-      edit={edits[selected]}
-      moments={t.items.find((b) => b.id === selected)?.moments}
+      edit={edits[shown]}
+      moments={t.items.find((b) => b.id === shown)?.moments}
       onSaved={saved}
     />
   );
@@ -226,24 +236,25 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   else end = <Notice icon={<BookOpenIcon />} text="Nothing here yet" />;
 
   return (
-    <div className="@container relative flex h-full flex-col">
+    <div className="@container relative flex h-full flex-col [--col:clamp(420px,100cqw-480px,680px)]">
       {t.failed && (
         <div role="alert" className="flex shrink-0 items-center justify-center gap-3 border-b px-3 py-2 text-sm text-muted-foreground">
           {t.failed === "more" ? "Couldn’t load more posts." : "Couldn’t load posts."}
           <Button size="compact" variant="secondary" onClick={t.retry}>Retry</Button>
         </div>
       )}
-      {/* One column width per window size, open or not, so rows never reflow; opening only moves the column. */}
+      {/* The chips sit under the post's pane, which slides over them and the list. The list never moves or resizes: opening a post only slides the pane in over the right. */}
+      <DataTableFilterChips table={bar} size="compact" className="min-h-11 shrink-0 border-b px-3 py-1.5" />
       <Actions get={get} picked={picked} onPick={(ids) => setPicked(new Set(ids))} selected={selected} from={filter.customCollection} tags={tags}>
       <div
-        className="relative min-h-0 flex-1 [--col:clamp(420px,100cqw-480px,680px)]"
+        className="min-h-0 flex-1"
         onClickCapture={(e) => {
           const id = rowId(e.target);
-          if (!id || !(e.metaKey || e.ctrlKey || e.shiftKey) || (e.target as Element).closest("a[href]")) return;
+          if (view !== "grid" || !id || !(e.metaKey || e.ctrlKey || e.shiftKey) || (e.target as Element).closest("a[href]")) return;
           e.preventDefault();
           e.stopPropagation();
           getSelection()?.removeAllRanges(); // Shift-click also extends the text selection
-          pick(id, e.shiftKey);
+          pick(id);
         }}
       >
         <List
@@ -257,9 +268,9 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
           column={cn(
             "mx-auto max-w-170 min-[800px]:border-x",
             wide && "mx-0 w-(--col) max-w-none",
-            wide && !open && "translate-x-[calc((100cqw-var(--col))/2)]",
           )}
           onSelect={(id) => navigate({ post: id }, "replace")}
+          onPick={pick}
           // A table row clicked again closes its post, since the pane covers the table rather than sitting beside it.
           onClick={(id, to) => (view === "table" && id === selected ? close() : click(id, to))}
           onTags={retag}
@@ -269,15 +280,17 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
         >
           {end}
         </List>
-        {open && (
+        {wide && shown && (
           <aside
             ref={pane}
+            inert={!open}
             tabIndex={-1}
             aria-label="Post"
             className={cn(
-              "absolute inset-y-0 start-(--col) end-0 flex flex-col overflow-y-auto overscroll-contain bg-background outline-none [scrollbar-gutter:stable]",
-              // Over the table, which keeps its width: a surface of its own that slides in.
-              view === "table" && "z-20 border-s bg-popover shadow-[-12px_0_32px_-16px_rgb(0_0_0/0.35)] motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out motion-safe:starting:[translate:100%_0]",
+              "absolute inset-y-0 start-(--col) end-0 flex flex-col overflow-y-auto overscroll-contain outline-none [scrollbar-gutter:stable]",
+              // A surface of its own that slides in over the list, which keeps its width.
+              "z-20 border-s bg-popover shadow-[-12px_0_32px_-16px_rgb(0_0_0/0.35)] motion-safe:transition-[translate,visibility] motion-safe:duration-150 motion-safe:ease-out motion-safe:starting:[translate:100%_0]",
+              !open && "invisible translate-x-full",
             )}
           >
             {detail}
@@ -478,6 +491,8 @@ export type TimelineProps = {
   /** Set when rows of several platforms are mixed, so each row shows whose it is. */
   platform?: (id: string) => Plugin;
   onSelect(id: string): void;
+  /** Toggles a post in the selection. */
+  onPick(id: string): void;
   onClick(id: string, to?: Reach): void;
   onTags(id: string, tags: string[]): void;
   onTag(tag: string): void;
@@ -488,7 +503,7 @@ export type TimelineProps = {
 };
 
 /** Renders only the rows near the viewport, placed by their measured heights, so the DOM stays small at any depth. */
-function Timeline({ t, edits, selected, picked, marks, column, platform, onSelect, onClick, onTags, onTag, children }: TimelineProps) {
+function Timeline({ t, edits, selected, picked, marks, column, platform, onSelect, onPick, onClick, onTags, onTag, children }: TimelineProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const [heights] = useState(() => new Map<string, number>());
   const [view, setView] = useState({ top: 0, height: 0 });
@@ -591,6 +606,7 @@ function Timeline({ t, edits, selected, picked, marks, column, platform, onSelec
               platform={platform?.(b.plugin)}
               observer={observer}
               onClick={onClick}
+              onPick={onPick}
               onTags={onTags}
               onTag={onTag}
             />
@@ -611,6 +627,7 @@ type RowProps = {
   platform?: Plugin;
   observer: ResizeObserver;
   onClick(id: string, to?: Reach): void;
+  onPick(id: string): void;
   onTags(id: string, tags: string[]): void;
   onTag(tag: string): void;
 };
@@ -618,7 +635,7 @@ type RowProps = {
 // Quiet at rest, as bright as the text on the row's hover or focus, brightest on its own hover.
 const ACTION = "rounded-full text-muted-foreground/64 group-hover/row:text-muted-foreground group-focus-within/row:text-muted-foreground hover:text-foreground!";
 
-const Row = memo(function Row({ b, position, selected, picked, marks, platform, observer, onClick, onTags, onTag }: RowProps) {
+const Row = memo(function Row({ b, position, selected, picked, marks, platform, observer, onClick, onPick, onTags, onTag }: RowProps) {
   return (
     <article
       ref={(el) => {
@@ -632,13 +649,20 @@ const Row = memo(function Row({ b, position, selected, picked, marks, platform, 
       aria-current={selected || undefined}
       data-picked={picked || undefined}
       // Hover and selection use the sidebar's neutral surfaces, one step apart, so selection reads the same everywhere.
-      className="group/row relative cursor-pointer border-b p-4 outline-none [--row-actions:5.25rem] hover:bg-sidebar-accent/50 aria-current:bg-sidebar-accent data-picked:bg-brand/10 focus-visible:not-aria-current:ring-2 focus-visible:not-aria-current:ring-ring focus-visible:not-aria-current:ring-inset"
+      className="group/row relative cursor-pointer border-b p-4 ps-10 outline-none [--row-actions:5.25rem] hover:bg-sidebar-accent/50 aria-current:bg-sidebar-accent data-picked:bg-brand/10 focus-visible:not-aria-current:ring-2 focus-visible:not-aria-current:ring-ring focus-visible:not-aria-current:ring-inset"
       onClick={(e) => {
         // A drag that selected text is not a click on the post, nor is a click in the row's tag picker, which React bubbles here from its portal.
         if (!e.currentTarget.contains(e.target as Node) || (e.target as Element).closest(INTERACTIVE) || getSelection()?.toString()) return;
         onClick(b.id);
       }}
     >
+      {/* The gutter's box: out of sight until the row is hovered or something is picked, then the one way to pick. */}
+      <Checkbox
+        aria-label="Select"
+        checked={picked}
+        onCheckedChange={() => onPick(b.id)}
+        className="absolute start-3 top-5 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 data-checked:opacity-100"
+      />
       {/* The actions sit at the card's bottom-right on a 28 px line the card leaves free: its metrics line (which reserves
           --row-actions), or the space beside a short last line. Only a card that ends in a picture gets a line added for them. */}
       <div className="relative has-[>.plugin-body>article>:last-child:is(.media,img,video,[class$=-image])]:pb-7">

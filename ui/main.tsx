@@ -6,7 +6,7 @@ import type { Api, AppEvent, Facets } from "../src/contracts.ts";
 import { Add } from "./add.tsx";
 import { Auth } from "./auth.tsx";
 import { api } from "./api.ts";
-import { BrandMark, Wordmark } from "./brand.tsx";
+import { BrandLockup } from "./brand.tsx";
 import { loadCollections, useCollections } from "./collections.tsx";
 import { Feed, type Filter } from "./feed.tsx";
 import { MediaViewer } from "./media.tsx";
@@ -23,11 +23,11 @@ import { NotesTree } from "./notes/tree.tsx";
 import { Settings } from "./settings.tsx";
 import { Syncing } from "./syncing.tsx";
 import { useDeviceSync } from "./devices.tsx";
+import { Palette } from "./palette.tsx";
 import { TopBar } from "./topbar.tsx";
 import { runtime } from "./runtime.ts";
 import { leave, navigate, shared, useNav } from "./url.ts";
 import { loadViews, ViewsGroup } from "./views.tsx";
-import { DataTableFilterChips } from "@/components/fluid/data-table";
 import {
   Sidebar,
   SidebarContent,
@@ -181,13 +181,13 @@ function App() {
       <link rel="stylesheet" href="/plugins.css" precedence="plugins" />
       <Add open={adding} onOpenChange={setAdding} initial={shared} />
       <MediaViewer />
+      <Palette facets={facets} accounts={accounts ?? []} plugins={plugins} onAdd={() => setAdding(true)} onFilters={pickFilters} onSettings={openSettings} />
       {accounts && <Settings open={settings !== undefined} onOpenChange={() => leave({ settings: undefined })} accounts={accounts} plugins={plugins} apply={apply} section={settings || undefined} />}
       <Sidebar variant="inset" rail={false}>
         {/* In the desktop window the strip above the button is the title bar: it drags and clears the traffic lights. */}
         <SidebarHeader data-drag-region className="in-data-desktop:pt-10">
-          <div className="flex h-8 items-center gap-2 px-2">
-            <BrandMark className="size-5 shrink-0" />
-            <Wordmark className="h-4 w-auto" />
+          <div className="mt-2 flex h-8 items-center px-2 in-data-desktop:mt-0">
+            <BrandLockup className="h-6 w-auto" />
           </div>
           <AddMenu onLink={() => setAdding(true)} />
         </SidebarHeader>
@@ -222,19 +222,15 @@ function App() {
       <SidebarInset className="h-[calc(100svh-1rem)] overflow-hidden md:border">
         <TopBar
           facets={facets}
-          accounts={accounts ?? []}
           plugins={plugins}
           filters={filters}
           onFilters={pickFilters}
-          onAdd={() => setAdding(true)}
-          onSettings={openSettings}
           bar={page ? undefined : bar}
           view={!page || browsing ? view : undefined}
           onView={(view) => navigate({ view })}
           leading={page && page !== "graph" && <Breadcrumb pages={pages ?? []} id={page} />}
           trailing={browsing && <Create folder={page === "notes" ? undefined : page} />}
         />
-        {!page && <DataTableFilterChips table={bar} size="compact" className="px-3 py-2" />}
         <div className="min-h-0 flex-1">
           {browsing ? (
             <Browse folder={page === "notes" ? undefined : page} view={view} />

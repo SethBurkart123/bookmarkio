@@ -261,8 +261,12 @@ export function useMergeSplitBlocks(
   // Build the blocks to paint: one per run, overridden into abutting halves for
   // any run in an in-flight boundary.
   const rectOf = (start: number, end: number): Rect | null => {
-    const s = itemRects[start];
-    const e = itemRects[end];
+    // A virtualized table measures only the rows drawn: a run reaching past them is filled as far as they go.
+    let s: ItemRect | undefined;
+    let e: ItemRect | undefined;
+    itemRects.forEach((r, i) => {
+      if (r && i >= start && i <= end) (s ??= r), (e = r);
+    });
     if (!s || !e) return null;
     return {
       top: s.top,

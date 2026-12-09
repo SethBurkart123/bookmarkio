@@ -19,7 +19,13 @@ export const loadViews = () =>
     views = next;
     listeners.forEach((l) => l());
   });
-const useViews = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => views);
+export const useViews = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => views);
+
+/** Shows a saved search's results. */
+export function openView(v: SmartView) {
+  const { filters, q, sort } = parse(v.query);
+  navigate({ filters, q, sort, page: undefined, post: undefined });
+}
 
 /** The sidebar's "Smart views": each saved search with its live count, to open, rename or delete; "+" saves the search on screen. */
 export function ViewsGroup() {
@@ -37,8 +43,7 @@ export function ViewsGroup() {
     void saved.then(loadViews);
   };
   const open = (v: SmartView) => {
-    const { filters, q, sort } = parse(v.query);
-    navigate({ filters, q, sort, page: undefined, post: undefined });
+    openView(v);
     setOpenMobile(false);
   };
   const field = (v?: SmartView) => <NameRow key={v?.id ?? NEW} icon={ListFilterIcon} label="View name" value={v?.name} onDone={(value) => name(value, v)} />;

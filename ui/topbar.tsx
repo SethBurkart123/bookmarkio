@@ -1,6 +1,6 @@
-import { FileTextIcon, LayoutGridIcon, LayoutListIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, Table2Icon } from "lucide-react";
+import { FileTextIcon, LayoutGridIcon, LayoutListIcon, SearchIcon, Table2Icon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Account, Facets, PageSummary, RenderedBookmark } from "../src/contracts.ts";
+import type { Facets, PageSummary, RenderedBookmark } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { typing } from "./keys.ts";
 import type { Plugin } from "./feed.tsx";
@@ -28,16 +28,13 @@ import { KeyCap } from "@/lib/key-cap";
 
 export type View = "feed" | "table" | "grid";
 type Entry = { key: string; icon: ReactNode; label: string; note?: string; end?: ReactNode; run(): void };
-type Group = { value: "Filters" | "Pages" | "Posts" | "Commands"; items: Entry[] };
+type Group = { value: "Filters" | "Pages" | "Posts"; items: Entry[] };
 type Results = { query: string; count: number; loading: boolean };
 type Props = {
   facets?: Facets;
-  accounts: Account[];
   plugins: Plugin[];
   filters: Single[];
   onFilters(filters: Single[]): void;
-  onAdd(): void;
-  onSettings(): void;
   /** The library's filters, where they apply: its button adds the first one. */
   bar?: DataTableInstance<unknown>;
   /** Undefined where the library's views do not apply. */
@@ -55,8 +52,8 @@ const VIEWS = [
 ] as const;
 const search = (query: string) => dispatchEvent(new CustomEvent("bookmarkest:search", { detail: query }));
 
-/** The app's one search, always at the top: filters, posts and commands as you type; Enter searches the current view. */
-export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, onAdd, onSettings, bar, view, onView, leading, trailing }: Props) {
+/** The app's one search, always at the top: filters, pages and posts as you type; Enter searches the current view. */
+export function TopBar({ facets, plugins, filters: picked, onFilters, bar, view, onView, leading, trailing }: Props) {
   const { q } = useNav();
   const [text, setText] = useState(q);
   const [open, setOpen] = useState(false);
@@ -74,9 +71,8 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector("[role=dialog], [role=alertdialog]")) return; // the field sits behind an open dialog's backdrop
       const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !typing(e);
-      if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (plain && e.key === "/")) input.current?.select();
-      else if (plain && e.key === "a") onAdd();
-      else return;
+      if (!plain || e.key !== "/") return;
+      input.current?.select();
       e.preventDefault();
     };
     const onResults = (e: Event) => setResults((e as CustomEvent<Results>).detail);
@@ -121,7 +117,6 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
   const count = (n: number) => <span className="text-muted-foreground text-xs tabular-nums">{number.format(n)}</span>;
   const facet = (n: number) => (picked.length ? undefined : count(n));
   const match = (...names: string[]) => names.join(" ").toLowerCase().includes(needle);
-  const ready = accounts.filter((a) => a.enabled && a.status === "idle");
 
   // With nothing typed, the most used tags, so a second and third tag are one keystroke away.
   const filters: Entry[] = [
@@ -158,17 +153,11 @@ export function TopBar({ facets, accounts, plugins, filters: picked, onFilters, 
         label: pageTitle(p),
         run: () => openPage(p.id),
       }));
-  const commands: Entry[] = [
-    { key: "add", icon: <PlusIcon />, label: "Add a link", end: <KeyCap>A</KeyCap>, run: onAdd },
-    { key: "settings", icon: <SettingsIcon />, label: "Settings", run: onSettings },
-    ...(ready.length ? [{ key: "sync", icon: <RefreshCwIcon />, label: "Sync all", run: () => ready.forEach((a) => api("POST /api/accounts/:id/sync", { id: a.id })) }] : []),
-  ].filter((c) => match(c.label));
   // Each kind of result is one group, in this order; a new kind is one more entry here and in Group.
   const groups = ([
     { value: "Filters", items: filters },
     { value: "Pages", items: notes },
     { value: "Posts", items: found },
-    { value: "Commands", items: commands },
   ] satisfies Group[]).filter((g) => g.items.length);
   const shown = open && groups.length > 0;
 

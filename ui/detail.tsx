@@ -244,9 +244,9 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
   );
 }
 
-/** The pane's top bar, as tall as the timeline's search bar so their hairlines meet in one line. */
+/** The pane's top bar, as tall as the filter chips row beside it so their hairlines meet in one line. */
 function Bar({ children }: { children: ReactNode }) {
-  return <header className="sticky top-0 z-10 flex h-12 shrink-0 items-center gap-1.5 border-b bg-inherit px-4">{children}</header>;
+  return <header className="sticky top-0 z-10 flex h-11 shrink-0 items-center gap-1.5 border-b bg-inherit px-3">{children}</header>;
 }
 
 function Group({ label, children }: { label: string; children: ReactNode }) {

@@ -9,7 +9,6 @@ import { typing } from "./keys.ts";
 import { TagPill, type Tag } from "./tags.tsx";
 import { Slider } from "@/components/fluid/slider";
 import { Tooltip } from "@/components/fluid/tooltip";
-import { cn } from "@/lib/utils";
 
 const SIZES = [180, 240, 320, 420]; // px, a tile's narrowest width at each step of TileSize
 const GAP = 8; // px between tiles and around them
@@ -121,7 +120,7 @@ export function BookmarkGrid({ t, edits, selected, picked, marks, platform, onSe
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => void (scroller.current!.scrollTop = 0), [t.key]);
-  // When the columns change (the reading pane or the tile size), the open or focused tile, else the top one, stays in view.
+  // When the columns change (the tile size), the open or focused tile, else the top one, stays in view.
   const layout = useRef(cols);
   const focused = useRef<string>(undefined);
   const top = useRef(0); // the top-most visible tile, as of the last render
@@ -177,11 +176,7 @@ export function BookmarkGrid({ t, edits, selected, picked, marks, platform, onSe
   return (
     <div
       ref={scroller}
-      className={cn(
-        "h-full overflow-y-auto overscroll-contain [overflow-anchor:none]",
-        // Narrows to the feed's column when the reading pane opens beside it (the pane only opens at this width).
-        selected && "min-[1100px]:w-(--col) min-[1100px]:border-e",
-      )}
+      className="h-full overflow-y-auto overscroll-contain [overflow-anchor:none]"
     >
       <div
         role="feed"

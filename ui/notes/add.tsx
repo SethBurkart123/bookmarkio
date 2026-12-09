@@ -1,31 +1,45 @@
-import { FileTextIcon, FolderIcon, LinkIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, FileTextIcon, FolderIcon, LinkIcon, PlusIcon } from "lucide-react";
 import { useEffect } from "react";
-import { typing } from "../keys.ts";
 import { createPage } from "./pages.ts";
 import { DropdownContent, DropdownMenu, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
 import { Button } from "@/components/fluid/button";
+import { formatShortcut, matchesShortcut, parseShortcut, useIsMac } from "@/components/fluid/command-menu";
 
-/** The sidebar's one Add button: a link, a page or a folder. `p` makes a page from anywhere, as `a` (the top bar's) adds a link. */
+/** What Add can make and the combo for each: a modifier combo works from anywhere, a field included. */
+export const ADD = { link: "mod+shift+l", page: "mod+shift+e", folder: "mod+shift+f" };
+
+/** The sidebar's Add: a button that adds a link, and a menu beside it for a page or a folder. */
 export function AddMenu({ onLink }: { onLink(): void }) {
+  const mac = useIsMac();
   useEffect(() => {
+    const actions = { link: onLink, page: () => createPage(), folder: () => createPage(undefined, "folder") };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "p" || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
-      e.preventDefault();
-      createPage();
+      for (const [name, combo] of Object.entries(ADD)) {
+        if (!matchesShortcut(e, parseShortcut(combo))) continue;
+        e.preventDefault();
+        return actions[name as keyof typeof ADD]();
+      }
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, []);
+  }, [onLink]);
 
   return (
-    <DropdownMenu>
-      <DropdownTrigger render={<Button className="w-full" leadingIcon={PlusIcon} shortcut="A" />}>Add</DropdownTrigger>
-      <DropdownContent className="w-(--anchor-width)">
-        <MenuItem index={0} icon={LinkIcon} label="Link" shortcut="A" onSelect={onLink} />
-        <MenuItem index={1} icon={FileTextIcon} label="Page" shortcut="P" onSelect={() => createPage()} />
-        <MenuItem index={2} icon={FolderIcon} label="Folder" onSelect={() => createPage(undefined, "folder")} />
-      </DropdownContent>
-    </DropdownMenu>
+    <div className="flex w-full">
+      <Button className="min-w-0 flex-1 rounded-e-none" leadingIcon={PlusIcon} shortcut={formatShortcut(ADD.link, mac)} onClick={onLink}>
+        Add
+      </Button>
+      <DropdownMenu>
+        <DropdownTrigger render={<Button size="icon" aria-label="More to add" className="rounded-s-none border-s border-foreground/10" />}>
+          <ChevronDownIcon />
+        </DropdownTrigger>
+        <DropdownContent align="end" className="w-52">
+          <MenuItem index={0} icon={LinkIcon} label="Link" shortcut={formatShortcut(ADD.link, mac)} onSelect={onLink} />
+          <MenuItem index={1} icon={FileTextIcon} label="Page" shortcut={formatShortcut(ADD.page, mac)} onSelect={() => createPage()} />
+          <MenuItem index={2} icon={FolderIcon} label="Folder" shortcut={formatShortcut(ADD.folder, mac)} onSelect={() => createPage(undefined, "folder")} />
+        </DropdownContent>
+      </DropdownMenu>
+    </div>
   );
 }
