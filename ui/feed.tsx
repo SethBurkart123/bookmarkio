@@ -56,8 +56,7 @@ type Props = {
   view: View;
   onAdd(): void;
 };
-/** What the reading pane should reach for once the post is open: the note. Tags are edited where they are asked for. */
-export type Reach = "note";
+export type Reach = "note" | "tags";
 
 const row = (id?: string) => (id ? document.querySelector<HTMLElement>(`article[data-id="${CSS.escape(id)}"], tr[data-row-id="${CSS.escape(id)}"]`) : null);
 
@@ -165,11 +164,18 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, [selected, wide, picked, t.items]);
-  // Picked posts have the selection bar's lists; otherwise the open post's picker (tags: the pane's when focus is there, else the selected row's own).
   const inBar = (list: string) => document.querySelector<HTMLElement>(`[aria-label="Selected posts"] [data-list="${list}"]`);
   const post = t.items.find((b) => b.id === selected);
   useAction("select", selected ? () => !document.activeElement?.closest("tr[data-row-id]") && pick(selected) : undefined); // a table row's X is the table's own
-  useAction("tag", selected || picked.size ? () => (picked.size ? inBar("Tag") : pane.current?.contains(document.activeElement) ? document.getElementById("tags") : row(selected)?.querySelector<HTMLElement>('[aria-label="Add tag"]'))?.click() : undefined);
+  useAction("tag", () => {
+    if (picked.size) return inBar("Tag")?.click();
+    const focused = document.activeElement?.closest<HTMLElement>("article[data-id], tr[data-row-id]");
+    const id = focused?.dataset.rowId ?? focused?.dataset.id ?? selected;
+    if (!id) return;
+    const trigger = pane.current?.contains(document.activeElement) ? null : row(id)?.querySelector<HTMLElement>('[aria-label="Add tag"]');
+    if (trigger) trigger.click();
+    else click(id, "tags");
+  });
   useAction("note", selected ? () => click(selected, "note") : undefined);
   useAction("open", post ? () => window.open(post.url, "_blank", "noreferrer") : undefined);
   // The pane stays mounted as the selection moves, so only the post inside it changes: back to its top. Enter's focus waits for a pane that is mounting.

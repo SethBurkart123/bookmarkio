@@ -77,7 +77,9 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
 
   useEffect(() => {
     if (!reach || !shown) return;
-    document.getElementById(reach)?.focus();
+    const target = document.getElementById(reach);
+    if (reach === "tags") target?.click();
+    else target?.focus();
     onReached();
   }, [reach, shown]);
   useEffect(() => edit && setB((prev) => (prev?.id === edit.id ? { ...prev, ...edit } : prev)), [edit]);

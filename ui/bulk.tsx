@@ -5,7 +5,7 @@ import { api } from "./api.ts";
 import { ConfirmPopup } from "./controls.tsx";
 import { IconButton } from "./detail.tsx";
 import { useAction, useCaps } from "./shortcuts.ts";
-import type { Tag } from "./tags.tsx";
+import { TagMark, type Tag } from "./tags.tsx";
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/fluid/button";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/fluid/context-menu";
@@ -35,10 +35,8 @@ export const rowId = (el: EventTarget | null) => {
   return row?.dataset.id ?? row?.dataset.rowId;
 };
 
-type Option = { id: string; name: string };
-
-/** A menu's searchable list: pick one, or type a name that isn't there to create it. checked marks the ones already applied. */
-function PickItems({ options, checked, onPick, onCreate }: { options: Option[]; checked?(id: string): boolean; onPick(id: string): void; onCreate(name: string): void }) {
+/** A menu's searchable list of tags: pick one, or type a name that isn't there to create it. checked marks the ones already applied. */
+function PickItems({ options, checked, onPick, onCreate }: { options: Tag[]; checked?(name: string): boolean; onPick(name: string): void; onCreate(name: string): void }) {
   const [query, setQuery] = useState("");
   const q = query.trim();
   const shown = options.filter((o) => o.name.toLowerCase().includes(q.toLowerCase()));
@@ -53,12 +51,12 @@ function PickItems({ options, checked, onPick, onCreate }: { options: Option[]; 
         onKeyDown={(e) => {
           if (e.key !== "Enter" || !q) return;
           if (fresh) onCreate(q);
-          else if (shown[0]) onPick(shown[0].id);
+          else if (shown[0]) onPick(shown[0].name);
           setQuery("");
         }}
       />
       {shown.map((o, i) => (
-        <MenuItem key={o.id} index={i} icon={TagIcon} label={o.name} checked={checked?.(o.id)} onSelect={() => onPick(o.id)} />
+        <MenuItem key={o.name} index={i} leading={<span className="grid size-4 place-items-center"><TagMark {...o} /></span>} label={o.name} checked={checked?.(o.name)} onSelect={() => onPick(o.name)} />
       ))}
       {fresh && <MenuItem index={shown.length} icon={PlusIcon} label={`Create “${q}”`} onSelect={() => onCreate(q)} />}
       {!shown.length && !fresh && <DropdownEmpty>Type a name to create one</DropdownEmpty>}
@@ -167,7 +165,7 @@ function Menu({ ids, posts, tags, sub, first = 0, onArchive, onDelete }: MenuPro
   const archived = every((b) => !!b.archived);
   // A list of toggles opens with checkedIndices, which makes its rows checkboxes that stay open as they toggle.
   const lists: [icon: typeof TagIcon, label: string, items: ReactNode, toggles?: number[]][] = [
-    [TagIcon, "Tag", <PickItems options={tags.map((t) => ({ id: t.name, name: t.name }))} checked={inTag} onPick={(t) => edit(inTag(t) ? { removeTags: [t] } : { addTags: [t] })} onCreate={(t) => edit({ addTags: [t] })} />, []],
+    [TagIcon, "Tag", <PickItems options={tags} checked={inTag} onPick={(t) => edit(inTag(t) ? { removeTags: [t] } : { addTags: [t] })} onCreate={(t) => edit({ addTags: [t] })} />, []],
   ];
   const archiveLabel = archived ? "Move to Inbox" : "Archive";
   const [archiveKeys, deleteKeys] = [useCaps("archive"), useCaps("delete")];
