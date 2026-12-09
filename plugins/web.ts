@@ -2,6 +2,8 @@ import { html, mediaSrc, type Plugin } from "../src/contracts";
 
 import { importFile } from "./shared/bookmark-file";
 
+import { socialMediaDetails } from "./shared/social-media";
+
 export type Meta = { siteName: string; favicon?: string; screenshotPending?: boolean };
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -28,6 +30,8 @@ export default {
     };
   },
   async enrich(b, screenshot) {
+    const social = await socialMediaDetails(b);
+    if (social) return social;
     if (b.meta.screenshotPending && !b.attachments.some(a => a.type === "image")) return screenshot();
   },
   css: `

@@ -1,3 +1,4 @@
+import { platformLink } from "./shared/platform-link";
 import { parseHTML } from "linkedom";
 import type { Handoff, Plugin } from "../src/contracts";
 import { csvRecords } from "./shared/csv";
@@ -39,5 +40,5 @@ export default {
       }
     }
   },
-  render: b => ({ kind: "text", text: b.title ?? b.url, action: { kind: "link", url: b.url } }),
+  ...platformLink("Pocket", url => /^(?:www\.)?getpocket\.com$/.test(url.hostname) && /^\/(?:read|explore\/item)\//.test(url.pathname) ? "Pocket article" : undefined),
 } satisfies Plugin;

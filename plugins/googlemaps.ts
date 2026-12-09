@@ -1,3 +1,4 @@
+import { platformLink } from "./shared/platform-link";
 import { basename, extname } from "node:path";
 import { z } from "zod";
 import type { Handoff, Plugin } from "../src/contracts";
@@ -52,5 +53,5 @@ export default {
       }
     }
   },
-  render: b => ({ kind: "text", text: b.title || b.url, action: { kind: "link", url: b.url } }),
+  ...platformLink("Google Maps", url => (/^(?:maps\.google\.com|maps\.app\.goo\.gl)$/.test(url.hostname) || (/^(?:www\.)?google\.com$/.test(url.hostname) && /^\/maps(?:\/|$)/.test(url.pathname))) ? "Saved Google Maps location" : undefined),
 } satisfies Plugin;

@@ -1,3 +1,4 @@
+import { platformLink } from "./shared/platform-link";
 import { parseHTML } from "linkedom";
 import { z } from "zod";
 import type { Handoff, Plugin } from "../src/contracts";
@@ -48,5 +49,5 @@ export default {
       else if (!zip) throw new Error("Expected a Google Keep note JSON file from Takeout.");
     }
   },
-  render: b => ({ kind: "text", text: b.title || b.url, action: { kind: "link", url: b.url } }),
+  ...platformLink("Google Keep", url => url.hostname === "keep.google.com" && /(?:#|\/)NOTE\//i.test(url.href) ? "Google Keep note" : undefined),
 } satisfies Plugin;

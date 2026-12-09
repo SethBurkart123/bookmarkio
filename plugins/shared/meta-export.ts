@@ -1,6 +1,9 @@
 import { type Handoff, type Plugin } from "../../src/contracts";
 import { exportFiles } from "./export-files";
 
+import { socialMediaDetails, socialMediaUrl } from "./social-media";
+import { platformLink } from "./platform-link";
+
 export function metaExport(id: string, name: string, members: RegExp, read: (data: unknown) => Iterable<Handoff>): Plugin {
   return {
     id, name, site: `https://www.${id}.com/`,
@@ -9,7 +12,12 @@ export function metaExport(id: string, name: string, members: RegExp, read: (dat
         yield* read(JSON.parse(await member.text()));
       }
     },
-    render: b => ({ kind: "text", text: b.title ?? b.url, action: { kind: "link", url: b.url } }),
+    ...platformLink(name, url => {
+      if (!(url.hostname === id + ".com" || url.hostname.endsWith("." + id + ".com"))) return;
+      if (socialMediaUrl(url)) return /\/reels?\//.test(url.pathname) ? name + " reel" : name + " post";
+      if (id === "facebook" && (/\/(?:posts|permalink)\/[^/]+/.test(url.pathname) || /^\/(?:story|permalink|photo)\.php$/.test(url.pathname))) return "Facebook post";
+    }),
+    enrich: socialMediaDetails,
   };
 }
 

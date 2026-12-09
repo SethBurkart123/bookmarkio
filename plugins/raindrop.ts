@@ -1,3 +1,4 @@
+import { platformLink } from "./shared/platform-link";
 import type { Plugin } from "../src/contracts";
 import { parseNetscape } from "./shared/bookmark-file";
 import { csvRecords } from "./shared/csv";
@@ -29,5 +30,5 @@ export default {
       }
     }
   },
-  render: b => ({ kind: "text", text: b.title ?? b.url, action: { kind: "link", url: b.url } }),
+  ...platformLink("Raindrop.io", url => /^(?:app\.)?raindrop\.io$/.test(url.hostname) && url.pathname !== "/" ? "Raindrop.io collection or bookmark" : undefined),
 } satisfies Plugin;
