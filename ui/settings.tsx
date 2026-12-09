@@ -181,15 +181,13 @@ function Panes({ accounts, plugins, apply, section }: Props) {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <nav ref={navRef} className={cn("flex w-60 shrink-0 flex-col gap-5 overflow-y-auto border-e bg-sidebar p-3 max-sm:w-full max-sm:border-0 sm:pt-6", opened && "max-sm:hidden")}>
+      <nav ref={navRef} className={cn("flex w-60 shrink-0 flex-col gap-5 overflow-y-auto border-e bg-sidebar p-3 max-sm:w-full max-sm:border-0", opened && "max-sm:hidden")}>
         <DialogTitle className="sr-only">Settings</DialogTitle>
-        <div className="flex h-10 shrink-0 items-center">
-          <label className="group/field flex h-8 w-full min-w-0 cursor-text items-center gap-2 rounded-lg border border-transparent bg-muted ps-2.5 pe-1.5 text-sm transition-colors focus-within:border-input focus-within:bg-background">
-            <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
-            <input ref={inputRef} aria-label="Search settings" placeholder="Search settings" className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={onSearchKey} />
-            <KeyCaps keys={searchKeys} className="group-focus-within/field:hidden" />
-          </label>
-        </div>
+        <label className="group/field flex h-8 w-full shrink-0 min-w-0 cursor-text items-center gap-2 rounded-lg border border-transparent bg-muted ps-2.5 pe-1.5 text-sm transition-colors focus-within:border-input focus-within:bg-background">
+          <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
+          <input ref={inputRef} aria-label="Search settings" placeholder="Search settings" className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={onSearchKey} />
+          <KeyCaps keys={searchKeys} className="group-focus-within/field:hidden" />
+        </label>
         {shown.map(([title, rows]) => (
           <div key={title} className="grid grid-cols-1 gap-0.5">
             <Heading>{title}</Heading>
