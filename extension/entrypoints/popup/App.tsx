@@ -1,8 +1,7 @@
-import { CheckIcon, FolderIcon, PlugZapIcon, XIcon } from "lucide-react";
+import { CheckIcon, PlugZapIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { address, api, appendHighlight, save, type Bookmark, type Facets } from "../../api";
 
-const ADDED = "Added"; // where every hand-added link lands already, so it is no suggestion
 const FIELD = "w-full rounded-lg border border-input bg-background px-2.5 outline-none placeholder:text-muted-foreground focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20";
 
 export function App() {
@@ -14,7 +13,6 @@ export function App() {
   const [tags, setTags] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [note, setNote] = useState("");
-  const [collection, setCollection] = useState("");
   const [highlight, setHighlight] = useState("");
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string>();
@@ -78,7 +76,7 @@ export function App() {
             method: "PATCH", // differences only, so another writer's tags and note survive
             body: { addTags: all.filter((t) => !stored.tags.includes(t)), removeTags: stored.tags.filter((t) => !all.includes(t)), ...(note !== (stored.note ?? "") && { note, expectedNote: stored.note ?? "" }) },
           })
-        : await save(tab!.url!, { tags: all, note: note || undefined, collections: collection.trim() ? [collection.trim()] : undefined });
+        : await save(tab!.url!, { tags: all, note: note || undefined });
       if (highlight) {
         b.note = (await appendHighlight(b.id, highlight)).bookmark.note;
         setNote(b.note ?? "");
@@ -120,7 +118,6 @@ export function App() {
   if (!tab || !facets) return <div className="h-48" />;
 
   const colors = new Map(facets.tags.map((t) => [t.name, t.color]));
-  const collections = facets.plugins.find((p) => p.id === "web")?.collections.map((c) => c.name).filter((c) => c !== ADDED) ?? [];
   const saved = stored && !dirty;
 
   return (
@@ -160,16 +157,6 @@ export function App() {
           {facets.tags.filter((t) => !tags.includes(t.name)).map((t) => <option key={t.name} value={t.name} />)}
         </datalist>
       </label>
-
-      {!stored && (
-        <label className={`${FIELD} flex h-9 items-center gap-2`}>
-          <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-          <input list="collections" placeholder="Collection" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" value={collection} onChange={(e) => edit(setCollection)(e.target.value)} />
-          <datalist id="collections">
-            {collections.map((c) => <option key={c} value={c} />)}
-          </datalist>
-        </label>
-      )}
 
       {highlight && (
         <blockquote className="relative rounded-lg border-primary/40 border-s-2 bg-accent/50 py-2 ps-3 pe-8 text-[13px]">

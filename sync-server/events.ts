@@ -53,9 +53,7 @@ export function hostedEvents(db: Database, library: ReturnType<typeof createLibr
                     const page = library.document(owner, "page", id)?.detail;
                     events.set(key, page && "markdown" in page ? { type: "page", page: library.pageSummary(owner, page) } : { type: "page.deleted", ids: [id] });
                   }
-                } else if (entity === "collection") events.set(entity, { type: "collections" });
-                else if (entity === "view") events.set(entity, { type: "views" });
-                else if (entity === "tag") events.set(entity, { type: "tags" });
+                } else if (entity === "tag") events.set(entity, { type: "tags" });
               }
               cursor = rows[rows.length - 1]!.seq;
               // Advance the replay cursor only after the entire batch reaches EventSource.
