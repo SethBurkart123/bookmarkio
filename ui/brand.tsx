@@ -1,17 +1,17 @@
-// The logo, drawn with the app's own colours so the blue follows the theme. Source SVGs live in brand/final.
+// The logo, drawn in the app's own foreground colour so it follows the theme. Source SVGs live in brand/final.
 import type { SVGProps } from "react";
 
-/** The bookmark tile on its own. */
+/** The folded ribbon on its own. */
 export function BrandMark(props: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 120 120" fill="none" aria-hidden="true" {...props}>
-      <rect x="8" y="8" width="104" height="104" rx="28" style={{ fill: "var(--brand)" }} />
-      <path d="M40 28h40v68l-20-16-20 16z" fill="#fff" />
+      <path d="M34 14h52v8l-52 16z" fill="currentColor" />
+      <path d="M34 43l52-16v73l-26-18-26 18z" fill="currentColor" />
     </svg>
   );
 }
 
-/** The monoline wordmark; its i-dot is a small ribbon in the brand blue. */
+/** The monoline wordmark; its i-dot is a small ribbon. */
 export function Wordmark(props: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="-2 -2 741 104" fill="none" role="img" aria-label="Bookmarkio" {...props}>
@@ -28,22 +28,18 @@ export function Wordmark(props: SVGProps<SVGSVGElement>) {
         <path d="M643.75 36.5V93.5" />
         <circle cx="701.25" cy="65" r="28.5" />
       </g>
-      <path d="M635.75 0h16v22l-8-6-8 6z" style={{ fill: "var(--brand)" }} />
+      <path d="M635.75 0h16v22l-8-6-8 6z" fill="currentColor" />
     </svg>
   );
 }
 
-/**
- * The tile and the wordmark as one lockup.
- * The tile is 1.3× the cap height and centred just below the cap-height centre, so it overhangs the letters
- * about equally above and below without riding high on the capital.
- */
+/** The folded ribbon and the wordmark as one lockup, sized so the ribbon is about as tall as the capitals. */
 export function BrandLockup(props: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="-4 -17 911 138" fill="none" role="img" aria-label="Bookmarkio" {...props}>
-      <g transform="translate(-10 -23) scale(1.25)">
-        <rect x="8" y="8" width="104" height="104" rx="28" style={{ fill: "var(--brand)" }} />
-        <path d="M40 28h40v68l-20-16-20 16z" fill="#fff" />
+      <g transform="translate(5 -8) scale(1.0833)" fill="currentColor">
+        <path d="M34 14h52v8l-52 16z" />
+        <path d="M34 43l52-16v73l-26-18-26 18z" />
       </g>
       <g transform="translate(164)" stroke="currentColor" strokeWidth="13" strokeLinecap="round" strokeLinejoin="round">
         <path d="M6.5 6.5V93.5M6.5 6.5H33a21.75 21.75 0 0 1 0 43.5H6.5M6.5 50H36a21.75 21.75 0 0 1 0 43.5H6.5" />
@@ -58,7 +54,7 @@ export function BrandLockup(props: SVGProps<SVGSVGElement>) {
         <path d="M643.75 36.5V93.5" />
         <circle cx="701.25" cy="65" r="28.5" />
       </g>
-      <path d="M799.75 0h16v22l-8-6-8 6z" style={{ fill: "var(--brand)" }} />
+      <path d="M799.75 0h16v22l-8-6-8 6z" fill="currentColor" />
     </svg>
   );
 }
