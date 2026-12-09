@@ -9,7 +9,7 @@ import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
-import { DEFAULT_MEDIA_POLICY, Html, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type PluginNode, type Plugin, type SearchIndex, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
+import { DEFAULT_MEDIA_POLICY, Html, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
 import { enrichFirst } from "../enrich";
 import { ADDED, fileHandoff, merge, readHandoff, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload, removeOrphanMedia } from "../media";
@@ -176,7 +176,7 @@ export async function addFile(deps: Deps, file: Blob, name: string) {
 }
 
 /** Re-reads a stored post through its plugin's fetch and merges it in (REST and MCP); returns the detail view. */
-export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?: boolean }, native = false) {
+export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?: boolean }) {
   const stored = bookmark(id);
   const plugin = await loadPlugin(stored.plugin);
   if (plugin.id === "web") {
@@ -186,7 +186,7 @@ export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?:
     store.saveBookmark(updated);
     void deps.media.save(updated);
     await deps.index.upsert(updated);
-    return (await render([updated], "detail", native))[0]!;
+    return (await render([updated], "detail"))[0]!;
   }
   const owner = store.account(stored.accountId);
   if (!plugin.fetch || !owner) throw new HTTPException(400, { message: `${plugin.name} cannot reload single posts` });
@@ -196,7 +196,7 @@ export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?:
     throw e instanceof Error && e.name === "NeedsAuth" ? signedOut : e;
   });
   if (!b) throw new HTTPException(404, { message: "This post is no longer available" });
-  return (await render([b], "detail", native))[0]!;
+  return (await render([b], "detail"))[0]!;
 }
 
 /** Saves the settings of a platform, search engine or reranker by id (REST and MCP); an engine whose `reindex` field changed rebuilds its index in the background. */
@@ -253,25 +253,21 @@ export function resume(deps: Deps, id: string) {
 }
 
 /** One bad plugin must not break the feed, so a missing plugin or a throwing render falls back to escaped text. */
-async function render(bookmarks: Bookmark[], view: "card" | "detail", native = false) {
+async function render(bookmarks: Bookmark[], view: "card" | "detail") {
   const plugins = new Map<string, Plugin | undefined>();
   for (const b of bookmarks)
     if (!plugins.has(b.plugin)) plugins.set(b.plugin, await loadPlugin(b.plugin).catch(() => undefined));
-  const adapt = native ? (await import("./plugin-views")).legacyView : undefined;
   return bookmarks.map((b) => {
     const plugin = plugins.get(b.plugin);
-    let body: { ui?: PluginNode; html?: string };
+    let body: string;
     try {
-      const rendered = plugin!.render(!native && b.plugin === "youtube" && b.transcript?.length ? { ...b, transcript: undefined } : b, view);
+      const rendered = plugin!.render(b.plugin === "youtube" && b.transcript?.length ? { ...b, transcript: undefined } : b, view);
       const markup = typeof rendered === "string" ? new Html(rendered) : rendered;
-      body = adapt
-        ? { ui: markup instanceof Html ? adapt(markup, b, view, plugin?.css) : markup }
-        : { html: String(markup instanceof Html ? markup : webView(markup)) };
+      body = String(markup instanceof Html ? markup : webView(markup));
     } catch {
-      const fallback = html`${b.title && html`<h3>${b.title}</h3>`}<p>${b.text}</p>`;
-      body = adapt ? { ui: adapt(fallback, b, view) } : { html: String(fallback) };
+      body = String(html`${b.title && html`<h3>${b.title}</h3>`}<p>${b.text}</p>`);
     }
-    return { ...b, ...body, ...(view === "card" && { article: undefined, pdf: undefined }), memberships: view === "detail" ? store.memberships(b.id) : undefined };
+    return { ...b, html: body, ...(view === "card" && { article: undefined, pdf: undefined }), memberships: view === "detail" ? store.memberships(b.id) : undefined };
   });
 }
 
@@ -597,7 +593,7 @@ export function serve(deps: Deps, port = PORT) {
     const bookmarks = store.bookmarks({ ids, ...where, offset, limit });
     const lastPage = bookmarks.length < limit && (offset === 0 || bookmarks.length > 0);
     c.header("X-Total-Count", String(lastPage ? offset + bookmarks.length : store.count({ ids, ...where })));
-    const cards = await render(bookmarks, "card", c.req.query("format") === "native");
+    const cards = await render(bookmarks, "card");
     if (!hits) return c.json(cards);
     const moments = new Map(hits.map(h => [h.id, h.moments]));
     return c.json(cards.map(card => ({ ...card, moments: moments.get(card.id) })));
@@ -610,7 +606,7 @@ export function serve(deps: Deps, port = PORT) {
 
   app.get("/api/bookmarks/:id", async (c) => {
     if (c.req.query("view") !== "card") enrichFirst(c.req.param("id"));
-    return c.json((await render([bookmark(c.req.param("id"))], c.req.query("view") === "card" ? "card" : "detail", c.req.query("format") === "native"))[0]);
+    return c.json((await render([bookmark(c.req.param("id"))], c.req.query("view") === "card" ? "card" : "detail"))[0]);
   });
 
   app.patch("/api/bookmarks/:id", async (c) => {
@@ -669,7 +665,7 @@ export function serve(deps: Deps, port = PORT) {
   app.post("/api/bookmarks/preview", async (c) => {
     const { url, plugin, quick } = await body(c, z.object({ url: z.string(), plugin: z.string().optional(), quick: z.boolean().optional() }));
     const { bookmark, claims, unread } = await link(deps, url, true, plugin, quick);
-    const [rendered] = await render([bookmark], "detail", c.req.query("format") === "native");
+    const [rendered] = await render([bookmark], "detail");
     return c.json({ ...rendered, needsAuthenticatedPreview: unread || undefined, claims: claims.length > 1 ? claims.map(({ id, name, loginUrl, site }) => ({ id, name, loginUrl, site })) : undefined });
   });
 
@@ -688,7 +684,7 @@ export function serve(deps: Deps, port = PORT) {
 
   app.post("/api/bookmarks/:id/refresh", async (c) => {
     const opts = await body(c, z.object({ replies: z.boolean().optional() }).optional());
-    return c.json(await refreshBookmark(deps, c.req.param("id"), opts, c.req.query("format") === "native"));
+    return c.json(await refreshBookmark(deps, c.req.param("id"), opts));
   });
 
   app.post("/api/bookmarks", async (c) => {
