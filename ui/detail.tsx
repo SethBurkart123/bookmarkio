@@ -17,6 +17,7 @@ import { useAction, useCaps, type ActionId } from "./shortcuts.ts";
 import { PILL, TagPicker } from "./tags.tsx";
 import { Button } from "@/components/fluid/button";
 import { Tooltip, TooltipGroup } from "@/components/fluid/tooltip";
+import { Spinner } from "@/components/ui/spinner";
 import { toastManager } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
@@ -82,7 +83,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
   useEffect(() => edit && setB((prev) => (prev?.id === edit.id ? { ...prev, ...edit } : prev)), [edit]);
 
   // Hooks sit above the early returns: copy and loadFull are defined below, and only called once the post has loaded.
-  const canLoad = !!b && (platform(b.plugin).canRefreshPublic ? !b.article : !!platform(b.plugin).canFetch && !!b.partial);
+  const canLoad = !!b && (platform(b.plugin).canRefreshPublic ? !b.article : !!platform(b.plugin).canFetch);
   useAction("copy", b ? () => void copy() : undefined);
   useAction("reload", canLoad ? () => void loadFull() : undefined);
 
@@ -91,12 +92,13 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
       <ChevronsRightIcon />
     </IconButton>
   );
-  const retry = failed === id && (
+  // A spinner where Retry would show while the post loads.
+  const retry = failed === id ? (
     <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setAttempt((n) => n + 1)}>
       <TriangleAlertIcon />
       Retry
     </Button>
-  );
+  ) : !shown && <Spinner className="mx-1.5 size-4 self-center text-muted-foreground" />;
   if (b === null)
     return (
       <>
@@ -188,7 +190,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
           <TooltipGroup>
             {retry}
             {canLoad && (
-              <IconButton label={site.full ? `Load full post: ${site.full.join(", ")}` : "Refresh post"} action="reload" disabled={reloading === b.id} onClick={loadFull}>
+              <IconButton label={b.partial && site.full ? `Load full post: ${site.full.join(", ")}` : "Refresh post"} action="reload" disabled={reloading === b.id} onClick={loadFull}>
                 <RefreshCwIcon className={cn(reloading === b.id && "animate-spin")} />
               </IconButton>
             )}

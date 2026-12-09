@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { html, Html, mediaSrc, NeedsAuth, type Attachment, type Bookmark, type Item, type Plugin, type SyncContext } from "../src/contracts";
+import { articleContent } from "./shared/article";
 import { thread as tree, threadCss } from "./shared/thread";
 
 const origin = "https://www.reddit.com";
@@ -331,13 +332,15 @@ const link = (children: string, { href }: { href: string }) => {
 };
 
 /** Reddit markdown as a small, escaped subset; raw HTML blocks are dropped and inline HTML shows as text. */
-const markdown = (source: string) => new Html(Bun.markdown.render(source, {
+// Older records can contain Reddit link targets with unescaped spaces.
+const redditisms = (source: string) => source.replace(/\]\((https?:\/\/[^\s)]+(?: [^\s)"]+)+)\)/g, (_, url: string) => `](${url.replaceAll(" ", "%20")})`);
+const markdown = (source: string) => new Html(Bun.markdown.render(redditisms(source), {
   text: escape, paragraph: tag("p"), heading: (c) => `<p><strong>${c}</strong></p>`, blockquote: tag("blockquote"),
   code: (c) => `<pre><code>${c}</code></pre>`, list: (c, m) => (m.ordered ? `<ol start="${m.start ?? 1}">${c}</ol>` : `<ul>${c}</ul>`),
   listItem: tag("li"), hr: () => "<hr>", strong: tag("strong"), emphasis: tag("em"), strikethrough: tag("del"), codespan: tag("code"),
   link, image: (alt, { src }) => link(alt || escape(src), { href: src }), html: () => "",
   table: (c) => `<div class="reddit-table"><table>${c}</table></div>`, thead: tag("thead"), tbody: tag("tbody"), tr: tag("tr"), th: tag("th"), td: tag("td"),
-}, { autolinks: true }));
+}, { autolinks: true, permissiveAtxHeaders: true }));
 
 const host = (url: string) => URL.parse(url)?.hostname.replace(/^www\./, "") ?? url;
 const named = (author?: string) => (author && author !== "[deleted]" ? author : undefined);
@@ -425,11 +428,15 @@ function poll(p: NonNullable<Meta["poll"]>) {
   </div>`;
 }
 
-const prose = (source?: string) => source?.trim() && html`<div class="reddit-md" dir="auto">${markdown(source)}</div>`;
+/** Reddit's own rendering when it was saved with the text; older records have only the Markdown. */
+function prose(source?: string, rendered?: string) {
+  const rich = rendered && articleContent(rendered, origin, { html: true, selector: ".md" }).content;
+  if (rich || source?.trim()) return html`<div class="reddit-md" dir="auto">${rich ? new Html(rich) : markdown(source!)}</div>`;
+}
 
 function body(m: Meta) {
   if (m.deleted || m.removed) return html`<p class="reddit-gone">${m.deleted ? "Deleted" : "Removed"}</p>`;
-  return prose(m.markdown);
+  return prose(m.markdown, m.bodyHtml);
 }
 
 function chips(m: Meta) {
@@ -451,7 +458,7 @@ function crosspost(b: Bookmark, m: Meta, parent: NonNullable<Meta["parentPost"]>
   </div>`;
 }
 
-const reply = (c: Comment) => html`<p class="meta"><a href="${c.url}">${named(c.author) ? "u/" + c.author : "Comment"}</a></p>${prose(c.markdown)}`;
+const reply = (c: Comment) => html`<p class="meta"><a href="${c.url}">${named(c.author) ? "u/" + c.author : "Comment"}</a></p>${prose(c.markdown, c.bodyHtml)}`;
 
 // The owner's own votes and saves are coloured, as on Reddit; zero shows as the bare icon.
 function metrics(b: Bookmark, m: Meta, view: View) {
