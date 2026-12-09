@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" color="#171717">
+  <mask id="m8" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="120"><rect width="120" height="120" fill="#fff"/><path d="M70.2 38a11.8 11.8 0 1 0 23.6 0a11.8 11.8 0 1 0-23.6 0z" fill="#000"/></mask><path d="M14 60L58 16h46v46L60 106z" fill="currentColor" stroke="currentColor" stroke-width="8" stroke-linejoin="round" mask="url(#m8)"/>
+</svg>
