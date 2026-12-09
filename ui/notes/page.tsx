@@ -23,6 +23,8 @@ export function PageView({ id }: { id: string }) {
   const summary = pages?.find((p) => p.id === id);
   const seen = useRef<string>(undefined); // the page id once the live list has it, so a late "created" event is not a deletion
   const loads = useRef(0);
+  const made = useRef<string>(undefined); // the page this view created, until it has something in it
+  const text = useRef({ title: "", markdown: "" }); // what this view has typed
   const typed = useRef<Record<string, string>>({}); // what was typed into a NEW page before the server made it
   const key = `page:${id}`;
 
@@ -46,6 +48,7 @@ export function PageView({ id }: { id: string }) {
 
   // The server's page for a NEW one is blank: it takes the id and address, and what was typed meanwhile is saved to it.
   const adopt = (p: Page) => {
+    made.current = p.id;
     loaded(`page:${p.id}`, { title: p.title, markdown: p.markdown }, p.revision ?? 0);
     if (Object.keys(typed.current).length) save(p.id, typed.current);
     setPage({ ...p, ...pending(`page:${p.id}`) });
@@ -58,6 +61,7 @@ export function PageView({ id }: { id: string }) {
     if (id === NEW) {
       const n = ++loads.current;
       typed.current = {};
+      text.current = { title: "", markdown: "" };
       setPage({ id, title: "", markdown: "", position: 0, createdAt: "", updatedAt: "" });
       setTitle("");
       setKnown("");
@@ -79,7 +83,9 @@ export function PageView({ id }: { id: string }) {
     return () => {
       loads.current++;
       removeEventListener("bookmarkest:saved", saved);
-      void flush(key);
+      // Leaving a page made here that is still blank deletes it (leaving NEW is only its change of address).
+      if (id !== NEW && made.current === id && !text.current.title && !text.current.markdown) void flush(key).then(() => api("DELETE /api/pages/:id", { id })).catch(() => {});
+      else void flush(key);
     };
   }, [id]);
 
@@ -93,6 +99,7 @@ export function PageView({ id }: { id: string }) {
 
   const save = (at: string, patch: Record<string, string>) => draft(`page:${at}`, `/api/pages/${encodeURIComponent(at)}`, patch);
   const change = (field: "title" | "markdown", value: string) => {
+    text.current[field] = value.trim();
     const at = id === NEW ? created?.id : id;
     if (at) save(at, { [field]: value });
     else typed.current[field] = value;

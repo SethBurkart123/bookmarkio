@@ -16,7 +16,7 @@ import {
   Trash2Icon,
   WaypointsIcon,
 } from "lucide-react";
-import { type DragEvent, useEffect, useState } from "react";
+import { type DragEvent, useEffect, useRef, useState } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { ConfirmPopup } from "../controls.tsx";
@@ -65,6 +65,7 @@ export function NotesTree({ selected }: { selected?: string }) {
   const [deleting, setDeleting] = useState<PageSummary>();
   const [sharing, setSharing] = useState<ShareRequest>();
   const [renaming, setRenaming] = useState<string>();
+  const fresh = useRef(new Set<string>()); // folders still on their first name: left empty, they are deleted
   const [dragging, setDragging] = useState<string>();
   const [drop, setDrop] = useState<Drop>();
 
@@ -83,6 +84,7 @@ export function NotesTree({ selected }: { selected?: string }) {
   // A new folder (created here or from the Add menu) is named in its row.
   useEffect(() => {
     const onRename = (e: Event) => {
+      fresh.current.add((e as CustomEvent<string>).detail);
       setRenaming((e as CustomEvent<string>).detail);
       expand();
     };
@@ -135,6 +137,7 @@ export function NotesTree({ selected }: { selected?: string }) {
   };
   const rename = (p: PageSummary, title: string) => {
     setRenaming(undefined);
+    if (fresh.current.delete(p.id) && !title) return void remove(p);
     if (title !== p.title) api("PATCH /api/pages/:id", { id: p.id, body: { title } });
   };
   const remove = async (p: PageSummary) => {
