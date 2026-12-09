@@ -37,7 +37,6 @@ function rendered(detail: Fields, view: "card" | "detail" = "detail") {
 
 export function hostedLibrary(db: Database, library: ReturnType<typeof createLibrary>, mutate: ReturnType<typeof createWriter>,
   write: (owner: number, change: Change) => void, body: (req: Request) => Promise<Fields>) {
-  db.exec("CREATE TABLE IF NOT EXISTS hosted_visits (owner INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, id TEXT NOT NULL, visited INTEGER NOT NULL, PRIMARY KEY(owner,id))");
   const latest = db.query<{ stamp: string }, [number,string,string]>("SELECT max(stamp) AS stamp FROM changes WHERE owner=? AND entity=? AND id=?");
   const live = db.query("SELECT 1 FROM changes WHERE owner=? AND entity=? AND id=? AND field='$alive' AND value='true'");
   const change = (owner: number, entity: string, id: string, values: Fields) => {
@@ -63,7 +62,7 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
   return async (owner: number, req: Request, url: URL) => {
     const [resource, raw, action, extra] = url.pathname.slice(5).split("/");
     if (extra !== undefined || (action && (resource !== "bookmarks" || req.method !== "POST" || !["clips","media"].includes(action)))) return;
-    if (!["bookmarks","facets","views","tags","collections","plugins","accounts","rediscover","creators","search","auto-tags"].includes(resource ?? "")) return;
+    if (!["bookmarks","facets","views","tags","collections","plugins","accounts","creators","search","auto-tags"].includes(resource ?? "")) return;
     if (raw && !["bookmarks","views","collections","tags"].includes(resource!)) return;
     let id: string | undefined;
     try { id = raw && decodeURIComponent(raw); } catch { throw new WriteError(400,"Invalid URL encoding"); }
@@ -73,7 +72,6 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
       if (resource === "bookmarks") {
         if (id) {
           const item = bookmark(owner,id,params.get("view") === "card" ? "card" : "detail");
-          if (params.get("view") === "detail") db.query("INSERT OR REPLACE INTO hosted_visits VALUES(?,?,?)").run(owner,id,Date.now());
           return json(item);
         }
         if (!params.get("q") && !params.has("sort")) params.set("sort","posted");
@@ -117,15 +115,6 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
       if (resource === "creators") return json(db.query(`SELECT summary->>'$.plugin' plugin,summary->>'$.author' author,count(*) count,null avatar FROM library_items
         WHERE owner=? AND entity='bookmark' AND author<>'' AND instr(lower(author),lower(?)) GROUP BY plugin,author ORDER BY count DESC,author LIMIT ?`)
         .all(owner,params.get("q") ?? "",Math.min(50,Math.max(1,Number(params.get("limit")) || 8))));
-      if (resource === "rediscover") {
-        const now = new Date(), cutoff = now.getTime() - 30 * 86400_000, anniversary = now.toISOString().slice(5,10);
-        const rows = db.query<{id:string;summary:string;since:string},[number,string,number]>(`SELECT l.id,l.summary,min(l.sort,coalesce(l.summary->>'$.createdAt',l.sort)) since
-          FROM library_items l LEFT JOIN hosted_visits v USING(owner,id) WHERE l.owner=? AND l.entity='bookmark'
-          AND NOT coalesce(l.summary->>'$.archived',0) AND since<? AND coalesce(v.visited,0)<?`).all(owner,new Date(cutoff).toISOString(),cutoff);
-        const seed = params.get("seed") ?? now.toISOString().slice(0,10);
-        return json(rows.map(r=>({...r,anniversary:r.since.slice(5,10) === anniversary,key:Bun.hash(seed+"\n"+r.id)}))
-          .sort((a,b)=>Number(b.anniversary)-Number(a.anniversary) || (a.key<b.key?-1:1)).slice(0,12).map(r=>JSON.parse(r.summary)));
-      }
       if (resource === "auto-tags") {
         const rows = db.query<Row,[number]>(`SELECT id,summary->>'$.title' title,summary->>'$.text' text,summary->'$.tags' tags
           FROM library_items WHERE owner=? AND entity='bookmark'`).all(owner);

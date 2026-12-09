@@ -1,7 +1,7 @@
 import { tagSpelling } from "../../sync-server/tag-suggestions";
 import { viewParams } from "../../sync-server/view-query";
 import type { SmartView } from "../contracts";
-import { rediscover, suggestions, visit } from "../retention";
+import { suggestions } from "../retention";
 import { exportLibrary } from "./export";
 import { resolve, sep } from "node:path";
 import { Hono, type Context } from "hono";
@@ -565,7 +565,6 @@ export function serve(deps: Deps, port = PORT) {
     }
     return { count: items.length };
   };
-  app.get("/api/rediscover", c => c.json(rediscover(c.req.query("seed") || new Date().toISOString().slice(0, 10))));
   app.get("/api/auto-tags", async c => c.json(await suggestions(deps.index)));
   app.post("/api/auto-tags", async c => {
     const input = await body(c, z.object({ suggestions: z.array(z.object({id: z.string(), tag: z.string().min(1)})).max(100) }));
@@ -610,7 +609,6 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/bookmarks/:id", async (c) => {
-    if (c.req.query("view") === "detail") visit(c.req.param("id"));
     if (c.req.query("view") !== "card") enrichFirst(c.req.param("id"));
     return c.json((await render([bookmark(c.req.param("id"))], c.req.query("view") === "card" ? "card" : "detail", c.req.query("format") === "native"))[0]);
   });

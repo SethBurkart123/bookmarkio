@@ -391,7 +391,6 @@ export type AppEvent =
 
 export type RenderedBookmark = Bookmark & { html: string; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
 export type SmartView = { id: string; name: string; query: string; count: number };
-export type Rediscovered = Pick<Bookmark, "id" | "url" | "title" | "text" | "plugin" | "savedAt">;
 export type CustomCollection = { id: string; name: string; count: number };
 export type BulkEdit = { ids: string[]; addCollection?: string; removeCollection?: string; archived?: boolean; addTags?: string[]; removeTags?: string[]; delete?: boolean };
 export type BookmarkSort = "posted" | "saved" | "title" | "author";
@@ -557,8 +556,6 @@ export interface Api {
   /** Untagged bookmarks with the existing tag that fits each best. */
   "GET /api/auto-tags": { out: { id: string; title: string; tag: string; score: number }[] };
   "POST /api/auto-tags": { in: { suggestions: { id: string; tag: string }[] }; out: { applied: number } };
-  /** A handful of older, forgotten saves; the same seed gives the same handful. */
-  "GET /api/rediscover": { query: { seed?: string }; out: Rediscovered[] };
   "POST /api/bookmarks/bulk": { in: BulkEdit; out: { count: number } };
   "DELETE /api/bookmarks/:id": {};
   "GET /api/bookmarks": {

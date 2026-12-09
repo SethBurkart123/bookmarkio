@@ -456,12 +456,10 @@ test("clips append to the latest note and preserve a navigable source", async ()
   expect((await (await api(`/api/pages/${page.id}`)).json()).markdown).toBe(saved.markdown);
 });
 
-test("auto-tag reviews existing tags and preserves later manual edits; rediscover skips opened and archived saves", async () => {
+test("auto-tag reviews existing tags and preserves later manual edits", async () => {
   const example = bookmark("retention", "srv", 1, "bonsai juniper pruning miniature trees", [], ["Bonsai"]);
   const pending = bookmark("retention", "srv", 2, "juniper pruning miniature trees");
-  const recent = { ...example, id: "retention:new", savedAt: new Date().toISOString() };
-  const archived = { ...example, id: "retention:old", archived: true };
-  const all = [example, pending, recent, archived];
+  const all = [example, pending];
   try {
     all.forEach(b => store.saveBookmark(b));
     const reviews = await (await api("/api/auto-tags")).json() as { id: string; tag: string }[];
@@ -471,12 +469,6 @@ test("auto-tag reviews existing tags and preserves later manual edits; rediscove
     expect(await apply()).toEqual({ applied: 1 });
     expect(store.bookmark(pending.id)?.tags).toEqual(["Bonsai"]);
     expect(await apply()).toEqual({ applied: 0 });
-    expect(await ids("/api/rediscover?seed=test")).not.toContain(recent.id);
-    store.saveBookmark({ ...recent, createdAt: new Date().toISOString().replace(/^\d{4}/, "2001") });
-    expect(await ids("/api/rediscover?seed=test")).toContain(recent.id);
-    expect(await ids("/api/rediscover?seed=test")).not.toContain(archived.id);
-    await api("/api/bookmarks/" + encodeURIComponent(pending.id) + "?view=detail");
-    expect(await ids("/api/rediscover?seed=test")).not.toContain(pending.id);
   } finally {
     all.forEach(b => store.deleteBookmark(b));
   }
