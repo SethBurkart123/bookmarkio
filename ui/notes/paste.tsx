@@ -142,6 +142,26 @@ const rect = (editor: Tiptap, pos: number) => {
   return new DOMRect(left, top, 0, bottom - top);
 };
 
+/** After a bookmark is mentioned on a line of its own, offers its other displays; Enter on Mention or any other key keeps it. */
+export function offerDisplays(editor: Tiptap, at: number) {
+  let pos = at;
+  let caret = editor.state.selection.from;
+  const menu = popup(editor, { contextElement: editor.view.dom, getBoundingClientRect: () => rect(editor, caret) }, "bottom-start", {
+    title: "Show as",
+    choices: DISPLAYS,
+    checked: 0,
+    pick: (i) => {
+      menu.close();
+      if (i && displayOf(editor.state.doc.nodeAt(pos)) === 0) switchRef(editor, pos, i);
+    },
+    stay: ({ mapping, selection }) => {
+      pos = mapping.map(pos, -1);
+      caret = mapping.map(caret);
+      return selection.from === caret && selection.empty;
+    },
+  });
+}
+
 export const pasteAs = Extension.create({
   name: "pasteAs",
   addProseMirrorPlugins() {

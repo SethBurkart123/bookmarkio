@@ -18,7 +18,7 @@ import { creatorItems, creatorMention } from "./creators.tsx";
 import { insertRef } from "./display.tsx";
 import { type MenuItem, menu } from "./menu.tsx";
 import { openPage, pageTitle, usePages } from "./pages.ts";
-import { switchDisplay } from "./paste.tsx";
+import { offerDisplays, switchDisplay } from "./paste.tsx";
 
 // One fetch per bookmark however many references a page has. Only answers are kept: a failure is retried on the next mount.
 const bookmarks = new Map<string, Promise<RenderedBookmark | null | "failed">>();
@@ -438,7 +438,12 @@ const bookmarkMenu = menu({
       icon: <PlatformIcon plugin={list.find((p) => p.id === b.plugin) ?? GLOBE} />,
       detail: oneLine(b.author) || host(b.url),
       run(editor, range) {
-        insertRef(editor, range, b.id, typed?.editor === editor && typed.pos === range.from ? typed.display : 0);
+        const chosen = typed?.editor === editor && typed.pos === range.from ? typed.display : undefined;
+        // On a line of its own the mention offers its other displays; amid text it stays a mention.
+        const $from = editor.state.doc.resolve(range.from);
+        const alone = !$from.parent.textBetween(0, $from.parentOffset).trim() && !$from.parent.textBetween(editor.state.doc.resolve(range.to).parentOffset, $from.parent.content.size).trim();
+        insertRef(editor, range, b.id, chosen ?? 0);
+        if (chosen === undefined && alone) offerDisplays(editor, range.from);
         typed = undefined;
       },
     }));
