@@ -304,14 +304,14 @@ export function NotesTree({ selected }: { selected?: string }) {
   return (
     <SidebarGroup>
       <div
-        className={cn("flex items-center rounded-lg", drop && !drop.id && DROP_INTO)}
+        className={cn("flex items-center rounded-lg", selected === "notes" && "bg-sidebar-accent", drop && !drop.id && DROP_INTO)}
         onDragOver={(e) => dragOver(e, { where: "inside" })}
         onDrop={(e) => place(e, { where: "inside" })}
       >
         <SidebarGroupLabel
           render={<button type="button" aria-current={selected === "notes" ? "page" : undefined} onClick={() => go("notes")} />}
           data-active={selected === "notes"}
-          className="text-muted-foreground hover:text-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:text-foreground"
+          className="text-muted-foreground hover:text-foreground data-[active=true]:text-foreground"
         >
           Notes
         </SidebarGroupLabel>
@@ -340,7 +340,7 @@ export function NotesTree({ selected }: { selected?: string }) {
         <SidebarMenu className="gap-0">
           <SidebarMenuItem>
             <SidebarMenuButton isActive={selected === "graph"} aria-current={selected === "graph" ? "page" : undefined} onClick={() => go("graph")}>
-              <WaypointsIcon className="text-muted-foreground" />
+              <WaypointsIcon className="size-4 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate">Graph</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
