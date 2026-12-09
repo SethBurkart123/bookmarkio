@@ -54,9 +54,10 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
   // A header renders with TanStack's own table; the menus need useDataTable's, which adds filters and wrapping.
   const view = useRef<DataTableInstance<RenderedBookmark>>(null);
 
+  const selectKey = useBinding("select");
   const columns = useMemo<ColumnDef<RenderedBookmark>[]>(
     () => [
-      selectColumn<RenderedBookmark>(),
+      selectColumn<RenderedBookmark>(selectKey),
       {
         id: "platform",
         header: () => null,
@@ -143,7 +144,7 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
         meta: { className: "py-0" },
       },
     ],
-    [],
+    [selectKey],
   );
 
   const auto = Object.fromEntries(DROPS.filter(([, below]) => width < below).map(([id]) => [id, false]));
@@ -241,7 +242,6 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
     return () => removeEventListener("keydown", onKey);
   }, []);
 
-  const selectKey = useBinding("select");
   let body: ReactNode = children;
   if (data.length > 0 || (!t.done && !t.failed))
     body = <DataTable table={table} selectKey={selectKey} fill resizeColumns reorderColumns loading={data.length === 0} onRowClick={(row) => onClick(row.id)} />;

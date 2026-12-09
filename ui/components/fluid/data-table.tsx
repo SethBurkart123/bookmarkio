@@ -127,7 +127,7 @@ import {
   useIsMac,
   type CommandMenuItemData,
 } from "@/components/fluid/command-menu";
-import { matchesShortcut, parseShortcut } from "@/components/fluid/command-menu";
+import { formatShortcut, isMacPlatform, matchesShortcut, parseShortcut } from "@/components/fluid/command-menu";
 import { Elevated } from "@/lib/elevated";
 import { Autocomplete, AutocompleteItem, AutocompleteList, AutocompletePopup, AutocompletePrimitive } from "@/components/ui/autocomplete";
 import { badgeColors, type BadgeColor } from "@/components/fluid/badge";
@@ -4433,7 +4433,8 @@ function selectAllRows<TData>(table: TanStackTable<TData>, value: boolean) {
  *  only some are). Each
  *  box answers a click anywhere in its cell. Put it first in your
  *  `columns`. */
-function selectColumn<TData>(): ColumnDef<TData> {
+/** The select column; `key` is the shortcut its tooltips name, the one the table is given as `selectKey`. */
+function selectColumn<TData>(key = "x"): ColumnDef<TData> {
   return {
     id: "select",
     enableSorting: false,
@@ -4489,7 +4490,7 @@ function selectColumn<TData>(): ColumnDef<TData> {
         hoverable={false}
         side="top"
         content={row.getIsSelected() ? "Unselect" : "Select"}
-        shortcut="X"
+        shortcut={formatShortcut(key, isMacPlatform())}
       >
       <SelectHit
         // A row that can't be selected shows its dimmed box the old way:

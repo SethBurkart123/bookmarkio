@@ -200,8 +200,8 @@ function Rows({ items, kids }: ListProps) {
   );
 }
 
-const columns: ColumnDef<PageSummary & { path: string; count?: number }>[] = [
-  selectColumn(),
+const columns = (selectKey: string): ColumnDef<PageSummary & { path: string; count?: number }>[] => [
+  selectColumn(selectKey),
   { id: "icon", header: "", size: 40, enableResizing: false, cell: ({ row }) => <PageIcon p={row.original} /> },
   {
     id: "title",
@@ -217,11 +217,12 @@ const columns: ColumnDef<PageSummary & { path: string; count?: number }>[] = [
 function Table({ items, kids, path }: ListProps) {
   const data = useMemo(() => items.map((p) => ({ ...p, path, count: kids.get(p.id)?.length })), [items, kids, path]);
   // manualPagination: every row on one page, as the library's table (which pages through the server instead).
-  const table = useDataTable({ data, columns, getRowId: (p) => p.id, manualPagination: true, enableSorting: false, enableColumnFilters: false, enableColumnPinning: false, enableHiding: false });
+  const selectKey = useBinding("select");
+  const table = useDataTable({ data, columns: useMemo(() => columns(selectKey), [selectKey]), getRowId: (p) => p.id, manualPagination: true, enableSorting: false, enableColumnFilters: false, enableColumnPinning: false, enableHiding: false });
   const picked = Object.keys(table.getState().rowSelection);
   const [aimed, setAimed] = useState<string[]>([]);
   const [deleting, setDeleting] = useState<string[]>();
-  const [selectKey, selectCaps, deleteCaps] = [useBinding("select"), useCaps("select"), useCaps("delete")];
+  const [selectCaps, deleteCaps] = [useCaps("select"), useCaps("delete")];
   useAction("delete", picked.length ? () => setDeleting(picked) : undefined);
   // A folder takes its contents with it, so a picked page inside one may already be gone: its 404 is fine.
   const remove = (ids: string[]) => {

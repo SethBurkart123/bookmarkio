@@ -19,10 +19,11 @@ import {
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
-import { ConfirmPopup } from "../controls.tsx";
+import { DeleteConfirm } from "../bulk.tsx";
+import { useAction, useCaps } from "../shortcuts.ts";
 import { ShareDialog, type ShareRequest } from "../share.tsx";
 import { createPage, openPage, pageTitle, usePages } from "./pages.ts";
-import { AlertDialog } from "@/components/ui/alert-dialog";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/fluid/context-menu";
 import { Button } from "@/components/fluid/button";
 import { DropdownContent, DropdownEmpty, DropdownMenu, DropdownSearch, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
@@ -62,11 +63,14 @@ export function NotesTree({ selected }: { selected?: string }) {
   const pages = usePages() ?? [];
   const { setOpenMobile } = useSidebar();
   const [opened, setOpened] = useState(read);
-  const [deleting, setDeleting] = useState<PageSummary>();
+  const [deleting, setDeleting] = useState<PageSummary[]>();
+  const [picked, setPicked] = useState<string[]>([]); // ⌘-click, shift-click: rows that move, delete and drag together
+  const [aimed, setAimed] = useState<string[]>([]);
+  const anchor = useRef<string>(undefined);
   const [sharing, setSharing] = useState<ShareRequest>();
   const [renaming, setRenaming] = useState<string>();
   const fresh = useRef(new Set<string>()); // folders still on their first name: left empty, they are deleted
-  const [dragging, setDragging] = useState<string>();
+  const [dragging, setDragging] = useState<string[]>();
   const [drop, setDrop] = useState<Drop>();
 
   const save = (change: (opened: string[]) => string[]) =>
@@ -119,7 +123,7 @@ export function NotesTree({ selected }: { selected?: string }) {
     rows.push(row);
   }
   // A row cannot be dropped into itself or anything under it.
-  const locked = new Set(dragging ? tree.slice(...subtree(tree, dragging)).map((r) => r.p.id) : []);
+  const locked = new Set(dragging?.flatMap((id) => tree.slice(...subtree(tree, id)).map((r) => r.p.id)));
 
   const go = (id: string) => {
     openPage(id);
@@ -137,13 +141,24 @@ export function NotesTree({ selected }: { selected?: string }) {
   };
   const rename = (p: PageSummary, title: string) => {
     setRenaming(undefined);
-    if (fresh.current.delete(p.id) && !title) return void remove(p);
+    if (fresh.current.delete(p.id) && !title) return void remove([p]);
     if (title !== p.title) api("PATCH /api/pages/:id", { id: p.id, body: { title } });
   };
-  const remove = async (p: PageSummary) => {
-    const { ids } = await api("DELETE /api/pages/:id", { id: p.id });
-    if (selected && ids.includes(selected)) go(p.parentId ?? "notes");
+  // A folder takes its contents with it, so a picked page inside one may already be gone: its 404 is fine.
+  const remove = async (ps: PageSummary[]) => {
+    setPicked([]);
+    const done = await Promise.allSettled(ps.map((p) => api("DELETE /api/pages/:id", { id: p.id })));
+    const gone = done.flatMap((r) => (r.status === "fulfilled" ? r.value.ids : []));
+    if (selected && gone.includes(selected)) go(ps[0]!.parentId ?? "notes");
   };
+  const pick = (id: string) => (anchor.current = id, setPicked((ps) => (ps.includes(id) ? ps.filter((x) => x !== id) : [...ps, id])));
+  const range = (id: string) => {
+    const ids = rows.map((r) => r.p.id);
+    const [a, b] = [ids.indexOf(anchor.current!), ids.indexOf(id)].sort((x, y) => x - y);
+    setPicked(a! < 0 ? [id] : ids.slice(a, b! + 1));
+  };
+  useAction("delete", picked.length ? () => setDeleting(pages.filter((p) => picked.includes(p.id))) : undefined);
+  const deleteCaps = useCaps("delete");
 
   const dragOver = (e: DragEvent, target: Drop) => {
     if (!dragging || (target.id && locked.has(target.id))) return;
@@ -156,9 +171,10 @@ export function NotesTree({ selected }: { selected?: string }) {
   };
   const place = (e: DragEvent, target: Drop) => {
     e.preventDefault();
+    const ids = dragging;
     dragEnd();
-    if (!dragging) return;
-    const others = (parentId?: string) => (children.get(parentId) ?? []).filter((p) => p.id !== dragging);
+    if (!ids) return;
+    const others = (parentId?: string) => (children.get(parentId) ?? []).filter((p) => !ids.includes(p.id));
     const last = (parentId?: string) => Math.max(0, ...others(parentId).map((p) => p.position)) + 1;
     let { id, where } = target;
     // Just below an unfolded row is above its first child.
@@ -166,12 +182,57 @@ export function NotesTree({ selected }: { selected?: string }) {
       const first = others(id)[0];
       [id, where] = first ? [first.id, "before"] : [id, "inside"];
     }
-    if (where === "inside") return move(dragging, id, last(id));
+    if (where === "inside") return ids.forEach((d, k) => move(d, id, last(id) + k));
     const at = pages.find((p) => p.id === id)!;
     const siblings = others(at.parentId);
     const i = siblings.indexOf(at);
     const [a, b] = where === "before" ? [siblings[i - 1], at] : [at, siblings[i + 1]];
-    move(dragging, at.parentId, a && b ? (a.position + b.position) / 2 : a ? a.position + 1 : b!.position - 1);
+    const n = ids.length;
+    // The dragged rows keep their order, spread across the gap they land in.
+    ids.forEach((d, k) => move(d, at.parentId, a && b ? a.position + ((b.position - a.position) * (k + 1)) / (n + 1) : a ? a.position + k + 1 : b!.position - n + k));
+  };
+
+  /** The actions on some rows, as the "more" menu's items or the right-click menu's; a page or folder alone has all of them, several only move and delete. */
+  const menu = (ts: PageSummary[]) => {
+    const one = ts.length === 1 ? ts[0] : undefined;
+    let i = 0;
+    return (
+      <>
+        {one && <MenuItem index={i++} icon={FilePlusIcon} label="New page inside" onSelect={() => add(one.id)} />}
+        {one?.kind && <MenuItem index={i++} icon={FolderPlusIcon} label="New folder inside" onSelect={() => add(one.id, "folder")} />}
+        {one?.kind && <MenuItem index={i++} icon={PencilIcon} label="Rename" onSelect={() => setRenaming(one.id)} />}
+        <DropdownSub>
+          <DropdownSubTrigger index={i++} icon={FolderInputIcon} label="Move to…" />
+          <DropdownSubContent className="w-60">
+            <MoveTo pages={ts} tree={tree} onMove={(parentId) => ts.forEach((t) => move(t.id, parentId))} />
+          </DropdownSubContent>
+        </DropdownSub>
+        {one && (
+          <Tooltip content="Hidden, with its subpages, from scoped AI connections. Still syncs across your devices." side="right">
+            <MenuItem
+              index={i++}
+              icon={LockIcon}
+              label="Private"
+              checked={secret.has(one.id)}
+              disabled={secret.has(one.id) && !one.private}
+              onSelect={() => api("PATCH /api/pages/:id", { id: one.id, body: { private: !one.private } })}
+            />
+          </Tooltip>
+        )}
+        {one &&
+          (secret.has(one.id) ? (
+            // A disabled item takes no pointer events, so the span carries the tooltip.
+            <Tooltip content="Private pages, and pages in a private folder, can't be shared." side="right">
+              <span className="block">
+                <MenuItem index={i++} icon={Share2Icon} label="Share…" disabled />
+              </span>
+            </Tooltip>
+          ) : (
+            <MenuItem index={i++} icon={Share2Icon} label="Share…" onSelect={() => setSharing({ target: { kind: "page", targetId: one.id }, name: pageTitle(one) })} />
+          ))}
+        <MenuItem index={i++} icon={Trash2Icon} label="Delete" destructive shortcut={ts.every((t) => picked.includes(t.id)) ? deleteCaps : undefined} onSelect={() => setDeleting(ts)} />
+      </>
+    );
   };
 
   const items = rows.map(({ p, depth }) => {
@@ -184,6 +245,7 @@ export function NotesTree({ selected }: { selected?: string }) {
     return (
       <SidebarMenuItem
         key={p.id}
+        data-page={p.id}
         style={{ paddingInlineStart: inset }}
         onDragOver={(e) => {
           const { top, height } = e.currentTarget.getBoundingClientRect();
@@ -218,7 +280,8 @@ export function NotesTree({ selected }: { selected?: string }) {
           </div>
         ) : (
           <SidebarMenuButton
-            className={cn("group/row", here === "inside" && DROP_INTO, dragging === p.id && "opacity-50")}
+            data-picked={picked.includes(p.id) || undefined}
+            className={cn("group/row data-picked:bg-sidebar-accent", here === "inside" && DROP_INTO, dragging?.includes(p.id) && "opacity-50")}
             isActive={p.id === selected}
             aria-current={p.id === selected ? "page" : undefined}
             aria-expanded={kids ? open : undefined}
@@ -226,15 +289,22 @@ export function NotesTree({ selected }: { selected?: string }) {
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = "move";
               e.dataTransfer.setData("application/x-bookmarkest-page", p.id);
-              setDragging(p.id);
+              setDragging(picked.includes(p.id) ? picked : [p.id]);
             }}
             onDragEnd={dragEnd}
-            onClick={() => {
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey) return pick(p.id);
+              if (e.shiftKey && anchor.current) return range(p.id);
+              anchor.current = p.id;
+              setPicked([]);
               go(p.id);
               if (p.kind) expand(p.id);
             }}
             // One Tab stop per row: the arrows open and close it, the chevron is for the pointer.
-            onKeyDown={(e) => kids && e.key === (open ? "ArrowLeft" : "ArrowRight") && toggle(p.id)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setPicked([]);
+              if (kids && e.key === (open ? "ArrowLeft" : "ArrowRight")) toggle(p.id);
+            }}
           >
             {/* With children, the chevron takes the icon's place while the row is hovered. */}
             <span className={cn("grid size-4 shrink-0 place-items-center text-muted-foreground", kids && "group-hover/row:invisible pointer-coarse:invisible")}>{icon}</span>
@@ -258,38 +328,7 @@ export function NotesTree({ selected }: { selected?: string }) {
             <SidebarMenuAction render={<DropdownTrigger />} aria-label={`More for ${pageTitle(p)}`} title="More">
               <EllipsisIcon />
             </SidebarMenuAction>
-            <DropdownContent align="start" className="w-52">
-              <MenuItem index={0} icon={FilePlusIcon} label="New page inside" onSelect={() => add(p.id)} />
-              {p.kind && <MenuItem index={1} icon={FolderPlusIcon} label="New folder inside" onSelect={() => add(p.id, "folder")} />}
-              {p.kind && <MenuItem index={2} icon={PencilIcon} label="Rename" onSelect={() => setRenaming(p.id)} />}
-              <DropdownSub>
-                <DropdownSubTrigger index={p.kind ? 3 : 1} icon={FolderInputIcon} label="Move to…" />
-                <DropdownSubContent className="w-60">
-                  <MoveTo page={p} tree={tree} onMove={(parentId) => move(p.id, parentId)} />
-                </DropdownSubContent>
-              </DropdownSub>
-              <Tooltip content="Hidden, with its subpages, from scoped AI connections. Still syncs across your devices." side="right">
-                <MenuItem
-                  index={p.kind ? 4 : 2}
-                  icon={LockIcon}
-                  label="Private"
-                  checked={secret.has(p.id)}
-                  disabled={secret.has(p.id) && !p.private}
-                  onSelect={() => api("PATCH /api/pages/:id", { id: p.id, body: { private: !p.private } })}
-                />
-              </Tooltip>
-              {secret.has(p.id) ? (
-                // A disabled item takes no pointer events, so the span carries the tooltip.
-                <Tooltip content="Private pages, and pages in a private folder, can't be shared." side="right">
-                  <span className="block">
-                    <MenuItem index={p.kind ? 5 : 3} icon={Share2Icon} label="Share…" disabled />
-                  </span>
-                </Tooltip>
-              ) : (
-                <MenuItem index={p.kind ? 5 : 3} icon={Share2Icon} label="Share…" onSelect={() => setSharing({ target: { kind: "page", targetId: p.id }, name: pageTitle(p) })} />
-              )}
-              <MenuItem index={p.kind ? 6 : 4} icon={Trash2Icon} label="Delete" destructive onSelect={() => setDeleting(p)} />
-            </DropdownContent>
+            <DropdownContent align="start" className="w-52">{menu([p])}</DropdownContent>
           </DropdownMenu>
           <SidebarMenuAction aria-label={`New page in ${pageTitle(p)}`} title="New page inside" onClick={() => add(p.id)}>
             <PlusIcon />
@@ -299,8 +338,8 @@ export function NotesTree({ selected }: { selected?: string }) {
     );
   });
 
-  const [start, end] = deleting ? subtree(tree, deleting.id) : [0, 1];
-  const n = end - start - 1;
+  // The items inside what is being deleted, each counted once.
+  const n = deleting ? new Set(deleting.flatMap((d) => tree.slice(...subtree(tree, d.id)).map((r) => r.p.id))).size - deleting.length : 0;
   return (
     <SidebarGroup>
       <div
@@ -337,38 +376,48 @@ export function NotesTree({ selected }: { selected?: string }) {
         </DropdownMenu>
       </div>
       {sectionOpen && (
-        <SidebarMenu className="gap-0">
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={selected === "graph"} aria-current={selected === "graph" ? "page" : undefined} onClick={() => go("graph")}>
-              <WaypointsIcon className="size-4 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate">Graph</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          {items}
-        </SidebarMenu>
+        <ContextMenu>
+          <ContextMenuTrigger
+            render={
+              <SidebarMenu className="gap-0">
+                <SidebarMenuItem>
+                  <SidebarMenuButton isActive={selected === "graph"} aria-current={selected === "graph" ? "page" : undefined} onClick={() => go("graph")}>
+                    <WaypointsIcon className="size-4 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">Graph</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+                {items}
+              </SidebarMenu>
+            }
+            filter={(t) => !!t.closest("[data-page]")}
+            // A right-click on a picked row acts on every picked one; on any other row, on that row alone.
+            onContextMenu={(e) => {
+              const id = (e.target as Element).closest<HTMLElement>("[data-page]")?.dataset.page;
+              if (id) setAimed(picked.includes(id) ? picked : [id]);
+            }}
+          />
+          <ContextMenuContent className="w-56">{menu(pages.filter((p) => aimed.includes(p.id)))}</ContextMenuContent>
+        </ContextMenu>
       )}
       <ShareDialog request={sharing} onClose={() => setSharing(undefined)} />
-      <AlertDialog open={!!deleting} onOpenChange={(open) => !open && setDeleting(undefined)}>
-        <ConfirmPopup
-          question={`Delete “${deleting ? pageTitle(deleting) : ""}”?`}
-          description={n > 0 && !deleting?.kind ? (n === 1 ? "Its sub-page goes with it." : `Its ${n} sub-pages go with it.`) : undefined}
-        >
-          <Button variant="destructive" onClick={() => (remove(deleting!), setDeleting(undefined))}>
-            {!deleting?.kind ? "Delete page" : n ? `Delete folder and ${n === 1 ? "1 item" : `${n} items`}` : "Delete folder"}
-          </Button>
-        </ConfirmPopup>
-      </AlertDialog>
+      <DeleteConfirm
+        question={deleting && (deleting.length === 1 ? `Delete “${pageTitle(deleting[0]!)}”?` : `Delete ${deleting.length} items?`)}
+        description={n > 0 ? (n === 1 ? "1 item inside goes with it." : `${n} items inside go with it.`) : undefined}
+        onClose={() => setDeleting(undefined)}
+        onConfirm={() => void remove(deleting!)}
+      />
     </SidebarGroup>
   );
 }
 
-/** "Move to…": the top level, then every folder and page the row can move under (not itself, not its own subtree, not where it is). */
-function MoveTo({ page, tree, onMove }: { page: PageSummary; tree: Row[]; onMove(parentId?: string): void }) {
+/** "Move to…": the top level, then every folder and page the rows can move under (not themselves, not their own subtrees, not where they all are). */
+function MoveTo({ pages, tree, onMove }: { pages: PageSummary[]; tree: Row[]; onMove(parentId?: string): void }) {
   const [query, setQuery] = useState("");
-  const [start, end] = subtree(tree, page.id);
+  const skip = new Set(pages.flatMap((p) => tree.slice(...subtree(tree, p.id)).map((r) => r.p.id)));
+  const from = pages.every((p) => p.parentId === pages[0]!.parentId) ? [pages[0]!.parentId] : [];
   const q = query.trim().toLowerCase();
-  const targets = [...tree.slice(0, start), ...tree.slice(end)].map((r) => r.p).filter((p) => p.id !== page.parentId && pageTitle(p).toLowerCase().includes(q));
-  const root = page.parentId && "notes".includes(q);
+  const targets = tree.map((r) => r.p).filter((p) => !skip.has(p.id) && !from.includes(p.id) && pageTitle(p).toLowerCase().includes(q));
+  const root = !(from.length && !from[0]) && "notes".includes(q);
   return (
     <>
       <DropdownSearch value={query} onValueChange={setQuery} placeholder="Move to…" />
