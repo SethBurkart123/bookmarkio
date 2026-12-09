@@ -307,14 +307,14 @@ export function NotesTree({ selected }: { selected?: string }) {
             }}
           >
             {/* With children, the chevron takes the icon's place while the row is hovered. */}
-            <span className={cn("grid size-4 shrink-0 place-items-center text-muted-foreground", kids && "group-hover/row:invisible pointer-coarse:invisible")}>{icon}</span>
+            <span className={cn("grid size-4 shrink-0 place-items-center text-muted-foreground", kids && "group-hover/menu-item:invisible pointer-coarse:invisible")}>{icon}</span>
             <span className="min-w-0 flex-1 truncate">{pageTitle(p)}</span>
             {secret.has(p.id) && <LockIcon role="img" aria-label="Private" className={cn("size-3.5! shrink-0 text-muted-foreground", !p.private && "opacity-48")} />}
           </SidebarMenuButton>
         )}
         {kids && renaming !== p.id && (
           <SidebarMenuAction
-            className="right-auto top-1 opacity-0 hover:opacity-100 focus-visible:opacity-100 peer-hover/menu-button:opacity-100 pointer-coarse:opacity-100"
+            className="right-auto top-1 opacity-0 group-hover/menu-item:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
             style={{ left: 6 + inset }}
             tabIndex={-1}
             aria-hidden
