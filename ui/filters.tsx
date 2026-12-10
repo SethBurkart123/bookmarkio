@@ -237,9 +237,9 @@ export function Filters({ facets, archived = 0, filter, onFilter, accounts = [],
   );
 }
 
-/** The page a platform's icon comes from: its login page or else its home page; undefined for the plain web. */
+/** The page a platform's icon comes from: its home page or else its login page; undefined for the plain web. */
 function iconPage(plugin: Plugin) {
-  const page = plugin.loginUrl ?? plugin.site;
+  const page = plugin.site ?? plugin.loginUrl;
   if (!page) return;
   // A login page on another host (YouTube's is accounts.google.com) names the site it returns to in a query value.
   const url = new URL(page);
