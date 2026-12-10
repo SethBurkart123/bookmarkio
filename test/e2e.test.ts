@@ -162,7 +162,7 @@ test("1-2. creating an account signs in and syncs every post once, rendered, wit
   expect(stored.map((b) => b.externalId).sort()).toEqual(["p1", "p2", "p3", "p4", "p5"]);
   const collections = Object.fromEntries(stored.map((b) => [b.externalId, b.collections.sort()]));
   expect(collections).toEqual({ p1: ["Bookmarks"], p2: ["Bookmarks"], p3: ["Bookmarks", "Likes"], p4: ["Bookmarks", "Likes"], p5: ["Likes"] });
-  expect(stored.every((b) => b.html.startsWith(`<article class="fx-card">`))).toBe(true);
+  expect(stored.every((b) => b.html.includes(`<article class="fx-card">`))).toBe(true);
 
   const detail = await getJson<RenderedBookmark>(`/api/bookmarks/${ID}:p3`);
   expect(detail.html).toContain(`<article class="fx-detail"><b>runner</b>`);

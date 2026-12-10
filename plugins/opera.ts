@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("opera", "Opera", "https://www.opera.com/", "chromium", "com.operasoftware.Opera");
+export default defineBrowserPlugin("opera", "Opera", "https://www.opera.com/", "chromium", "com.operasoftware.Opera");

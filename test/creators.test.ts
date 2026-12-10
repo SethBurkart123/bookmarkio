@@ -14,6 +14,15 @@ store.saveBookmark(bookmark("x", 1, "Ada_Lovelace"));
 store.saveBookmark(bookmark("x", 2, "Ada_Lovelace"));
 store.saveBookmark({ ...bookmark("youtube", 3, "AdaXLovelace"), meta: { channelAvatar: "https://a/face.jpg" } });
 store.saveBookmark(bookmark("x", 4));
+store.saveBookmark({
+  ...bookmark("substack", 5, "Hypatia Creator"),
+  creator: { name: "Hypatia Creator", handle: "hypatia", avatar: "https://a/hypatia-creator.jpg" },
+});
+store.saveBookmark({
+  ...bookmark("bluesky", 6, "Hypatia Legacy"),
+  creator: { name: "Hypatia Legacy", avatar: "https://a/creator-wins.jpg" },
+  meta: { avatar: "https://a/legacy-meta.jpg" },
+});
 
 test("creators: distinct plugin and author, any case, most saved first, wildcards literal, no empty authors, with a face", async () => {
   expect(await get("/api/creators?q=ada")).toEqual([
@@ -23,6 +32,13 @@ test("creators: distinct plugin and author, any case, most saved first, wildcard
   expect(await get("/api/creators?q=a_l")).toEqual([{ plugin: "x", author: "Ada_Lovelace", count: 2, avatar: null }]);
   expect(await get("/api/creators?limit=1")).toHaveLength(1);
   expect((await get("/api/creators")).every((c: { author: string }) => c.author)).toBe(true);
+});
+
+test("creators: reads first-class creator.avatar and prefers it over legacy meta fields", async () => {
+  expect(await get("/api/creators?q=hypatia")).toEqual([
+    { plugin: "substack", author: "Hypatia Creator", count: 1, avatar: "https://a/hypatia-creator.jpg" },
+    { plugin: "bluesky", author: "Hypatia Legacy", count: 1, avatar: "https://a/creator-wins.jpg" },
+  ]);
 });
 
 test("bookmarks filter by author, combined with the other filters", async () => {

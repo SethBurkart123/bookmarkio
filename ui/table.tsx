@@ -4,7 +4,8 @@ import type { RenderedBookmark } from "../src/contracts.ts";
 import type { TimelineProps } from "./feed.tsx";
 import { FilterBar } from "./filterbar.tsx";
 import { PlatformIcon } from "./filters.tsx";
-import { card, date } from "./grid.tsx";
+import { card } from "./card.ts";
+import { date } from "./grid.tsx";
 import { TagPill } from "./tags.tsx";
 import { typing } from "./keys.ts";
 import { useBinding } from "./shortcuts.ts";
@@ -90,7 +91,7 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
       {
         id: "author",
         header: "Author",
-        accessorFn: (b) => b.author ?? "",
+        accessorFn: (b) => b.author ?? b.creator?.name ?? "",
         size: 160,
         enableColumnFilter: true,
         meta: { lines: 1 },

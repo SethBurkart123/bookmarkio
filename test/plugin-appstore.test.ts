@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import appstore, { type Meta } from "../plugins/appstore";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shape copied from itunes.apple.com/lookup; content invented.
 const LOOKUP = {
@@ -41,7 +42,7 @@ afterAll(() => {
 });
 
 const page: LinkMeta = { url: "", title: "Page title", siteName: "App Store", description: "Page description", image: "https://cdn.example/og.png" };
-const claim = (href: string) => appstore.fromUrl(new URL(href), page);
+const claim = (href: string) => readPlugin(appstore, href, page);
 
 test.each([
   ["https://apps.apple.com/gb/app/tide-notes/id1234567890", "gb"],
@@ -52,11 +53,11 @@ test.each([
   expect(requested.at(-1)).toBe(`https://itunes.apple.com/lookup?id=1234567890&country=${cc}`);
   expect(item).toMatchObject({ externalId: "1234567890", url: `https://apps.apple.com/${cc}/app/id1234567890`, title: "Tide Notes", author: "Harbor Labs LLC", createdAt: "2019-05-01T07:00:00Z" });
   expect(item.text).toContain("drift in with the tide");
-  expect(item.attachments).toEqual([
-    { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/icon/512x512bb.jpg" },
-    { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/shot1/392x696bb.png" },
-    { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/pad1/576x768bb.png" },
-    { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/tv1/720x405bb.png" },
+  expect(item.attachments).toMatchObject([
+    { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/icon/512x512bb.jpg", width: 512, height: 512, alt: "Tide Notes" },
+    { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/shot1/392x696bb.png", width: 392, height: 696 },
+    { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/pad1/576x768bb.png", width: 576, height: 768 },
+    { type: "image", url: "https://is1-ssl.mzstatic.com/image/thumb/tv1/720x405bb.png", width: 720, height: 405 },
   ]);
   expect(item.meta).toEqual({
     seller: "Harbor Labs LLC",
@@ -72,8 +73,10 @@ test.each([
 
 test("other links pass without a request", async () => {
   requested.length = 0;
-  for (const href of ["https://example.com/us/app/x/id1234567890", "https://apps.apple.com/us/developer/harbor/id99", "https://music.apple.com/us/album/x/id1234567890", "https://apps.apple.com/us/app/x/idabc"])
+  for (const href of ["https://example.com/us/app/x/id1234567890", "https://apps.apple.com/us/developer/harbor/id99", "https://music.apple.com/us/album/x/id1234567890", "https://apps.apple.com/us/app/x/idabc"]) {
+    expect(appstore.match?.(new URL(href))).toBeFalsy();
     expect(await claim(href)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
 });
 
@@ -87,9 +90,10 @@ test("a failing or empty API falls back to the page", async () => {
 test("render escapes hostile text", () => {
   const hostile = '<img src=x onerror="alert(1)">';
   const meta: Meta = { seller: hostile, genre: hostile, price: hostile, rating: 3, ratings: 9, version: hostile, description: hostile };
-  const b: Bookmark = { id: "appstore:1", accountId: "appstore", plugin: "appstore", externalId: "1", url: "https://apps.apple.com/us/app/id1", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
+  const b: Bookmark<Meta> = { id: "appstore:1", accountId: "appstore", plugin: "appstore", externalId: "1", url: "https://apps.apple.com/us/app/id1", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
   for (const view of ["card", "detail"] as const) {
-    const out = String(appstore.render(b, view));
+    expect(renderView(appstore, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(appstore, b, view);
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img");
   }

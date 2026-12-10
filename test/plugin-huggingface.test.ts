@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import huggingface, { type Meta } from "../plugins/huggingface";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shapes copied from huggingface.co/api/{models,datasets,spaces}/<id>; content invented.
 const API: Record<string, object> = {
@@ -39,7 +40,7 @@ afterAll(() => {
 });
 
 const page: LinkMeta = { url: "", title: "Page title", siteName: "Hugging Face", description: "Page description" };
-const claim = (href: string) => huggingface.fromUrl(new URL(href), page);
+const claim = (href: string) => readPlugin(huggingface, href, page);
 
 test.each([
   ["https://huggingface.co/acme/tiny-llm", "acme/tiny-llm", "models/acme/tiny-llm"],
@@ -67,8 +68,10 @@ test("meta for each kind", async () => {
 
 test("other links pass without a request; unknown repos fall through", async () => {
   requested.length = 0;
-  for (const href of ["https://example.com/acme/tiny-llm", "https://huggingface.co/papers/2401.01234", "https://huggingface.co/docs/transformers", "https://huggingface.co/blog/some-post", "https://huggingface.co/models", "https://huggingface.co/spaces", "https://huggingface.co/datasets/acme", "https://huggingface.co/"])
+  for (const href of ["https://example.com/acme/tiny-llm", "https://huggingface.co/papers/2401.01234", "https://huggingface.co/docs/transformers", "https://huggingface.co/blog/some-post", "https://huggingface.co/models", "https://huggingface.co/spaces", "https://huggingface.co/datasets/acme", "https://huggingface.co/"]) {
+    expect(huggingface.match?.(new URL(href))).toBeFalsy();
     expect(await claim(href)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
   expect(await claim("https://huggingface.co/acme/missing")).toBeUndefined();
 });
@@ -83,9 +86,10 @@ test("a failing API falls back to the page", async () => {
 test("render escapes hostile text", () => {
   const hostile = '<img src=x onerror="alert(1)">';
   const meta: Meta = { kind: "space", task: hostile, library: hostile, license: hostile, tags: [hostile], stage: hostile, card: [{ text: hostile }, { text: hostile, kind: "code" }, { text: hostile, kind: "heading" }] };
-  const b: Bookmark = { id: "a:1", accountId: "a", plugin: "huggingface", externalId: "1", url: "https://huggingface.co/a/b", title: hostile, author: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
+  const b: Bookmark<Meta> = { id: "a:1", accountId: "a", plugin: "huggingface", externalId: "1", url: "https://huggingface.co/a/b", title: hostile, author: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
   for (const view of ["card", "detail"] as const) {
-    const out = String(huggingface.render(b, view));
+    expect(renderView(huggingface, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(huggingface, b, view);
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img");
   }

@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import substack, { type Meta } from "../plugins/substack";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shape copied from <publication>/api/v1/posts/<slug> and substack.com/api/v1/posts/by-id/<id>; content invented.
 const POST = {
@@ -29,7 +30,7 @@ afterAll(() => {
 });
 
 const page: LinkMeta = { url: "https://teacups.substack.com/p/on-teacups", title: "Page title", siteName: "Teacup Weekly", description: "Page description", image: "https://substackcdn.com/og.png" };
-const claim = (href: string, p = page) => substack.fromUrl(new URL(href), p);
+const claim = (href: string, p = page) => readPlugin(substack, href, p);
 
 test.each([
   ["https://teacups.substack.com/p/on-teacups?utm_source=x", "https://teacups.substack.com/api/v1/posts/on-teacups"],
@@ -42,29 +43,31 @@ test.each([
   expect(requested.at(-1)).toBe(api);
   expect(item).toMatchObject({ externalId: POST.canonical_url, url: POST.canonical_url, title: "On Teacups", author: "Ada Example", createdAt: POST.post_date });
   expect(item.text).toBe("Why they fold\n\nFirst & linked.\n\nPart two\n\none\n\nA cup\n\nfold(cup)\n\nQuoted");
-  expect(item.attachments).toEqual([{ type: "image", url: POST.cover_image }, { type: "image", url: "https://substackcdn.com/body.png" }]);
+  expect(item.attachments).toMatchObject([{ type: "image", url: POST.cover_image }, { type: "image", url: "https://substackcdn.com/body.png" }]);
   const m = item.meta as Meta;
   expect(m).toMatchObject({ publication: { name: "Teacup Weekly", url: "https://www.teacups.example" }, author: { name: "Ada Example", avatar: "https://substackcdn.com/ada.png" },
     subtitle: "Why they fold", cover: POST.cover_image, words: 1200, likes: 42, comments: 7, paid: true });
-  const b: Bookmark = { ...item, id: "substack:101", accountId: "substack", plugin: "substack", savedAt: "", attachments: item.attachments!, meta: item.meta!, collections: [], tags: [] };
+  const b: Bookmark<Meta> = { ...item, id: "substack:101", accountId: "substack", plugin: "substack", savedAt: "", attachments: item.attachments!, meta: item.meta!, collections: [], tags: [] };
   b.attachments[1]!.path = "saved/body.png";
-  const detail = substack.render(b, "detail").value;
+  const detail = renderHtml(substack, b, "detail");
   expect(detail).toContain('<img src="/media/saved/body.png" alt="A cup"');
   expect(detail).not.toContain("Subscribe");
 });
 
-test("a custom domain is asked only when its page points at Substack, or blind when the page was not read", async () => {
+test("match handles Substack hosts while probe handles custom domains with /p/<slug>", async () => {
   requested.length = 0;
-  expect(await claim("https://blog.example/p/hello", { ...page, image: "https://blog.example/og.png", favicon: "https://blog.example/favicon.ico" })).toBeUndefined();
-  expect(requested).toEqual([]);
+  expect(substack.match?.(new URL("https://teacups.substack.com/p/on-teacups"))).toBeTruthy();
+  expect(substack.match?.(new URL("https://blog.example/p/hello"))).toBeFalsy();
   expect(await claim("https://blog.example/p/hello", { url: "https://blog.example/p/hello", title: "blog.example", siteName: "blog.example" })).toBeDefined();
   expect(requested).toEqual(["https://blog.example/api/v1/posts/hello"]);
 });
 
 test("other links pass without a request", async () => {
   requested.length = 0;
-  for (const href of ["https://example.com/about", "https://teacups.substack.com/", "https://substack.com/@ada", "https://example.com/p/a/b"])
+  for (const href of ["https://example.com/about", "https://teacups.substack.com/", "https://substack.com/@ada", "https://example.com/p/a/b"]) {
+    expect(substack.match?.(new URL(href))).toBeFalsy();
     expect(await claim(href)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
 });
 
@@ -79,9 +82,10 @@ test("a failing API falls back to the page on Substack, and passes elsewhere", a
 test("render escapes hostile text", () => {
   const hostile = '<img src=x onerror="alert(1)">';
   const meta: Meta = { publication: { name: hostile, url: "https://x.substack.com" }, author: { name: hostile }, subtitle: hostile, paid: true, body: [hostile, { tag: "p", kids: [hostile] }] };
-  const b: Bookmark = { id: "a:1", accountId: "a", plugin: "substack", externalId: "1", url: "https://x.substack.com/p/1", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
+  const b: Bookmark<Meta> = { id: "a:1", accountId: "a", plugin: "substack", externalId: "1", url: "https://x.substack.com/p/1", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
   for (const view of ["card", "detail"] as const) {
-    const out = String(substack.render(b, view));
+    expect(renderView(substack, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(substack, b, view);
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img");
   }

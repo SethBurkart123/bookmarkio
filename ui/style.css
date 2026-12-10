@@ -1,5 +1,6 @@
-/* Plugin-rendered HTML (cards and the detail view). Tailwind's reset strips element styling, so the basics come back here.
-   Shared building blocks for every plugin: .text, .meta, .avatar, .media, .quote, .metrics, .icon. */
+/* Plugin posts: cards and the detail view. Tailwind's reset strips element styling, so the basics come back here.
+   Two sources draw into .plugin-body with the same class names: <PluginView> (plugin-view.tsx, React) and the server's
+   view-html.ts. Shared building blocks: .text, .meta, .avatar, .media, .quote, .metrics, .icon, and the .bmk-* blocks below. */
 
 .plugin-body {
   overflow-wrap: anywhere;
@@ -47,10 +48,28 @@
   content: "\200b";
 }
 
+/* A text block's own clamp (card only: the opened post is never cut). */
+.plugin-body[data-view="card"] .bmk-clamp-1 { -webkit-line-clamp: 1; }
+.plugin-body[data-view="card"] .bmk-clamp-2 { -webkit-line-clamp: 2; }
+.plugin-body[data-view="card"] .bmk-clamp-3 { -webkit-line-clamp: 3; }
+.plugin-body[data-view="card"] .bmk-clamp-4 { -webkit-line-clamp: 4; }
+.plugin-body[data-view="card"] .bmk-clamp-5 { -webkit-line-clamp: 5; }
+.plugin-body[data-view="card"] .bmk-clamp-6 { -webkit-line-clamp: 6; }
+.plugin-body[data-view="card"] .bmk-clamp-7 { -webkit-line-clamp: 7; }
+.plugin-body[data-view="card"] .bmk-clamp-8 { -webkit-line-clamp: 8; }
+
+.plugin-body .bmk-italic {
+  font-style: italic;
+}
+
 /* Secondary facts: handle, time, domain. */
 .plugin-body .meta {
   color: var(--muted-foreground);
   font-size: 14px;
+}
+
+.plugin-body .bmk-accent {
+  color: var(--brand);
 }
 
 /* 36 px circle; a grey disc when the image is missing. */
@@ -62,6 +81,7 @@
   background: var(--muted);
   outline: 1px solid var(--border);
   outline-offset: -1px;
+  object-fit: cover;
 }
 
 .plugin-body a {
@@ -73,8 +93,9 @@
   text-decoration: underline;
 }
 
-/* Images and videos: full width, height reserved from their width/height attributes, an inset hairline instead of a border. */
-.plugin-body img:not(.avatar),
+/* Images and videos: full width, height reserved from their width/height attributes, an inset hairline instead of a border.
+   Small marks (faces, site icons) are sized by their own rules below. */
+.plugin-body img:not(.avatar, .thread-avatar, .bmk-site-icon),
 .plugin-body video {
   display: block;
   width: 100%;
@@ -85,7 +106,7 @@
   object-fit: cover;
 }
 
-.plugin-body[data-view="card"] img:not(.avatar),
+.plugin-body[data-view="card"] img:not(.avatar, .thread-avatar, .bmk-site-icon),
 .plugin-body[data-view="card"] video {
   max-height: 512px;
 }
@@ -93,6 +114,233 @@
 .plugin-body video {
   background: var(--muted);
 }
+
+/* Colour of a tone: chips, metrics, header icons. */
+.plugin-body .bmk-tone-muted { --tone: var(--muted-foreground); }
+.plugin-body .bmk-tone-green { --tone: var(--tag-green); }
+.plugin-body .bmk-tone-purple { --tone: var(--tag-purple); }
+.plugin-body .bmk-tone-red { --tone: var(--tag-red); }
+.plugin-body .bmk-tone-orange { --tone: var(--tag-orange); }
+.plugin-body .bmk-tone-blue { --tone: var(--tag-blue); }
+
+/* ---- Context, header, title -------------------------------------------------------------------------------------------- */
+
+.plugin-body .bmk-view > * + * {
+  margin-top: 0.75rem;
+}
+
+.plugin-body .bmk-view > :is(.bmk-header, .bmk-context) + * {
+  margin-top: 0.5rem;
+}
+
+.plugin-body .bmk-context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.plugin-body .bmk-context a {
+  color: inherit;
+}
+
+.plugin-body .bmk-context a:hover {
+  color: var(--foreground);
+}
+
+.plugin-body .bmk-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.plugin-body .bmk-who {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Name, handle and subtitle sit on one line while they fit, then wrap; the whole identity is one link when the author has a page. */
+.plugin-body .bmk-who,
+.plugin-body .bmk-author-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+  line-height: 1.3;
+}
+
+.plugin-body .bmk-author-link {
+  color: inherit;
+}
+
+.plugin-body .bmk-author-link:hover {
+  text-decoration: none;
+}
+
+.plugin-body .bmk-author-link:hover .bmk-name b {
+  text-decoration: underline;
+}
+
+.plugin-body .bmk-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.plugin-body .bmk-avatar-initial,
+.plugin-body .thread-avatar:not(img) {
+  display: grid;
+  place-items: center;
+  color: var(--muted-foreground);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.plugin-body .bmk-avatar-initial {
+  font-size: 15px;
+}
+
+/* The blue tick: a filled seal with a white check. */
+.plugin-body .verified {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.plugin-body .verified path:first-child {
+  fill: var(--brand);
+  stroke: var(--brand);
+}
+
+.plugin-body .verified path + path {
+  fill: none;
+  stroke: #fff;
+}
+
+.plugin-body .bmk-time {
+  margin-inline-start: auto;
+  flex: none;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.plugin-body a.bmk-time:hover {
+  color: var(--foreground);
+}
+
+.plugin-body .bmk-site-header {
+  gap: 6px;
+  min-height: 20px;
+  font-size: 14px;
+}
+
+.plugin-body .bmk-site-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 4px;
+}
+
+.plugin-body .bmk-head-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 9999px;
+  color: var(--tone, var(--muted-foreground));
+  background: color-mix(in srgb, var(--tone, var(--muted-foreground)) 14%, transparent);
+}
+
+.plugin-body .bmk-title {
+  font-size: 1.0625em;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+.plugin-body .bmk-title a {
+  color: inherit;
+}
+
+.plugin-body .bmk-title.bmk-tone-muted {
+  color: var(--muted-foreground);
+}
+
+.plugin-body .bmk-title-suffix {
+  color: var(--muted-foreground);
+  font-size: 0.875em;
+  font-weight: 400;
+}
+
+.plugin-body .bmk-title .bmk-chip {
+  vertical-align: 0.1em;
+}
+
+/* ---- Chips ------------------------------------------------------------------------------------------------------------- */
+
+.plugin-body .bmk-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* One line in a card, fading out at the edge where the rest is cut. */
+.plugin-body[data-view="card"] .bmk-chips-line {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+}
+
+.plugin-body .bmk-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.plugin-body a.bmk-chip:hover {
+  background: var(--accent);
+  text-decoration: none;
+}
+
+.plugin-body .bmk-chip-mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.plugin-body .bmk-chip[class*="bmk-tone-"] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
+}
+
+.plugin-body .bmk-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+}
+
+/* ---- Media ------------------------------------------------------------------------------------------------------------- */
 
 /* A media group: 2 columns with a 2 px gap; the radius and hairline are on the group. */
 .plugin-body .media {
@@ -116,6 +364,228 @@
   outline: none;
 }
 
+/* Two, three or four pictures fill one 16:9 frame; with three, the first is tall beside two. */
+.plugin-body :is(.bmk-media-n2, .bmk-media-n3, .bmk-media-n4) {
+  aspect-ratio: 16 / 9;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.plugin-body .bmk-media-n2 {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.plugin-body .bmk-media-n3 > :first-child {
+  grid-row: span 2;
+}
+
+.plugin-body .media > .bmk-media-cell {
+  height: 100%;
+  min-height: 0;
+  border-radius: 0;
+  outline: none;
+}
+
+.plugin-body .bmk-media-cell {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--muted);
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+  color: inherit;
+}
+
+.plugin-body .bmk-media-cell img,
+.plugin-body .bmk-media-cell video {
+  border-radius: 0;
+  outline: none;
+}
+
+.plugin-body a.bmk-media-cell:hover {
+  text-decoration: none;
+}
+
+.plugin-body .bmk-contain img {
+  object-fit: contain;
+}
+
+.plugin-body .bmk-paper {
+  background: #fff;
+}
+
+.plugin-body .bmk-portrait {
+  max-width: min(100%, 320px);
+  margin-inline: auto;
+}
+
+/* A video the player skin takes over (player.tsx); the box holds its shape until it has loaded. */
+.plugin-body .bmk-video {
+  display: block;
+  min-width: 0;
+}
+
+.plugin-body .bmk-video:empty {
+  aspect-ratio: 16 / 9;
+}
+
+/* Play badge and duration/status badge laid over a poster. */
+.plugin-body .bmk-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  margin: auto;
+  place-items: center;
+  border-radius: 9999px;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  pointer-events: none;
+}
+
+.plugin-body .bmk-play .icon {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+  stroke: none;
+  transform: translateX(1px);
+}
+
+.plugin-body .bmk-badge {
+  position: absolute;
+  inset: auto 6px 6px auto;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.7);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  pointer-events: none;
+}
+
+.plugin-body .bmk-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.plugin-body .bmk-figure {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.plugin-body .bmk-figure figcaption {
+  font-size: 13px;
+}
+
+.plugin-body .bmk-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+
+.plugin-body .bmk-hero img {
+  aspect-ratio: 16 / 9;
+  border-radius: 0;
+  outline: none;
+}
+
+.plugin-body .bmk-hero:has(.bmk-hero-title)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.72), transparent 65%);
+  pointer-events: none;
+}
+
+.plugin-body .bmk-hero-title {
+  position: absolute;
+  inset: auto 14px 12px;
+  z-index: 1;
+  color: #fff;
+  font-size: 1.125em;
+  text-shadow: 0 1px 8px rgb(0 0 0 / 0.4);
+  text-wrap: balance;
+}
+
+.plugin-body .bmk-audio {
+  display: block;
+  width: 100%;
+}
+
+.plugin-body .bmk-spoiler > summary {
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+/* ---- Link card, quote, poll -------------------------------------------------------------------------------------------- */
+
+.plugin-body .bmk-link-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+}
+
+.plugin-body a.bmk-link-card:hover {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  text-decoration: none;
+}
+
+.plugin-body .bmk-link-card img {
+  aspect-ratio: 1.91 / 1;
+  border-radius: 0;
+  outline: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.plugin-body .bmk-link-card-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.plugin-body .bmk-link-card-body b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-weight: 600;
+}
+
+.plugin-body .bmk-link-card-body .meta {
+  font-size: 13px;
+}
+
+.plugin-body .bmk-link-card-body .meta:last-child:not(:first-child) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.plugin-body .bmk-link-card-compact {
+  flex-direction: row;
+  align-items: stretch;
+}
+
+.plugin-body .bmk-link-card-compact img {
+  width: 88px;
+  height: auto;
+  flex: none;
+  aspect-ratio: auto;
+  border-bottom: 0;
+  border-inline-end: 1px solid var(--border);
+}
+
 /* An embedded post: its own header, text, media. */
 .plugin-body .quote {
   border: 1px solid var(--border);
@@ -133,6 +603,222 @@
 .plugin-body[data-view="card"] .quote video {
   max-height: 240px;
 }
+
+.plugin-body .bmk-poll ul {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-body .bmk-poll li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.plugin-body .bmk-poll b {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-body .bmk-poll progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--muted);
+  overflow: hidden;
+}
+
+.plugin-body .bmk-poll progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+
+.plugin-body .bmk-poll progress::-webkit-progress-value {
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+}
+
+.plugin-body .bmk-poll progress::-moz-progress-bar {
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+}
+
+.plugin-body .bmk-poll-winner {
+  border-color: color-mix(in srgb, var(--brand) 45%, var(--border));
+  font-weight: 600;
+}
+
+.plugin-body .bmk-poll-winner progress::-webkit-progress-value {
+  background: var(--brand);
+}
+
+.plugin-body .bmk-poll-winner progress::-moz-progress-bar {
+  background: var(--brand);
+}
+
+.plugin-body .bmk-poll > .meta {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+/* ---- Code, facts ------------------------------------------------------------------------------------------------------- */
+
+.plugin-body .bmk-code {
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  border-radius: 10px;
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 2;
+  overflow: auto;
+}
+
+.plugin-body .bmk-code-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plugin-body .bmk-code-compact {
+  padding: 0.25rem 0.5rem;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.plugin-body .bmk-code[data-lines] {
+  max-height: calc(var(--bmk-lines) * 1.5em + 1.25rem);
+}
+
+.plugin-body .bmk-code-block {
+  position: relative;
+}
+
+.plugin-body .bmk-code-block > .bmk-copy {
+  position: absolute;
+  inset: 6px 6px auto auto;
+  background: var(--muted);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.plugin-body .bmk-code-block:hover > .bmk-copy,
+.plugin-body .bmk-code-block:focus-within > .bmk-copy,
+.plugin-body .bmk-code-block > .bmk-copy:focus-visible {
+  opacity: 1;
+}
+
+/* A small icon button that copies: the tick swaps in once it has. */
+.plugin-body .bmk-copy {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+
+.plugin-body .bmk-copy:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.plugin-body .bmk-copy:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.plugin-body .bmk-copy svg {
+  width: 14px;
+  height: 14px;
+}
+
+.plugin-body .bmk-facts {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-body .bmk-facts li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 14px;
+}
+
+.plugin-body .bmk-facts li > .icon {
+  color: var(--muted-foreground);
+}
+
+.plugin-body .bmk-fact-label {
+  min-width: 0;
+  font-weight: 500;
+}
+
+.plugin-body .bmk-facts li > .meta {
+  margin-inline-start: auto;
+  text-align: end;
+}
+
+.plugin-body .bmk-facts li > .bmk-copy {
+  margin-inline-start: auto;
+}
+
+.plugin-body .bmk-facts li > .meta ~ .bmk-copy {
+  margin-inline-start: 0;
+}
+
+.plugin-body .bmk-rating {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.plugin-body .bmk-rating-base,
+.plugin-body .bmk-rating-fill {
+  display: inline-flex;
+  gap: 1px;
+}
+
+.plugin-body .bmk-rating-fill {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  overflow: hidden;
+}
+
+.plugin-body .bmk-rating svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.plugin-body .bmk-rating-base svg {
+  fill: none;
+  stroke: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
+}
+
+.plugin-body .bmk-rating-fill svg {
+  fill: var(--warning);
+  stroke: var(--warning);
+}
+
+/* ---- Metrics ----------------------------------------------------------------------------------------------------------- */
 
 /* The card's last line: counts as icon + number, left-aligned. The frame sets --row-actions to keep its buttons on the same line. */
 .plugin-body .metrics {
@@ -154,8 +840,20 @@
   white-space: nowrap;
 }
 
+.plugin-body .metrics a {
+  color: inherit;
+}
+
+.plugin-body .metrics a:hover {
+  color: var(--foreground);
+}
+
 .plugin-body .metrics b {
   font-weight: 400;
+}
+
+.plugin-body .metrics .meta {
+  font-size: inherit;
 }
 
 .plugin-body[data-view="detail"] .metrics {
@@ -167,17 +865,279 @@
   font-weight: 500;
 }
 
-/* Lucide-style stroke icon, 16 px. */
-.plugin-body .icon {
+.plugin-body .metrics .bmk-metric[class*="bmk-tone-"] {
+  color: var(--tone);
+}
+
+.plugin-body[data-view="detail"] .metrics .bmk-metric[class*="bmk-tone-"] b {
+  color: inherit;
+}
+
+.plugin-body .bmk-active .icon {
+  fill: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.plugin-body .bmk-metric-avatar {
   width: 16px;
   height: 16px;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
+
+.plugin-body .metrics .bmk-dot {
+  width: 10px;
+  height: 10px;
+}
+
+/* ---- Thread, files, actions, disclosure -------------------------------------------------------------------------------- */
+
+/* A thread of posts: each post's avatar sits on a rail that runs down to the next. */
+.plugin-body .bmk-thread {
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-body .bmk-thread > li {
+  position: relative;
+  padding-bottom: 1rem;
+}
+
+.plugin-body .bmk-thread > li:last-child {
+  padding-bottom: 0;
+}
+
+.plugin-body .bmk-thread > li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset-block: 44px -4px;
+  inset-inline-start: 17px;
+  width: 2px;
+  border-radius: 9999px;
+  background: var(--border);
+}
+
+.plugin-body .bmk-thread-active .bmk-header .avatar {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.plugin-body .bmk-comments > h4 {
+  margin-bottom: 0.75rem;
+  font-size: 14px;
+}
+
+.plugin-body .bmk-file-card,
+.plugin-body .bmk-file-tile {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.plugin-body .bmk-file-card {
+  display: grid;
+}
+
+.plugin-body .bmk-file-card > :is(img, video, pre, .bmk-video) {
+  border-radius: 0;
+  outline: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.plugin-body .bmk-file-card > pre {
+  max-height: 200px;
+}
+
+.plugin-body .bmk-file-card > div:last-child,
+.plugin-body .bmk-file-tile > div {
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.plugin-body .bmk-file-tile {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline-start: 12px;
+}
+
+.plugin-body .bmk-file-tile > div {
+  padding-inline-start: 8px;
+}
+
+.plugin-body :is(.bmk-file-card, .bmk-file-tile, .bmk-file-detail) .bmk-title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.plugin-body .bmk-file-icon {
+  position: relative;
+  display: grid;
+  width: 40px;
+  height: 48px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.plugin-body .bmk-file-icon .icon {
+  width: 30px;
+  height: 30px;
+  opacity: 0.45;
+}
+
+.plugin-body .bmk-file-icon b {
+  position: absolute;
+  inset: auto 0 7px;
+  color: var(--foreground);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-align: center;
+}
+
+.plugin-body .bmk-file-detail {
+  display: grid;
+  gap: 12px;
+}
+
+.plugin-body .bmk-file-detail audio {
+  width: 100%;
+}
+
+.plugin-body .bmk-pdf {
+  width: 100%;
+  aspect-ratio: 8.5 / 11;
+  border: 0;
+  border-radius: 12px;
+  background: var(--muted);
+}
+
+.plugin-body .bmk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Actions: quiet pills with their icon. */
+.plugin-body :is(.bmk-action, button[data-action]) {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.plugin-body :is(.bmk-action, button[data-action]):hover {
+  background: var(--accent);
+  text-decoration: none;
+}
+
+.plugin-body :is(.bmk-action, button[data-action]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.plugin-body :is(.bmk-action, button[data-action]) .icon {
+  color: var(--muted-foreground);
+}
+
+.plugin-body .bmk-action-primary {
+  border-color: transparent;
+  background: var(--brand);
+  color: #fff;
+}
+
+.plugin-body .bmk-action-primary:hover {
+  background: color-mix(in srgb, var(--brand) 88%, #000);
+}
+
+.plugin-body .bmk-action-primary .icon {
+  color: inherit;
+}
+
+.plugin-body button[aria-busy="true"] {
+  cursor: default;
+}
+
+.plugin-body button[aria-busy="true"] .icon {
+  visibility: hidden;
+}
+
+.plugin-body button[aria-busy="true"]::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--muted-foreground);
+  border-right-color: transparent;
+  border-radius: 9999px;
+  animation: action-spin 0.7s linear infinite;
+}
+
+@keyframes action-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Why the action failed, on its row; a sign-in link when that is the fix. */
+.plugin-body .action-failure {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 12px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+
+.plugin-body .action-failure button {
+  color: var(--brand);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.plugin-body .bmk-disclosure > summary {
+  font-size: 14px;
+}
+
+/* A plugin's own markup for part of a post. */
+.plugin-body .bmk-custom > * + * {
+  margin-top: 0.75rem;
+}
+
+/* A card that puts its picture beside the rest (a video's thumbnail and title). */
+.plugin-body .bmk-media-aside {
+  display: grid;
+  grid-template-columns: minmax(96px, 42%) minmax(0, 1fr);
+  align-items: start;
+  gap: 0 12px;
+}
+
+.plugin-body .bmk-media-aside > * {
+  grid-column: 2;
+  margin-top: 0.25rem !important;
+}
+
+.plugin-body .bmk-media-aside > :is(.bmk-media-single, .bmk-gallery, .bmk-hero, .media, .bmk-spoiler) {
+  grid-column: 1;
+  grid-row: 1 / span 20;
+  margin-top: 0 !important;
+}
+
+.plugin-body .bmk-media-aside > :first-child:not(:is(.bmk-media-single, .bmk-gallery, .bmk-hero, .media, .bmk-spoiler)) {
+  margin-top: 0 !important;
+}
+
+/* ---- Rich text, code, details (article HTML and plugin markup) --------------------------------------------------------- */
 
 .plugin-body ul,
 .plugin-body ol {
@@ -238,81 +1198,61 @@
   border-top: 1px solid var(--border);
 }
 
-/* A <button data-action> (Plugin.render): a quiet pill with its icon; while it loads a spinner takes the icon's place. */
-.plugin-body button[data-action] {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 9999px;
-  color: var(--foreground);
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.plugin-body button[data-action]:hover {
-  background: var(--accent);
-}
-
-.plugin-body button[data-action]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-.plugin-body button[data-action] .icon {
-  color: var(--muted-foreground);
-}
-
-.plugin-body button[aria-busy="true"] {
-  cursor: default;
-}
-
-.plugin-body button[aria-busy="true"] .icon {
-  visibility: hidden;
-}
-
-.plugin-body button[aria-busy="true"]::before {
-  content: "";
-  position: absolute;
-  left: 12px;
+/* Lucide-style stroke icon, 16 px. */
+.plugin-body .icon {
   width: 16px;
   height: 16px;
-  border: 2px solid var(--muted-foreground);
-  border-right-color: transparent;
-  border-radius: 9999px;
-  animation: action-spin 0.7s linear infinite;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
-@keyframes action-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
+/* ---- Comment threads (a comments block, or a plugin's own thread()) -------------------------------------------------------
+   Avatars sit in a 24 px column whose centre carries the rail: down from the avatar, past the body, into the branch's toggle,
+   then off to each reply by an elbow; it runs on past every reply but the last. */
 
-/* Why the action failed, on its row; a sign-in link when that is the fix. */
-.plugin-body .action-failure {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: 12px;
-  color: var(--muted-foreground);
-  font-size: 14px;
-}
+.plugin-body .thread-list > * + * { margin-top: 20px; }
+.plugin-body .thread-comment { --thread-rail: color-mix(in srgb, var(--muted-foreground) 45%, transparent); display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 8px; }
+.plugin-body .thread-body { position: relative; min-width: 0; }
+.plugin-body .thread-body > * + * { margin-top: 4px; }
+.plugin-body .thread-avatar { width: 24px; height: 24px; flex: none; border-radius: 9999px; outline: none; object-fit: cover; background: var(--muted); font-size: 11px; }
+.plugin-body .thread-comment .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 24px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.plugin-body .thread-comment .meta a { color: inherit; }
+.plugin-body .thread-comment .meta a:first-child, .plugin-body .thread-comment .meta b { color: var(--foreground); font-weight: 500; }
+.plugin-body .thread-comment .text, .plugin-body .thread-comment .reader-body { font-size: 14px; }
+.plugin-body .thread-branch { grid-column: 1 / -1; margin-top: 4px; }
+.plugin-body :is(.thread-branch, .thread-more) { padding: 0; border: 0; border-radius: 0; }
+.plugin-body :is(.thread-branch, .thread-more) > * + * { margin-top: 0; }
+.plugin-body .thread-list .thread-toggle { display: flex; width: fit-content; min-height: 24px; align-items: center; gap: 8px; list-style: none; color: var(--muted-foreground); font-size: 13px; font-weight: 400; cursor: pointer; }
+.plugin-body .thread-branch > .thread-toggle { margin-inline-start: 4px; }
+.plugin-body .thread-list .thread-toggle:hover { color: var(--foreground); }
+.plugin-body .thread-list .thread-toggle:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 9999px; }
+.plugin-body .thread-list .thread-toggle svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.plugin-body .thread-branch > .thread-toggle[aria-expanded="true"] > .thread-plus,
+.plugin-body .thread-branch > .thread-toggle[aria-expanded="false"] > .thread-minus,
+.plugin-body .thread-more > .thread-toggle[hidden] { display: none; }
+.plugin-body .thread-branch > .thread-toggle[aria-expanded="true"] > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.plugin-body .thread-branch > .thread-list { margin-top: 8px; padding-inline-start: 32px; }
+.plugin-body .thread-comment:has(> .thread-branch) > .thread-body::before { content: ""; position: absolute; inset-inline-start: -20.5px; top: 28px; bottom: -8px; border-inline-start: 1px solid var(--thread-rail); }
+.plugin-body .thread-branch .thread-list > * { position: relative; }
+.plugin-body .thread-branch .thread-list > :not(.thread-more:has(> [hidden].thread-toggle))::before { content: ""; position: absolute; inset-inline-start: -20.5px; top: -12px; width: 16px; height: 24px; border: solid var(--thread-rail); border-width: 0 0 1px; border-inline-start-width: 1px; border-end-start-radius: 8px; }
+.plugin-body .thread-branch .thread-list > :not(:last-child)::after { content: ""; position: absolute; inset-inline-start: -20.5px; top: 0; bottom: -20px; border-inline-start: 1px solid var(--thread-rail); }
+.plugin-body .thread-branch .thread-more > .thread-list { margin-top: 0; }
 
-.plugin-body .action-failure button {
-  color: var(--brand);
-  font-weight: 500;
-  cursor: pointer;
-}
+/* ---- Videos that download before they play ----------------------------------------------------------------------------- */
 
 /* A video with no saved copy (data-play, see Plugin.render): a dark poster that loads and plays it on click. */
 .plugin-body [data-play] {
   position: relative;
   background: #18181b;
+}
+
+.plugin-body [data-play]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 /* A button only wraps a poster that has its own shape and background; its square one would show behind the poster's rounded corners. */
@@ -379,10 +1319,6 @@
 
 .plugin-body [data-play][data-error]::after {
   content: attr(data-error);
-}
-
-.plugin-body [data-plugin-overlay] > * {
-  grid-area: 1 / 1;
 }
 
 /* An archived article (reader.tsx): a narrow measure at a comfortable size; Tailwind's reset strips the rest. */

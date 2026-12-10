@@ -1,4 +1,4 @@
-import type { SearchEngine } from "../src/contracts";
+import type { SearchEngine } from "bookmarkio";
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const docs = new Map<string, { title: Set<string>; body: Set<string> }>();

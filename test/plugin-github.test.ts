@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import github from "../plugins/github";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Synthetic fixtures in the shape of api.github.com.
 const user = { login: "octo-dev", avatar_url: "https://avatars.githubusercontent.com/u/1?v=4" };
@@ -31,7 +32,7 @@ afterAll(() => {
 });
 
 const page = (url: string): LinkMeta => ({ url, title: "Page title", siteName: "GitHub", description: "Page text", image: "https://example.com/og.png" });
-const from = (href: string) => github.fromUrl(new URL(href), page(href));
+const from = (href: string) => readPlugin(github, href, page(href));
 
 test("a repository, with its README's first lines", async () => {
   const item = (await from("https://github.com/Acme/widget.git"))!;
@@ -56,8 +57,10 @@ test("a release and a gist", async () => {
 
 test("foreign links pass without a request; a failing API falls back to the page", async () => {
   requested.length = 0;
-  for (const href of ["https://example.com/acme/widget", "https://github.com/topics/ui", "https://github.com/acme", "https://github.com/acme/widget/tree/main"])
+  for (const href of ["https://example.com/acme/widget", "https://github.com/topics/ui", "https://github.com/acme", "https://github.com/acme/widget/tree/main"]) {
+    expect(github.match?.(new URL(href))).toBeFalsy();
     expect(await from(href)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
   expect(await from("https://github.com/acme/gone")).toMatchObject({ externalId: "acme/gone", title: "Page title", text: "Page text", attachments: [{ url: "https://example.com/og.png" }] });
 });
@@ -66,7 +69,8 @@ test("render escapes hostile text", async () => {
   const item = (await from("https://github.com/acme/widget/pull/12"))!;
   const b = { ...item, id: "github:1", accountId: "github", plugin: "github", savedAt: "", attachments: [], meta: item.meta!, collections: [], tags: [] } as Bookmark;
   for (const view of ["card", "detail"] as const) {
-    const out = String(github.render(b, view));
+    expect(renderView(github, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(github, b, view);
     expect(out).not.toContain("<img src=x");
     expect(out).toContain("&lt;img src=x onerror=alert(1)&gt;");
   }

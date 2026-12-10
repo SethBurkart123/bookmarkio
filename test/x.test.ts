@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import type { Page, Response } from "playwright-core";
 import x from "../plugins/x";
 import { NeedsAuth } from "../src/contracts";
+import { renderHtml, renderView } from "./plugin-helper";
 
 const url = new URL("https://x.com/example/status/1");
 const account = { id: "x", plugin: "x", profile: "test", status: "idle", enabled: true } as const;
@@ -25,7 +26,7 @@ function fetchPost(response?: Partial<Response>, { finalUrl = url.href, loggedOu
       });
     }),
   } as unknown as Page;
-  return x.fetch({ page, account, settings: {}, log() {} }, url, replies === undefined ? undefined : { replies });
+  return x.fetch!({ page, account, settings: {}, log() {} }, url, replies === undefined ? undefined : { replies });
 }
 
 function tweet(id: number, parent: number, user = "example") {
@@ -97,7 +98,7 @@ test("keeps ranked replies and their descendants outside the searchable self-thr
     ...saved!, id: "x:1", accountId: "x", plugin: "x", savedAt: "2026-01-01", attachments: saved!.attachments!,
     collections: [], tags: [], text: saved!.text!, meta: saved!.meta!,
   };
-  const opened = String(x.render(bookmark, "detail"));
+  const opened = renderHtml(x, bookmark, "detail");
   expect(opened).toContain("Part 69");
   expect(opened).toContain("Part 102");
   expect(opened).toContain("Part 103");
@@ -136,17 +137,21 @@ test("the opened post offers to load its conversation, then shows replies with t
     id: "x:1", accountId: "x", plugin: "x", externalId: "1", url: url.href, savedAt: "2026-01-01", attachments: [], collections: [], tags: [], text: "",
     meta: { author: who("example"), text: "hello", entities: [], media: [], counts: { replies: 2 }, replyingTo: "other", inThread: true },
   };
-  const unloaded = String(x.render(b, "detail"));
+  const unloaded = renderHtml(x, b, "detail");
   for (const action of ['data-action="refresh">', 'data-action="replies">']) expect(unloaded).toContain(action);
   expect(unloaded).toContain("Show conversation");
-  expect(String(x.render(b, "card"))).not.toContain("data-action");
+  expect(renderHtml(x, b, "card")).not.toContain("data-action");
 
   const hostile = '<img src=x onerror="alert(1)">';
   const replies = [said("2", hostile, { replies: [said("3", "</article><script>alert(2)</script>")] })];
-  const loaded = String(x.render({ ...b, meta: { ...b.meta, replies } }, "detail"));
+  const loadedBookmark = { ...b, meta: { ...b.meta, replies } };
+  const loadedView = renderView(x, loadedBookmark, "detail");
+  const commentsBlock = loadedView.blocks.find((blk) => blk.kind === "comments");
+  expect(commentsBlock?.kind === "comments" && commentsBlock.items[0]?.replies?.length).toBe(1);
+  const loaded = renderHtml(x, loadedBookmark, "detail");
   expect(loaded).not.toContain('data-action="replies"');
   expect(loaded).not.toContain("<script>");
   expect(loaded).not.toContain("<img src=x");
   expect(loaded).toContain("&lt;img src=x onerror=");
-  expect(loaded).toContain('class="x-reply x-nested"');
+  expect(loaded).toContain('class="thread-branch"');
 });

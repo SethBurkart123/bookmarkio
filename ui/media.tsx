@@ -5,7 +5,7 @@ import { Dialog, DialogContent } from "@/components/fluid/dialog";
 import { toastManager } from "@/components/ui/toast";
 import { api } from "./api";
 
-import { linksToImage } from "../src/plugin-ui";
+import { linksToImage } from "../src/contracts.ts";
 
 /** A post's picture, by the contract on Plugin.render: not an avatar, icon or emoji, not a video poster, not a link to a page. */
 function viewable(img: HTMLImageElement) {
@@ -55,6 +55,7 @@ export function MediaViewer() {
       const copy = target.closest<HTMLElement>("[data-copy]");
       if (copy) return void navigator.clipboard.writeText(copy.dataset.copy!).then(() => toastManager.add({ type: "success", title: "Copied" }));
       const poster = target.closest<HTMLElement>("[data-play]");
+      if (poster?.hasAttribute("data-managed")) return; // a poster PluginView draws itself, and plays through React
       const img = target.closest("img") ?? target.closest("button")?.querySelector("img"); // Enter on a picture button targets the button
       if (poster) {
         if (!poster.dataset.play || !body.dataset.id) return; // a poster linking elsewhere, or a preview with nothing stored yet

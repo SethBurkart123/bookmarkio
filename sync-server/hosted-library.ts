@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createLibrary } from "./library";
 import { createWriter, relayStamp, WriteError } from "./writes";
-import { render, catalog } from "./renderers.js";
+import { render, catalog, timestampUrl } from "./renderers.js";
 import { encode } from "./page-model";
 import { suggestTags, tagSpelling, type Row } from "./tag-suggestions";
 import { quickLink } from "./url";
@@ -28,8 +28,9 @@ function rendered(detail: Fields, view: "card" | "detail" = "detail") {
   const item = { ...detail, attachments, meta: detail.meta ?? {},
     ...(detail.plugin === "files" && attachments[0]?.path && {url:"/media/"+attachments[0].path}) };
   try {
-    const html = render(item,view);
-    if (html !== undefined) return {...item,html,...(view === "card" && {article:undefined,pdf:undefined})};
+    const out = render(item, view);
+    if (typeof out === "string") return { ...item, html: out, ...(view === "card" && { article: undefined, pdf: undefined }) };
+    if (out) return { ...item, html: out.html, view: out.view, ...(view === "card" && { article: undefined, pdf: undefined }) };
   } catch { /* Older plugin records may lack fields required by their current renderer. */ }
   return { ...item, html:
     (detail.title ? "<h3>" + escape(detail.title) + "</h3>" : "") + (detail.text ? "<p>" + escape(detail.text) + "</p>" : "") + media };
@@ -237,8 +238,8 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
         if (typeof data.seconds !== "number" || !Number.isFinite(data.seconds) || data.seconds < 0) throw new WriteError(400,"Invalid timestamp");
         const t = Math.floor(data.seconds), url = URL.parse(b.url);
         if (url && ["https:","http:"].includes(url.protocol)) {
-          if (b.plugin==="youtube") url.searchParams.set("t",String(t)); else url.hash = "t="+t;
-          citation += " ["+Math.floor(t/60)+":"+String(t%60).padStart(2,"0")+"]("+url.href.replace(/[()]/g,encodeURIChar)+")";
+          const stamped = typeof timestampUrl === "function" ? timestampUrl(String(b.plugin), url, t) : Object.assign(new URL(url.href), { hash: "t=" + t });
+          citation += " ["+Math.floor(t/60)+":"+String(t%60).padStart(2,"0")+"]("+stamped.href.replace(/[()]/g,encodeURIChar)+")";
         }
       }
       const clip = string(data.text,1_000_000).replace(/\r\n?/g,"\n").replace(/^/gm,"> ")+"\n\n"+citation;

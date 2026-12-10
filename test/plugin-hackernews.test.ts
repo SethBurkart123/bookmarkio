@@ -2,6 +2,7 @@ import { afterAll, expect, mock, test } from "bun:test";
 import hn from "../plugins/hackernews";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Synthetic fixtures in the shape of hn.algolia.com/api/v1/items/N and hacker-news.firebaseio.com/v0/item/N.json.
 const node = (o: Record<string, unknown>) => ({ author: null, created_at: "2026-01-02T03:04:05.000Z", title: null, url: null, text: null,
@@ -32,7 +33,7 @@ afterAll(() => {
 });
 
 const page = (url: string): LinkMeta => ({ url, title: "Page title", siteName: "Hacker News", description: "Page text" });
-const from = (href: string) => hn.fromUrl(new URL(href), page(href));
+const from = (href: string) => readPlugin(hn, href, page(href));
 
 test("a story: ranked comments and replies, HN's HTML as text", async () => {
   const item = (await from("https://news.ycombinator.com/item?id=100"))!;
@@ -55,8 +56,10 @@ test("a saved comment carries its story's title", async () => {
 
 test("foreign links are passed without a request; a failing API falls back to the page", async () => {
   stub.mockClear();
-  for (const href of ["https://example.com/item?id=1", "https://news.ycombinator.com/user?id=pg", "https://news.ycombinator.com/item?id=abc"])
+  for (const href of ["https://example.com/item?id=1", "https://news.ycombinator.com/user?id=pg", "https://news.ycombinator.com/item?id=abc"]) {
+    expect(hn.match?.(new URL(href))).toBeFalsy();
     expect(await from(href)).toBeUndefined();
+  }
   expect(stub).not.toHaveBeenCalled();
   expect(await from("https://news.ycombinator.com/item?id=999")).toMatchObject({ externalId: "999", title: "Page title", text: "Page text" });
 });
@@ -65,7 +68,8 @@ test("render escapes hostile text", async () => {
   const item = (await from("https://news.ycombinator.com/item?id=100"))!;
   const b = { ...item, id: "a:100", accountId: "a", plugin: "hackernews", savedAt: "", attachments: [], meta: item.meta!, collections: [], tags: [] } as Bookmark;
   for (const view of ["card", "detail"] as const) {
-    const out = hn.render(b, view).value;
+    expect(renderView(hn, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(hn, b, view);
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img src=x onerror=alert(1)&gt;");
     if (view === "detail") expect(out).toContain("Tail comment 7");
@@ -77,7 +81,7 @@ test("detail: comments past the first eight wait behind a disclosure, a legacy r
   const item = (await from("https://news.ycombinator.com/item?id=100"))!;
   const legacy = { id: 1, author: "old", createdAt: "2020-01-01T00:00:00Z", paragraphs: ["Old top"], reply: { id: 2, author: "kid", createdAt: "2020-01-01T00:00:00Z", paragraphs: ["Old reply"] } };
   const b = { ...item, id: "a:100", accountId: "a", plugin: "hackernews", savedAt: "", attachments: [], collections: [], tags: [], meta: { ...item.meta!, top: [...(item.meta!.top as unknown[]), legacy] } } as Bookmark;
-  const out = hn.render(b, "detail").value;
+  const out = renderHtml(hn, b, "detail");
   expect(out).toContain("<span>4 more comments</span>"); // 12 top-level comments, 8 shown
   expect(out.match(/class="thread-toggle" aria-expanded="true"/g)).toHaveLength(2);
   expect(out).toContain("Old reply");

@@ -1,30 +1,62 @@
 import {
   ArrowBigUpIcon,
+  AwardIcon,
+  BookIcon,
   BookmarkIcon,
+  CalendarIcon,
+  CameraIcon,
   CheckIcon,
   ChevronDownIcon,
+  CircleCheckIcon,
+  CircleDotIcon,
   CirclePauseIcon,
   ClockIcon,
+  CodeIcon,
   CopyIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FileIcon,
   GaugeIcon,
+  GitCommitHorizontalIcon,
+  GitForkIcon,
+  GitMergeIcon,
+  GitPullRequestClosedIcon,
+  GitPullRequestDraftIcon,
+  GitPullRequestIcon,
+  GlobeIcon,
   HeartIcon,
   ListIcon,
   Link2Icon,
+  LinkIcon,
   LogInIcon,
+  MapPinIcon,
+  MessageCircleIcon,
+  MessagesSquareIcon,
+  MusicIcon,
+  NavigationIcon,
+  PackageIcon,
+  PhoneIcon,
   PlayIcon,
   PlusIcon,
+  QuoteIcon,
   RefreshCwIcon,
+  ReplyIcon,
   RotateCcwIcon,
+  ScaleIcon,
   ScrollTextIcon,
   Repeat2Icon,
   StarIcon,
+  TagIcon,
   ThumbsUpIcon,
   TriangleAlertIcon,
   UploadIcon,
+  UsersIcon,
   type LucideIcon,
 } from "lucide-react";
 import { cloneElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
-import { accountName, COMPLETE_PER_RUN, type Account, type Api, type AppEvent, type MediaPolicy, type SettingField, type Settings } from "../src/contracts.ts";
+import { accountName, COMPLETE_PER_RUN, type Account, type Api, type AppEvent, type IconName, type MediaPolicy, type SettingField, type Settings } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
 import { Confirm, Fields, IconButton, MediaControls, Pane, Section, SettingRow, SwapIcon, SwitchRow } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
@@ -46,6 +78,56 @@ export type Update = (id: string, body: Api["PATCH /api/accounts/:id"]["in"]) =>
 /** all and plugins: every platform's, to offer and show shared sign-ins. */
 type Props = { plugin: Plugin; accounts: Api["GET /api/accounts"]["out"]; all: Account[]; plugins: Plugin[]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
 
+/** A feed's icon: the plugin's own pick (Feed.icon), drawn with the app's Lucide set. */
+const ICONS: Record<IconName, LucideIcon> = {
+  reply: MessageCircleIcon,
+  "reply-arrow": ReplyIcon,
+  repost: Repeat2Icon,
+  heart: HeartIcon,
+  bookmark: BookmarkIcon,
+  upvote: ArrowBigUpIcon,
+  "thumbs-up": ThumbsUpIcon,
+  star: StarIcon,
+  eye: EyeIcon,
+  "eye-off": EyeOffIcon,
+  users: UsersIcon,
+  thread: MessagesSquareIcon,
+  download: DownloadIcon,
+  fork: GitForkIcon,
+  "git-pull": GitPullRequestIcon,
+  "git-merge": GitMergeIcon,
+  "git-draft": GitPullRequestDraftIcon,
+  "git-closed": GitPullRequestClosedIcon,
+  "issue-open": CircleDotIcon,
+  "issue-closed": CircleCheckIcon,
+  commit: GitCommitHorizontalIcon,
+  license: ScaleIcon,
+  tag: TagIcon,
+  package: PackageIcon,
+  code: CodeIcon,
+  play: PlayIcon,
+  music: MusicIcon,
+  list: ListIcon,
+  clock: ClockIcon,
+  calendar: CalendarIcon,
+  book: BookIcon,
+  file: FileIcon,
+  link: LinkIcon,
+  "external-link": ExternalLinkIcon,
+  globe: GlobeIcon,
+  check: CheckIcon,
+  "check-circle": CircleCheckIcon,
+  refresh: RefreshCwIcon,
+  pin: MapPinIcon,
+  phone: PhoneIcon,
+  navigate: NavigationIcon,
+  copy: CopyIcon,
+  camera: CameraIcon,
+  quote: QuoteIcon,
+  award: AwardIcon,
+};
+
+// For a feed whose plugin names no icon: the lists platforms commonly have, by their ids.
 const FEED_ICONS: Record<string, LucideIcon> = {
   bookmarks: BookmarkIcon,
   Bookmarks: BookmarkIcon,
@@ -257,7 +339,7 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
       <Section title="What to save">
         {a.feeds?.length ? (
           a.feeds.map((f) => {
-            const Icon = FEED_ICONS[f.id] ?? ListIcon;
+            const Icon = (f.icon && ICONS[f.icon]) || FEED_ICONS[f.id] || ListIcon;
             return (
               <SwitchRow key={f.id} icon={<Icon />} label={f.name} checked={!a.feedsOff?.includes(f.id)} onToggle={() => toggleFeed(f.id, !!a.feedsOff?.includes(f.id))} />
             );

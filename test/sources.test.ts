@@ -70,9 +70,9 @@ test("a folder outside the repo is a live location: its plugins import bookmarke
   expect(await plugins()).toContainEqual({ id: "extp", name: "Ext" });
 
   store.saveBookmark(bookmark("extp"));
-  expect((await call("GET /api/bookmarks/:id".replace(":id", "extp:1"))).html).toBe("<p>Ext &lt;hi&gt;</p>");
+  expect((await call("GET /api/bookmarks/:id".replace(":id", "extp:1"))).html).toBe('<article class="bmk-view"><p>Ext &lt;hi&gt;</p></article>');
   write(join(ext, "extp.ts"), plugin("extp", "Edited"));
-  expect((await call("GET /api/bookmarks/extp:1")).html).toBe("<p>Edited &lt;hi&gt;</p>");
+  expect((await call("GET /api/bookmarks/extp:1")).html).toBe('<article class="bmk-view"><p>Edited &lt;hi&gt;</p></article>');
   store.deleteAccount("extp");
 });
 

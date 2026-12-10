@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/fluid/button";
 import { Card } from "@/components/fluid/card";
+import { Input } from "@/components/fluid/input";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "@/components/ui/number-field";
 import { ScrollArea } from "@/components/fluid/scroll-area";
 import { Switch } from "@/components/fluid/switch";
@@ -201,23 +202,98 @@ export function MediaControls({ policy, onChange }: { policy: MediaPolicy; onCha
   );
 }
 
+type Field<T extends SettingField["type"]> = Extract<SettingField, { type: T }>;
+type Commit = (values: Settings) => void;
+
 /** Rows for a card: a plugin's settings page from its declaration. onChange gets the one value that changed. */
-export function Fields({ fields, values, onChange }: { fields: SettingField[]; values: Settings; onChange(values: Settings): void }) {
+export function Fields({ fields, values, onChange }: { fields: SettingField[]; values: Settings; onChange: Commit }) {
   return fields.map((f) => {
-    const value = String(values[f.key] ?? f.default);
-    return (
-      <SettingRow key={f.key} as="label" label={f.label} searchOptions={f.options.map(o => o.label).join("\n")}>
-        <Select size="compact" value={value} onValueChange={(next) => next && next !== value && onChange({ [f.key]: next })}>
-          <SelectTrigger aria-label={f.label} />
-          <SelectContent>
-            {f.options.map((o, i) => (
-              <SelectItem key={o.value} value={o.value} index={i}>
-                {o.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </SettingRow>
-    );
+    switch (f.type) {
+      case "select":
+        return <SelectSetting key={f.key} field={f} value={String(values[f.key] ?? f.default)} onChange={onChange} />;
+      case "boolean": {
+        const on = (values[f.key] ?? f.default) === true;
+        return <SwitchRow key={f.key} label={f.label} checked={on} onToggle={() => onChange({ [f.key]: !on })} />;
+      }
+      case "number":
+        return <NumberSetting key={f.key} field={f} value={Number(values[f.key] ?? f.default)} onChange={onChange} />;
+      case "text":
+        return <TextSetting key={f.key} field={f} value={String(values[f.key] ?? f.default)} onChange={onChange} />;
+    }
   });
+}
+
+function SelectSetting({ field: f, value, onChange }: { field: Field<"select">; value: string; onChange: Commit }) {
+  return (
+    <SettingRow as="label" label={f.label} searchOptions={f.options.map((o) => o.label).join("\n")}>
+      <Select size="compact" value={value} onValueChange={(next) => next && next !== value && onChange({ [f.key]: next })}>
+        <SelectTrigger aria-label={f.label} />
+        <SelectContent>
+          {f.options.map((o, i) => (
+            <SelectItem key={o.value} value={o.value} index={i}>
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </SettingRow>
+  );
+}
+
+/** Typed in locally and saved on commit (Enter, or leaving the field); until a save lands it shows the saved value, as the switches do. */
+function NumberSetting({ field: f, value, onChange }: { field: Field<"number">; value: number; onChange: Commit }) {
+  const [draft, setDraft] = useState<number | null>(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <SettingRow as="label" label={f.label}>
+      <NumberField
+        className="w-auto flex-row items-center"
+        size="sm"
+        min={f.min}
+        max={f.max}
+        step={f.step}
+        value={draft}
+        onValueChange={setDraft}
+        onValueCommitted={(next) => {
+          setDraft(value);
+          if (next != null && next !== value) onChange({ [f.key]: next });
+        }}
+      >
+        <NumberFieldGroup className="w-24">
+          <NumberFieldInput aria-label={f.label} className="text-end tabular-nums" onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+        </NumberFieldGroup>
+      </NumberField>
+    </SettingRow>
+  );
+}
+
+function TextSetting({ field: f, value, onChange }: { field: Field<"text">; value: string; onChange: Commit }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    const next = draft.trim();
+    setDraft(next);
+    if (next !== value) onChange({ [f.key]: next });
+  };
+  return (
+    <SettingRow as="label" label={f.label}>
+      <Input
+        size="compact"
+        className="w-56"
+        aria-label={f.label}
+        placeholder={f.placeholder}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          else if (e.key === "Escape") {
+            e.stopPropagation(); // closes the field, not the settings dialog
+            setDraft(value);
+            e.currentTarget.blur();
+          }
+        }}
+      />
+    </SettingRow>
+  );
 }

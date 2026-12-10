@@ -75,7 +75,10 @@ export function localBookmarks(id: string, name: string, site: string, family: "
   return {
     id, name, site, importFile, browser: true,
     available: () => files().size > 0,
-    feeds: () => ["Bookmarks", "Reading List"].map(name => ({ id: name, name, unordered: true })),
+    feeds: () => [
+      { id: "Bookmarks", name: "Bookmarks", icon: "bookmark", unordered: true },
+      { id: "Reading List", name: "Reading List", icon: "clock", unordered: true },
+    ],
     async *sync(_, feed) {
       for (const file of files()) {
         let entries: Entry[];
@@ -87,6 +90,6 @@ export function localBookmarks(id: string, name: string, site: string, family: "
           if (!!readingList === (feed.id === "Reading List")) yield { handoff: true, url, title, folder };
       }
     },
-    render: b => ({ kind: "text", text: b.title ?? b.url, action: { kind: "link", url: b.url } }), // previously imported bookmarks
+    render: (b) => ({ blocks: [{ kind: "title", text: b.title ?? b.url, url: b.url }] }), // previously imported bookmarks
   };
 }

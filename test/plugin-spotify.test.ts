@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import spotify from "../plugins/spotify";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Synthetic oEmbed in Spotify's shape; content invented.
 const OEMBED = { version: "1.0", type: "rich", provider_name: "Spotify", title: "Paper Lanterns", thumbnail_url: "https://image-cdn-ak.spotifycdn.com/image/cover", thumbnail_width: 300, thumbnail_height: 300 };
@@ -20,7 +21,7 @@ globalThis.fetch = (async (input: string | URL) => {
 afterAll(() => void (globalThis.fetch = realFetch));
 
 const page: LinkMeta = { url: "https://open.spotify.com/x", title: "Page title", siteName: "Spotify", image: "https://i.scdn.co/image/og" };
-const claim = (link: string, og = "") => ((description = og), spotify.fromUrl(new URL(link), page));
+const claim = (link: string, og = "") => ((description = og), readPlugin(spotify, link, page));
 
 test("a track, from every link form, with artist, album and year", async () => {
   for (const link of ["https://open.spotify.com/track/1a2B3c", "https://open.spotify.com/intl-de/track/1a2B3c?si=abc", "https://spotify.link/AbCd12"])
@@ -45,8 +46,10 @@ test("every other kind, its fields from the page description", async () => {
 
 test("a foreign link is passed without a request", async () => {
   fetched.length = 0;
-  for (const link of ["https://example.com/track/1", "https://open.spotify.com/", "https://open.spotify.com/user/someone", "https://spotify.com/track/1"])
+  for (const link of ["https://example.com/track/1", "https://open.spotify.com/", "https://open.spotify.com/user/someone", "https://spotify.com/track/1"]) {
+    expect(spotify.match?.(new URL(link))).toBeFalsy();
     expect(await claim(link)).toBeUndefined();
+  }
   expect(fetched).toEqual([]);
 });
 
@@ -61,7 +64,8 @@ test("render escapes hostile text", async () => {
   const item = (await claim("https://open.spotify.com/track/1a2B3c", "<img src=x onerror=alert(1)> · Night Ferry · Song · 2019"))!;
   const b = { ...item, id: "spotify:1", accountId: "spotify", plugin: "spotify", savedAt: "", attachments: item.attachments!, meta: item.meta!, title: "<img src=x onerror=alert(1)>", collections: [], tags: [] } as Bookmark;
   for (const view of ["card", "detail"] as const) {
-    const out = String(spotify.render(b, view));
+    expect(renderView(spotify, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(spotify, b, view);
     expect(out).not.toContain("<img src=x");
     expect(out).toContain("&lt;img src=x onerror=alert(1)&gt;");
   }

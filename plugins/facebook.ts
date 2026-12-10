@@ -1,5 +1,8 @@
+import { definePlugin, exportFiles, platformLink, renderLinkBookmark, savedLink } from "bookmarkio";
 import { z } from "zod";
-import { metaExport, savedLink } from "./shared/meta-export";
+import { socialMediaDetails, socialMediaUrl } from "./shared/social-media";
+
+const MEMBERS = /(?:^|\/)(?:your_saved_items|saved_items(?:_and_collections)?)(?:_\d+)?\.json$/i;
 
 const context = z.object({ name: z.string().optional(), url: z.string().optional() });
 const attachment = z.object({ data: z.array(z.object({ external_context: context.optional() })).optional() });
@@ -12,15 +15,58 @@ function savedUrl(href?: string) {
   return href;
 }
 
-export default metaExport("facebook", "Facebook", /(?:^|\/)(?:your_saved_items|saved_items(?:_and_collections)?)(?:_\d+)?\.json$/i, function* (data) {
-  const file = saved.parse(data);
-  const items = "saves_and_collections_v2" in file ? file.saves_and_collections_v2 : "saves_v2" in file ? file.saves_v2 : file.saves;
-  for (const item of items) {
-    const folder = /\badded\b.+\bto (.+?)\.?$/i.exec(item.title ?? "")?.[1];
-    for (const attachment of item.attachments ?? []) {
-      for (const { external_context: link } of attachment.data ?? []) {
-        if (link?.url) yield* savedLink(savedUrl(link.url), link.name || item.title, item.timestamp, folder);
+const link = platformLink("Facebook", (url) => {
+  if (!(url.hostname === "facebook.com" || url.hostname.endsWith(".facebook.com"))) return;
+  if (socialMediaUrl(url)) return /\/reels?\//.test(url.pathname) ? "Facebook reel" : "Facebook post";
+  if (/\/(?:posts|permalink)\/[^/]+/.test(url.pathname) || /^\/(?:story|permalink|photo)\.php$/.test(url.pathname)) return "Facebook post";
+});
+
+export default definePlugin({
+  id: "facebook",
+  name: "Facebook",
+  site: "https://www.facebook.com/",
+  async *importFile(_name, file) {
+    for await (const member of exportFiles(file, (path) => MEMBERS.test(path))) {
+      const parsed = saved.parse(JSON.parse(await member.text()));
+      const items = "saves_and_collections_v2" in parsed ? parsed.saves_and_collections_v2 : "saves_v2" in parsed ? parsed.saves_v2 : parsed.saves;
+      for (const item of items) {
+        const folder = /\badded\b.+\bto (.+?)\.?$/i.exec(item.title ?? "")?.[1];
+        for (const att of item.attachments ?? []) {
+          for (const { external_context: ext } of att.data ?? []) {
+            if (ext?.url) yield* savedLink(savedUrl(ext.url), ext.name || item.title, item.timestamp, folder);
+          }
+        }
       }
     }
-  }
+  },
+  match: link.match,
+  async read(url, ctx) {
+    const base = await link.read!(url, ctx);
+    if (!base) return;
+    const details = await socialMediaDetails({
+      ...base,
+      id: `facebook:${base.externalId}`,
+      accountId: "facebook",
+      plugin: "facebook",
+      savedAt: "",
+      attachments: base.attachments ?? [],
+      meta: base.meta ?? {},
+      collections: [],
+      tags: [],
+    }).catch(() => undefined);
+    return details
+      ? {
+          ...base,
+          ...details,
+          externalId: base.externalId,
+          url: base.url,
+          text: details.text ?? base.text,
+          meta: { ...base.meta, ...details.meta },
+        }
+      : base;
+  },
+  enrich(b, _ctx) {
+    return socialMediaDetails(b);
+  },
+  render: renderLinkBookmark,
 });

@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import lobsters, { type Meta } from "../plugins/lobsters";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shape copied from lobste.rs/s/<id>.json; content invented.
 const comment = (o: Record<string, unknown>) => ({ created_at: "2026-01-02T05:00:00.000-06:00", last_edited_at: null, is_deleted: false, is_moderated: false,
@@ -32,7 +33,7 @@ afterAll(() => {
 });
 
 const page = (url: string): LinkMeta => ({ url, title: "Page title", siteName: "Lobsters", description: "Page text" });
-const from = (href: string) => lobsters.fromUrl(new URL(href), page(href));
+const from = (href: string) => readPlugin(lobsters, href, page(href));
 
 test("a story, with or without its slug: comments with their replies", async () => {
   for (const href of ["https://lobste.rs/s/abc123", "https://lobste.rs/s/abc123/a_tool", "https://lobste.rs/s/abc123/a_tool#c_c1"]) {
@@ -48,8 +49,10 @@ test("a story, with or without its slug: comments with their replies", async () 
 
 test("foreign links are passed without a request; a failing API falls back to the page", async () => {
   requested.length = 0;
-  for (const href of ["https://example.com/s/abc123", "https://lobste.rs/t/rust", "https://lobste.rs/~alice", "https://lobste.rs/s/abc123/a/b"])
+  for (const href of ["https://example.com/s/abc123", "https://lobste.rs/t/rust", "https://lobste.rs/~alice", "https://lobste.rs/s/abc123/a/b"]) {
+    expect(lobsters.match?.(new URL(href))).toBeFalsy();
     expect(await from(href)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
   answer = () => new Response("", { status: 503 });
   expect(await from("https://lobste.rs/s/zzz999")).toMatchObject({ externalId: "zzz999", title: "Page title", text: "Page text" });
@@ -58,9 +61,10 @@ test("foreign links are passed without a request; a failing API falls back to th
 
 test("render escapes hostile text", async () => {
   const item = (await from("https://lobste.rs/s/abc123"))!;
-  const b = { ...item, id: "a:abc123", accountId: "a", plugin: "lobsters", savedAt: "", attachments: [], meta: item.meta!, collections: [], tags: [] } as Bookmark;
+  const b: Bookmark<Meta> = { ...item, id: "a:abc123", accountId: "a", plugin: "lobsters", savedAt: "", attachments: [], meta: item.meta!, collections: [], tags: [] };
   for (const view of ["card", "detail"] as const) {
-    const out = lobsters.render(b, view).value;
+    expect(renderView(lobsters, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(lobsters, b, view);
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img src=x onerror=alert(1)&gt;");
     if (view === "detail") expect(out).toContain("Later reply");

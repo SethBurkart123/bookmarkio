@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import steam, { type Meta } from "../plugins/steam";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shape copied from store.steampowered.com/api/appdetails; content invented.
 const APP = (id: string) => ({
@@ -46,19 +47,19 @@ afterAll(() => {
 });
 
 const page: LinkMeta = { url: "", title: "Page title", siteName: "Steam", description: "Page description", image: "https://cdn.example/og.jpg" };
-const claim = (href: string) => steam.fromUrl(new URL(href), page);
+const claim = (href: string) => readPlugin(steam, href, page);
 
 test.each(["https://store.steampowered.com/app/4242", "https://store.steampowered.com/app/4242/Lantern_Keeper/", "https://store.steampowered.com/app/4242?snr=1_7"])("%s is app 4242", async (href) => {
   const item = (await claim(href))!;
   expect(requested.at(-1)).toBe("https://store.steampowered.com/api/appdetails?appids=4242&cc=us&l=english");
   expect(item).toMatchObject({ externalId: "4242", url: "https://store.steampowered.com/app/4242", title: "Lantern Keeper", author: "Moth Works", createdAt: "2011-04-18T00:00:00.000Z" });
   expect(item.text).toContain('Keep the "lights" on & the moths out.');
-  expect(item.attachments).toEqual([
-    { type: "image", url: "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4242/header.jpg?t=1" },
-    { type: "image", url: "https://cdn.example/ss_1.1920x1080.jpg" },
-    { type: "video", url: "https://cdn.example/trailer.mp4" },
-    { type: "video", url: "https://cdn.example/preview.m3u8?t=1" },
-    { type: "video", url: "https://cdn.example/teaser.webm" },
+  expect(item.attachments).toMatchObject([
+    { type: "image", url: "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4242/header.jpg?t=1", width: 460, height: 215, alt: "Lantern Keeper" },
+    { type: "image", url: "https://cdn.example/ss_1.1920x1080.jpg", width: 600, height: 338 },
+    { type: "video", url: "https://cdn.example/trailer.mp4", width: 1280, height: 720 },
+    { type: "video", url: "https://cdn.example/preview.m3u8?t=1", width: 1280, height: 720 },
+    { type: "video", url: "https://cdn.example/teaser.webm", width: 1280, height: 720 },
     { type: "image", url: "https://cdn.example/details.jpg" },
   ]);
   expect(item.meta).toMatchObject({
@@ -78,8 +79,10 @@ test.each(["https://store.steampowered.com/app/4242", "https://store.steampowere
 
 test("other links pass without a request", async () => {
   requested.length = 0;
-  for (const href of ["https://example.com/app/4242", "https://store.steampowered.com/sub/4242", "https://steamcommunity.com/app/4242", "https://store.steampowered.com/app/abc"])
+  for (const href of ["https://example.com/app/4242", "https://store.steampowered.com/sub/4242", "https://steamcommunity.com/app/4242", "https://store.steampowered.com/app/abc"]) {
+    expect(steam.match?.(new URL(href))).toBeFalsy();
     expect(await claim(href)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
 });
 
@@ -93,9 +96,10 @@ test("a failing or empty API falls back to the page", async () => {
 test("render escapes hostile text", () => {
   const hostile = '<img src=x onerror="alert(1)">';
   const meta: Meta = { developers: [hostile], publishers: [hostile], genres: [hostile], price: hostile, was: hostile, released: hostile, platforms: ["mac"], description: hostile };
-  const b: Bookmark = { id: "steam:1", accountId: "steam", plugin: "steam", externalId: "1", url: "https://store.steampowered.com/app/1", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
+  const b: Bookmark<Meta> = { id: "steam:1", accountId: "steam", plugin: "steam", externalId: "1", url: "https://store.steampowered.com/app/1", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
   for (const view of ["card", "detail"] as const) {
-    const out = String(steam.render(b, view));
+    expect(renderView(steam, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(steam, b, view);
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img");
   }

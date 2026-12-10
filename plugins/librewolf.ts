@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("librewolf", "LibreWolf", "https://librewolf.net/", "firefox", "librewolf");
+export default defineBrowserPlugin("librewolf", "LibreWolf", "https://librewolf.net/", "firefox", "librewolf");

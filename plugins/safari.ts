@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("safari", "Safari", "https://www.apple.com/safari/", "safari", "Safari");
+export default defineBrowserPlugin("safari", "Safari", "https://www.apple.com/safari/", "safari", "Safari");

@@ -256,7 +256,7 @@ export function faviconOf(plugin: Plugin) {
  * when that fails to load; a globe for the plain web. `post` is the saved link, so one saved as a plain web page still wears
  * the logo of the platform it points to, else its own favicon.
  */
-export function PlatformIcon({ plugin, post, className }: { plugin: Plugin; post?: Pick<Bookmark, "url" | "meta">; className?: string }) {
+export function PlatformIcon({ plugin, post, className }: { plugin: Plugin; post?: Pick<Bookmark, "url" | "meta" | "site">; className?: string }) {
   const page = iconPage(plugin) ?? (plugin.id === "web" && post ? URL.parse(post.url) : null);
   const logo = page && logoOf(page.hostname);
   if (logo)
@@ -267,7 +267,8 @@ export function PlatformIcon({ plugin, post, className }: { plugin: Plugin; post
     );
   const Fallback = plugin.id === "files" ? FileIcon : GlobeIcon;
   const own = faviconOf(plugin);
-  const favicon = own ?? (plugin.id === "web" && typeof post?.meta.favicon === "string" ? post.meta.favicon : undefined);
+  const legacy = typeof post?.meta.favicon === "string" ? post.meta.favicon : undefined;
+  const favicon = own ?? (plugin.id === "web" ? (post?.site?.icon ?? legacy) : undefined);
   if (!favicon) return <Fallback className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
   return (
     <span aria-hidden className={cn("relative grid size-4 shrink-0 place-items-center rounded-sm bg-muted font-medium text-[10px] text-muted-foreground uppercase", className)}>

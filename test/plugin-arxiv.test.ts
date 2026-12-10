@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import arxiv, { type Meta } from "../plugins/arxiv";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shape copied from export.arxiv.org/api/query; content invented.
 const FEED = (id: string) => `<?xml version='1.0' encoding='UTF-8'?>
@@ -41,7 +42,7 @@ afterAll(() => {
 });
 
 const page: LinkMeta = { url: "", title: "Page title", siteName: "arXiv", description: "Page description" };
-const claim = (href: string) => arxiv.fromUrl(new URL(href), page);
+const claim = (href: string) => readPlugin(arxiv, href, page);
 
 test.each([
   ["https://arxiv.org/abs/2401.01234", "2401.01234"],
@@ -77,8 +78,10 @@ test.each([
 
 test("other links pass without a request", async () => {
   requested.length = 0;
-  for (const href of ["https://example.com/abs/2401.01234", "https://arxiv.org/list/cs.AI/recent", "https://huggingface.co/meta-llama", "https://notarxiv.org/abs/2401.01234"])
+  for (const href of ["https://example.com/abs/2401.01234", "https://arxiv.org/list/cs.AI/recent", "https://huggingface.co/meta-llama", "https://notarxiv.org/abs/2401.01234"]) {
+    expect(arxiv.match?.(new URL(href))).toBeFalsy();
     expect(await claim(href)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
 });
 
@@ -92,9 +95,10 @@ test("a failing or empty API falls back to the page", async () => {
 test("render escapes hostile text", () => {
   const hostile = '<img src=x onerror="alert(1)">';
   const meta: Meta = { authors: [hostile], abstract: hostile, categories: [hostile], comment: hostile, doi: hostile };
-  const b: Bookmark = { id: "a:1", accountId: "a", plugin: "arxiv", externalId: "1", url: "https://arxiv.org/abs/1", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
+  const b: Bookmark<Meta> = { id: "a:1", accountId: "a", plugin: "arxiv", externalId: "1", url: "https://arxiv.org/abs/1", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
   for (const view of ["card", "detail"] as const) {
-    const out = String(arxiv.render(b, view));
+    expect(renderView(arxiv, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(arxiv, b, view);
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img");
   }

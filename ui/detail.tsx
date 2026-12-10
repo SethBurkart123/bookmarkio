@@ -1,5 +1,4 @@
 import { Pending } from "./add.tsx";
-import { PluginMarkup } from "./plugin-markup";
 import { ArchiveIcon, ArrowUpRightIcon, CheckIcon, ChevronsRightIcon, FileSearchIcon, InboxIcon, LinkIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Bookmark, Facets, Moment, RenderedBookmark } from "../src/contracts.ts";
@@ -12,6 +11,7 @@ import { PlatformIcon } from "./filters.tsx";
 import { Backlinks } from "./notes/backlinks.tsx";
 import { Note } from "./notes/note.tsx";
 import { Players } from "./player.tsx";
+import { PluginView } from "./plugin-view.tsx";
 import { Reader } from "./reader.tsx";
 import { useAction, useCaps, type ActionId } from "./shortcuts.ts";
 import { PILL, TagPicker } from "./tags.tsx";
@@ -153,31 +153,12 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
   };
   const site = platform(b.plugin);
   const loadFull = () => reload().catch((e: Error) => void (showing.current === b.id && toastManager.add({ type: "error", title: e.message })));
-  // A plugin's <button data-action> (see Plugin.render): busy while it loads, replaced with the post when it arrives,
-  // the reason beside it when it fails. The plugin's HTML is not React's, so the button is changed in place.
-  const act = (e: React.MouseEvent) => {
-    const button = (e.target as Element).closest<HTMLButtonElement>("button[data-action]");
-    const action = button?.dataset.action;
-    if (!button || (action !== "refresh" && action !== "replies")) return;
-    if (button.nextElementSibling?.classList.contains("action-failure")) button.nextElementSibling.remove();
-    button.disabled = true;
-    button.setAttribute("aria-busy", "true");
-    reload(action === "replies").catch((err: Error & { status?: number }) => {
-      button.disabled = false;
-      button.removeAttribute("aria-busy");
-      const failure = document.createElement("span");
-      failure.className = "action-failure";
-      failure.setAttribute("role", "alert");
-      failure.textContent = err.status === 409 ? `Sign in to ${site.name} to load this` : err.message;
-      if (err.status === 409) {
-        const signIn = document.createElement("button");
-        signIn.textContent = "Sign in";
-        signIn.onclick = () => void api("POST /api/accounts/:id/signin", { id: b.accountId });
-        failure.append(signIn);
-      }
-      button.after(failure);
-    });
-  };
+  // A post's refresh / replies buttons (an `actions` block, or a plugin's own <button data-action>): busy while the post reloads,
+  // replaced by the post when it arrives, the reason beside it when it fails.
+  const describe = (err: Error & { status?: number }) =>
+    err.status === 409
+      ? { message: `Sign in to ${site.name} to load this`, fix: { label: "Sign in", run: () => void api("POST /api/accounts/:id/signin", { id: b.accountId }) } }
+      : { message: err.message };
   return (
     <>
       <Bar>
@@ -215,7 +196,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
             {b.article ? (
               <Reader b={b} article={b.article} refreshing={reloading === b.id} onRefresh={() => void reload().catch((e: Error) => toastManager.add({ type: "error", title: e.message }))} />
             ) : (
-              <PluginMarkup data-plugin={b.plugin} ref={setBody} data-view="detail" data-id={b.id} className="plugin-body min-w-0" onClick={act} html={b.html} />
+              <PluginView bookmark={b} ref={setBody} mode="detail" playable className="min-w-0" onAction={(action) => reload(action === "replies")} describeError={describe} />
             )}
             {b.loadingFullPost && <Pending />}
             {!!b.transcript?.length && <Transcript b={b} transcript={b.transcript} body={body} onSaved={saved} />}

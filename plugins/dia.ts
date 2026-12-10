@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("dia", "Dia", "https://www.diabrowser.com/", "chromium", "Dia/User Data", "Dia");
+export default defineBrowserPlugin("dia", "Dia", "https://www.diabrowser.com/", "chromium", "Dia/User Data", "Dia");

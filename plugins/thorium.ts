@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("thorium", "Thorium", "https://thorium.rocks/", "chromium", "Thorium");
+export default defineBrowserPlugin("thorium", "Thorium", "https://thorium.rocks/", "chromium", "Thorium");

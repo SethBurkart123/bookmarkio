@@ -1,6 +1,14 @@
-import { html, type Bookmark, type Item, type Plugin } from "../src/contracts";
-import { fetchPublic } from "../src/outbound";
-import { thread, threadCss } from "./shared/thread";
+import {
+  blocks,
+  decodeHtml,
+  definePlugin,
+  type Block,
+  type CommentNode,
+  type Item,
+  type MetricItem,
+  type PublicContext,
+  type View,
+} from "bookmarkio";
 
 const origin = "https://news.ycombinator.com";
 const discussion = (id: number | string) => `${origin}/item?id=${id}`;
@@ -20,42 +28,54 @@ export type Meta = {
 
 /** Algolia's item: the post with its whole comment tree. */
 type Node = {
-  id: number; type: string; author: string | null; created_at: string; title: string | null; url: string | null;
-  text: string | null; points: number | null; story_id: number; children: Node[]; options?: Node[];
+  id: number;
+  type: string;
+  author: string | null;
+  created_at: string;
+  title: string | null;
+  url: string | null;
+  text: string | null;
+  points: number | null;
+  story_id: number;
+  children: Node[];
+  options?: Node[];
 };
 
-const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-const decode = (s: string) => s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (m, e: string) =>
-  e[0] !== "#" ? named[e.toLowerCase()] ?? m : String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : +e.slice(1)));
-
-/** HN's small HTML (p, a, i, pre/code) as paragraphs of text; a link becomes its full address, which HN truncates in its anchor text. */
-const paragraphs = (source: string | null) => (source ?? "").split(/<p>|(?=<pre>)|<\/pre>/i).map((part) => {
-  const text = decode(part.replace(/<a\s[^>]*?href="([^"]*)"[^>]*>.*?<\/a>/gis, "$1").replace(/<[^>]*>/g, ""));
-  return /^<pre>/i.test(part) ? text.replace(/^\n+|\s+$/g, "") : text.replace(/\s+/g, " ").trim();
-}).filter(Boolean);
-
-async function get(url: string) {
-  const res = await fetchPublic(url, { headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8000) });
-  if (!res.ok) throw new Error(`Hacker News returned HTTP ${res.status}`);
-  return res.json();
+function parseId(url: URL): string | undefined {
+  const id = url.hostname === "news.ycombinator.com" && url.pathname === "/item" ? url.searchParams.get("id") : null;
+  return id && /^\d+$/.test(id) ? id : undefined;
 }
 
-const live = (n: Node) => !!n.author && !!n.text;
-const comment = (n: Node): Comment => ({ id: n.id, author: n.author!, createdAt: n.created_at, paragraphs: paragraphs(n.text) });
+/** HN's small HTML (p, a, i, pre/code) as paragraphs of text; a link becomes its full address, which HN truncates in its anchor text. */
+const paragraphs = (source: string | null) =>
+  (source ?? "").split(/<p>|(?=<pre>)|<\/pre>/i).map((part) => {
+    const text = decodeHtml(part.replace(/<a\s[^>]*?href="([^"]*)"[^>]*>.*?<\/a>/gis, "$1").replace(/<[^>]*>/g, ""));
+    return /^<pre>/i.test(part) ? text.replace(/^\n+|\s+$/g, "") : text.replace(/\s+/g, " ").trim();
+  }).filter(Boolean);
 
-async function read(id: string): Promise<Item> {
-  const n = (await get(`https://hn.algolia.com/api/v1/items/${id}`)) as Node;
+const live = (n: Node) => !!n.author && !!n.text;
+const toCommentRecord = (n: Node): Comment => ({
+  id: n.id,
+  author: n.author!,
+  createdAt: n.created_at,
+  paragraphs: paragraphs(n.text),
+});
+
+async function readItem(id: string, ctx: PublicContext): Promise<Item<Meta>> {
+  const n = await ctx.json<Node>(`https://hn.algolia.com/api/v1/items/${id}`);
   if (String(n.id) !== id || !Array.isArray(n.children)) throw new Error("Unexpected Hacker News item");
   const isComment = n.type === "comment";
   // Firebase has the story's title for a comment, and for a story its comment count and comments in HN's ranked order.
-  const story = await get(`https://hacker-news.firebaseio.com/v0/item/${isComment ? n.story_id : id}.json`).catch(() => undefined);
+  const story = await ctx.json<{ title?: string; descendants?: number; kids?: number[] }>(
+    `https://hacker-news.firebaseio.com/v0/item/${isComment ? n.story_id : id}.json`,
+  ).catch(() => undefined);
   const rank: number[] = isComment ? [] : story?.kids ?? [];
-  const order = new Map(rank.map((id, i) => [id, i]));
+  const order = new Map(rank.map((kidId, i) => [kidId, i]));
   const bodies: string[] = [];
-  function branch(n: Node): Comment[] {
-    const c = live(n) ? comment(n) : undefined;
+  function branch(node: Node): Comment[] {
+    const c = live(node) ? toCommentRecord(node) : undefined;
     if (c) bodies.push(...c.paragraphs);
-    const replies = (n.children ?? []).flatMap(branch);
+    const replies = (node.children ?? []).flatMap(branch);
     return c ? [{ ...c, replies }] : replies;
   }
   const top = n.children.sort((a, b) => (order.get(a.id) ?? rank.length) - (order.get(b.id) ?? rank.length)).flatMap(branch);
@@ -70,107 +90,91 @@ async function read(id: string): Promise<Item> {
     top,
   };
   return {
-    externalId: id, url: discussion(id), title: (isComment ? meta.story?.title : n.title) ?? undefined,
-    author: n.author ?? undefined, createdAt: n.created_at, attachments: [], meta,
+    externalId: id,
+    url: discussion(id),
+    title: (isComment ? meta.story?.title : n.title) ?? undefined,
+    author: n.author ?? undefined,
+    creator: n.author ? { name: n.author, url: user(n.author) } : undefined,
+    site: { name: "Hacker News" },
+    createdAt: n.created_at,
+    attachments: [],
+    meta,
     text: [...meta.paragraphs, ...(meta.poll ?? []).map((o) => o.text), ...bodies].join("\n\n"),
   };
 }
 
-type View = "card" | "detail";
-
-const ICONS = {
-  points: ["M9 18v-6H5l7-7 7 7h-4v6H9z"],
-  comments: ["M7.9 20A9 9 0 1 0 4 16.1L2 22Z"],
-  reply: ["m15 10 5 5-5 5", "M4 4v7a4 4 0 0 0 4 4h12"],
-};
-const icon = (name: keyof typeof ICONS, label?: string) =>
-  html`<svg class="icon" viewBox="0 0 24 24" ${label ? html`role="img" aria-label="${label}"` : html`aria-hidden="true"`}>${ICONS[name].map((d) => html`<path d="${d}" />`)}</svg>`;
-
-const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
-const full = new Intl.NumberFormat();
-const monthDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-
-/** "5m", "3h", "Mar 3", "Mar 3, 2024"; the full date for the opened post itself. */
-function when(iso: string, view: View) {
-  const date = new Date(iso);
-  const s = (Date.now() - date.getTime()) / 1000;
-  const text = view === "detail" || date.getFullYear() !== new Date().getFullYear() ? day.format(date)
-    : s < 3600 ? `${Math.max(1, Math.floor(s / 60))}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : monthDay.format(date);
-  return html`<time datetime="${iso}">${text}</time>`;
+function paragraphBlocks(items: string[], clamp?: number): Block[] {
+  if (!items.length) return [];
+  if (clamp) return [{ kind: "text", content: items.join("\n\n"), clamp }];
+  return items.map((p): Block => (p.includes("\n") ? { kind: "code", code: p } : { kind: "text", content: p }));
 }
 
-const prose = (paragraphs: string[]) => paragraphs.length > 0 &&
-  html`<div class="hackernews-text" dir="auto">${paragraphs.map((p) => (p.includes("\n") ? html`<pre>${p}</pre>` : html`<p>${p}</p>`))}</div>`;
-
-const entry = (c: Comment) => html`<p class="meta"><a href="${user(c.author)}">${c.author}</a><a href="${discussion(c.id)}">${when(c.createdAt, "card")}</a></p>
-  ${prose(c.paragraphs)}`;
-
-function metrics(b: Bookmark, m: Meta, view: View) {
-  const count = (name: keyof typeof ICONS, n: number | undefined, label: string, href?: string) => {
-    if (n == null) return;
-    const inner = html`${icon(name, label)}<b>${compact.format(n)}</b>`;
-    return href ? html`<a href="${href}" title="${full.format(n)} ${label}">${inner}</a>` : html`<span title="${full.format(n)} ${label}">${inner}</span>`;
+function toCommentNode(c: Comment): CommentNode {
+  const kids = c.replies ?? (c.reply ? [c.reply] : []);
+  const onlyPlain = c.paragraphs.length === 1 && !c.paragraphs[0]!.includes("\n");
+  return {
+    id: String(c.id),
+    author: c.author,
+    authorUrl: user(c.author),
+    time: c.createdAt,
+    timeUrl: discussion(c.id),
+    text: onlyPlain ? c.paragraphs[0] : undefined,
+    blocks: onlyPlain ? undefined : paragraphBlocks(c.paragraphs),
+    replies: kids.length ? kids.map(toCommentNode) : undefined,
   };
-  return html`<footer class="metrics">
-    ${count("points", m.points, "points")}
-    ${count("comments", m.comments, "comments", view === "detail" ? b.url : undefined)}
-    ${b.author && html`<span>${view === "detail" ? html`<a href="${user(b.author)}">${b.author}</a>` : b.author}</span>`}
-    ${b.createdAt && html`<span>${when(b.createdAt, view)}</span>`}
-  </footer>`;
 }
 
-function heading(b: Bookmark, m: Meta, view: View) {
-  if (m.type === "comment")
-    return m.story && html`<p class="hackernews-context">${icon("reply")}<span dir="auto">${view === "detail" ? html`<a href="${discussion(m.story.id)}">${m.story.title}</a>` : m.story.title}</span></p>`;
-  const site = m.link && URL.parse(m.link)?.hostname.replace(/^www\./, "");
-  return html`<h3 class="hackernews-title" dir="auto">${view === "detail" ? html`<a href="${m.link ?? b.url}">${b.title}</a>` : b.title}${site && html` <a class="hackernews-host" href="${m.link}">${site}</a>`}</h3>`;
-}
-
-export default {
+export default definePlugin<Meta>({
   id: "hackernews",
   name: "Hacker News",
   site: "https://news.ycombinator.com",
-  async fromUrl(url, page) {
-    const id = url.hostname === "news.ycombinator.com" && url.pathname === "/item" ? url.searchParams.get("id") : null;
-    if (!id || !/^\d+$/.test(id)) return;
+  match(url) {
+    const id = parseId(url);
+    return id ? { externalId: id, url: discussion(id) } : undefined;
+  },
+  async read(url, ctx) {
+    const id = parseId(url);
+    if (!id) return;
     try {
-      return await read(id);
+      return await readItem(id, ctx);
     } catch {
+      const page = await ctx.page();
       const meta: Meta = { type: "story", paragraphs: page.description ? [page.description] : [], top: [] };
-      return { externalId: id, url: discussion(id), title: page.title, text: page.description ?? "", meta };
+      return {
+        externalId: id,
+        url: discussion(id),
+        title: page.title,
+        text: page.description ?? "",
+        site: { name: "Hacker News" },
+        attachments: [],
+        meta,
+      };
     }
   },
-  css: `
-.hackernews-post > * + * { margin-top: 8px; }
-.plugin-body .hackernews-title { font-size: 15px; font-weight: 600; line-height: 1.35; }
-.plugin-body[data-view="detail"] .hackernews-title { font-size: 20px; line-height: 1.3; }
-.plugin-body .hackernews-title > a:first-child { color: inherit; }
-.plugin-body .hackernews-host { color: var(--muted-foreground); font-size: 13px; font-weight: 400; white-space: nowrap; }
-.hackernews-context { display: flex; gap: 6px; align-items: baseline; color: var(--muted-foreground); font-size: 13px; }
-.plugin-body .hackernews-context .icon { width: 14px; height: 14px; transform: translateY(2px); }
-.plugin-body .hackernews-context a { color: inherit; font-weight: 500; }
-.plugin-body[data-view="card"] .hackernews-context span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.hackernews-text > * + * { margin-top: 0.6em; }
-.plugin-body .hackernews-text pre { overflow-x: auto; padding: 8px 12px; border-radius: 8px; background: var(--muted); font-size: 13px; }
-.plugin-body[data-view="card"] :is(.hackernews-title, .hackernews-text) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.plugin-body[data-view="card"] .hackernews-text { font-size: 14px; color: color-mix(in srgb, var(--foreground) 85%, var(--muted-foreground)); }
-.plugin-body[data-view="card"] .hackernews-text pre { overflow: hidden; }
-.plugin-body .metrics a { color: inherit; }
-.hackernews-poll { display: grid; gap: 6px; padding: 0; list-style: none; }
-.hackernews-poll li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; }
-.hackernews-poll b { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
-.hackernews-comments { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
-.thread-comment .hackernews-text { font-size: 14px; overflow-wrap: anywhere; }
-${threadCss}`,
-  render(b, view) {
-    const m = b.meta as Meta;
-    return html`<article class="hackernews-post">
-      ${heading(b, m, view)}
-      ${prose(m.paragraphs)}
-      ${view === "detail" && m.poll && html`<ul class="hackernews-poll">${m.poll.map((o) => html`<li><span>${o.text}</span><b>${full.format(o.points)}</b></li>`)}</ul>`}
-      ${metrics(b, m, view)}
-      ${view === "detail" && m.top.length > 0 && html`<section class="hackernews-comments">${thread(m.top, (c) => c.replies ?? (c.reply ? [c.reply] : []), entry, (c) => ({ name: c.author }))}</section>`}
-    </article>`;
+  render(b, view): View {
+    const m = (b.meta ?? {}) as Partial<Meta>;
+    const site = m.link && URL.parse(m.link)?.hostname.replace(/^www\./, "");
+    const body = m.paragraphs ?? [];
+    const top = m.top ?? [];
+    const metrics: MetricItem[] = [
+      ...(m.points != null ? [{ icon: "upvote" as const, value: m.points, label: "points" }] : []),
+      ...(m.comments != null ? [{ icon: "reply" as const, value: m.comments, label: "comments", url: view === "detail" ? b.url : undefined }] : []),
+      ...(b.author ? [{ label: b.author, url: view === "detail" ? user(b.author) : undefined }] : []),
+      ...(b.createdAt ? [{ time: b.createdAt }] : []),
+    ];
+    return {
+      blocks: blocks(
+        m.type === "comment"
+          ? m.story && { kind: "context", icon: "reply-arrow", text: m.story.title, url: view === "detail" ? discussion(m.story.id) : undefined }
+          : b.title && { kind: "title", text: b.title, url: m.link ?? b.url, suffix: site || undefined, suffixUrl: m.link },
+        ...paragraphBlocks(body, view === "card" ? 3 : undefined),
+        view === "detail" && m.poll && m.poll.length > 0 && {
+          kind: "poll",
+          options: m.poll.map((o) => ({ label: o.text, votes: o.points })),
+        },
+        metrics.length > 0 && { kind: "metrics", items: metrics },
+        view === "detail" && top.length > 0 && { kind: "comments", items: top.map(toCommentNode) },
+      ),
+    };
   },
-} satisfies Plugin;
+});

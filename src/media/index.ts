@@ -6,7 +6,7 @@ import { fetchPublic } from "../outbound";
 import { paths } from "../paths";
 import { store } from "../store";
 
-const SWITCH = { image: "images", video: "videos", other: "other" } as const;
+const SWITCH = { image: "images", video: "videos", audio: "other", other: "other" } as const;
 
 // A first sync can hand us thousands of bookmarks at once; never hit the network with more than 4.
 let active = 0;

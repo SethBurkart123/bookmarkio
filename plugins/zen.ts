@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("zen", "Zen", "https://zen-browser.app/", "firefox", "zen");
+export default defineBrowserPlugin("zen", "Zen", "https://zen-browser.app/", "firefox", "zen");

@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import type { Bookmark } from "../src/contracts";
-import mastodon from "../plugins/mastodon";
+import mastodon, { type Meta } from "../plugins/mastodon";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shape copied from GET /api/v1/statuses/:id on Mastodon 5.0; content invented.
 const account = (acct: string, name: string) => ({ id: acct, username: acct.split("@")[0], acct, display_name: name,
@@ -34,16 +35,18 @@ const server = Bun.serve({
 });
 afterAll(() => server.stop());
 const base = `http://localhost:${server.port}`;
-const claim = (path: string) => mastodon.fromUrl!(new URL(base + path));
+const claim = (path: string) => readPlugin(mastodon, base + path);
 
 test("every status path shape reads the instance API", async () => {
+  expect(mastodon.match).toBeUndefined();
+  expect(mastodon.probe).toBeDefined();
   for (const path of ["/@ada/110", "/@ada@example.social/110", "/users/ada/statuses/110/"]) {
     const item = (await claim(path))!;
     expect(item.externalId).toBe(status.uri);
     expect(item.url).toBe(status.url);
     expect(item.author).toBe("Ada (@ada@example.social)");
     expect(item.text).toBe("Spoilers\n\n@bob Tea & cake\n\nSee blog.example.org/a/lo…\nBye\n\nTea\n\nCoffee\n\nBob (@bob@other.example): Quoted words");
-    expect(item.attachments).toEqual([{ type: "image", url: "https://files.example.social/1.png" }]);
+    expect(item.attachments).toMatchObject([{ type: "image", url: "https://files.example.social/1.png", width: 800, height: 600, alt: "A teapot" }]);
     expect(item.meta).toMatchObject({ replyingTo: "bob@other.example", warning: "Spoilers", counts: { replies: 2, boosts: 5, favourites: 1200 },
       poll: { voters: 4, closed: true }, runs: [{ text: "@bob", href: "https://other.example/@bob" }, " Tea & cake\n\nSee ",
         { text: "blog.example.org/a/lo…", href: "https://blog.example.org/a/long/path" }, "\nBye"], quoted: { author: { user: "bob", instance: "other.example" } } });
@@ -62,12 +65,14 @@ test("other links pass without a request, and an unconfirmed claim passes too", 
 test("render escapes hostile text and folds the warning", async () => {
   const item = (await claim("/@ada/110"))!;
   const evil = '<img src=x onerror="alert(1)">';
-  const meta = { ...item.meta!, warning: evil, author: { ...(item.meta as any).author, name: evil }, runs: [evil, { text: evil, href: "https://a.example" }] };
-  const b = { ...item, meta, id: "a:1", accountId: "a", plugin: "mastodon", savedAt: "", attachments: item.attachments!, collections: [], tags: [] } as Bookmark;
+  const meta: Meta = { ...item.meta!, warning: evil, author: { ...item.meta!.author, name: evil }, runs: [evil, { text: evil, href: "https://a.example" }] };
+  const b: Bookmark<Meta> = { ...item, meta, id: "a:1", accountId: "a", plugin: "mastodon", savedAt: "", attachments: item.attachments!, collections: [], tags: [] };
   for (const view of ["card", "detail"] as const) {
-    const out = mastodon.render(b, view).toString();
+    const v = renderView(mastodon, b, view);
+    expect(v.blocks.some((blk) => blk.kind === "disclosure" && blk.summary === evil)).toBe(true);
+    const out = renderHtml(mastodon, b, view);
     expect(out).not.toContain("<img src=x");
     expect(out).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
-    expect(out).toContain('<details class="mastodon-fold"><summary dir="auto">&lt;img');
+    expect(out).toContain('<details class="bmk-disclosure"><summary>&lt;img');
   }
 });

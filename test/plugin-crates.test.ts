@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import crates, { type Meta } from "../plugins/crates";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shape copied from crates.io/api/v1/crates/<name>; content invented.
 const BODY = {
@@ -20,7 +21,8 @@ const page: LinkMeta = { title: "teacup", description: "From the page" } as Link
 
 test("claims crate and version links", async () => {
   for (const link of ["https://crates.io/crates/teacup", "https://crates.io/crates/teacup/1.4.0"]) {
-    const item = await crates.fromUrl!(new URL(link), page);
+    expect(crates.match?.(new URL(link))).toBeTruthy();
+    const item = await readPlugin(crates, link, page);
     expect(item?.externalId).toBe("teacup");
     expect(item?.url).toBe("https://crates.io/crates/teacup");
     const m = item?.meta as Meta;
@@ -32,19 +34,25 @@ test("claims crate and version links", async () => {
 
 test("foreign host makes no request", async () => {
   calls = 0;
-  expect(await crates.fromUrl!(new URL("https://example.com/crates/teacup"), page)).toBeUndefined();
+  expect(crates.match?.(new URL("https://example.com/crates/teacup"))).toBeFalsy();
+  expect(await readPlugin(crates, "https://example.com/crates/teacup", page)).toBeUndefined();
   expect(calls).toBe(0);
 });
 
 test("falls back to the page when the API fails", async () => {
   fail = true;
-  const item = await crates.fromUrl!(new URL("https://crates.io/crates/teacup"), page);
+  const item = await readPlugin(crates, "https://crates.io/crates/teacup", page);
   fail = false;
   expect(item?.externalId).toBe("teacup");
   expect((item?.meta as Meta).description).toBe("From the page");
 });
 
 test("render escapes hostile text", () => {
-  const b = { title: "<img src=x onerror=alert(1)>", meta: { tags: [] } } as unknown as Bookmark;
-  expect(String(crates.render!(b))).not.toContain("<img");
+  const b: Bookmark<Meta> = { id: "crates:teacup", accountId: "crates", plugin: "crates", externalId: "teacup", url: "https://crates.io/crates/teacup", title: "<img src=x onerror=alert(1)>", text: "", savedAt: "", attachments: [], meta: { tags: [] }, collections: [], tags: [] };
+  for (const mode of ["card", "detail"] as const) {
+    expect(renderView(crates, b, mode).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(crates, b, mode);
+    expect(out).not.toContain("<img");
+    expect(out).toContain("&lt;img");
+  }
 });

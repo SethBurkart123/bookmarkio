@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { parseHTML } from "linkedom";
-import { webView } from "../src/server/plugin-html";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import xkcd, { type Meta } from "../plugins/xkcd";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shape copied from xkcd.com/<n>/info.0.json; content invented.
 const COMIC = (num: number) => ({
@@ -24,7 +24,7 @@ afterAll(() => {
 });
 
 const page: LinkMeta = { url: "", title: "Page title", siteName: "xkcd", description: "Page description" };
-const claim = (href: string) => xkcd.fromUrl(new URL(href), page);
+const claim = (href: string) => readPlugin(xkcd, href, page);
 
 test("claims comic links on both hosts", async () => {
   for (const href of ["https://xkcd.com/327/", "https://m.xkcd.com/327", "http://xkcd.com/327/"]) {
@@ -40,8 +40,10 @@ test("claims comic links on both hosts", async () => {
 
 test("foreign hosts and other paths are not claimed, without a request", async () => {
   requested.length = 0;
-  for (const href of ["https://example.com/327/", "https://xkcd.com/", "https://xkcd.com/archive/", "https://what-if.xkcd.com/1/"])
+  for (const href of ["https://example.com/327/", "https://xkcd.com/", "https://xkcd.com/archive/", "https://what-if.xkcd.com/1/"]) {
+    expect(xkcd.match?.(new URL(href))).toBeFalsy();
     expect(await claim(href)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
 });
 
@@ -53,9 +55,10 @@ test("a failing API falls back to the page", async () => {
 test("render escapes hostile text", () => {
   const hostile = `<img src=x onerror="alert(1)">`;
   const meta: Meta = { num: 1, alt: hostile, date: "2024-03-07" };
-  const b: Bookmark = { id: "a:1", accountId: "a", plugin: "xkcd", externalId: "1", url: "https://xkcd.com/1/", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
+  const b: Bookmark<Meta> = { id: "a:1", accountId: "a", plugin: "xkcd", externalId: "1", url: "https://xkcd.com/1/", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
   for (const view of ["card", "detail"] as const) {
-    const { document } = parseHTML(webView(xkcd.render(b, view)).value);
+    expect(renderView(xkcd, b, view).blocks.length).toBeGreaterThan(0);
+    const { document } = parseHTML(renderHtml(xkcd, b, view));
     expect(document.documentElement.textContent).toContain(hostile);
     expect(document.querySelector("img")).toBeNull();
   }

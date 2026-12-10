@@ -1,11 +1,12 @@
-import { PluginMarkup } from "./plugin-markup";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { PlayIcon } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { RenderedBookmark } from "../src/contracts.ts";
+import { card } from "./card.ts";
 import type { Plugin, TimelineProps } from "./feed.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { typing } from "./keys.ts";
+import { PluginMetrics, PluginView } from "./plugin-view.tsx";
 import { TagPill, type Tag } from "./tags.tsx";
 import { Slider } from "@/components/fluid/slider";
 import { Tooltip } from "@/components/fluid/tooltip";
@@ -14,39 +15,12 @@ const SIZES = [180, 240, 320, 420]; // px, a tile's narrowest width at each step
 const GAP = 8; // px between tiles and around them
 const NEAR_END = 1200; // px from the bottom at which the next page loads
 const ARROWS: Record<string, [dx: number, dy: number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-const DURATION = /^(\d+:)?\d+:\d\d$/;
 const thisYear = new Date().getFullYear();
 const short = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const long = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 /** A day, with its year when that is not this one. */
 export const date = (iso: string) => (new Date(iso).getFullYear() === thisYear ? short : long).format(new Date(iso));
 const tile = (id: string) => document.querySelector<HTMLElement>(`article[data-id="${CSS.escape(id)}"]`);
-
-const depth = (el: Element | null): number => (el ? 1 + depth(el.parentElement) : 0);
-
-type Card = { src?: string; ratio: number; duration?: string; metrics?: string; avatar?: string; icon?: string };
-const cards = new WeakMap<RenderedBookmark, Card>();
-/** What a tile takes from the plugin's own card, read once per post: plugins class their avatars and icons, so the first
- *  unclassed picture is the media (a video's poster too), a duration sits beside it, and `.metrics` is the counts line. */
-export function card(b: RenderedBookmark) {
-  let c = cards.get(b);
-  if (c) return c;
-  const doc = new DOMParser().parseFromString(b.html, "text/html");
-  const img = doc.querySelector("img:not([class])");
-  const ratio = Number(img?.getAttribute("height")) / Number(img?.getAttribute("width")) || 9 / 16;
-  c = {
-    src: img?.getAttribute("src") ?? doc.querySelector("video[poster]")?.getAttribute("poster") ?? undefined,
-    ratio: Math.min(Math.max(ratio, 1 / 2), 4 / 3), // 2:1 to 3:4, so one tall picture cannot own a column
-    duration: [...(img?.parentElement?.children ?? [])].map((el) => el.textContent!.trim()).find((t) => DURATION.test(t)),
-    // The shallowest one is the post's own; replies and quotes inside the card can carry theirs.
-    metrics: [...doc.querySelectorAll(".metrics")].sort((a, b) => depth(a) - depth(b))[0]?.outerHTML,
-    // YouTube's card has no avatar of its own; its channel's is in the meta.
-    avatar: doc.querySelector("img.avatar")?.getAttribute("src") ?? (b.meta.channelAvatar as string | undefined),
-    icon: doc.querySelector("img.web-icon")?.getAttribute("src") ?? undefined, // a page's site icon, for pages without an author's face
-  };
-  cards.set(b, c);
-  return c;
-}
 
 // The tile size step, shared by the top bar's control and the grid, and remembered like the view.
 const SIZE = "bookmarkest.tile";
@@ -98,7 +72,7 @@ export function BookmarkGrid({ t, edits, selected, picked, marks, platform, onSe
   const estimate = (b: RenderedBookmark) => {
     const c = card(b);
     const text = c.src ? 40 : Math.min(8, Math.ceil(((b.title ?? b.text).length * 8) / w)) * 24;
-    return (c.src ? (w - 16) * c.ratio + 8 : 0) + 40 + text + (c.metrics ? 24 : 0) + (b.tags.length ? 36 : 0);
+    return (c.src ? (w - 16) * c.ratio + 8 : 0) + 40 + text + (c.metrics || c.metricsHtml ? 24 : 0) + (b.tags.length ? 36 : 0);
   };
   const virtual = useVirtualizer({
     count: data.length,
@@ -257,10 +231,10 @@ const Tile = memo(function Tile({ b, position, selected, picked, marks, platform
         {/* Without a picture the text takes its place, at a reading size and a longer clamp. */}
         <p className={c.src ? "line-clamp-2 font-medium text-sm leading-5" : "line-clamp-8 whitespace-pre-line text-[15px] leading-6"}>{text}</p>
         {/* The plugin's own counts line, held to one line: counts that don't fit wrap out of sight; the date is already above. */}
-        {c.metrics && (
-          <PluginMarkup data-plugin={b.plugin}
-            className="plugin-body h-5 overflow-hidden [&_.metrics]:leading-5! [&_.metrics>*]:h-5! [&_.metrics_time]:hidden!"
-            html={c.metrics} />
+        {(c.metrics || c.metricsHtml) && (
+          <div data-plugin={b.plugin} data-view="card" className="plugin-body h-5 overflow-hidden [&_.metrics]:leading-5! [&_.metrics>*]:h-5! [&_.metrics_time]:hidden!">
+            {c.metrics ? <PluginMetrics items={c.metrics} mode="card" /> : <PluginView bookmark={b} html={c.metricsHtml} mode="card" className="contents" />}
+          </div>
         )}
       </div>
       {b.tags.length > 0 && (

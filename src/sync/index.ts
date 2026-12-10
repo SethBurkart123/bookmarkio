@@ -1,5 +1,5 @@
 import { COMPLETE_PER_RUN, type Access, type Account, type Bookmark, type Feed, type Identity, type SyncItem, type SyncContext, type Media, type SearchIndex, type Sync } from "../contracts";
-import { fileHandoff, merge, reload } from "../links";
+import { fileHandoff, merge, normalizeItem, reload } from "../links";
 import { loadPlugin, loadPlugins, settingsOf } from "../plugins";
 import { store } from "../store";
 
@@ -78,7 +78,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
       const feeds = await plugin.feeds!(ctx);
       found({ feeds });
       for (const feed of feeds) {
-        const onItem = startFeed(feed, !!plugin.fromUrl);
+        const onItem = startFeed(feed, !!(plugin.match || plugin.read || plugin.fromUrl));
         if (!onItem) continue;
         for await (const item of plugin.sync!(ctx, feed)) if (await onItem(item)) break;
         walked?.(feed);
@@ -140,9 +140,10 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
             if (added) { fresh++; index(bookmark.id, log); }
             return false;
           }
-          const id = `${accountId}:${item.externalId}`;
-          if (store.deleted(account.plugin, item.externalId)) return false;
-          const stored = store.bookmark(id) ?? (claimsLinks ? store.claimed(account.plugin, item.externalId) : undefined);
+          const normalized = normalizeItem(item);
+          const id = `${accountId}:${normalized.externalId}`;
+          if (store.deleted(account.plugin, normalized.externalId)) return false;
+          const stored = store.bookmark(id) ?? (claimsLinks ? store.claimed(account.plugin, normalized.externalId) : undefined);
           const filing = { account: accountId, plugin: account.plugin, collection: feed.name };
           if (stored && store.count({ ids: [stored.id], accountId, collection: feed.name })) {
             if (completeScan || feed.unordered || !wasDone || ++known < KNOWN_IN_A_ROW) return false;
@@ -152,21 +153,21 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
           known = 0;
           // Already saved from another feed: only its collections grow, so notes, tags and saved media stay.
           if (stored) {
-            const b = stored.collections.length ? stored : merge(stored, item);
+            const b = stored.collections.length ? stored : merge(stored, normalized, await loadPlugin(account.plugin).catch(() => undefined));
             if (stored.accountId === accountId) b.collections = [...new Set([...b.collections, feed.name])];
             store.saveBookmark(b, filing);
             index(b.id, log);
             return false;
           }
           const bookmark: Bookmark = {
-            ...item,
+            ...normalized,
             id,
             accountId,
             plugin: account.plugin,
             // Items without a savedAt keep the platform's order inside this run.
-            savedAt: item.savedAt ?? new Date(startMs - fresh).toISOString(),
-            attachments: item.attachments ?? [],
-            meta: item.meta ?? {},
+            savedAt: normalized.savedAt ?? new Date(startMs - fresh).toISOString(),
+            attachments: normalized.attachments ?? [],
+            meta: normalized.meta ?? {},
             collections: [feed.name],
             tags: [],
           };

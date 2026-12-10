@@ -1,10 +1,10 @@
-import { PluginMarkup } from "./plugin-markup";
 import { FileIcon, FileTextIcon, ImageIcon, MusicIcon, PaperclipIcon, VideoIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Bookmark, RenderedBookmark } from "../src/contracts.ts";
 import { api, bytes } from "./api.ts";
 import { IconButton } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
+import { PluginView } from "./plugin-view.tsx";
 import { Button } from "@/components/fluid/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/fluid/dialog";
 import { ScrollArea } from "@/components/fluid/scroll-area";
@@ -248,7 +248,7 @@ export function Add({ open, onOpenChange, onSaved, initial = "" }: Props) {
                   </div>
                   {post && (
                     <div className="flex flex-col gap-4">
-                      <PluginMarkup data-plugin={post.plugin} data-view="detail" className="plugin-body" html={post.html} />
+                      <PluginView bookmark={post} mode="detail" />
                       {post.needsAuthenticatedPreview && <Pending />}
                     </div>
                   )}

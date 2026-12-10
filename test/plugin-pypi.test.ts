@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import pypi, { type Meta } from "../plugins/pypi";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shape copied from pypi.org/pypi/<name>/json; content invented.
 const project = {
@@ -37,7 +38,7 @@ afterAll(() => {
 });
 
 const page: LinkMeta = { url: "", title: "Page title", siteName: "PyPI", description: "Page description" };
-const claim = (href: string) => pypi.fromUrl(new URL(href), page);
+const claim = (href: string) => readPlugin(pypi, href, page);
 
 test.each(["https://pypi.org/project/tea-cup/", "https://pypi.org/project/Tea_Cup", "https://www.pypi.org/project/tea.cup/1.0.0/"])("%s is tea-cup", async (href) => {
   requested.length = 0;
@@ -52,30 +53,33 @@ test.each(["https://pypi.org/project/tea-cup/", "https://pypi.org/project/Tea_Cu
     license: "Apache-2.0",
     repository: "https://github.com/example/teacup",
     homepage: undefined,
-    keywords: ["Kitchen", "Utilities"],
+    tags: ["Kitchen", "Utilities"],
   } satisfies Meta);
 });
 
 test("other links pass without a request", async () => {
   requested.length = 0;
-  for (const href of ["https://example.com/project/tea-cup/", "https://pypi.org/search/?q=tea", "https://pypi.org/user/ada/", "https://test.pypi.org/project/tea-cup/"])
+  for (const href of ["https://example.com/project/tea-cup/", "https://pypi.org/search/?q=tea", "https://pypi.org/user/ada/", "https://test.pypi.org/project/tea-cup/"]) {
+    expect(pypi.match?.(new URL(href))).toBeFalsy();
     expect(await claim(href)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
 });
 
 test("a failing API falls back to the page", async () => {
   for (const fail of [() => Response.json({ message: "Not Found" }, { status: 404 }), () => { throw new Error("offline"); }]) {
     answer = fail;
-    expect(await claim("https://pypi.org/project/Tea_Cup/1.0.0/")).toMatchObject({ externalId: "tea-cup", url: "https://pypi.org/project/tea-cup/", title: "Tea_Cup", meta: { description: "Page description" } });
+    expect(await claim("https://pypi.org/project/Tea_Cup/1.0.0/")).toMatchObject({ externalId: "tea-cup", url: "https://pypi.org/project/tea-cup/", title: "tea-cup", meta: { description: "Page description" } });
   }
 });
 
 test("render escapes hostile text", () => {
   const hostile = '<img src=x onerror="alert(1)">';
-  const meta: Meta = { name: hostile, version: hostile, description: hostile, license: hostile, keywords: [hostile], readme: [{ text: hostile }, { code: true, text: hostile }] };
-  const b: Bookmark = { id: "a:1", accountId: "a", plugin: "pypi", externalId: "1", url: "https://pypi.org/project/x/", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
+  const meta: Meta = { name: hostile, version: hostile, description: hostile, license: hostile, tags: [hostile], readme: [{ text: hostile }, { code: true, text: hostile }] };
+  const b: Bookmark<Meta> = { id: "a:1", accountId: "a", plugin: "pypi", externalId: "1", url: "https://pypi.org/project/x/", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
   for (const view of ["card", "detail"] as const) {
-    const out = String(pypi.render(b, view));
+    expect(renderView(pypi, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(pypi, b, view);
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img");
   }

@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import flickr from "../plugins/flickr";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Synthetic oEmbed in Flickr's shape; content invented.
 const OEMBED = { type: "photo", title: "Harbour at dusk", author_name: "Sea Notes", author_url: "https://www.flickr.com/photos/seanotes/", width: 1024, height: 683, url: "https://live.staticflickr.com/1/123_abc_b.jpg", web_page: "https://www.flickr.com/photos/seanotes/123/", license: "Attribution License" };
@@ -22,7 +23,8 @@ const page = (url: string): LinkMeta => ({ url, title: "Flickr", siteName: "Flic
 
 for (const link of ["https://www.flickr.com/photos/seanotes/123/in/feed", "https://flic.kr/p/abc"])
   test(`claims ${link}`, async () => {
-    expect(await flickr.fromUrl(new URL(link), page(link))).toMatchObject({
+    expect(flickr.match?.(new URL(link))).toBeTruthy();
+    expect(await readPlugin(flickr, link, page(link))).toMatchObject({
       externalId: "123",
       url: OEMBED.web_page,
       title: OEMBED.title,
@@ -34,18 +36,24 @@ for (const link of ["https://www.flickr.com/photos/seanotes/123/in/feed", "https
 
 test("ignores foreign links without a request", async () => {
   const before = fetched.length;
-  expect(await flickr.fromUrl(new URL("https://example.com/photos/a/1"), page("https://example.com/photos/a/1"))).toBeUndefined();
+  expect(flickr.match?.(new URL("https://example.com/photos/a/1"))).toBeFalsy();
+  expect(await readPlugin(flickr, "https://example.com/photos/a/1", page("https://example.com/photos/a/1"))).toBeUndefined();
   expect(fetched.length).toBe(before);
 });
 
 test("falls back to the page when the API fails", async () => {
   apiDown = true;
   const link = "https://www.flickr.com/photos/seanotes/123";
-  expect(await flickr.fromUrl(new URL(link), page(link))).toMatchObject({ externalId: link, title: "Flickr" });
+  expect(await readPlugin(flickr, link, page(link))).toMatchObject({ externalId: link, title: "Flickr" });
   apiDown = false;
 });
 
 test("escapes hostile text", () => {
-  const b = { url: OEMBED.web_page, title: "<img onerror=x>", author: "a", attachments: [], meta: {} } as unknown as Bookmark;
-  expect(String(flickr.render(b))).not.toContain("<img onerror");
+  const b: Bookmark = { id: "flickr:1", accountId: "flickr", plugin: "flickr", externalId: "1", url: OEMBED.web_page, title: "<img onerror=x>", text: "", author: "a", savedAt: "", attachments: [], meta: {}, collections: [], tags: [] };
+  for (const mode of ["card", "detail"] as const) {
+    expect(renderView(flickr, b, mode).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(flickr, b, mode);
+    expect(out).not.toContain("<img onerror");
+    expect(out).toContain("&lt;img onerror");
+  }
 });

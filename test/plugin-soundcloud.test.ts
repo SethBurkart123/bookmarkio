@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import soundcloud from "../plugins/soundcloud";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Synthetic oEmbed and page tags in SoundCloud's shape; content invented.
 const embed = (kind: string) => ({ version: 1.0, type: "rich", provider_name: "SoundCloud", title: "Tidal Loops by Wave Club", description: "Recorded at the pier,&nbsp;<a href=\"https://example.com\">notes</a> &amp; more", thumbnail_url: "https://i1.sndcdn.com/artworks-1-t500x500.jpg", html: `<iframe src="https://w.soundcloud.com/player/?visual=true&url=https%3A%2F%2Fapi.soundcloud.com%2F${kind}%2F42&show_artwork=true"></iframe>`, author_name: "Wave Club", author_url: "https://soundcloud.com/waveclub" });
@@ -29,7 +30,7 @@ afterAll(() => {
 });
 
 const page = (url: string): LinkMeta => ({ url, title: "Page title", siteName: "SoundCloud", description: "Page description", image: "https://i1.sndcdn.com/og.jpg" });
-const item = (link: string) => soundcloud.fromUrl(new URL(link), page(link));
+const item = (link: string) => readPlugin(soundcloud, link, page(link));
 
 for (const link of ["https://soundcloud.com/waveclub/tidal-loops", "https://m.soundcloud.com/WaveClub/tidal-loops?in=x"])
   test(`claims ${link}`, async () => {
@@ -52,8 +53,10 @@ test("a set and a secret link", async () => {
 
 test("profiles and site pages are passed without a request", async () => {
   requested.length = 0;
-  for (const link of ["https://example.com/a/b", "https://soundcloud.com/waveclub", "https://soundcloud.com/waveclub/likes", "https://soundcloud.com/waveclub/sets", "https://soundcloud.com/discover/sets", "https://soundcloud.com/you/library", "https://soundcloud.com.evil.test/a/b"])
+  for (const link of ["https://example.com/a/b", "https://soundcloud.com/waveclub", "https://soundcloud.com/waveclub/likes", "https://soundcloud.com/waveclub/sets", "https://soundcloud.com/discover/sets", "https://soundcloud.com/you/library", "https://soundcloud.com.evil.test/a/b"]) {
+    expect(soundcloud.match?.(new URL(link))).toBeFalsy();
     expect(await item(link)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
 });
 
@@ -73,7 +76,8 @@ test("render escapes hostile text and shows duration and counts", async () => {
   const hostile = `<img src=x onerror=alert(1)>`;
   const b = { ...got, id: "soundcloud:1", accountId: "soundcloud", plugin: "soundcloud", savedAt: "", title: hostile, author: hostile, text: hostile, attachments: got.attachments!, collections: [], tags: [] } as Bookmark;
   for (const view of ["card", "detail"] as const) {
-    const out = String(soundcloud.render(b, view));
+    expect(renderView(soundcloud, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(soundcloud, b, view);
     expect(out).not.toContain("<img src=x");
     expect(out).toContain("&lt;img src=x onerror=alert(1)&gt;");
     expect(out).toContain("4:05");

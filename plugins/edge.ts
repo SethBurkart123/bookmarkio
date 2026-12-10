@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("edge", "Microsoft Edge", "https://www.microsoft.com/edge", "chromium", "Microsoft Edge");
+export default defineBrowserPlugin("edge", "Microsoft Edge", "https://www.microsoft.com/edge", "chromium", "Microsoft Edge");

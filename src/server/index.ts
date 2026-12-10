@@ -1,5 +1,4 @@
 import { tagSpelling } from "../../sync-server/tag-suggestions";
-import { googleMapsUrl } from "../../sync-server/url";
 import { suggestions } from "../retention";
 import { exportLibrary } from "./export";
 import { resolve, sep } from "node:path";
@@ -8,7 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
-import { DEFAULT_MEDIA_POLICY, Html, html, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
+import { DEFAULT_MEDIA_POLICY, html, normalizeView, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type SerializedView, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
 import { enrichFirst } from "../enrich";
 import { ADDED, fileHandoff, merge, readHandoff, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload, removeOrphanMedia } from "../media";
@@ -19,7 +18,7 @@ import { encode as encodeReference, pages, routes } from "../pages";
 import { deviceSyncRoutes } from "../device-sync/routes";
 import { routes as connectionRoutes } from "../connections";
 import { db, emit, store, subscribe } from "../store";
-import { webView } from "./plugin-html";
+import { renderViewToHtml } from "./view-html";
 import { mcp } from "./mcp";
 
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
@@ -183,19 +182,26 @@ export async function addFile(deps: Deps, file: Blob, name: string) {
   return b;
 }
 
-/** Re-reads a stored post through its plugin's fetch and merges it in (REST and MCP); returns the detail view. */
+/** Re-reads a stored post through its plugin's fetch or public read and merges it in (REST and MCP); returns the detail view. */
 export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?: boolean }) {
   const stored = bookmark(id);
-  const url = stored.plugin === "web" ? URL.parse(stored.url) : undefined;
-  const maps = url && googleMapsUrl(url) ? await loadPlugin("googlemaps").catch(() => undefined) : undefined;
-  const plugin = maps?.fromUrl ? maps : await loadPlugin(stored.plugin);
-  const owner = plugin.id === "googlemaps"
-    ? store.accounts().find(a => a.plugin === plugin.id && a.status !== "needs_auth" && (stored.accountId === plugin.id || stored.plugin === "web" || stored.accountId === a.id))
-    : store.account(stored.accountId);
-  if (plugin.fromUrl && (!plugin.fetch || (plugin.id === "googlemaps" && !owner))) {
-    const item = await readHandoff(stored, plugin).catch(e => { throw new HTTPException(502, { message: message(e) }); });
+  let plugin = await loadPlugin(stored.plugin);
+  // A web bookmark whose URL is now matched by a specialized plugin upgrades on refresh.
+  if (stored.plugin === "web") {
+    const parsed = URL.parse(stored.url);
+    if (parsed) {
+      const upgraded = (await loadPlugins()).find((p) => p.id !== "web" && p.match?.(parsed));
+      if (upgraded) plugin = upgraded;
+    }
+  }
+  const owner = store.account(stored.accountId) ??
+    store.accounts().find((a) => a.plugin === plugin.id && a.status !== "needs_auth");
+  const canPublic = !!(plugin.read || plugin.fromUrl);
+  const mode = plugin.refresh ?? (plugin.fetch ? "auth" : "public");
+  if (canPublic && (mode === "public" || (mode === "auto" && !owner))) {
+    const item = await readHandoff(stored, plugin).catch((e) => { throw new HTTPException(502, { message: message(e) }); });
     if (!item) throw new HTTPException(502, { message: "Could not read the page" });
-    const updated = merge(bookmark(id), item);
+    const updated = merge(bookmark(id), item, plugin);
     store.saveBookmark(updated);
     void deps.media.save(updated);
     await deps.index.upsert(updated);
@@ -266,20 +272,29 @@ export function resume(deps: Deps, id: string) {
 
 /** One bad plugin must not break the feed, so a missing plugin or a throwing render falls back to escaped text. */
 async function render(bookmarks: Bookmark[], view: "card" | "detail") {
-  const plugins = new Map<string, Plugin | undefined>();
+  const plugins = new Map<string, Plugin<any> | undefined>();
   for (const b of bookmarks)
     if (!plugins.has(b.plugin)) plugins.set(b.plugin, await loadPlugin(b.plugin).catch(() => undefined));
   return bookmarks.map((b) => {
     const plugin = plugins.get(b.plugin);
+    let renderedView: SerializedView | undefined;
     let body: string;
     try {
-      const rendered = plugin!.render(b.plugin === "youtube" && b.transcript?.length ? { ...b, transcript: undefined } : b, view);
-      const markup = typeof rendered === "string" ? new Html(rendered) : rendered;
-      body = String(markup instanceof Html ? markup : webView(markup));
-    } catch {
+      if (!plugin) throw new Error(`Missing plugin: ${b.plugin}`);
+      const rendered = plugin.render(b, view);
+      renderedView = normalizeView(rendered);
+      body = String(renderViewToHtml(renderedView, b, view));
+    } catch (e) {
+      if (plugin) console.warn(`render ${b.plugin} (${b.id}) failed:`, e);
+      renderedView = {
+        blocks: [
+          ...(b.title ? [{ kind: "title" as const, text: b.title }] : []),
+          ...(b.text ? [{ kind: "text" as const, content: b.text }] : []),
+        ],
+      };
       body = String(html`${b.title && html`<h3>${b.title}</h3>`}<p>${b.text}</p>`);
     }
-    return { ...b, html: body, ...(view === "card" && { article: undefined, pdf: undefined }), memberships: view === "detail" ? store.memberships(b.id) : undefined };
+    return { ...b, html: body, view: renderedView, ...(view === "card" && { article: undefined, pdf: undefined }), memberships: view === "detail" ? store.memberships(b.id) : undefined };
   });
 }
 
@@ -354,7 +369,11 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/plugins", async (c) =>
-    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canRefreshPublic: p.fromUrl && (!p.fetch || p.id === "googlemaps") ? true : undefined, canSync: !!p.sync, canImport: !!p.importFile, browser: p.browser, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) }))),
+    c.json((await loadPlugins()).map((p) => {
+      const canPublic = !!(p.read || p.fromUrl);
+      const canRefreshPublic = canPublic && (p.refresh === "public" || p.refresh === "auto" || (!p.refresh && !p.fetch)) ? true : undefined;
+      return { id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canRefreshPublic, canSync: !!p.sync, canImport: !!p.importFile, browser: p.browser, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) };
+    })),
   );
   app.put("/api/plugins/:id/settings", async (c) => c.json(await saveSettingsOf(deps, c.req.param("id"), await body(c, SettingValues))));
 
@@ -574,17 +593,18 @@ export function serve(deps: Deps, port = PORT) {
     }));
     const extension = c.req.header("origin") === EXTENSION;
     if (extension && destination.kind !== "bookmark") throw new HTTPException(403, { message: "The extension can only clip to the bookmark note" });
+    const storedForClip = bookmark(c.req.param("id"));
+    const clipPlugin = await loadPlugin(storedForClip.plugin).catch(() => undefined);
     const result = db.transaction(() => {
       const b = bookmark(c.req.param("id"));
       let citation = `[[bookmark:${encodeReference(b.id)}]]`;
       if (seconds !== undefined) {
         const t = Math.floor(seconds);
         const label = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
-        const url = URL.parse(b.url);
-        if (url && ["http:", "https:"].includes(url.protocol)) {
-          if (b.plugin === "youtube") url.searchParams.set("t", String(t));
-          else url.hash = `t=${t}`;
-          citation += ` [${label}](${url.href.replace(/[()]/g, c => c === "(" ? "%28" : "%29")})`;
+        const parsed = URL.parse(b.url);
+        if (parsed && ["http:", "https:"].includes(parsed.protocol)) {
+          const stamped = clipPlugin?.timestampUrl ? clipPlugin.timestampUrl(new URL(parsed.href), t) : Object.assign(new URL(parsed.href), { hash: `t=${t}` });
+          citation += ` [${label}](${stamped.href.replace(/[()]/g, c => c === "(" ? "%28" : "%29")})`;
         } else citation += ` ${label}`;
       }
       const clip = `${text.replace(/\r\n?/g, "\n").replace(/^/gm, "> ")}\n\n${citation}`;

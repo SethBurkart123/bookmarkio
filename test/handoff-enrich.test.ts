@@ -1,9 +1,11 @@
 import { expect, mock, test } from "bun:test";
 import { join } from "node:path";
-import web from "../plugins/web";
+import web, { type Meta as WebMeta } from "../plugins/web";
+import type { Bookmark } from "../src/contracts";
 import { fileHandoff, readHandoff, merge } from "../src/links";
 import { HOME, paths } from "../src/paths";
 import { store } from "../src/store";
+import { makeEnrichCtx } from "./plugin-helper";
 
 test("handoff reads merge public previews and retire dead links without losing browser filings", async () => {
   await Bun.write(join(paths.plugins, "web.ts"), `export { default } from "${join(import.meta.dir, "../plugins/web.ts")}";`);
@@ -62,7 +64,7 @@ test("web requests a screenshot only when the page supplies no preview image", a
       const { bookmark } = await fileHandoff({ handoff: true, url }, { id: "browser", plugin: "browser" }, "Imported", [web]);
       const read = await readHandoff(bookmark, web);
       const capture = mock(async () => undefined);
-      await web.enrich(merge(bookmark, read!), capture);
+      await web.enrich!(merge(bookmark, read!) as Bookmark<WebMeta>, makeEnrichCtx({ screenshot: capture }));
       expect(capture).toHaveBeenCalledTimes(path === "plain" ? 1 : 0);
     }
   } finally {

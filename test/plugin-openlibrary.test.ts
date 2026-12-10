@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import openlibrary, { type Meta } from "../plugins/openlibrary";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shapes copied from openlibrary.org/works/<id>.json and /authors/<id>.json; content invented.
 const WORK = {
@@ -28,11 +29,12 @@ const page: LinkMeta = { url: "", siteName: "Open Library", title: "Page title",
 
 test("work and edition links become books", async () => {
   for (const [href, id] of [["https://openlibrary.org/works/OL1W/The_Teacup_Atlas", "OL1W"], ["https://openlibrary.org/books/OL2M", "OL2M"]] as const) {
-    const item = (await openlibrary.fromUrl(new URL(href), page))!;
+    expect(openlibrary.match?.(new URL(href))).toBeTruthy();
+    const item = (await readPlugin(openlibrary, href, page))!;
     expect(item.externalId).toBe(id);
     expect(item.title).toBe("The Teacup Atlas");
     expect(item.author).toBe("Ada Example");
-    expect(item.attachments).toEqual([
+    expect(item.attachments).toMatchObject([
       { type: "image", url: "https://covers.openlibrary.org/b/id/42-M.jpg" },
       { type: "image", url: "https://covers.openlibrary.org/b/id/23-M.jpg" },
     ]);
@@ -42,20 +44,27 @@ test("work and edition links become books", async () => {
 
 test("foreign links are declined without a request", async () => {
   requested.length = 0;
-  expect(await openlibrary.fromUrl(new URL("https://example.com/works/OL1W"), page)).toBeUndefined();
-  expect(await openlibrary.fromUrl(new URL("https://openlibrary.org/authors/OL9A"), page)).toBeUndefined();
+  for (const href of ["https://example.com/works/OL1W", "https://openlibrary.org/authors/OL9A"]) {
+    expect(openlibrary.match?.(new URL(href))).toBeFalsy();
+    expect(await readPlugin(openlibrary, href, page)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
 });
 
 test("falls back to the page when the API fails", async () => {
   fail = true;
-  const item = (await openlibrary.fromUrl(new URL("https://openlibrary.org/works/OL1W"), page))!;
+  const item = (await readPlugin(openlibrary, "https://openlibrary.org/works/OL1W", page))!;
   fail = false;
   expect(item.title).toBe("Page title");
   expect(item.text).toBe("Page description");
 });
 
 test("render escapes hostile text", () => {
-  const b = { title: `<img src=x onerror=alert(1)>`, url: "https://openlibrary.org/works/OL1W", attachments: [], meta: { description: "", subjects: [] } } as unknown as Bookmark;
-  expect(String(openlibrary.render(b, "detail"))).not.toContain("<img src=x");
+  const b: Bookmark<Meta> = { id: "openlibrary:1", accountId: "openlibrary", plugin: "openlibrary", externalId: "OL1W", title: `<img src=x onerror=alert(1)>`, text: "", url: "https://openlibrary.org/works/OL1W", savedAt: "", attachments: [], meta: { description: "", subjects: [] }, collections: [], tags: [] };
+  for (const mode of ["card", "detail"] as const) {
+    expect(renderView(openlibrary, b, mode).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(openlibrary, b, mode);
+    expect(out).not.toContain("<img src=x");
+    expect(out).toContain("&lt;img src=x");
+  }
 });

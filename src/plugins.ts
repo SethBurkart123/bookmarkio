@@ -1,19 +1,19 @@
 import { mkdirSync, readdirSync, statSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { plugin } from "bun";
-import { articleContent, renderArticle } from "../plugins/shared/article";
-import { thread, threadCss } from "../plugins/shared/thread";
-import * as contracts from "./contracts";
 import type { Plugin, Reranker, SearchEngine, SettingField, Settings } from "./contracts";
-import { fetchPublic } from "./outbound";
 import { paths } from "./paths";
+import * as sdk from "./sdk";
 import { emit, store, subscribe } from "./store";
 
-// A plugin in any folder imports the contract as "bookmarkest"; the same module instance the app uses, so `instanceof Html` holds.
+// Plugins in any folder import the SDK as "bookmarkio" (with "bookmarkest" kept as a compatibility alias),
+// sharing the exact module instance the app uses so `instanceof Html` and `instanceof NeedsAuth` always hold.
 plugin({
-  name: "bookmarkest",
+  name: "bookmarkio",
   setup(build) {
-    build.module("bookmarkest", () => ({ exports: { ...contracts, fetchPublic, thread, threadCss, articleContent, renderArticle }, loader: "object" }));
+    const exports = { ...sdk };
+    build.module("bookmarkio", () => ({ exports, loader: "object" }));
+    build.module("bookmarkest", () => ({ exports, loader: "object" }));
   },
 });
 
@@ -28,13 +28,25 @@ const isDir = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDir
 
 const pluginDir = (location: string) => isDir(join(location, "plugins")) ? join(location, "plugins") : location;
 
+type Loaded = { default?: Plugin<any>; engine?: SearchEngine; reranker?: Reranker };
+
+const fileCache = new Map<string, { stamp: string; hash: bigint; loaded: Loaded }>();
+
+export function clearPluginCache(file?: string) {
+  if (file) fileCache.delete(file);
+  else fileCache.clear();
+}
+
 /** Directory watches survive editors replacing individual files by rename. */
 export function watchPlugins() {
   const watchers = new Map<string, FSWatcher>();
   let timer: ReturnType<typeof setTimeout>;
   const notify = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => emit({ type: "plugins" }), 100);
+    timer = setTimeout(() => {
+      clearPluginCache();
+      emit({ type: "plugins" });
+    }, 100);
   };
   function refresh() {
     const configured = new Set(locations());
@@ -55,7 +67,7 @@ export function watchPlugins() {
     }
   }
   refresh();
-  const unsubscribe = subscribe((event) => { if (event.type === "plugins") refresh(); });
+  const unsubscribe = subscribe((event) => { if (event.type === "plugins") { clearPluginCache(); refresh(); } });
   return () => { unsubscribe(); clearTimeout(timer); for (const watcher of watchers.values()) watcher.close(); };
 }
 
@@ -80,33 +92,61 @@ export function pluginFile(id: string): string {
   return activeFiles().get(id) ?? join(paths.personal, `${id}.ts`);
 }
 
-/** A plugin file's exports: a platform by default, a search engine and a reranker by name; at least one. */
-type Loaded = { default?: Plugin; engine?: SearchEngine; reranker?: Reranker };
-
 const reserved = new Set(["text", "images", "keyword", "semantic", "cross-encoder"]);
 
+function validField(f: SettingField): boolean {
+  if (!f || typeof f.key !== "string" || typeof f.label !== "string") return false;
+  switch (f.type) {
+    case "select":
+      return Array.isArray(f.options) &&
+        f.options.every((o) => typeof o?.value === "string" && typeof o.label === "string") &&
+        f.options.some((o) => o.value === f.default);
+    case "boolean":
+      return typeof f.default === "boolean";
+    case "number":
+      return typeof f.default === "number" && Number.isFinite(f.default);
+    case "text":
+      return typeof f.default === "string";
+    default:
+      return false;
+  }
+}
+
 export async function loadFile(file: string): Promise<Loaded> {
-  // A new query string per file version makes Bun import the edited file instead of its cached module.
+  const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
+  const stamp = stat ? `${stat.ino}:${stat.size}:${stat.mtimeNs}` : "";
+  const cached = stamp ? fileCache.get(file) : undefined;
+  if (cached && cached.stamp === stamp) return cached.loaded;
+
   const version = Bun.hash(await Bun.file(file).text());
+  if (cached && cached.hash === version) {
+    cached.stamp = stamp;
+    return cached.loaded;
+  }
+
+  // A new query string per file version makes Bun import the edited file instead of its cached module.
   const mod: Loaded = await import(`${file}?v=${version}`);
   if (!mod.default && !mod.engine && !mod.reranker) throw new Error(`${file} exports no platform (default), engine or reranker`);
+  const fileId = basename(file, ".ts");
   for (const entry of [mod.default, mod.engine, mod.reranker]) {
     if (entry === undefined) continue;
     if (!entry || typeof entry.id !== "string" || !PLUGIN_ID.test(entry.id) || typeof entry.name !== "string")
       throw new Error("Invalid plugin id or name");
-    if (entry.settings !== undefined && (!Array.isArray(entry.settings) || !entry.settings.every(f =>
-      f?.type === "select" && typeof f.key === "string" && typeof f.label === "string" && Array.isArray(f.options) &&
-      f.options.every(o => typeof o?.value === "string" && typeof o.label === "string") && f.options.some(o => o.value === f.default))))
+    if (entry.settings !== undefined && (!Array.isArray(entry.settings) || !entry.settings.every(validField)))
       throw new Error(`Invalid settings for ${entry.id}`);
   }
-  if (mod.engine && [mod.engine.index, mod.engine.remove, mod.engine.query].some(fn => typeof fn !== "function"))
+  if (mod.default && PLUGIN_ID.test(fileId) && mod.default.id !== fileId)
+    throw new Error(`Plugin id "${mod.default.id}" must match filename "${fileId}.ts"`);
+  if (mod.engine && [mod.engine.index, mod.engine.remove, mod.engine.query].some((fn) => typeof fn !== "function"))
     throw new Error("Invalid search engine");
   if (mod.reranker && typeof mod.reranker.rerank !== "function") throw new Error("Invalid reranker");
   if (mod.default && reserved.has(mod.default.id)) throw new Error(`Reserved plugin id: ${mod.default.id}`);
+
+  if (stamp) fileCache.set(file, { stamp, hash: BigInt(version), loaded: mod });
   return mod;
 }
 
-export async function loadPlugin(id: string): Promise<Plugin> {
+export async function loadPlugin(id: string): Promise<Plugin<any>> {
   const file = pluginFile(id);
   const platform = (await loadFile(file)).default;
   if (!platform) throw new Error(`${file} has no platform: no default export`);
@@ -119,11 +159,11 @@ async function loadAll(): Promise<Loaded[]> {
   return loaded.filter((m) => m !== undefined);
 }
 
-export const loadPlugins = async (): Promise<Plugin[]> => (await loadAll()).flatMap((m) => m.default ?? []);
+export const loadPlugins = async (): Promise<Plugin<any>[]> => (await loadAll()).flatMap((m) => m.default ?? []);
 
 export async function loadSearchPlugins(): Promise<{ engines: SearchEngine[]; rerankers: Reranker[] }> {
   const loaded = await loadAll();
-  const ids = new Set([...reserved, ...loaded.flatMap(m => m.default?.id ?? [])]);
+  const ids = new Set([...reserved, ...loaded.flatMap((m) => m.default?.id ?? [])]);
   function available(entry: SearchEngine | Reranker) {
     if (ids.has(entry.id)) {
       console.error(`Duplicate plugin id: ${entry.id}`);
@@ -132,16 +172,33 @@ export async function loadSearchPlugins(): Promise<{ engines: SearchEngine[]; re
     ids.add(entry.id);
     return true;
   }
-  return { engines: loaded.flatMap(m => m.engine ?? []).filter(available), rerankers: loaded.flatMap(m => m.reranker ?? []).filter(available) };
+  return { engines: loaded.flatMap((m) => m.engine ?? []).filter(available), rerankers: loaded.flatMap((m) => m.reranker ?? []).filter(available) };
 }
 
 type HasSettings = { id: string; settings?: SettingField[] };
 const stored = (thing: HasSettings) => store.setting<Settings>(`settings:${thing.id}`, {});
 
+function validValue(field: SettingField, value: unknown): boolean {
+  switch (field.type) {
+    case "select":
+      return typeof value === "string" && field.options.some((o) => o.value === value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "number":
+      return typeof value === "number" && Number.isFinite(value) &&
+        (field.min === undefined || value >= field.min) &&
+        (field.max === undefined || value <= field.max);
+    case "text":
+      return typeof value === "string";
+  }
+}
+
 /** A platform's, engine's or reranker's current values: its declared defaults with the stored ones over them. */
 export function settingsOf(thing: HasSettings): Settings {
   const values = stored(thing);
-  return Object.fromEntries((thing.settings ?? []).map((f) => [f.key, f.options.find(o => o.value === values[f.key])?.value ?? f.default]));
+  return Object.fromEntries(
+    (thing.settings ?? []).map((f) => [f.key, validValue(f, values[f.key]) ? values[f.key]! : f.default]),
+  );
 }
 
 /** Stores the given values, leaving the other keys as they are, and returns every value. Throws on a key or value the declaration does not allow. */
@@ -149,8 +206,11 @@ export function saveSettings(thing: HasSettings, values: Settings): Settings {
   for (const [key, value] of Object.entries(values)) {
     const field = thing.settings?.find((f) => f.key === key);
     if (!field) throw new Error(`${thing.id} has no setting "${key}"`);
-    if (!field.options.some(o => o.value === value))
-      throw new Error(`${key} must be one of: ${field.options.map((o) => o.value).join(", ")}`);
+    if (!validValue(field, value)) {
+      if (field.type === "select")
+        throw new Error(`${key} must be one of: ${field.options.map((o) => o.value).join(", ")}`);
+      throw new Error(`Invalid value for ${key} (expected ${field.type})`);
+    }
   }
   store.setSetting(`settings:${thing.id}`, { ...stored(thing), ...values });
   return settingsOf(thing);

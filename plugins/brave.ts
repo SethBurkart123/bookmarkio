@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("brave", "Brave", "https://brave.com/", "chromium", "BraveSoftware/Brave-Browser");
+export default defineBrowserPlugin("brave", "Brave", "https://brave.com/", "chromium", "BraveSoftware/Brave-Browser");

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import wikipedia from "../plugins/wikipedia";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Synthetic responses in the shape of the REST summary and the TextExtracts query.
 const summary = {
@@ -26,7 +27,7 @@ afterEach(() => {
 afterAll(() => fetch.mockRestore());
 
 const page = (url: string): LinkMeta => ({ url, title: "Glass harbor - Wikipedia", siteName: "Wikipedia", description: "From the page", image: "https://upload.wikimedia.org/og.jpg" });
-const claim = (href: string) => wikipedia.fromUrl(new URL(href), page(href));
+const claim = (href: string) => readPlugin(wikipedia, href, page(href));
 
 test("every article form becomes the same canonical item", async () => {
   for (const href of [
@@ -49,8 +50,10 @@ test("every article form becomes the same canonical item", async () => {
 
 test("other hosts and namespaces pass without a request", async () => {
   for (const href of ["https://example.com/wiki/Glass_Harbor", "https://www.wikipedia.org/", "https://en.wikipedia.org/wiki/Special:Random",
-    "https://de.wikipedia.org/wiki/File:Harbor.jpg", "https://en.wikipedia.org/wiki/Talk:Glass_Harbor", "https://en.wikipedia.org/wiki/User_talk:Someone"])
+    "https://de.wikipedia.org/wiki/File:Harbor.jpg", "https://en.wikipedia.org/wiki/Talk:Glass_Harbor", "https://en.wikipedia.org/wiki/User_talk:Someone"]) {
+    expect(wikipedia.match?.(new URL(href))).toBeFalsy();
     expect(await claim(href)).toBeUndefined();
+  }
   expect(requests).toEqual([]);
 });
 
@@ -69,10 +72,12 @@ test("render escapes hostile text and cues disambiguation and language", () => {
     meta: { lang: "de", extract: `<script>alert(1)</script>`, disambiguation: true },
   } satisfies Bookmark;
   for (const view of ["card", "detail"] as const) {
-    const out = wikipedia.render(b, view).value;
+    const v = renderView(wikipedia, b, view);
+    expect(v.blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(wikipedia, b, view);
     expect(out).not.toContain("<img src=x");
     expect(out).not.toContain("<script>");
-    expect(out).toContain('aria-label="Disambiguation"');
-    expect(out).toContain(">de</span>");
+    expect(out).toContain("Disambiguation");
+    expect(out).toContain(">DE</span>");
   }
 });

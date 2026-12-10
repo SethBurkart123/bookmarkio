@@ -22,26 +22,26 @@ A page this connection may not see is referenced as [[page:private-<n>]]: keep s
 This connection sees only what the user granted it: tools it may not use are not listed.`;
 
 const INSTRUCTIONS = `Bookmarkio pulls a user's saved posts from platforms into one local database. Each platform is a plugin:
-one TypeScript file that default-exports the Plugin interface, imported from "bookmarkest" (its source is ${CONTRACTS}; read it:
-Plugin, Feed, SyncContext, Item, NeedsAuth, html). Bundled plugins import it as "../src/contracts"; a plugin you write must
-import "bookmarkest", which resolves in any folder. feeds(ctx) lists the account's saved lists (Bookmarks, Likes, playlists); sync(ctx, feed) drives the
-signed-in Playwright page ctx.page and yields that feed's Items newest-saved first; render(bookmark, "card" | "detail")
-returns the timeline entry and the opened post.
-A plugin file may also "export const engine" (SearchEngine: a way of searching) and "export const reranker" (Reranker), beside
-or instead of the default export. Each of the three may declare settings (SettingField[]): the app renders the fields, stores
-the values and passes them in ctx.settings. list_search_engines, set_search and reindex_search manage them.
+one TypeScript file that default-exports a Plugin created with definePlugin<Meta>(...) imported from "bookmarkio" (its SDK is ${CONTRACTS};
+read it: Plugin, Feed, SyncContext, PublicContext, Item, Author, View, Block, NeedsAuth, html, blocks, definePackagePlugin).
+All plugins (bundled and personal) import from "bookmarkio".
+- match(url) synchronously claims URLs without network calls; read(url, ctx) reads public metadata via ctx.json/ctx.fetch/ctx.page();
+  probe(url, ctx) handles host-agnostic platforms (Mastodon, Discourse).
+- feeds(ctx) lists the account's saved lists (Bookmarks, Likes, playlists); sync(ctx, feed) drives the signed-in Playwright page ctx.page
+  and yields that feed's Items newest-saved first.
+- render(bookmark, "card" | "detail") returns a semantic View ({ blocks: [...] }) — mixing { kind: "custom", html } whenever a section needs custom markup —
+  or returns html\`\` directly for a fully custom UI (with optional scoped css). No scripts.
+A plugin file may also "export const engine" (SearchEngine) and "export const reranker" (Reranker), beside or instead of the default export.
+Each may declare settings (SettingField[]: select, boolean, number, or text); the app renders the fields, stores values, and passes them in ctx.settings.
 
 Rules: plugins run on a real person's account.
 - Read-only: never like, post, follow or change anything on the site.
 - One request at a time, with human-ish pauses (1-3 s) between pages.
 - Never hard-code tokens, cookies, query ids or usernames: read them from the signed-in page at run time.
 - Logged out: throw new NeedsAuth(). Site shape changed: throw an Error saying exactly what was expected and what came back.
-- render builds with html\`\`: no scripts (use <details>, <video controls>, links). Prefix every CSS class with the plugin id.
-- To render comments, import thread and threadCss from "bookmarkest". Save every returned comment and its replies in item.meta.
-  Include threadCss in the plugin's css and call thread(roots, c => c.replies ?? [], renderComment), where renderComment(c)
-  returns Html for a single author's byline and body. An optional fourth callback returns { name, avatar } for the author. The shared renderer handles nesting, folding and showing more replies.
-  For rich bodies, import articleContent and renderArticle from "bookmarkest". articleContent(source, postUrl) parses Markdown
-  (pass { html: true } for HTML). Save its content and attachments, then use renderArticle(content, attachments) in renderComment.
+- Prefer semantic View blocks (header, title, text, article, code, chips, media, link-card, quote, poll, facts, metrics, thread, comments, actions, disclosure)
+  over custom CSS so Feed, Grid, Table, Detail, and Hosted views stay consistent. Use { kind: "custom", html } + optional scoped css only when a bespoke widget is needed.
+- Put author info (name, handle, avatar, verified, url) on Item.creator and site info on Item.site so Grid, Table, and Creators work automatically.
 
 A. Repair a paused account
 1. inspect_account: its error, last sync log and plugin source.
@@ -280,7 +280,7 @@ function server(deps: Deps, grant: Grant) {
   mcp.registerTool(
     "write_plugin",
     {
-      description: `Create or replace a plugin's TypeScript source (the whole file); a new id creates a new plugin in the user's plugin folder. It must import from "bookmarkest" and export a default Plugin, named engine, or named reranker (${CONTRACTS}). Takes effect on the next sync with no restart; run test_sync to check it before resume_account.`,
+      description: `Create or replace a plugin's TypeScript source (the whole file); a new id creates a new plugin in the user's plugin folder. It must import from "bookmarkio" and export a default Plugin, named engine, or named reranker (${CONTRACTS}). Takes effect on the next sync with no restart; run test_sync to check it before resume_account.`,
       inputSchema: { id: z.string(), source: z.string() },
     },
     async ({ id, source }) => {

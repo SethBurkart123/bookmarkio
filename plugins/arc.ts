@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("arc", "Arc", "https://arc.net/", "chromium", "Arc/User Data", "Arc");
+export default defineBrowserPlugin("arc", "Arc", "https://arc.net/", "chromium", "Arc/User Data", "Arc");

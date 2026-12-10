@@ -1,8 +1,18 @@
-import { html, type Html, mediaSrc, type Attachment, type Item, type Plugin } from "../src/contracts";
-import { fetchPublic } from "../src/outbound";
-import { articleContent, articleText, renderArticle } from "./shared/article";
+import {
+  blocks,
+  decodeHtml,
+  definePlugin,
+  mediaSrc,
+  type Attachment,
+  type Block,
+  type CommentNode,
+  type Item,
+  type MetricItem,
+  type PublicContext,
+  type View,
+} from "bookmarkio";
 
-type Block = { tag: "p" | "h" | "pre"; text: string };
+type LegacyBlock = { tag: "p" | "h" | "pre"; text: string };
 export type Meta = {
   user: string; // username, for the profile link
   avatar?: string;
@@ -14,7 +24,7 @@ export type Meta = {
   content?: string;
   cover?: string;
   discussion?: Comment[];
-  body?: Block[];
+  body?: LegacyBlock[];
 };
 
 type Comment = {
@@ -34,140 +44,194 @@ type CommentResponse = {
 };
 type Article = {
   id?: number;
-  title: string; description?: string; cover_image?: string | null; tags?: string[]; public_reactions_count?: number;
-  comments_count?: number; reading_time_minutes?: number; published_at?: string; body_markdown?: string; body_html?: string;
+  title: string;
+  description?: string;
+  cover_image?: string | null;
+  tags?: string[];
+  public_reactions_count?: number;
+  comments_count?: number;
+  reading_time_minutes?: number;
+  published_at?: string;
+  body_markdown?: string;
+  body_html?: string;
   user?: { name?: string; username?: string; profile_image_90?: string };
 };
 
 const RESERVED = new Set(["t", "top", "latest", "search", "api", "p", "settings", "dashboard", "enter", "tags", "badge", "listings", "videos", "pod"]);
 
-async function read(path: string): Promise<Item> {
-  const init = { headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8000) };
-  const res = await fetchPublic(`https://dev.to/api/articles/${path}`, init);
-  if (!res.ok) throw new Error(`DEV returned HTTP ${res.status}`);
-  const a = (await res.json()) as Article;
+function parsePath(url: URL): string | undefined {
+  const [, user, slug, rest] = url.pathname.split("/");
+  if (!/^(www\.)?dev\.to$/.test(url.hostname) || !user || !slug || rest !== undefined || RESERVED.has(user) || slug === "comments") return;
+  return `${user.toLowerCase()}/${slug}`;
+}
+
+function rewriteMedia(content: string, attachments: Attachment[]): string {
+  const saved = new Map(attachments.filter((a) => a.path).map((a) => [a.url, mediaSrc(a)]));
+  if (!saved.size) return content;
+  return content.replace(/\b(src|poster)="([^"]+)"/g, (m, attr: string, url: string) => {
+    const local = saved.get(decodeHtml(url));
+    return local ? `${attr}="${local}"` : m;
+  });
+}
+
+async function readArticle(path: string, ctx: PublicContext): Promise<Item<Meta>> {
+  const a = await ctx.json<Article>(`https://dev.to/api/articles/${path}`);
   if (typeof a.title !== "string") throw new Error("Unexpected DEV article");
   const url = `https://dev.to/${path}`;
-  const rich = a.body_html?.trim() ? articleContent(a.body_html, url, { html: true }) : articleContent((a.body_markdown ?? "").replace(/^\s*\{%.*?%\}\s*$/gm, ""), url);
+  const rich = a.body_html?.trim()
+    ? ctx.article(a.body_html, url, { html: true })
+    : ctx.article((a.body_markdown ?? "").replace(/^\s*\{%.*?%\}\s*$/gm, ""), url);
   const cover = a.cover_image ?? undefined;
   const attachments = new Map<string, Attachment>();
   if (cover) attachments.set(cover, { type: "image", url: cover });
-  for (const media of rich.attachments ?? []) attachments.set(media.url, media);
+  for (const media of rich.attachments) attachments.set(media.url, media);
   const commentText: string[] = [];
-  function comment(raw: CommentResponse): Comment[] {
+  function parseComment(raw: CommentResponse): Comment[] {
     if (!raw || typeof raw.id_code !== "string") return [];
-    const body = articleContent(typeof raw.body_html === "string" ? raw.body_html : "", url, { html: true });
-    if (body.content) commentText.push(articleText(body.content));
-    for (const media of body.attachments ?? []) attachments.set(media.url, media);
-    return [{ id: raw.id_code, author: raw.user?.name, user: raw.user?.username,
-      date: raw.created_at, content: body.content, replies: Array.isArray(raw.children) ? raw.children.flatMap(comment) : [] }];
+    const body = ctx.article(typeof raw.body_html === "string" ? raw.body_html : "", url, { html: true });
+    if (body.text) commentText.push(body.text);
+    for (const media of body.attachments) attachments.set(media.url, media);
+    return [{
+      id: raw.id_code,
+      author: raw.user?.name,
+      user: raw.user?.username,
+      date: raw.created_at,
+      content: body.content,
+      replies: Array.isArray(raw.children) ? raw.children.flatMap(parseComment) : [],
+    }];
   }
   const comments = a.id && a.comments_count
-    ? await fetchPublic(`https://dev.to/api/comments?a_id=${a.id}`, init)
-      .then(r => r.ok ? r.json() : r.body?.cancel())
-      .catch(() => undefined)
+    ? await ctx.json<CommentResponse[]>(`https://dev.to/api/comments?a_id=${a.id}`).catch(() => undefined)
     : undefined;
-  const discussion = Array.isArray(comments) ? comments.flatMap(comment) : undefined;
+  const discussion = Array.isArray(comments) ? comments.flatMap(parseComment) : undefined;
+  const username = a.user?.username ?? path.split("/")[0]!;
+  const authorName = a.user?.name ?? username;
   const meta: Meta = {
-    content: rich.content, cover, discussion,
-    user: a.user?.username ?? path.split("/")[0]!, avatar: a.user?.profile_image_90, description: a.description, tags: a.tags ?? [],
-    reactions: a.public_reactions_count, comments: a.comments_count, minutes: a.reading_time_minutes,
+    content: rich.content,
+    cover,
+    discussion,
+    user: username,
+    avatar: a.user?.profile_image_90,
+    description: a.description,
+    tags: a.tags ?? [],
+    reactions: a.public_reactions_count,
+    comments: a.comments_count,
+    minutes: a.reading_time_minutes,
   };
   return {
-    externalId: path, url, title: a.title, author: a.user?.name ?? meta.user, createdAt: a.published_at,
-    text: [articleText(rich.content) || a.description, ...commentText].filter(Boolean).join("\n\n"),
-    attachments: [...attachments.values()], meta,
+    externalId: path,
+    url,
+    title: a.title,
+    author: authorName,
+    creator: {
+      name: authorName,
+      handle: username,
+      url: `https://dev.to/${encodeURIComponent(username)}`,
+      avatar: a.user?.profile_image_90,
+    },
+    site: { name: "DEV" },
+    createdAt: a.published_at,
+    text: [rich.text || a.description, ...commentText].filter(Boolean).join("\n\n"),
+    attachments: [...attachments.values()],
+    meta,
   };
 }
 
-const ICONS = {
-  reactions: ["M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"],
-  comments: ["M7.9 20A9 9 0 1 0 4 16.1L2 22Z"],
-  minutes: ["M12 6v6l4 2", "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0"],
-};
-const icon = (name: keyof typeof ICONS, label: string) =>
-  html`<svg class="icon" viewBox="0 0 24 24" role="img" aria-label="${label}">${ICONS[name].map((d) => html`<path d="${d}" />`)}</svg>`;
-const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
-const full = new Intl.NumberFormat();
-const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const count = (name: keyof typeof ICONS, n: number | undefined, label: string) =>
-  n != null && html`<span title="${full.format(n)} ${label}">${icon(name, label)}<b>${compact.format(n)}</b></span>`;
-
-function renderComment(c: Comment, attachments: Attachment[]): Html {
-  return html`<li class="devto-comment">
-    <header class="devto-head">
-      ${c.author && (c.user ? html`<a href="https://dev.to/${encodeURIComponent(c.user)}">${c.author}</a>` : c.author)}
-      ${c.date && html`<time class="meta" datetime="${c.date}">${day.format(new Date(c.date))}</time>`}
-    </header>
-    ${c.content && renderArticle(c.content, attachments)}
-    ${c.replies.length > 0 && html`<ol>${c.replies.map(reply => renderComment(reply, attachments))}</ol>`}
-  </li>`;
+function toCommentNode(c: Comment, attachments: Attachment[]): CommentNode {
+  return {
+    id: c.id,
+    author: c.author ?? c.user ?? "Anonymous",
+    authorUrl: c.user ? `https://dev.to/${encodeURIComponent(c.user)}` : undefined,
+    time: c.date,
+    html: c.content ? rewriteMedia(c.content, attachments) : undefined,
+    replies: c.replies.length ? c.replies.map((r) => toCommentNode(r, attachments)) : undefined,
+  };
 }
 
-export default {
+export default definePlugin<Meta>({
   id: "devto",
   name: "DEV",
   site: "https://dev.to",
-  async fromUrl(url, page) {
-    const [, user, slug, rest] = url.pathname.split("/");
-    if (!/^(www\.)?dev\.to$/.test(url.hostname) || !user || !slug || rest !== undefined || RESERVED.has(user) || slug === "comments") return;
-    const path = `${user.toLowerCase()}/${slug}`;
+  match(url) {
+    const path = parsePath(url);
+    return path ? { externalId: path, url: `https://dev.to/${path}` } : undefined;
+  },
+  async read(url, ctx) {
+    const path = parsePath(url);
+    if (!path) return;
     try {
-      return await read(path);
+      return await readArticle(path, ctx);
     } catch {
+      const page = await ctx.page();
+      const user = path.split("/")[0]!;
       const meta: Meta = { user, description: page.description, tags: [], body: [] };
       return {
-        externalId: path, url: `https://dev.to/${path}`, title: page.title, author: page.author, createdAt: page.publishedAt,
-        text: page.description ?? "", attachments: page.image ? [{ type: "image", url: page.image }] : [], meta,
+        externalId: path,
+        url: `https://dev.to/${path}`,
+        title: page.title,
+        author: page.author,
+        creator: page.author ? { name: page.author, handle: user, url: `https://dev.to/${encodeURIComponent(user)}` } : undefined,
+        site: { name: "DEV" },
+        createdAt: page.publishedAt,
+        text: page.description ?? "",
+        attachments: page.image ? [{ type: "image", url: page.image }] : [],
+        meta,
       };
     }
   },
-  css: `
-.devto-post > * + * { margin-top: 8px; }
-.devto-cover { aspect-ratio: 1000 / 420; overflow: hidden; border-radius: 12px; background: var(--muted); }
-.plugin-body .devto-cover img { height: 100%; }
-.devto-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; white-space: nowrap; }
-.devto-head > * { overflow: hidden; text-overflow: ellipsis; }
-.plugin-body .devto-head a { color: inherit; font-weight: 500; }
-.plugin-body .devto-head .meta { font-size: 13px; }
-.plugin-body .devto-head > .avatar { width: 20px; height: 20px; }
-.plugin-body .devto-title { font-size: 15px; font-weight: 600; line-height: 1.35; }
-.plugin-body[data-view="detail"] .devto-title { font-size: 24px; line-height: 1.25; }
-.plugin-body .devto-title a { color: inherit; }
-.plugin-body[data-view="card"] .devto-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.devto-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 14px; color: color-mix(in srgb, var(--foreground) 85%, var(--muted-foreground)); }
-.plugin-body .devto-tags { display: flex; flex-wrap: wrap; gap: 4px; padding: 0; list-style: none; }
-.plugin-body[data-view="card"] .devto-tags { flex-wrap: nowrap; overflow: hidden; }
-.devto-tags li { flex: none; padding: 0 8px; border-radius: 6px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; line-height: 20px; }
-.plugin-body .devto-discussion ol { list-style: none; padding-left: 0; }
-.devto-comment { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--border); }
-.plugin-body .devto-comment ol { margin-left: 12px; padding-left: 12px; border-left: 1px solid var(--border); }
-.devto-comment .reader-body { margin-top: 4px; }
-.devto-body { max-width: 72ch; line-height: 1.65; }
-.devto-body > * + * { margin-top: 0.9em; }
-.plugin-body .devto-body h4 { margin-top: 1.4em; font-size: 1.15em; }
-.plugin-body .devto-body pre { max-height: 560px; overflow: auto; white-space: pre; font-size: 13px; }
-`,
-  render(b, view) {
-    const m = b.meta as Meta;
-    const cover = b.attachments.find(a => m.content ? a.url === m.cover : a.type === "image");
-    const profile = `https://dev.to/${m.user}`;
-    return html`<article class="devto-post">
-      ${cover && html`<div class="devto-cover"><img src="${mediaSrc(cover)}" alt="" width="1000" height="420" loading="lazy" /></div>`}
-      <header class="devto-head">
-        ${m.avatar && html`<img class="avatar" src="${m.avatar}" alt="" width="20" height="20" loading="lazy" />`}
-        ${b.author && (view === "detail" ? html`<a href="${profile}">${b.author}</a>` : html`<b>${b.author}</b>`)}
-        ${b.createdAt && html`<time class="meta" datetime="${b.createdAt}">${day.format(new Date(b.createdAt))}</time>`}
-      </header>
-      <h3 class="devto-title" dir="auto">${view === "detail" ? html`<a href="${b.url}">${b.title}</a>` : b.title}</h3>
-      ${m.tags.length > 0 && html`<ul class="devto-tags">${m.tags.map((t) => html`<li>#${t}</li>`)}</ul>`}
-      ${view === "detail" && m.content ? renderArticle(m.content, b.attachments) : view === "card" || !m.body?.length
-        ? m.description && html`<p class="devto-excerpt" dir="auto">${m.description}</p>`
-        : html`<div class="devto-body" dir="auto">${m.body.map((x) => (x.tag === "h" ? html`<h4>${x.text}</h4>` : x.tag === "pre" ? html`<pre>${x.text}</pre>` : html`<p>${x.text}</p>`))}</div>`}
-      <footer class="metrics">${count("reactions", m.reactions, "reactions")}${count("comments", m.comments, "comments")}${count("minutes", m.minutes, "minute read")}</footer>
-      ${view === "detail" && !!m.discussion?.length && html`<section class="devto-discussion">
-        <h4>Discussion</h4><ol>${m.discussion.map(c => renderComment(c, b.attachments))}</ol>
-      </section>`}
-    </article>`;
+  render(b, view): View {
+    const m = (b.meta ?? {}) as Partial<Meta>;
+    const tags = m.tags ?? [];
+    const cover = b.attachments.find((a) => (m.content ? a.url === m.cover : a.type === "image"));
+    const authorName = b.creator?.name ?? b.author ?? m.user;
+    const legacyBlocks: Block[] = view === "detail" && !m.content && m.body?.length
+      ? m.body.map((x): Block =>
+          x.tag === "pre"
+            ? { kind: "code", code: x.text }
+            : x.tag === "h"
+              ? { kind: "text", content: [{ text: x.text, bold: true }] }
+              : { kind: "text", content: x.text },
+        )
+      : [];
+    const metrics: MetricItem[] = [
+      ...(m.reactions != null ? [{ icon: "heart" as const, value: m.reactions, label: "reactions" }] : []),
+      ...(m.comments != null ? [{ icon: "reply" as const, value: m.comments, label: "comments" }] : []),
+      ...(m.minutes != null ? [{ icon: "clock" as const, value: `${m.minutes} min`, label: "minute read" }] : []),
+    ];
+    return {
+      blocks: blocks(
+        cover && {
+          kind: "media",
+          items: [{ type: "image", src: mediaSrc(cover), width: cover.width ?? 1000, height: cover.height ?? 420 }],
+        },
+        (authorName || b.createdAt) && {
+          kind: "header",
+          author: authorName
+            ? {
+                name: authorName,
+                handle: m.user,
+                url: view === "detail" && m.user ? `https://dev.to/${encodeURIComponent(m.user)}` : undefined,
+                avatar: b.creator?.avatar ?? m.avatar,
+              }
+            : undefined,
+          site: !authorName ? { name: "DEV" } : undefined,
+          time: b.createdAt,
+        },
+        b.title && { kind: "title", text: b.title, url: b.url },
+        tags.length > 0 && { kind: "chips", items: tags.map((t) => ({ label: `#${t}` })), singleLine: view === "card" },
+        view === "detail" && m.content
+          ? { kind: "article", html: rewriteMedia(m.content, b.attachments) }
+          : legacyBlocks.length === 0 && m.description
+            ? { kind: "text", content: m.description, clamp: view === "card" ? 3 : undefined }
+            : undefined,
+        ...legacyBlocks,
+        metrics.length > 0 && { kind: "metrics", items: metrics },
+        view === "detail" && m.discussion && m.discussion.length > 0 && {
+          kind: "comments",
+          title: "Discussion",
+          items: m.discussion.map((c) => toCommentNode(c, b.attachments)),
+        },
+      ),
+    };
   },
-} satisfies Plugin;
+});

@@ -12,6 +12,7 @@ import { store } from "../src/store";
 const contracts = join(import.meta.dir, "../src/contracts.ts");
 const plugin = (id: string, render: string) => `import { html } from "${contracts}";
 export default { id: "${id}", name: "${id.toUpperCase()}", loginUrl: "https://${id}.test/login", feeds: () => [], async *sync() {}, render(b, view) { ${render} } };`;
+await Bun.write(join(paths.plugins, "youtube.ts"), `export { default } from "${join(import.meta.dir, "../plugins/youtube.ts")}";`);
 await Bun.write(join(paths.plugins, "srv.ts"), plugin("srv", "return html`<p class=${view}>${b.text}</p>`;"));
 await Bun.write(join(paths.plugins, "srvbad.ts"), plugin("srvbad", 'throw new Error("boom");'));
 const fields = [
@@ -19,6 +20,13 @@ const fields = [
   { key: "boost", label: "Boost", type: "select", default: "on", options: [{ value: "on", label: "On" }, { value: "off", label: "Off" }] },
 ];
 await Bun.write(join(paths.plugins, "srvset.ts"), `export default { id: "srvset", name: "Set", settings: ${JSON.stringify(fields)}, render: () => "" };`);
+const typedFields = [
+  { key: "enabled", label: "Enabled", type: "boolean", default: true },
+  { key: "limit", label: "Limit", type: "number", default: 10, min: 1, max: 100, step: 5 },
+  { key: "prefix", label: "Prefix", type: "text", default: "bmk", placeholder: "Enter prefix" },
+];
+const typedFile = join(paths.plugins, "srvtyped.ts");
+await Bun.write(typedFile, `export default { id: "srvtyped", name: "Typed", settings: ${JSON.stringify(typedFields)}, render: () => "" };`);
 const engineFile = join(paths.plugins, "srveng.ts");
 await Bun.write(engineFile, `export const engine = { id: "srveng", name: "Eng", settings: ${JSON.stringify(fields)}, index: async () => {}, remove: async () => {}, query: async () => [] };`);
 
@@ -45,6 +53,7 @@ const server = serve({ access, media, index, sync }, 0);
 afterAll(() => {
   server.stop();
   rmSync(engineFile); // the other files' search tests list every engine
+  rmSync(typedFile, { force: true });
 });
 const api = (path: string, init?: RequestInit) => fetch(server.url + path, init);
 const send = (method: string) => (path: string, body: unknown) => api(path, { method, body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
@@ -106,6 +115,38 @@ test("plugin settings: the declaration with its values; saved by key, checked ag
   reindex.mockRestore();
 });
 
+test("plugin settings: validates boolean, number (with min/max), and text fields", async () => {
+  const save = async (values: unknown) => {
+    const res = await put("/api/plugins/srvtyped/settings", values);
+    return res.ok ? res.json() : res.status;
+  };
+  expect(await (await api("/api/plugins")).json()).toContainEqual(expect.objectContaining({
+    id: "srvtyped",
+    settings: typedFields,
+    values: { enabled: true, limit: 10, prefix: "bmk" },
+  }));
+
+  expect(await save({ enabled: false, limit: 25, prefix: "notes" })).toEqual({ enabled: false, limit: 25, prefix: "notes" });
+  expect(await save({ limit: 1 })).toEqual({ enabled: false, limit: 1, prefix: "notes" });
+  expect(await save({ limit: 100 })).toEqual({ enabled: false, limit: 100, prefix: "notes" });
+  expect(await save({ prefix: "" })).toEqual({ enabled: false, limit: 100, prefix: "" });
+
+  for (const bad of [
+    { enabled: "true" },
+    { enabled: 1 },
+    { limit: 0 },
+    { limit: 101 },
+    { limit: "25" },
+    { limit: false },
+    { prefix: 123 },
+    { prefix: true },
+  ]) {
+    expect(await save(bad)).toBe(400);
+  }
+  // Rejected updates leave stored settings untouched.
+  expect(await save({})).toEqual({ enabled: false, limit: 100, prefix: "" });
+});
+
 test("search: the Keyword engine is on, plugin engines are listed off, unknown ids are refused", async () => {
   expect((await (await api("/api/search")).json()).engines).toMatchObject([{ id: "keyword", enabled: true }, { id: "semantic", enabled: false }, { id: "srveng", name: "Eng", enabled: false, settings: fields }]);
   expect((await put("/api/search", { weights: { keyword: -1 } })).status).toBe(400);
@@ -162,7 +203,7 @@ test("bookmarks render through plugins, escape, fall back, and follow search ord
   store.saveBookmark(bookmark("feed", "srv", 1, "hi <script>x</script>"));
   store.saveBookmark(bookmark("feed", "srvbad", 2, "bad <b>"));
   const feed: any[] = await (await api("/api/bookmarks?plugin=srv")).json();
-  expect(feed[0].html).toBe("<p class=card>hi &lt;script&gt;x&lt;/script&gt;</p>");
+  expect(feed[0].html).toBe('<article class="bmk-view"><p class=card>hi &lt;script&gt;x&lt;/script&gt;</p></article>');
   const bad: any[] = await (await api("/api/bookmarks?plugin=srvbad")).json();
   expect(bad[0].html).toBe("<p>bad &lt;b&gt;</p>");
   searchIds = ["feed:1", "feed:2"];
@@ -239,7 +280,7 @@ test("scope: any of several platforms or platform/collection pairs, with every t
 
 test("one bookmark renders its detail view; PATCH normalises tags, removes notes, re-indexes", async () => {
   store.saveBookmark({ ...bookmark("one", "srv", 1, "hello"), note: "old" });
-  expect((await (await api("/api/bookmarks/one:1")).json()).html).toBe("<p class=detail>hello</p>");
+  expect((await (await api("/api/bookmarks/one:1")).json()).html).toBe('<article class="bmk-view"><p class=detail>hello</p></article>');
   expect((await api("/api/bookmarks/one:404")).status).toBe(404);
 
   const patch = (body: unknown) => api("/api/bookmarks/one:1", { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
@@ -321,9 +362,9 @@ test("files: stored by content in Added, deduped, capped, and pages or SVG never
   expect((await upload(new File(["hello notes"], "copy.txt"))).status).toBe(200);
   expect(store.bookmarks({ plugin: "files" }).length).toBe(4); // same bytes, same bookmark
 
-  for (const b of [evil, svg]) {
+  for (const [b, name] of [[evil, "evil.html"], [svg, "x.svg"]] as const) {
     const { headers } = await api(b!.url);
-    expect([headers.get("content-type"), headers.get("content-disposition")]).toEqual(["application/octet-stream", "attachment"]);
+    expect([headers.get("content-type"), headers.get("content-disposition")]).toEqual(["application/octet-stream", `attachment; filename*=UTF-8''${name}`]);
   }
   expect((await api(pdf!.url)).headers.get("content-type")).toBe("application/pdf");
   expect((await upload(new File([new Uint8Array(200 * 1024 * 1024 + 1)], "big.bin"))).status).toBe(413);

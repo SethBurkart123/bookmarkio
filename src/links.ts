@@ -1,8 +1,9 @@
 import { normalise } from "../sync-server/url";
-import type { Access, Account, Attachment, Bookmark, Handoff, Item, LinkMeta, Media, Plugin, SearchIndex, SyncContext } from "./contracts";
+import type { Access, Account, Attachment, Bookmark, Handoff, Item, LinkMeta, MatchResult, Media, Plugin, SearchIndex, SyncContext } from "./contracts";
 import { extractArticle } from "./article";
 import { fetchPublic } from "./outbound";
 import { loadPlugins, settingsOf } from "./plugins";
+import { createPublicContext } from "./sdk";
 import { store } from "./store";
 
 const MAX_CHARS = 2_000_000; // YouTube's Open Graph tags sit about 870 KB into the page
@@ -108,11 +109,18 @@ export function stillOurs(account: Pick<Account, "id" | "uid">) {
   return now?.uid === account.uid ? now : undefined;
 }
 
+/** Populate `author` from `creator.name` when a plugin yields a structured `creator`. */
+export function normalizeItem<Meta>(item: Item<Meta>): Item<Meta> {
+  if (item.creator && !item.author) return { ...item, author: item.creator.name };
+  return item;
+}
+
 /** One post through the account's signed-in page. Signed out marks the account needs_auth, as a sync does. */
-export async function fetchPost(access: Access, plugin: Plugin, account: Account, url: URL, opts?: { replies?: boolean }) {
+export async function fetchPost(access: Access, plugin: Plugin<any>, account: Account, url: URL, opts?: { replies?: boolean }) {
   const read = (page: SyncContext["page"]) => plugin.fetch!({ page, account, log: () => {}, settings: settingsOf(plugin) }, url, opts);
   try {
-    return await access.withPage(account.profile, read, { separateTab: true });
+    const item = await access.withPage(account.profile, read, { separateTab: true });
+    return item ? normalizeItem(item) : undefined;
   } catch (e) {
     if (e instanceof Error && e.name === "NeedsAuth" && stillOurs(account)) store.updateAccount(account.id, { status: "needs_auth" });
     throw e;
@@ -120,20 +128,14 @@ export async function fetchPost(access: Access, plugin: Plugin, account: Account
 }
 
 /** A stored bookmark with a fresh read's content; the user's tags and note, its collections, savedAt and saved media stay. */
-export function merge(stored: Bookmark, item: Item): Bookmark {
-  type Place = { reviews?: { author?: string; avatar?: string; photos?: string[] }[] };
-  const previousPlace = stored.meta.place as Place | undefined;
-  const freshPlace = item.meta?.place as Place | undefined;
-  const incoming = item.attachments ?? [];
-  // A public Maps refresh returns review highlights. Keep the detailed reviews and their photos from a connected read.
-  const reviews = Array.isArray(previousPlace?.reviews) ? previousPlace.reviews : [];
-  const keepReviews = reviews.some(r => r?.author) && !(Array.isArray(freshPlace?.reviews) && freshPlace.reviews.some(r => r?.author));
-  const reviewPhotos = keepReviews ? new Set(reviews.flatMap(r => [...r?.photos ?? [], ...(r?.avatar ? [r.avatar] : [])])) : undefined;
-  const photos: Attachment[] = reviewPhotos ? [...reviewPhotos].filter(url => !incoming.some(a => a.url === url)).map(url => ({ type: "image", url })) : [];
+export function merge(stored: Bookmark, rawItem: Item, plugin?: Plugin<any>): Bookmark {
+  const item = normalizeItem(rawItem);
+  const custom = plugin?.merge?.(stored, item);
+  const incoming = custom?.attachments ?? item.attachments ?? [];
   // CDN hosts and signed queries rotate, so saved files match by URL path; one the fresh read leaves out stays, after the fresh ones.
   const key = (a: Attachment) => stored.plugin === "web" ? a.url : URL.parse(a.url)?.pathname ?? a.url;
   const saved = new Map(stored.attachments.filter((a) => a.path).map((a) => [key(a), a]));
-  const attachments = [...incoming, ...photos].map((a) => {
+  const attachments = incoming.map((a) => {
     const s = saved.get(key(a));
     saved.delete(key(a));
     return s ? { ...a, path: s.path, bytes: s.bytes } : a;
@@ -141,20 +143,22 @@ export function merge(stored: Bookmark, item: Item): Bookmark {
   return {
     ...stored,
     ...item,
+    ...custom,
     externalId: stored.externalId,
     savedAt: stored.savedAt,
     attachments: [...attachments, ...saved.values()],
-    article: item.article ?? stored.article,
-    transcript: item.transcript ?? stored.transcript,
-    meta: { ...(!item.transcript && stored.meta.autoCaptions ? { autoCaptions: stored.meta.autoCaptions } : {}), ...item.meta,
-      ...(keepReviews ? { place: { ...(freshPlace ?? previousPlace), reviews } } : {}) },
+    article: custom?.article ?? item.article ?? stored.article,
+    transcript: custom?.transcript ?? item.transcript ?? stored.transcript,
+    creator: custom?.creator ?? item.creator ?? stored.creator,
+    site: custom?.site ?? item.site ?? stored.site,
+    meta: { ...(item.meta ?? {}), ...(custom?.meta ?? {}) },
     partial: item.partial,
     needsPageRead: undefined,
   };
 }
 
 /** Re-reads a stored post through its plugin's fetch and stores the merge; undefined when the post is gone, which drops its partial mark. */
-export async function reload(deps: { access: Access; media: Media; index: SearchIndex }, plugin: Plugin, account: Account, stored: Bookmark, opts?: { replies?: boolean }) {
+export async function reload(deps: { access: Access; media: Media; index: SearchIndex }, plugin: Plugin<any>, account: Account, stored: Bookmark, opts?: { replies?: boolean }) {
   const item = await fetchPost(deps.access, plugin, account, new URL(stored.url), opts);
   const current = store.bookmark(stored.id); // re-read: the fetch may have waited behind a sync that changed it
   if (!current || !stillOurs(account)) return;
@@ -162,7 +166,7 @@ export async function reload(deps: { access: Access; media: Media; index: Search
     if (current.partial) store.saveBookmark({ ...current, partial: undefined });
     return;
   }
-  const b = merge(current, item);
+  const b = merge(current, item, plugin);
   store.saveBookmark(b);
   void deps.media.save(b);
   await deps.index.upsert(b);
@@ -170,64 +174,115 @@ export async function reload(deps: { access: Access; media: Media; index: Search
 }
 
 /** The item as a bookmark in ADDED: the stored one if it is saved already, with the item's content if it was fetched. */
-function added(item: Item, plugin: string, accountId: string, fetched: boolean, handoff = false): Bookmark {
+function added(rawItem: Item, plugin: Plugin<any> | string, accountId: string, fetched: boolean, handoff = false): Bookmark {
+  const item = normalizeItem(rawItem);
+  const pluginId = typeof plugin === "string" ? plugin : plugin.id;
+  const pluginObj = typeof plugin === "string" ? undefined : plugin;
   const id = `${accountId}:${item.externalId}`;
-  const stored = store.bookmark(id) ?? store.claimed(plugin, item.externalId);
+  const stored = store.bookmark(id) ?? store.claimed(pluginId, item.externalId);
   const b = stored
-    ? fetched || (item.article && !stored.article) ? merge(stored, item) : stored
-    : { ...item, id, accountId, plugin, savedAt: new Date().toISOString(), attachments: item.attachments ?? [], meta: item.meta ?? {}, collections: [], tags: [] };
+    ? fetched || (item.article && !stored.article) ? merge(stored, item, pluginObj) : stored
+    : { ...item, id, accountId, plugin: pluginId, savedAt: new Date().toISOString(), attachments: item.attachments ?? [], meta: item.meta ?? {}, collections: [], tags: [] };
   return handoff || b.collections.includes(ADDED) ? b : { ...b, collections: [...b.collections, ADDED] };
 }
 
 /** Tests shorten this; the app never does. */
 export const claimWait = { ms: 10_000 };
 
-/** The plugin's Item for the link; undefined when it passes, throws or gives no answer within claimWait, so one plugin never fails or hangs a save. */
-async function claim(plugin: Plugin, url: URL, page: LinkMeta, propagateErrors = false): Promise<Item | undefined> {
+function normalizeMatch(res: MatchResult, url: URL): { externalId: string; url: string } | undefined {
+  if (!res) return undefined;
+  if (res === true) return { externalId: normalise(url), url: url.href };
+  if (typeof res === "string") return { externalId: res, url: url.href };
+  return { externalId: res.externalId, url: res.url ?? url.href };
+}
+
+async function withTimeout<T>(fn: () => Promise<T> | T, label: string, propagateErrors = false): Promise<T | undefined> {
   let timer: Timer | undefined;
   const late = new Promise<never>((_, reject) => (timer = setTimeout(reject, claimWait.ms, new Error(`no answer in ${claimWait.ms} ms`))));
   try {
-    const item = await Promise.race([plugin.fromUrl?.(url, page), late]);
-    if (item && page.video && !item.attachments?.some(a => a.type === "video")) {
-      item.attachments = [...item.attachments ?? [], { type: "video", url: page.video }];
-    }
-    return item;
+    return await Promise.race([Promise.resolve().then(fn), late]);
   } catch (e) {
     if (propagateErrors) throw e;
-    console.warn(`${plugin.id} could not claim ${url}: ${e}`);
+    console.warn(`${label}: ${e}`);
   } finally {
     clearTimeout(timer);
   }
 }
 
+/** Read an item from a plugin using read() (new API) or fromUrl() (legacy compat). */
+async function readWithPlugin(
+  plugin: Plugin<any>,
+  url: URL,
+  getPage: () => Promise<LinkMeta>,
+  propagateErrors = false,
+): Promise<Item | undefined> {
+  let loadedPage: LinkMeta | undefined;
+  const loadPage = async () => (loadedPage ??= await getPage());
+  const ctx = createPublicContext(url, loadPage);
+  const item = await withTimeout(
+    async () => {
+      if (plugin.read) return plugin.read(url, ctx);
+      if (plugin.fromUrl) return plugin.fromUrl(url, await loadPage());
+      return undefined;
+    },
+    `${plugin.id} could not read ${url}`,
+    propagateErrors,
+  );
+  if (!item) return undefined;
+  if (loadedPage?.video && !item.attachments?.some((a) => a.type === "video")) {
+    item.attachments = [...(item.attachments ?? []), { type: "video", url: loadedPage.video }];
+  }
+  return normalizeItem(item);
+}
+
 /** Ask the owning plugin again, with the public page this handoff skipped. */
-export async function readHandoff(b: Bookmark, plugin: Plugin): Promise<Item | undefined> {
+export async function readHandoff(b: Bookmark, plugin: Plugin<any>): Promise<Item | undefined> {
   const url = new URL(b.url);
   const details = (candidate: Bookmark) => plugin.previewDetails?.(candidate).catch(() => undefined);
-  let page: LinkMeta;
+  let loadedPage: LinkMeta | undefined;
+  let pageError: unknown;
+  const getPage = async () => {
+    if (loadedPage) return loadedPage;
+    if (pageError) throw pageError;
+    try {
+      loadedPage = await readMeta(url, true);
+      return loadedPage;
+    } catch (e) {
+      pageError = e;
+      throw e;
+    }
+  };
+
+  let item: Item | undefined;
   try {
-    page = await readMeta(url, true);
+    item = await readWithPlugin(plugin, url, getPage, true);
   } catch (error) {
     if (error instanceof Error && error.name === "LocalNetwork") throw error;
     const patch = await details({ ...b, meta: {} });
-    if (patch) return { externalId: b.externalId, url: b.url, title: b.title, text: b.text, author: b.author,
-      createdAt: b.createdAt, attachments: b.attachments, ...patch, meta: { ...b.meta, ...patch.meta } };
+    if (patch) {
+      return normalizeItem({
+        externalId: b.externalId, url: b.url, title: b.title, text: b.text, author: b.author,
+        creator: b.creator, site: b.site, createdAt: b.createdAt, attachments: b.attachments,
+        ...patch, meta: { ...b.meta, ...patch.meta },
+      });
+    }
     throw error;
   }
-  const item = await claim(plugin, url, page, true);
   if (!item) return;
+  const page = loadedPage;
   const attachments = item.attachments ?? [];
-  const fresh: Item = {
+  const fresh: Item = normalizeItem({
     ...item,
-    title: item.title || page.title,
-    text: item.text || page.description || "",
-    attachments: page.image && !attachments.some(a => a.type === "image")
+    title: item.title || page?.title,
+    text: item.text || page?.description || "",
+    attachments: page?.image && !attachments.some((a) => a.type === "image")
       ? [...attachments, { type: "image", url: page.image }] : attachments,
-    meta: { siteName: page.siteName, favicon: page.favicon, ...item.meta },
-  };
+    site: item.site ?? (page ? { name: page.siteName, icon: page.favicon } : undefined),
+    meta: { ...(page ? { siteName: page.siteName, favicon: page.favicon } : {}), ...item.meta },
+  });
   if (!plugin.previewDetails) return fresh;
   const patch = await details({ ...b, ...fresh, attachments: fresh.attachments ?? [], meta: fresh.meta ?? {} });
-  return { ...fresh, ...patch, meta: { ...b.meta, ...fresh.meta, ...patch?.meta } };
+  return normalizeItem({ ...fresh, ...patch, meta: { ...b.meta, ...fresh.meta, ...patch?.meta } });
 }
 
 // Signed-in reads of pasted links for two minutes, by plugin and link, so the save after a preview does not load the page again.
@@ -239,27 +294,72 @@ const previews = new Map<string, Promise<Partial<Item> | undefined>>();
  * (the first by default) reads it. Throws a readable error; a local-network link is only an error for a preview, a save keeps it unread.
  * quick skips the signed-in read (using a recent one if there is one); unread then says that read is still to be done.
  */
-export async function resolveLink(href: string, access: Access | undefined, preview = false, choice?: string, quick = false, bulk?: { item: Handoff; plugins: Plugin[] }): Promise<{ bookmark: Bookmark; claims: Plugin[]; unread?: boolean }> {
+export async function resolveLink(href: string, access: Access | undefined, preview = false, choice?: string, quick = false, bulk?: { item: Handoff; plugins: Plugin<any>[] }): Promise<{ bookmark: Bookmark; claims: Plugin<any>[]; unread?: boolean }> {
   const url = httpUrl(href);
   if (!url) throw new Error(`Not an http(s) link: ${href}`);
   // web takes every link, so the others are asked first.
   const plugins = (bulk?.plugins ?? await loadPlugins()).sort((a, b) => Number(a.id === "web") - Number(b.id === "web"));
+  const nonWeb = plugins.filter((p) => p.id !== "web");
 
   const bare: LinkMeta = { url: normalise(url), title: bulk?.item.title || url.hostname, siteName: url.hostname };
+  let pagePromise: Promise<LinkMeta> | undefined;
   const readPage = () =>
-    readMeta(url).catch((e) => {
-      if (preview || e.name !== "LocalNetwork") throw e;
-      return bare;
-    });
-  const reader = (p: Plugin) => (p.fetch ? store.accounts().find((a) => a.plugin === p.id && a.status !== "needs_auth") : undefined);
-  const key = (p: Plugin) => `${p.id} ${url.href}`;
-  // Each plugin is asked once (a claim may call its public API): with the page's metadata, unless a signed-in read may make the page unneeded.
-  const pageFirst = !!bulk || !plugins.some((p) => reader(p) && (!quick || reads.has(key(p))));
-  const first = pageFirst && !bulk ? await readPage() : bare;
-  const claimed = await Promise.all(plugins.map((p) => (p.id === "web" ? undefined : claim(p, url, first))));
-  const claims = plugins.filter((_, i) => claimed[i]);
+    (pagePromise ??= bulk
+      ? Promise.resolve(bare)
+      : readMeta(url).catch((e) => {
+          if (preview || e.name !== "LocalNetwork") throw e;
+          return bare;
+        }));
+
+  const reader = (p: Plugin<any>) => (p.fetch ? store.accounts().find((a) => a.plugin === p.id && a.status !== "needs_auth") : undefined);
+  const key = (p: Plugin<any>) => `${p.id} ${url.href}`;
+
+  // Phase 1: Pure, synchronous URL matching (no network calls).
+  const matched = new Map<Plugin<any>, { externalId: string; url: string }>();
+  for (const p of nonWeb) {
+    if (!p.match) continue;
+    try {
+      const m = normalizeMatch(p.match(url), url);
+      if (m) matched.set(p, m);
+    } catch (e) {
+      console.warn(`${p.id}.match(${url}) failed: ${e}`);
+    }
+  }
+
+  // Phase 2: Legacy fromUrl-only plugins (those without match/probe).
+  const legacyPlugins = nonWeb.filter((p) => !p.match && !p.probe && p.fromUrl);
+  const legacyItems = new Map<Plugin<any>, Item>();
+  const pageFirst = !!bulk || !nonWeb.some((p) => reader(p) && (!quick || reads.has(key(p))));
+  if (legacyPlugins.length) {
+    const first = pageFirst && !bulk ? await readPage() : bare;
+    await Promise.all(legacyPlugins.map(async (p) => {
+      const item = await withTimeout(() => p.fromUrl!(url, first), `${p.id} could not claim ${url}`);
+      if (item) {
+        if (first.video && !item.attachments?.some((a) => a.type === "video")) {
+          item.attachments = [...(item.attachments ?? []), { type: "video", url: first.video }];
+        }
+        legacyItems.set(p, normalizeItem(item));
+      }
+    }));
+  }
+
+  // Phase 3: Host-agnostic probe() plugins (Mastodon, Discourse, custom-domain Substack) — ONLY when no deterministic claim matched and not bulk.
+  const probedItems = new Map<Plugin<any>, Item>();
+  if (!bulk && matched.size === 0 && legacyItems.size === 0) {
+    const probePlugins = nonWeb.filter((p) => p.probe && (choice === undefined || p.id === choice));
+    if (probePlugins.length) {
+      await Promise.all(probePlugins.map(async (p) => {
+        const ctx = createPublicContext(url, readPage);
+        const item = await withTimeout(() => p.probe!(url, ctx), `${p.id} probe ${url}`);
+        if (item) probedItems.set(p, normalizeItem(item));
+      }));
+    }
+  }
+
+  const claims = nonWeb.filter((p) => matched.has(p) || legacyItems.has(p) || probedItems.has(p));
   const chosen = choice === undefined ? claims[0] : claims.find((p) => p.id === choice);
   if (choice !== undefined && choice !== "web" && !chosen) throw new Error(`${choice} does not take this link`);
+
   const account = !bulk && chosen && reader(chosen);
   if (chosen && account && access) {
     let item = reads.get(key(chosen));
@@ -270,18 +370,28 @@ export async function resolveLink(href: string, access: Access | undefined, prev
         setTimeout(() => reads.delete(key(chosen)), 120_000).unref();
       }
     }
-    if (item) return { bookmark: added(item, chosen.id, account.id, true), claims };
+    if (item) return { bookmark: added(item, chosen, account.id, true), claims };
   }
 
-  const page = pageFirst ? first : await readPage();
-  for (const plugin of [chosen, plugins.find((p) => p.id === "web")]) {
+  const webPlugin = plugins.find((p) => p.id === "web");
+  for (const plugin of [chosen, webPlugin]) {
     if (!plugin) continue;
-    const item = pageFirst && plugin === chosen ? claimed[plugins.indexOf(plugin)] : await claim(plugin, url, page);
+    let item: Item | undefined;
+    if (bulk && matched.has(plugin)) {
+      const m = matched.get(plugin)!;
+      item = { externalId: m.externalId, url: m.url, title: bulk.item.title || url.hostname, text: "" };
+    } else if (probedItems.has(plugin)) {
+      item = probedItems.get(plugin);
+    } else if (pageFirst && legacyItems.has(plugin)) {
+      item = legacyItems.get(plugin);
+    } else {
+      item = await readWithPlugin(plugin, url, readPage, plugin.id === "web");
+    }
     if (!item) continue;
     // Under the plugin's account when there is one, so the link merges with its synced copy.
     const accountId = store.accounts().find((a) => a.plugin === plugin.id)?.id ?? plugin.id;
     const saved = bulk && plugin.fetch ? { ...item, partial: true as const } : item;
-    const bookmark = added(saved, plugin.id, accountId, !bulk && plugin.id === "web" && !!item.article, !!bulk);
+    const bookmark = added(saved, plugin, accountId, !bulk && plugin.id === "web" && !!item.article, !!bulk);
     if (!bulk && plugin.previewDetails) {
       const cacheKey = key(plugin);
       let pending = previews.get(cacheKey);
@@ -313,7 +423,7 @@ export function moveLinks() {
 }
 
 /** File a claim without fetching the page or opening a signed-in session. */
-export async function fileHandoff(item: Handoff, account: Pick<Account, "id" | "plugin" | "uid">, collection: string, plugins: Plugin[]) {
+export async function fileHandoff(item: Handoff, account: Pick<Account, "id" | "plugin" | "uid">, collection: string, plugins: Plugin<any>[]) {
   const { bookmark } = await resolveLink(item.url, undefined, false, undefined, true, { item, plugins });
   if (account.uid && !stillOurs(account)) throw new Error("account deleted");
   const stored = store.claimed(bookmark.plugin, bookmark.externalId);

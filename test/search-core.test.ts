@@ -181,7 +181,7 @@ test("settings: defaults until saved, and a save is checked against the declarat
   const bad: Settings[] = [{ nope: 1 }, { mode: "slow" }, { mode: 1 }];
   for (const values of bad) expect(() => saveSettings(thing, values)).toThrow();
   expect(settingsOf(thing)).toEqual({ mode: "deep" });
-  expect(settingsOf({ ...thing, settings: [{ ...FIELDS[0]!, options: [{ value: "fast", label: "Fast" }] }] })).toEqual({ mode: "fast" });
+  expect(settingsOf({ ...thing, settings: [{ key: "mode", label: "Mode", type: "select", default: "fast", options: [{ value: "fast", label: "Fast" }] }] })).toEqual({ mode: "fast" });
 });
 
 test("the catalogue's fuzzy plugin installs from Git and finds a typo without restarting", async () => {

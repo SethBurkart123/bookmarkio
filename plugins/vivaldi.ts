@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("vivaldi", "Vivaldi", "https://vivaldi.com/", "chromium", "Vivaldi");
+export default defineBrowserPlugin("vivaldi", "Vivaldi", "https://vivaldi.com/", "chromium", "Vivaldi");

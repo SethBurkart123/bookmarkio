@@ -11,7 +11,11 @@
     "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "types": ["bun"],
-    "paths": { "@/*": ["./ui/*"] }
+    "paths": {
+      "@/*": ["./ui/*"],
+      "bookmarkio": ["./src/sdk.ts"],
+      "bookmarkest": ["./src/sdk.ts"]
+    }
   },
   "include": ["src", "plugins", "ui", "test"],
   "exclude": ["desktop", "node_modules"]

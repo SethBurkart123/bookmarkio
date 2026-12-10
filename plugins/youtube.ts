@@ -1,6 +1,21 @@
 import { createHash } from "node:crypto";
-import { label as caption, nodes, type PluginNode, mediaSrc, NeedsAuth, type Bookmark, type Feed, type Item, type Plugin, type SyncContext } from "../src/contracts";
-import { fetchPublic } from "../src/outbound";
+import {
+  blocks,
+  definePlugin,
+  formatCount,
+  formatDuration,
+  formatFull,
+  mediaSrc,
+  NeedsAuth,
+  type Bookmark,
+  type EnrichContext,
+  type Feed,
+  type Item,
+  type MetricItem,
+  type SyncContext,
+  type TextRun,
+  type View,
+} from "bookmarkio";
 
 const origin = "https://www.youtube.com";
 const watch = (id: string) => origin + "/watch?v=" + encodeURIComponent(id);
@@ -76,7 +91,7 @@ async function open(page: Page, path: string) {
   if (signedIn === "false") throw new NeedsAuth("YouTube reports that the account is signed out");
   await by(deadline, "complete page", page.waitForLoadState("domcontentloaded"));
   // Camoufox isolates page globals. Read the same bootstrap JSON from its script elements.
-  const watch = path.startsWith("/watch?");
+  const isWatch = path.startsWith("/watch?");
   const { data, player, loggedIn, client } = await by(deadline, "page data", page.evaluate(watch => {
     const scripts = Array.from(document.scripts, script => script.textContent ?? "");
     const bootstrap = scripts.find(s => s.includes("var ytInitialData = "))?.match(/var ytInitialData = (\{.*\});\s*$/s);
@@ -88,10 +103,10 @@ async function open(page: Page, path: string) {
     return { data: bootstrap ? JSON.parse(bootstrap[1]!) as Row : undefined, player: player ? JSON.parse(player[1]!) as Row : undefined, loggedIn: cfg.LOGGED_IN,
       client: { context: cfg.INNERTUBE_CONTEXT, key: cfg.INNERTUBE_API_KEY,
         name: cfg.INNERTUBE_CONTEXT_CLIENT_NAME, session: cfg.SESSION_INDEX } as Client };
-  }, watch));
+  }, isWatch));
   if (loggedIn === false) throw new NeedsAuth("YouTube reports that the account is signed out");
   if (!data || loggedIn !== true) expected("signed-in ytcfg and ytInitialData", data);
-  for (const alert of watch ? [] : data.alerts ?? []) {
+  for (const alert of isWatch ? [] : data.alerts ?? []) {
     const error = alert.alertRenderer;
     if (error?.type !== "ERROR") continue;
     throw new Error(`YouTube ${path}: ${label(error.text) ?? "playlist unavailable"}`);
@@ -164,7 +179,11 @@ async function feeds({ page }: SyncContext): Promise<Feed[]> {
       expected("a library playlist with contentId and title", card ?? row);
     lists.set(card.contentId, name);
   }
-  return Array.from(lists, ([id, name]) => ({ id, name }));
+  return Array.from(lists, ([id, name]) => ({
+    id,
+    name,
+    icon: id === "WL" ? "clock" : id === "LL" ? "thumbs-up" : "list",
+  }));
 }
 
 // Custom playlist thumbnail variants can disappear while the video's standard poster stays available.
@@ -188,7 +207,7 @@ export function youtubeCreatedAt(publishedText: unknown, savedAt: string): strin
   if (Number.isFinite(date.getTime())) return date.toISOString();
 }
 
-function video(row: Row, position: number, liked: boolean): Item {
+function video(row: Row, position: number, liked: boolean): Item<Meta> {
   const card = row.lockupViewModel;
   const v = row.playlistVideoRenderer ?? {};
   if (!row.playlistVideoRenderer && card?.contentType !== "LOCKUP_CONTENT_TYPE_VIDEO")
@@ -233,12 +252,29 @@ function video(row: Row, position: number, liked: boolean): Item {
   const image = largest(v.thumbnail?.thumbnails ?? thumbnail?.image?.sources);
   // ytimg serves the original asset at this path; sqp/rs select a resized variant.
   const thumbnailUrl = image && /^https:\/\/i\.ytimg\.com\/vi(?:_webp)?\//.test(image) ? image.split("?")[0] : image;
-  return { externalId: id, url: watch(id),
-    title, author: byline?.text ?? author?.content ?? (bylineParts.map(p => p.text?.content).filter(Boolean).join(", ") || undefined), text: label(v.descriptionSnippet) ?? "",
+  const poster = thumbnailUrl ? stableThumbnail(thumbnailUrl) : undefined;
+  const authorName = byline?.text ?? author?.content ?? (bylineParts.map(p => p.text?.content).filter(Boolean).join(", ") || undefined);
+  return {
+    externalId: id,
+    url: watch(id),
+    title,
+    author: authorName,
+    creator: authorName ? {
+      name: authorName,
+      handle: meta.channelHandle,
+      url: meta.channelUrl,
+      avatar: meta.channelAvatar,
+    } : undefined,
+    text: label(v.descriptionSnippet) ?? "",
     createdAt: youtubeCreatedAt(meta.publishedText, new Date().toISOString()),
-    attachments: [...thumbnailUrl ? [{ type: "image" as const, url: stableThumbnail(thumbnailUrl) }] : [], ...meta.unavailable ? [] : [{ type: "video" as const, url: watch(id) }]], meta,
+    attachments: [
+      ...(poster ? [{ type: "image" as const, url: poster }] : []),
+      ...(meta.unavailable ? [] : [{ type: "video" as const, url: watch(id), poster, duration: meta.durationSeconds }]),
+    ],
+    meta,
     // Playlist rows carry no description or exact publish date; fetch has nothing to read for an unplayable one.
-    partial: meta.unavailable ? undefined : true };
+    partial: meta.unavailable ? undefined : true,
+  };
 }
 
 async function* sync({ page, log }: SyncContext, feed: Feed) {
@@ -269,7 +305,7 @@ function videoId(url: URL) {
     : /(^|\.)youtube\.com$/.test(url.hostname) ? url.searchParams.get("v") ?? url.pathname.match(/^\/shorts\/([\w-]+)/)?.[1] : undefined;
 }
 
-async function fetchVideo({ page }: SyncContext, url: URL): Promise<Item | undefined> {
+async function fetchVideo({ page }: SyncContext, url: URL): Promise<Item<Meta> | undefined> {
   const id = videoId(url);
   if (!id) return;
   const path = "/watch?v=" + encodeURIComponent(id);
@@ -295,21 +331,44 @@ async function fetchVideo({ page }: SyncContext, url: URL): Promise<Item | undef
   const seconds = Number(v.lengthSeconds);
   const channelUrl = m.ownerProfileUrl ?? origin + "/channel/" + v.channelId;
   const meta: Meta = {
-    channelId: v.channelId, channelUrl, channelHandle: new URL(channelUrl).pathname.match(/^\/(@[^/]+)/)?.[1],
-    channelAvatar: largest(owner.thumbnail?.thumbnails), subscribersText: label(owner.subscriberCountText),
+    channelId: v.channelId,
+    channelUrl,
+    channelHandle: new URL(channelUrl).pathname.match(/^\/(@[^/]+)/)?.[1],
+    channelAvatar: largest(owner.thumbnail?.thumbnails),
+    subscribersText: label(owner.subscriberCountText),
     durationSeconds: seconds,
-    durationText: clock(seconds),
-    viewCount: Number(v.viewCount), likeCount: /^\d+$/.test(likes) ? Number(likes) : undefined,
+    durationText: formatDuration(seconds),
+    viewCount: Number(v.viewCount),
+    likeCount: /^\d+$/.test(likes) ? Number(likes) : undefined,
     liked: field(like, "likeStatus") === "LIKE" || field(like, "isToggled") === true || undefined,
     publishedText: label(primary.relativeDateText),
     isShort: m.canonicalUrl?.includes("/shorts/") ?? url.pathname.startsWith("/shorts/"),
-    isLive: v.isLive === true || m.liveBroadcastDetails?.isLiveNow === true, unavailable: false,
+    isLive: v.isLive === true || m.liveBroadcastDetails?.isLiveNow === true,
+    unavailable: false,
   };
   const images = [...v.thumbnail?.thumbnails ?? [], ...m.thumbnail?.thumbnails ?? []];
   const image = largest(images.filter(i => i.url.includes("/maxresdefault."))) ?? largest(images);
   if (!image) expected("a watch page thumbnail", v.thumbnail);
-  return { externalId: id, url: origin + path, title: v.title, author: v.author, text: v.shortDescription,
-    createdAt: new Date(date).toISOString(), attachments: [{ type: "image", url: stableThumbnail(image) }, { type: "video", url: origin + path }], meta };
+  const poster = stableThumbnail(image);
+  return {
+    externalId: id,
+    url: origin + path,
+    title: v.title,
+    author: v.author,
+    creator: {
+      name: v.author,
+      handle: meta.channelHandle,
+      url: meta.channelUrl,
+      avatar: meta.channelAvatar,
+    },
+    text: v.shortDescription,
+    createdAt: new Date(date).toISOString(),
+    attachments: [
+      { type: "image", url: poster },
+      { type: "video", url: origin + path, poster, duration: seconds },
+    ],
+    meta,
+  };
 }
 
 /** yt-dlp's formats for the captions in the video's own language: the creator's first, then YouTube's speech recognition, never a translation. */
@@ -325,8 +384,8 @@ export function captions(info: Row): { url: string; auto: boolean } | undefined 
 }
 
 /** The full description and transcript through yt-dlp, signed out, so every saved video is searchable whether or not it is downloaded. */
-async function enrich(b: Bookmark): Promise<Partial<Item> | undefined> {
-  if (b.transcript || (b.meta as Meta).unavailable || !Bun.which("yt-dlp")) return;
+async function enrich(b: Bookmark<Meta>, ctx: EnrichContext): Promise<Partial<Item<Meta>> | undefined> {
+  if (b.transcript || b.meta.unavailable || !Bun.which("yt-dlp")) return;
   const proc = Bun.spawn(["yt-dlp", "-J", "--no-playlist", "--", b.url], { stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   if ((await proc.exited) !== 0) {
@@ -336,39 +395,31 @@ async function enrich(b: Bookmark): Promise<Partial<Item> | undefined> {
   }
   const info = JSON.parse(out);
   const track = captions(info);
-  const res = track && (await fetchPublic(track.url));
+  const res = track && (await ctx.fetch(track.url));
   if (res && !res.ok) throw new Error(`YouTube captions: HTTP ${res.status}`);
   const events: Row[] = res ? ((await res.json()).events ?? []) : [];
   const transcript = events.flatMap((e) => {
     const text = e.segs?.map((s: Row) => s.utf8).join("").trim();
     return text && Number.isFinite(e.tStartMs) ? [{ start: e.tStartMs / 1000, end: e.dDurationMs > 0 ? (e.tStartMs + e.dDurationMs) / 1000 : undefined, text }] : [];
   });
-  return { text: info.description ?? b.text, author: info.channel ?? b.author, transcript, meta: { autoCaptions: track?.auto || undefined } };
+  return {
+    text: info.description ?? b.text,
+    author: info.channel ?? b.author,
+    transcript,
+    meta: { ...b.meta, autoCaptions: track?.auto || undefined },
+  };
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-/** 75 → "1:15", 3675 → "1:01:15". */
-const clock = (seconds: number) => {
-  const s = Math.floor(seconds), m = Math.floor(s / 60);
-  return (m >= 60 ? Math.floor(m / 60) + ":" + pad(m % 60) : m) + ":" + pad(s % 60);
-};
-const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
-const full = new Intl.NumberFormat();
-const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-const UNITS = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]] as const;
-const ago = (date: Date) => {
-  const seconds = (date.getTime() - Date.now()) / 1000;
-  const [unit, size] = UNITS.find(([, size]) => Math.abs(seconds) >= size) ?? UNITS[5];
-  return relative.format(Math.round(seconds / size), unit);
-};
-const download = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 15V3 M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5"/></svg>';
-const thumbUp = (liked: boolean) => `<svg class="icon" viewBox="0 0 24 24" fill="${liked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.75"><path d="M7 10v12 M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>`;
-const linked = (text: string): PluginNode[] =>
-  text.split(/(https?:\/\/[^\s<>"]*[^\s<>"'.,:;!?)\]])/).map((part, i) =>
-    i % 2 ? { kind: "text", text: part.replace(/^https?:\/\/(www\.)?/, ""), action: { kind: "link", url: part } } : caption(part));
+function linkedRuns(text: string): TextRun[] {
+  const runs: TextRun[] = [];
+  for (const [i, part] of text.split(/(https?:\/\/[^\s<>"]*[^\s<>"'.,:;!?)\]])/).entries()) {
+    if (!part) continue;
+    runs.push(i % 2 ? { text: part.replace(/^https?:\/\/(www\.)?/, ""), url: part } : part);
+  }
+  return runs;
+}
 
-export default {
+export default definePlugin<Meta>({
   id: "youtube",
   name: "YouTube",
   loginUrl: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
@@ -378,95 +429,129 @@ export default {
   fetch: fetchVideo,
   enrich,
   full: ["Full description", "Exact publish date", "Like count"],
+  match(url) {
+    const id = videoId(url);
+    return id ? { externalId: id, url: watch(id) } : undefined;
+  },
   // A pasted link becomes the same bookmark a sync would store, so the two merge. The public page gives no duration or views.
-  fromUrl(url, page) {
+  async read(url, ctx) {
     const id = videoId(url);
     if (!id) return;
+    const page = await ctx.page();
+    const poster = page.image ? stableThumbnail(page.image) : undefined;
     return {
-      externalId: id, url: watch(id), title: page.title, author: page.author, text: page.description ?? "",
-      attachments: [...page.image ? [{ type: "image" as const, url: page.image }] : [], { type: "video", url: watch(id) }],
-      meta: { isShort: url.pathname.startsWith("/shorts/") },
+      externalId: id,
+      url: watch(id),
+      title: page.title,
+      author: page.author,
+      creator: page.author ? { name: page.author } : undefined,
+      text: page.description ?? "",
+      attachments: [
+        ...(poster ? [{ type: "image" as const, url: poster }] : []),
+        { type: "video", url: watch(id), poster },
+      ],
+      meta: { isShort: url.pathname.startsWith("/shorts/"), isLive: false, unavailable: false },
     };
   },
-  // Card: thumbnail beside the text, stacked once the text would get narrower than 55%. Detail: everything at full width.
-  css: `
-.youtube-card { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; }
-.youtube-card > .youtube-thumb { flex: 1 1 168px; }
-.youtube-info { flex: 999 1 0; min-width: 55%; }
-.youtube-info > .meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.youtube-watch { display: block; }
-.youtube-video { overflow: hidden; border-radius: 12px; }
-button.youtube-watch { width: 100%; padding: 0; border: 0; cursor: pointer; }
-.youtube-transcript time { margin-right: 8px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.youtube-thumb { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; background: var(--muted); }
-/* Outranks the shared img rule's height: auto; cover crops the bars baked into 4:3 hqdefault. */
-.plugin-body .youtube-thumb img:not(.avatar) { position: absolute; inset: 0; height: 100%; }
-.youtube-badge, .youtube-play { position: absolute; color: #fff; background: rgb(0 0 0 / 0.65); }
-.youtube-badge { right: 6px; bottom: 6px; padding: 0 4px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums; }
-.youtube-play { inset: 0; display: flex; align-items: center; gap: 8px; width: max-content; height: 40px; margin: auto; padding: 0 16px; border-radius: 9999px; font-size: 14px; font-weight: 500; }
-.plugin-body .youtube-play .icon { width: 18px; height: 18px; color: inherit; }
-[aria-busy="true"] > .youtube-play { visibility: hidden; }
-.plugin-body .youtube-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 15px; font-weight: 500; }
-.plugin-body .youtube-off .youtube-title { color: var(--muted-foreground); }
-.plugin-body .metrics .youtube-liked { color: var(--tag-red); }
-.plugin-body .youtube-liked .icon { fill: currentColor; }
-.youtube-detail > * + * { margin-top: 12px; }
-.plugin-body[data-view="detail"] .youtube-title { display: block; font-size: 18px; font-weight: 600; }
-.youtube-by { display: flex; align-items: center; gap: 12px; }
-.plugin-body .youtube-by .avatar { width: 40px; height: 40px; border-radius: 9999px; }
-.plugin-body .youtube-by a { color: inherit; font-weight: 500; }
-`,
-  render(b, view) {
-    const m = b.meta as Meta;
-    const image = !m.unavailable && b.attachments.find((a) => a.type === "image");
-    const badge = m.isLive ? "LIVE" : m.isShort ? "Short" : m.durationText;
+  merge(stored, fresh) {
+    if (!fresh.transcript && stored.meta.autoCaptions) {
+      return {
+        meta: {
+          isShort: false,
+          isLive: false,
+          unavailable: false,
+          ...fresh.meta,
+          autoCaptions: stored.meta.autoCaptions,
+        },
+      };
+    }
+  },
+  timestampUrl(url, seconds) {
+    url.searchParams.set("t", String(seconds));
+    return url;
+  },
+  render(b, view): View {
+    const m = b.meta;
     const detail = view === "detail";
-    const count = detail ? full : compact;
-    const created = b.createdAt ? new Date(b.createdAt) : undefined;
-    const published = created && !isNaN(created.getTime()) ? detail ? day.format(created) : ago(created)
-      : m.publishedText !== m.viewCountText ? m.publishedText : undefined;
-    const liked = !!(m.liked || b.collections.includes("Liked videos"));
-    const metrics = nodes(
-      m.viewCount != null && caption(`${count.format(m.viewCount)} ${m.viewCount === 1 ? "view" : "views"}`),
-      published ? { kind: "text", role: "time", text: published } : undefined,
-      (liked || m.likeCount != null) && {
-        kind: "row", className: liked ? "youtube-liked" : undefined, style: { gap: 4, align: "center", tone: liked ? "negative" : "muted" }, children: nodes(
-          { kind: "svg", svg: thumbUp(liked), alt: liked ? "Liked" : "Likes", style: { width: 16, height: 16 } },
-          m.likeCount ? caption(count.format(m.likeCount)) : undefined),
-      });
-    const facts: PluginNode | undefined = metrics.length ? { kind: "row", className: "metrics",
-      style: { align: "center", wrap: true, gap: 16, tone: "muted", fontSize: detail ? 14 : 13 }, children: metrics } : undefined;
-    const channel = b.author ?? m.channelHandle;
+    const image = !m.unavailable ? b.attachments.find((a) => a.type === "image") : undefined;
+    const badge = m.isLive ? "LIVE" : m.isShort ? "Short" : m.durationText ?? (m.durationSeconds != null ? formatDuration(m.durationSeconds) : undefined);
     const src = image ? stableThumbnail(mediaSrc(image)) : undefined;
-    const at = b.attachments.findIndex(a => a.type === "video");
-    const video = b.attachments[at];
-    const playable = detail && video && !video.path && !m.unavailable;
-    const thumb: PluginNode = {
-      kind: "overlay", className: "youtube-thumb", style: { aspect: 16 / 9, radius: 12, background: "muted" },
-      action: playable ? { kind: "play", index: at } : detail ? { kind: "link", url: b.url } : undefined,
-      alt: detail ? (playable ? "Download and play " : "Watch ") + b.title : undefined,
-      children: nodes(src && { kind: "image", src, style: { aspect: 16 / 9, fit: "cover" } },
-        badge && { kind: "text", text: badge, className: "youtube-badge", style: { anchor: "bottom-right", background: "scrim", paddingX: 4, radius: 4, fontSize: 12 } },
-        playable && { kind: "row", className: "youtube-play", style: { anchor: "center", align: "center", background: "scrim", paddingX: 16, radius: 20, gap: 8 },
-          children: [{ kind: "svg", svg: download, style: { width: 18, height: 18 } }, caption("Download")] }),
-    };
-    const title: PluginNode = { kind: "text", role: "heading", text: b.title, className: "youtube-title",
-      style: { fontSize: detail ? 18 : 15, weight: detail ? 600 : 500, tone: m.unavailable ? "muted" : undefined, lines: detail ? undefined : 2 } };
-    if (!detail) return {
-      kind: "row", className: "youtube-card", style: { wrap: true, gap: 12 }, children: [thumb, {
-        kind: "column", className: "youtube-info", style: { grow: true },
-        children: nodes(title, channel && caption(channel, { tone: "muted", fontSize: 14 }), facts),
-      }],
-    };
-    const by: PluginNode | undefined = channel ? { kind: "row", className: "youtube-by", style: { gap: 12, align: "center" },
-      children: nodes(m.channelAvatar && { kind: "image", className: "avatar", src: m.channelAvatar, style: { width: 40, height: 40, radius: 20 } },
-        { kind: "column", children: nodes({ kind: "text", text: channel, style: { weight: 500 }, action: m.channelUrl ? { kind: "link", url: m.channelUrl } : undefined },
-          m.subscribersText && caption(m.subscribersText, { fontSize: 14, tone: "muted" })) }) } : undefined;
-    return { kind: "column", style: { gap: 12 }, children: nodes(
-      video?.path ? { kind: "video", src: mediaSrc(video), poster: src, style: { aspect: 16 / 9, radius: 12 } } : thumb,
-      title, by, facts, b.text && { kind: "text", className: "text", children: linked(b.text) },
-      !!b.transcript?.length && { kind: "disclosure", text: m.autoCaptions ? "Transcript (auto-generated)" : "Transcript",
-        children: b.transcript.map(c => ({ kind: "row", style: { gap: 8 }, children: [caption(clock(c.start), { tone: "muted" }), caption(c.text)] })) }),
+    const videoIdx = b.attachments.findIndex((a) => a.type === "video");
+    const video = videoIdx >= 0 ? b.attachments[videoIdx] : undefined;
+    const playable = detail && !!video && !video.path && !m.unavailable;
+    const liked = !!(m.liked || b.collections.includes("Liked videos"));
+    const created = b.createdAt && !Number.isNaN(Date.parse(b.createdAt)) ? b.createdAt : undefined;
+    const publishedText = !created && m.publishedText && m.publishedText !== m.viewCountText ? m.publishedText : undefined;
+    const countFmt = detail ? formatFull : formatCount;
+
+    const metrics: MetricItem[] = [
+      ...(m.viewCount != null
+        ? [{ value: `${countFmt(m.viewCount)} ${m.viewCount === 1 ? "view" : "views"}`, title: `${formatFull(m.viewCount)} views` }]
+        : []),
+      ...(created ? [{ time: created }] : publishedText ? [{ label: publishedText }] : []),
+      ...(liked || m.likeCount != null
+        ? [{
+            icon: "thumbs-up" as const,
+            value: m.likeCount || undefined,
+            label: liked ? "Liked" : "Likes",
+            tone: liked ? ("red" as const) : undefined,
+            active: liked || undefined,
+          }]
+        : []),
+    ];
+
+    const channel = b.creator?.name ?? b.author ?? m.channelHandle;
+    const titleBlock = b.title ? { kind: "title" as const, text: b.title, tone: m.unavailable ? ("muted" as const) : undefined } : undefined;
+
+    if (!detail) {
+      return {
+        layout: "media-aside",
+        blocks: blocks(
+          {
+            kind: "media",
+            items: [{ type: "image", src, aspect: 16 / 9, fit: "cover", badge }],
+          },
+          titleBlock,
+          channel && { kind: "text", content: channel, tone: "muted" },
+          metrics.length > 0 && { kind: "metrics", items: metrics },
+        ),
+      };
+    }
+
+    const mediaBlock = video?.path
+      ? { kind: "media" as const, items: [{ type: "video" as const, src: mediaSrc(video), poster: src, aspect: 16 / 9 }] }
+      : {
+          kind: "media" as const,
+          items: [
+            {
+              type: playable ? ("video" as const) : ("image" as const),
+              src: playable ? undefined : src,
+              poster: playable ? src : undefined,
+              playAttachment: playable ? videoIdx : undefined,
+              url: b.url,
+              aspect: 16 / 9,
+              fit: "cover" as const,
+              badge,
+            },
+          ],
+        };
+
+    return {
+      blocks: blocks(
+        mediaBlock,
+        titleBlock,
+        channel && {
+          kind: "header",
+          author: {
+            name: channel,
+            url: b.creator?.url ?? m.channelUrl,
+            avatar: b.creator?.avatar ?? m.channelAvatar,
+          },
+          subtitle: m.subscribersText,
+        },
+        metrics.length > 0 && { kind: "metrics", items: metrics },
+        b.text && { kind: "text", content: linkedRuns(b.text) },
+      ),
     };
   },
-} satisfies Plugin;
+});

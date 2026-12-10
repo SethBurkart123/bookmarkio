@@ -1,4 +1,3 @@
-import { PluginMarkup } from "./plugin-markup";
 import { AppWindowIcon, ArrowUpIcon, ArrowUpRightIcon, BookOpenIcon, FileUpIcon, LinkIcon, NotebookPenIcon, PlugIcon, SearchIcon, TagIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useContext, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { Account, Api, Bookmark, BulkEdit, Facets, RenderedBookmark } from "../src/contracts.ts";
@@ -10,6 +9,7 @@ import { Detail, IconButton } from "./detail.tsx";
 import { importBookmarks } from "./integrations.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { BookmarkGrid } from "./grid.tsx";
+import { endsWithMetrics, PluginView } from "./plugin-view.tsx";
 import { runtime } from "./runtime.ts";
 import { FilterBar } from "./filterbar.tsx";
 import { BookmarkTable } from "./table.tsx";
@@ -667,13 +667,14 @@ const Row = memo(function Row({ b, position, selected, picked, marks, platform, 
         className="absolute start-3 top-5 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 data-checked:opacity-100"
       />
       {/* The actions sit at the card's bottom-right on a 28 px line the card leaves free: its metrics line (which reserves
-          --row-actions), or the space beside a short last line. Only a card that ends in a picture gets a line added for them. */}
-      <div className="relative has-[>.plugin-body>article>:last-child:is(.media,img,video,[class$=-image])]:pb-7">
+          --row-actions). A card that ends in anything else gets a line added for them. */}
+      <div className={cn("relative", !endsWithMetrics(b.view) && "pb-7")}>
         {/* Clamped here, whatever the plugin renders; a fade marks the cut. */}
-        <PluginMarkup data-plugin={b.plugin}
-          data-view="card"
-          className="plugin-body max-h-200 overflow-clip data-clamped:[mask-image:linear-gradient(#000_calc(100%-3rem),transparent)]"
-          html={b.html} />
+        <PluginView
+          bookmark={b}
+          mode="card"
+          className="max-h-200 overflow-clip data-clamped:[mask-image:linear-gradient(#000_calc(100%-3rem),transparent)]"
+        />
         <div className="absolute -end-1.5 bottom-0 flex h-7 items-center">
           <TooltipGroup>
             <TagPicker

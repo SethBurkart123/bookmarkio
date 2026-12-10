@@ -1,8 +1,9 @@
-import type { Access, Media, SearchIndex } from "./contracts";
-import { merge, readHandoff } from "./links";
+import type { Access, EnrichContext, Media, SearchIndex } from "./contracts";
+import { merge, normalizeItem, readHandoff } from "./links";
 import { readPdf, savedPdf } from "./media/pdf";
 import { capturePreview, quickLook } from "./media/preview";
 import { loadPlugins } from "./plugins";
+import { createPublicContext } from "./sdk";
 import { store, subscribe } from "./store";
 
 const PAUSE_MS = 2_000;
@@ -28,7 +29,7 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
 
   async function drain() {
     try {
-      const plugins = new Map((await loadPlugins()).map(p => [p.id, p]));
+      const plugins = new Map((await loadPlugins()).map((p) => [p.id, p]));
       while (todo.size) {
         const id = first && todo.has(first) ? first : todo.values().next().value!;
         todo.delete(id);
@@ -51,16 +52,30 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
             const item = await readHandoff(b, plugin);
             const now = store.bookmark(id);
             if (!now?.needsPageRead) continue;
-            const next = item ? merge(now, { ...item, partial: now.partial }) : { ...now, needsPageRead: undefined };
+            const next = item ? merge(now, { ...item, partial: now.partial }, plugin) : { ...now, needsPageRead: undefined };
             store.saveBookmark(next);
-            if (next.attachments.some(a => !a.path)) void media?.save(next);
+            if (next.attachments.some((a) => !a.path)) void media?.save(next);
             await index.upsert(next);
           } else {
-            const patch = pdf ? { pdf: await readPdf(pdf) } : await plugin.enrich!(b, () => b.plugin === "files" ? quickLook(b) : capturePreview(access, b));
+            const targetUrl = URL.parse(b.url) ?? new URL("https://localhost");
+            const pub = createPublicContext(targetUrl, async () => ({ url: b.url, title: b.title ?? targetUrl.hostname, siteName: targetUrl.hostname }));
+            const ctx: EnrichContext = {
+              fetch: pub.fetch,
+              json: pub.json,
+              text: pub.text,
+              screenshot: () => capturePreview(access, b),
+              quickLook: () => quickLook(b),
+            };
+            const patch = pdf ? { pdf: await readPdf(pdf) } : await plugin.enrich!(b, ctx);
             if (!patch) continue;
             const now = store.bookmark(id);
             if (now && (!pdf || savedPdf(now) === pdf)) {
-              const next = { ...now, ...patch, meta: { ...now.meta, ...patch.meta } };
+              const next = {
+                ...now,
+                ...patch,
+                ...(patch.creator && !patch.author ? { author: patch.creator.name } : {}),
+                meta: { ...now.meta, ...patch.meta },
+              };
               store.saveBookmark(next);
               await index.upsert(next);
             }
@@ -88,16 +103,16 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
     }
   }
 
-  prioritize = id => { first = id; add(id); };
+  prioritize = (id) => { first = id; add(id); };
   const legacy = !store.setting("handoffReadsMarked", false);
   const backfill = !store.setting("webPreviewsMarked", false);
   if (backfill || legacy) for (const b of store.bookmarks()) {
-    const needsPreview = backfill && b.plugin === "web" && !b.attachments.some(a => a.type === "image");
-    if (needsPreview || legacy && !b.collections.length && store.memberships(b.id).some(m => m.plugin !== b.plugin || m.collection === "Imported"))
+    const needsPreview = backfill && b.plugin === "web" && !b.attachments.some((a) => a.type === "image");
+    if (needsPreview || legacy && !b.collections.length && store.memberships(b.id).some((m) => m.plugin !== b.plugin || m.collection === "Imported"))
       store.saveBookmark({ ...b, needsPageRead: true });
   }
   for (const id of store.bookmarkIds()) add(id);
   if (backfill) store.setSetting("webPreviewsMarked", true);
   if (legacy) store.setSetting("handoffReadsMarked", true);
-  subscribe(e => e.type === "bookmark" && add(e.id));
+  subscribe((e) => e.type === "bookmark" && add(e.id));
 }

@@ -306,11 +306,11 @@ export const store = {
     return db.query<Doc, SQLQueryBindings[]>(sql).all(...params, q.limit ?? -1, q.offset ?? 0).map(toBookmark); // LIMIT -1 means no limit
   },
 
-  /** Distinct (plugin, author) pairs whose author contains q, most saved first, with a face from where plugins keep one. */
+  /** Distinct (plugin, author) pairs whose author contains q, most saved first, with a face from creator.avatar or legacy meta fields. */
   creators(q = "", limit = 8): { plugin: string; author: string; count: number; avatar: string | null }[] {
     return db
       .query<{ plugin: string; author: string; count: number; avatar: string | null }, [string, number]>(`SELECT plugin, json_extract(doc, '$.author') AS author, count(*) AS count,
-        max(coalesce(json_extract(doc, '$.meta.author.avatar'), json_extract(doc, '$.meta.avatar'), json_extract(doc, '$.meta.channelAvatar'))) AS avatar
+        max(coalesce(json_extract(doc, '$.creator.avatar'), json_extract(doc, '$.meta.author.avatar'), json_extract(doc, '$.meta.avatar'), json_extract(doc, '$.meta.channelAvatar'), json_extract(doc, '$.meta.authorAvatar'))) AS avatar
         FROM bookmarks WHERE author <> '' AND author LIKE ? ESCAPE '\\' GROUP BY plugin, author ORDER BY count DESC, author LIMIT ?`)
       .all(containing(q), limit);
   },

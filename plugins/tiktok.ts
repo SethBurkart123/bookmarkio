@@ -1,24 +1,54 @@
 import { parseHTML } from "linkedom";
-import { html, mediaSrc, type Item, type LinkMeta, type Plugin } from "../src/contracts";
-import { fetchPublic } from "../src/outbound";
-import { verified, verifiedCss } from "./shared/verified";
+import { blocks, definePlugin, mediaSrc, type Attachment, type Author, type PublicContext, type TextRun } from "bookmarkio";
 
-export type Meta = { kind: "video" | "photo"; name?: string; handle?: string; authorAvatar?: string; authorVerified?: boolean };
+export type Meta = {
+  kind: "video" | "photo";
+  name?: string;
+  handle?: string;
+  authorAvatar?: string;
+  authorVerified?: boolean;
+};
 
-type OEmbed = { title?: string; author_name?: string; author_unique_id?: string; thumbnail_url?: string };
-type Hydration = { __DEFAULT_SCOPE__?: { "webapp.video-detail"?: { itemInfo?: { itemStruct?: {
-  id?: string; author?: { nickname?: string; uniqueId?: string; avatarThumb?: string; verified?: boolean };
-} } } } };
+type OEmbed = {
+  title?: string;
+  author_name?: string;
+  author_url?: string;
+  author_unique_id?: string;
+  thumbnail_url?: string;
+  thumbnail_width?: number;
+  thumbnail_height?: number;
+};
+
+type Hydration = {
+  __DEFAULT_SCOPE__?: {
+    "webapp.video-detail"?: {
+      itemInfo?: {
+        itemStruct?: {
+          id?: string;
+          author?: { nickname?: string; uniqueId?: string; avatarThumb?: string; verified?: boolean };
+        };
+      };
+    };
+  };
+};
 
 const POST = /^\/@([\w.-]+)\/(video|photo)\/(\d+)/;
 const TAG = /(#[\p{L}\p{N}_]+)/u;
-const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const get = (url: string, method = "GET") => fetchPublic(url, { method, headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8_000) });
 
-async function readAuthor(href: string, id: string) {
-  const response = await get(href);
-  if (!response.ok) return;
-  const { document } = parseHTML(await response.text());
+function classify(url: URL) {
+  const host = url.hostname.replace(/^(www|m)\./, "");
+  if (host === "vm.tiktok.com" || host === "vt.tiktok.com" || (host === "tiktok.com" && /^\/t\/\w+/.test(url.pathname))) {
+    return { short: true as const };
+  }
+  if (host === "tiktok.com") {
+    const [, user, kind, id] = url.pathname.match(POST) ?? [];
+    if (id) return { short: false as const, user: user!, kind: kind as Meta["kind"], id };
+  }
+}
+
+async function readAuthor(ctx: PublicContext, href: string, id: string) {
+  const htmlText = await ctx.text(href);
+  const { document } = parseHTML(htmlText);
   const source = document.getElementById("__UNIVERSAL_DATA_FOR_REHYDRATION__")?.textContent;
   if (!source) return;
   const data: Hydration = JSON.parse(source);
@@ -26,82 +56,117 @@ async function readAuthor(href: string, id: string) {
   if (post?.id === id) return post.author;
 }
 
-const fromPage = (page: LinkMeta): Item => ({
-  externalId: page.url,
-  url: page.url,
-  title: page.title,
-  text: page.description ?? "",
-  attachments: page.image ? [{ type: "image", url: page.image }] : [],
-  meta: { kind: "video" } satisfies Meta,
-});
-
-const caption = (text: string) =>
-  text.split(TAG).map((s, i) => (i % 2 ? html`<a class="tiktok-tag" href="https://www.tiktok.com/tag/${encodeURIComponent(s.slice(1))}">${s}</a>` : s));
+const captionRuns = (text: string): TextRun[] =>
+  text.split(TAG).map((s, i) =>
+    i % 2 ? { text: s, url: `https://www.tiktok.com/tag/${encodeURIComponent(s.slice(1))}`, tone: "muted" as const } : s,
+  );
 
 /** A TikTok video or photo post from its public oEmbed: caption, author and poster. Nothing to sign in to or sync. */
-export default {
+export default definePlugin<Meta>({
   id: "tiktok",
   name: "TikTok",
   site: "https://www.tiktok.com",
-  async fromUrl(url, page) {
-    const host = url.hostname.replace(/^(www|m)\./, "");
-    const short = host === "vm.tiktok.com" || host === "vt.tiktok.com" || (host === "tiktok.com" && /^\/t\/\w+/.test(url.pathname));
-    if (!short && !(host === "tiktok.com" && POST.test(url.pathname))) return;
-    const target = short ? await get(url.href, "HEAD").then((r) => new URL(r.url), () => undefined) : url;
+  match(url) {
+    const c = classify(url);
+    if (!c) return;
+    return c.short ? true : { externalId: c.id, url: `https://www.tiktok.com/@${c.user}/${c.kind}/${c.id}` };
+  },
+  async read(url, ctx) {
+    const c = classify(url);
+    if (!c) return;
+    const target = c.short ? await ctx.fetch(url.href, { method: "HEAD" }).then((r) => new URL(r.url), () => undefined) : url;
     const [, user, kind, id] = target?.pathname.match(POST) ?? [];
-    if (!id) return fromPage(page);
+    if (!id) return ctx.fallback<Meta>({ site: { name: "TikTok" }, meta: { kind: "video" } });
     const href = `https://www.tiktok.com/@${user}/${kind}/${id}`;
     const [o, author] = await Promise.all([
-      get(`https://www.tiktok.com/oembed?url=${encodeURIComponent(href)}`).then((r) => r.json() as Promise<OEmbed>).catch(() => ({}) as OEmbed),
-      readAuthor(href, id).catch(() => undefined),
+      ctx.json<OEmbed>(`https://www.tiktok.com/oembed?url=${encodeURIComponent(href)}`).catch(() => ({}) as OEmbed),
+      readAuthor(ctx, href, id).catch(() => undefined),
     ]);
+    const page = !o.title || !o.thumbnail_url ? await ctx.page().catch(() => undefined) : undefined;
     const name = author?.nickname || o.author_name;
-    const poster = o.thumbnail_url ?? page.image;
+    const handle = author?.uniqueId || o.author_unique_id || user;
+    const avatar = author?.avatarThumb && /^https:\/\//i.test(author.avatarThumb) ? author.avatarThumb : undefined;
+    const verified = typeof author?.verified === "boolean" ? author.verified : undefined;
+    const poster = o.thumbnail_url ?? page?.image;
+    const width = o.thumbnail_width ?? 540;
+    const height = o.thumbnail_height ?? 960;
+    const attachments: Attachment[] = [
+      ...(poster ? [{ type: "image" as const, url: poster, width, height }] : []),
+      ...(kind === "video" ? [{ type: "video" as const, url: href, width, height, poster }] : []),
+    ];
     return {
       externalId: id,
       url: href,
-      text: o.title ?? page.description ?? "",
+      text: o.title ?? page?.description ?? "",
       author: name || user,
+      creator: {
+        name: name || handle || user!,
+        handle,
+        url: o.author_url ?? (handle ? `https://www.tiktok.com/@${handle}` : undefined),
+        avatar,
+        verified,
+      },
+      site: { name: "TikTok" },
       createdAt: new Date(Number(BigInt(id) >> 32n) * 1000).toISOString(), // the id's top 32 bits are its Unix time
-      attachments: [...poster ? [{ type: "image" as const, url: poster }] : [], ...kind === "video" ? [{ type: "video" as const, url: href }] : []],
-      meta: { kind: kind as Meta["kind"], name, handle: author?.uniqueId || o.author_unique_id || user,
-        ...author?.avatarThumb && /^https:\/\//i.test(author.avatarThumb) && { authorAvatar: author.avatarThumb },
-        ...typeof author?.verified === "boolean" && { authorVerified: author.verified } } satisfies Meta,
+      attachments,
+      meta: {
+        kind: kind as Meta["kind"],
+        name,
+        handle,
+        ...(avatar && { authorAvatar: avatar }),
+        ...(verified !== undefined && { authorVerified: verified }),
+      },
     };
   },
-  css: `${verifiedCss}
-.tiktok > * + * { margin-top: 8px; }
-.tiktok-author { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tiktok-author > .avatar { margin-right: 4px; }
-.tiktok-name { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
-.tiktok-author > *, .tiktok-name > b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.tiktok-author > .meta { flex: 1; }
-.plugin-body[data-view="card"] .tiktok-caption { -webkit-line-clamp: 3; }
-.plugin-body .tiktok-tag { color: var(--muted-foreground); }
-.tiktok-poster { position: relative; display: block; width: 180px; max-width: 100%; aspect-ratio: 9 / 16; overflow: hidden; border-radius: 12px; background: var(--muted); }
-.plugin-body[data-view="detail"] .tiktok-poster { width: 320px; }
-.plugin-body a.tiktok-poster img { height: 100%; max-height: none; }
-.plugin-body .tiktok-poster .tiktok-play { position: absolute; inset: 0; margin: auto; width: 44px; height: 44px; padding: 12px 10px 12px 14px; border-radius: 9999px; background: rgb(0 0 0 / 0.5); color: #fff; fill: currentColor; stroke: none; }
-`,
   render(b, view) {
-    const m = b.meta as Meta;
+    const m = b.meta;
     const poster = b.attachments.find((a) => a.type === "image");
     const detail = view === "detail";
     const index = b.attachments.findIndex((a) => a.type === "video");
-    const video = b.attachments[index];
-    return html`<article class="tiktok">
-      <header class="tiktok-author">
-        ${m.authorAvatar && html`<img class="avatar" src="${m.authorAvatar}" alt="" width="36" height="36" loading="lazy" />`}
-        ${m.name && html`<span class="tiktok-name"><b dir="auto">${m.name}</b>${m.authorVerified && verified}</span>`}${m.handle && html`<span class="meta">@${m.handle}</span>`}
-        ${view === "detail" && b.createdAt && html`<time class="meta" datetime="${b.createdAt}">${day.format(new Date(b.createdAt))}</time>`}
-      </header>
-      ${b.text && html`<p class="text tiktok-caption" dir="auto">${caption(b.text)}</p>`}
-      ${detail && video?.path
-        ? html`<video class="tiktok-poster" src="${mediaSrc(video)}" poster="${poster ? mediaSrc(poster) : undefined}" width="540" height="960" style="height: auto" controls preload="none"></video>`
-        : (poster || video) && html`<a class="tiktok-poster" href="${b.url}" data-play="${detail && index >= 0 ? String(index) : undefined}" aria-label="${detail && index >= 0 ? "Download and play TikTok video" : "Open on TikTok"}">
-        ${poster && html`<img src="${mediaSrc(poster)}" alt="" width="540" height="960" loading="lazy" />`}
-        ${m.kind === "video" && html`<svg class="icon tiktok-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l14 9-14 9z" /></svg>`}
-      </a>`}
-    </article>`;
+    const video = index >= 0 ? b.attachments[index] : undefined;
+    const author: Author | undefined = b.creator ?? (m.name || m.handle || b.author
+      ? {
+          name: m.name || b.author || m.handle!,
+          handle: m.handle,
+          avatar: m.authorAvatar,
+          verified: m.authorVerified,
+          url: m.handle ? `https://www.tiktok.com/@${m.handle}` : undefined,
+        }
+      : undefined);
+    const isVideo = m.kind === "video" || !!video;
+    return {
+      blocks: blocks(
+        (author || (detail && b.createdAt)) && {
+          kind: "header",
+          author,
+          time: detail ? b.createdAt : undefined,
+        },
+        b.text && { kind: "text", content: captionRuns(b.text), clamp: view === "card" ? 3 : undefined },
+        (poster || video) && {
+          kind: "media",
+          items: [
+            isVideo
+              ? {
+                  type: "video",
+                  src: detail && video?.path ? mediaSrc(video) : undefined,
+                  poster: poster ? mediaSrc(poster) : video?.poster,
+                  playAttachment: detail && video?.path ? undefined : detail && index >= 0 ? index : "",
+                  url: b.url,
+                  width: video?.width ?? poster?.width ?? 540,
+                  height: video?.height ?? poster?.height ?? 960,
+                  portrait: true,
+                }
+              : {
+                  type: "image",
+                  src: mediaSrc(poster!),
+                  width: poster!.width ?? 540,
+                  height: poster!.height ?? 960,
+                  portrait: true,
+                  url: b.url,
+                },
+          ],
+        },
+      ),
+    };
   },
-} satisfies Plugin;
+});

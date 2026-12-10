@@ -133,8 +133,9 @@ test("preview renders what a link would be saved as and stores nothing", async (
     collections: ["Added"],
     tags: [],
   });
-  expect(b.html).toContain('class="web-detail"');
+  expect(b.html).toContain('class="bmk-view"');
   expect(b.html).toContain("Fixture &amp; Article");
+  expect(b.view?.blocks.some((blk) => blk.kind === "title" && blk.text === "Fixture & Article")).toBe(true);
   expect(store.has(b.id)).toBe(false);
 });
 
@@ -172,7 +173,7 @@ test("a plugin that owns the link takes it, under its account, merging with the 
   store.saveBookmark({ id: "tube-acc:abc", accountId: "tube-acc", plugin: "tube", externalId: "abc", url: "https://tube.test/watch?v=abc", text: "", savedAt: "2026-01-01T00:00:00Z", attachments: [], meta: {}, collections: ["Liked"], tags: ["music"] });
   const { body } = await json(await post("/api/bookmarks", { url: at("/watch?v=abc"), tags: ["new"] }));
   expect(body).toMatchObject({ id: "tube-acc:abc", plugin: "tube", collections: ["Liked", "Added"], tags: ["music", "new"] });
-  expect((await json(await post("/api/bookmarks/preview", { url: at("/watch?v=xyz") }))).body).toMatchObject({ id: "tube-acc:xyz", title: "Tube video", html: '<p class="tube">Tube video</p>' });
+  expect((await json(await post("/api/bookmarks/preview", { url: at("/watch?v=xyz") }))).body).toMatchObject({ id: "tube-acc:xyz", title: "Tube video", html: '<article class="bmk-view"><p class="tube">Tube video</p></article>' });
   store.deleteAccount("tube-acc");
 }, 60_000);
 
@@ -274,7 +275,7 @@ test("a pasted link a plugin can fetch is read through its account, never from t
   requested.length = 0;
 
   const preview = (await json(await post("/api/bookmarks/preview", { url: at("/post/2") }))).body;
-  expect(preview).toMatchObject({ id: "post-acc:2", accountId: "post-acc", plugin: "post", text: "a fresh post", collections: ["Added"], html: '<p class="post">a fresh post</p>' });
+  expect(preview).toMatchObject({ id: "post-acc:2", accountId: "post-acc", plugin: "post", text: "a fresh post", collections: ["Added"], html: '<article class="bmk-view"><p class="post">a fresh post</p></article>' });
   expect(store.has("post-acc:2")).toBe(false);
 
   await post("/api/bookmarks/preview", { url: at("/post/1") });
@@ -327,7 +328,7 @@ test("refresh merges the fresh read, clears partial, and keeps tags, note, colle
 
   expect(status).toBe(200);
   expect(body).toMatchObject({ id: "post-acc:4", title: "Thread", text: "zebra walrus thread", note: "mine", tags: ["keep"], collections: ["Likes"], savedAt: "2026-01-01T00:00:00.000Z", attachments: [image] });
-  expect(body.html).toBe('<p class="post">zebra walrus thread</p>');
+  expect(body.html).toBe('<article class="bmk-view"><p class="post">zebra walrus thread</p></article>');
   expect(store.bookmark("post-acc:4")).toMatchObject({ text: "zebra walrus thread", attachments: [image] });
   expect(store.bookmark("post-acc:4")?.partial).toBeUndefined();
   expect(events).toContainEqual({ type: "bookmark", id: "post-acc:4", accountId: "post-acc" });

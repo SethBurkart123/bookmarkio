@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import bluesky, { type Meta } from "../plugins/bluesky";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 const DID = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER = "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb";
@@ -44,7 +45,7 @@ globalThis.fetch = (async (input: string | URL) => {
 afterAll(() => void (globalThis.fetch = realFetch));
 beforeEach(() => { requests.length = 0; fail = false; });
 
-const claim = (href: string) => bluesky.fromUrl(new URL(href), { ...PAGE, url: href });
+const claim = (href: string) => readPlugin(bluesky, href, { ...PAGE, url: href });
 
 test("a handle link resolves the DID, then reads the thread with parents, the self-thread, quote and facets", async () => {
   const item = (await claim("https://bsky.app/profile/alice.test/post/3focal"))!;
@@ -52,7 +53,11 @@ test("a handle link resolves the DID, then reads the thread with parents, the se
   expect(item.externalId).toBe(`at://${DID}/app.bsky.feed.post/3focal`);
   expect(item.url).toBe("https://bsky.app/profile/alice.test/post/3focal");
   expect(item.author).toBe("Alice (@alice.test)");
-  expect(item.attachments).toEqual([{ type: "image", url: "https://cdn.bsky.app/f/1" }, { type: "image", url: "https://video.bsky.app/thumb.jpg" }, { type: "video", url: "https://bsky.app/profile/bob.test/post/3quoted" }]);
+  expect(item.attachments).toMatchObject([
+    { type: "image", url: "https://cdn.bsky.app/f/1", width: 4, height: 3, alt: "a cat" },
+    { type: "image", url: "https://video.bsky.app/thumb.jpg", width: 9, height: 16 },
+    { type: "video", url: "https://bsky.app/profile/bob.test/post/3quoted", poster: "https://video.bsky.app/thumb.jpg", width: 9, height: 16 },
+  ]);
   const m = item.meta as Meta;
   expect(m.entities).toEqual([
     { start: 6, end: 17, kind: "link", url: "https://example.com/" },
@@ -77,8 +82,10 @@ test("a DID link skips the handle lookup", async () => {
 });
 
 test("other links pass without a request", async () => {
-  for (const href of ["https://example.com/profile/a/post/b", "https://bsky.app/profile/alice.test", "https://x.com/a/status/1"])
+  for (const href of ["https://example.com/profile/a/post/b", "https://bsky.app/profile/alice.test", "https://x.com/a/status/1"]) {
+    expect(bluesky.match?.(new URL(href))).toBeFalsy();
     expect(await claim(href)).toBeUndefined();
+  }
   expect(requests).toEqual([]);
 });
 
@@ -94,9 +101,10 @@ test("render escapes hostile text in both views", async () => {
   const item = (await claim("https://bsky.app/profile/alice.test/post/3focal"))!;
   const evil = '<img src=x onerror="alert(1)">';
   const meta = { ...(item.meta as Meta), text: evil, entities: [], author: { name: evil, handle: "alice.test", verified: false } };
-  const b: Bookmark = { ...item, id: "a:1", accountId: "a", plugin: "bluesky", savedAt: "2026-01-03T00:00:00Z", attachments: item.attachments!, meta, collections: [], tags: [] };
+  const b: Bookmark<Meta> = { ...item, id: "a:1", accountId: "a", plugin: "bluesky", savedAt: "2026-01-03T00:00:00Z", attachments: item.attachments!, meta, collections: [], tags: [] };
   for (const v of ["card", "detail"] as const) {
-    const out = bluesky.render!(b, v).value;
+    expect(renderView(bluesky, b, v).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(bluesky, b, v);
     expect(out).not.toContain("<img src=x");
     expect(out).toContain("&lt;img src=x onerror=");
     if (v === "detail") {

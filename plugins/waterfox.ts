@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("waterfox", "Waterfox", "https://www.waterfox.net/", "firefox", "Waterfox");
+export default defineBrowserPlugin("waterfox", "Waterfox", "https://www.waterfox.net/", "firefox", "Waterfox");

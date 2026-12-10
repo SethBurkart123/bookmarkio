@@ -1,3 +1,3 @@
-import { localBookmarks } from "./shared/local-bookmarks";
+import { defineBrowserPlugin } from "bookmarkio";
 
-export default localBookmarks("firefox", "Firefox", "https://www.mozilla.org/firefox/", "firefox", "Firefox");
+export default defineBrowserPlugin("firefox", "Firefox", "https://www.mozilla.org/firefox/", "firefox", "Firefox");

@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import type { Bookmark, LinkMeta } from "../src/contracts";
 import { outbound } from "../src/outbound";
 import npm, { type Meta } from "../plugins/npm";
+import { readPlugin, renderHtml, renderView } from "./plugin-helper";
 
 // Shapes copied from registry.npmjs.org/<name> and api.npmjs.org/downloads; content invented.
 const packument = (name: string) => ({
@@ -51,7 +52,7 @@ afterAll(() => {
 });
 
 const page: LinkMeta = { url: "", title: "Page title", siteName: "npm", description: "Page description" };
-const claim = (href: string) => npm.fromUrl(new URL(href), page);
+const claim = (href: string) => readPlugin(npm, href, page);
 
 test.each([
   ["https://www.npmjs.com/package/teacup", "teacup", "https://registry.npmjs.org/teacup"],
@@ -72,14 +73,16 @@ test.each([
     downloads: 123456,
     repository: "https://github.com/example/teacup",
     homepage: "https://github.com/example/teacup#readme",
-    keywords: ["teacup", "fold"],
+    tags: ["teacup", "fold"],
   } satisfies Meta);
 });
 
 test("other links pass without a request", async () => {
   requested.length = 0;
-  for (const href of ["https://example.com/package/teacup", "https://www.npmjs.com/search?q=teacup", "https://www.npmjs.com/~ada", "https://notnpmjs.com/package/teacup"])
+  for (const href of ["https://example.com/package/teacup", "https://www.npmjs.com/search?q=teacup", "https://www.npmjs.com/~ada", "https://notnpmjs.com/package/teacup"]) {
+    expect(npm.match?.(new URL(href))).toBeFalsy();
     expect(await claim(href)).toBeUndefined();
+  }
   expect(requested).toEqual([]);
 });
 
@@ -92,10 +95,11 @@ test("a failing API falls back to the page", async () => {
 
 test("render escapes hostile text", () => {
   const hostile = '<img src=x onerror="alert(1)">';
-  const meta: Meta = { name: hostile, version: hostile, description: hostile, license: hostile, keywords: [hostile], readme: [{ text: hostile }, { code: true, text: hostile }] };
-  const b: Bookmark = { id: "a:1", accountId: "a", plugin: "npm", externalId: "1", url: "https://www.npmjs.com/package/x", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
+  const meta: Meta = { name: hostile, version: hostile, description: hostile, license: hostile, tags: [hostile], readme: [{ text: hostile }, { code: true, text: hostile }] };
+  const b: Bookmark<Meta> = { id: "a:1", accountId: "a", plugin: "npm", externalId: "1", url: "https://www.npmjs.com/package/x", title: hostile, text: "", savedAt: "", attachments: [], meta, collections: [], tags: [] };
   for (const view of ["card", "detail"] as const) {
-    const out = String(npm.render(b, view));
+    expect(renderView(npm, b, view).blocks.length).toBeGreaterThan(0);
+    const out = renderHtml(npm, b, view);
     expect(out).not.toContain("<img");
     expect(out).toContain("&lt;img");
   }

@@ -1,36 +1,48 @@
-import { html, mediaSrc, type Item, type LinkMeta, type Plugin } from "../src/contracts";
-import { fetchPublic } from "../src/outbound";
+import { blocks, definePlugin, mediaSrc, type MetricItem } from "bookmarkio";
 
 export type Meta = { authorUrl?: string; width?: number; height?: number; license?: string };
 
-type OEmbed = { title?: string; author_name?: string; author_url?: string; url?: string; width?: number | string; height?: number | string; license?: string; web_page?: string };
+type OEmbed = {
+  title?: string;
+  author_name?: string;
+  author_url?: string;
+  url?: string;
+  width?: number | string;
+  height?: number | string;
+  license?: string;
+  web_page?: string;
+};
 
 const PHOTO = /^\/photos\/[^/]+\/(\d+)/;
 
-const fromPage = (page: LinkMeta): Item => ({
-  externalId: page.url,
-  url: page.url,
-  title: page.title,
-  text: page.description ?? "",
-  attachments: page.image ? [{ type: "image", url: page.image }] : [],
-  meta: {} satisfies Meta,
-});
+function matchInfo(url: URL) {
+  const host = url.hostname.replace(/^(www|m)\./, "");
+  const id = host === "flickr.com" ? url.pathname.match(PHOTO)?.[1] : undefined;
+  if (id) return { id, short: false as const };
+  if (host === "flic.kr" && /^\/p\/\w+/.test(url.pathname)) return { id: undefined, short: true as const };
+}
 
 /** A Flickr photo from its public oEmbed: the photo, title, photographer and licence. */
-export default {
+export default definePlugin<Meta>({
   id: "flickr",
   name: "Flickr",
   site: "https://www.flickr.com",
-  async fromUrl(url, page) {
-    const host = url.hostname.replace(/^(www|m)\./, "");
-    const id = host === "flickr.com" ? url.pathname.match(PHOTO)?.[1] : undefined;
-    if (!id && !(host === "flic.kr" && /^\/p\/\w+/.test(url.pathname))) return;
-    const o = await fetchPublic(`https://www.flickr.com/services/oembed/?format=json&url=${encodeURIComponent(url.href)}`, {
-      headers: { "User-Agent": "bookmarkest" },
-      signal: AbortSignal.timeout(8_000),
-    }).then((r) => (r.ok ? (r.json() as Promise<OEmbed>) : undefined), () => undefined);
-    const photoId = id ?? o?.web_page?.match(/\/photos\/[^/]+\/(\d+)/)?.[1];
-    if (!o?.url || !photoId) return fromPage(page);
+  match(url) {
+    const m = matchInfo(url);
+    if (!m) return;
+    return m.id ? { externalId: m.id, url: `https://www.flickr.com${url.pathname}` } : true;
+  },
+  async read(url, ctx) {
+    const m = matchInfo(url);
+    if (!m) return;
+    const o = await ctx
+      .json<OEmbed>(`https://www.flickr.com/services/oembed/?format=json&url=${encodeURIComponent(url.href)}`)
+      .catch(() => undefined);
+    const webPath = o?.web_page ? URL.parse(o.web_page)?.pathname : undefined;
+    const photoId = m.id ?? webPath?.match(PHOTO)?.[1];
+    if (!o?.url || !photoId) {
+      return ctx.fallback<Meta>({ site: { name: "Flickr" }, meta: {} });
+    }
     const width = Number(o.width) || undefined;
     const height = Number(o.height) || undefined;
     return {
@@ -39,30 +51,38 @@ export default {
       title: o.title,
       text: o.title ?? "",
       author: o.author_name,
-      attachments: [{ type: "image", url: o.url }],
-      meta: { authorUrl: o.author_url, width, height, license: o.license } satisfies Meta,
+      creator: o.author_name ? { name: o.author_name, url: o.author_url } : undefined,
+      site: { name: "Flickr" },
+      attachments: [{ type: "image", url: o.url, width, height, alt: o.title }],
+      meta: { authorUrl: o.author_url, width, height, license: o.license },
     };
   },
-  css: `
-.flickr > * + * { margin-top: 8px; }
-.flickr-photo { display: block; overflow: hidden; border-radius: 8px; background: var(--muted); }
-.plugin-body[data-view="card"] .flickr-photo { max-width: 320px; }
-.plugin-body a.flickr-photo img { width: 100%; height: 100%; max-height: none; object-fit: cover; }
-.flickr-by { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.flickr-by > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-`,
   render(b) {
-    const m = b.meta as Meta;
+    const m = b.meta;
     const photo = b.attachments.find((a) => a.type === "image");
-    return html`<article class="flickr">
-      ${photo && html`<a class="flickr-photo" href="${b.url}" aria-label="Open on Flickr" style="aspect-ratio: ${m.width && m.height ? `${m.width} / ${m.height}` : "4 / 3"}">
-        <img src="${mediaSrc(photo)}" alt="${b.title ?? ""}" loading="lazy" />
-      </a>`}
-      ${b.title && html`<b class="text" dir="auto">${b.title}</b>`}
-      <p class="flickr-by">
-        ${b.author && (m.authorUrl ? html`<a href="${m.authorUrl}">${b.author}</a>` : html`<span>${b.author}</span>`)}
-        ${m.license && html`<span class="meta" title="${m.license}">${m.license}</span>`}
-      </p>
-    </article>`;
+    const width = photo?.width ?? m.width;
+    const height = photo?.height ?? m.height;
+    const metrics: MetricItem[] = [
+      ...(b.author ? [{ icon: "camera" as const, label: b.author, url: b.creator?.url ?? m.authorUrl }] : []),
+      ...(m.license ? [{ icon: "license" as const, label: m.license }] : []),
+    ];
+    return {
+      blocks: blocks(
+        photo && {
+          kind: "media",
+          items: [{
+            type: "image",
+            src: mediaSrc(photo),
+            width,
+            height,
+            aspect: width && height ? width / height : 4 / 3,
+            alt: photo.alt ?? b.title ?? "",
+            url: b.url,
+          }],
+        },
+        b.title && { kind: "title", text: b.title },
+        metrics.length > 0 && { kind: "metrics", items: metrics },
+      ),
+    };
   },
-} satisfies Plugin;
+});

@@ -1,6 +1,31 @@
-import type { PluginNode } from "./plugin-ui";
-export { nodes, label, type PluginNode } from "./plugin-ui";
 import type { Page as BrowserPage } from "playwright-core";
+import type { z } from "zod";
+import { Html, html } from "./html";
+import type { Author, IconName, SerializedView, View } from "./view";
+export { Html, html } from "./html";
+export {
+  blocks,
+  ICONS,
+  iconSvg,
+  linksToImage,
+  normalizeView,
+  serializeView,
+  type ActionItem,
+  type Author,
+  type Block,
+  type ChipItem,
+  type CommentNode,
+  type FactItem,
+  type IconName,
+  type MediaItem,
+  type MetricItem,
+  type PollOption,
+  type SerializedBlock,
+  type SerializedCommentNode,
+  type SerializedView,
+  type TextRun,
+  type View,
+} from "./view";
 
 export type AccountStatus = "idle" | "syncing" | "paused" | "needs_auth";
 
@@ -54,23 +79,30 @@ export interface Identity {
 }
 
 export interface Attachment {
-  type: "image" | "video" | "other";
+  type: "image" | "video" | "audio" | "other";
   url: string;
   path?: string; // relative to the media dir, once saved
   bytes?: number;
+  width?: number;
+  height?: number;
+  alt?: string;
+  poster?: string;
+  duration?: number; // seconds
 }
 
 /** What a plugin yields for one saved post. */
-export interface Item {
+export interface Item<Meta = Record<string, unknown>> {
   externalId: string;
   url: string;
   text: string;
   title?: string;
   author?: string;
+  creator?: Author;
+  site?: { name: string; icon?: string };
   createdAt?: string; // when it was posted
   savedAt?: string; // when the user saved it, if the platform says
   attachments?: Attachment[];
-  meta?: Record<string, unknown>; // whatever render() needs
+  meta?: Meta; // plugin-private structured data
   article?: { markdown: string; byline?: string; siteName?: string; wordCount: number; readingMinutes: number; archivedAt: string };
   pdf?: { text: string; pages?: number; status: "searchable" | "no-text" | "unavailable" };
   /** A video's spoken words, start in seconds; [] when it has none. Search covers it. */
@@ -81,16 +113,16 @@ export interface Item {
 
 /** Yield a URL for the claiming plugin to index under the yielding account and feed. */
 export type Handoff = { handoff: true; url: string; title?: string; folder?: string[]; savedAt?: string; tags?: string[]; note?: string };
-export type SyncItem = Item | Handoff;
+export type SyncItem<Meta = Record<string, unknown>> = Item<Meta> | Handoff;
 
-export interface Bookmark extends Item {
+export interface Bookmark<Meta = Record<string, unknown>> extends Item<Meta> {
   needsPageRead?: true; // filed by handoff before reading public page metadata
   id: string; // `${accountId}:${externalId}`
   accountId: string;
   plugin: string;
   savedAt: string;
   attachments: Attachment[];
-  meta: Record<string, unknown>;
+  meta: Meta;
   archived?: boolean;
   customCollections?: string[];
   collections: string[]; // names of the feeds it was found in
@@ -104,6 +136,7 @@ export interface Bookmark extends Item {
 export interface Feed {
   id: string;
   name: string; // shown in the sidebar and stored on bookmarks
+  icon?: IconName;
   unordered?: boolean; // not newest-saved-first, so every run walks the whole list
 }
 
@@ -112,6 +145,31 @@ export interface SyncContext {
   account: Account;
   log(message: string): void;
   settings: Settings; // the plugin's own, from its `settings` declaration
+}
+
+/** Synchronous URL claim returned by Plugin.match(). */
+export type MatchResult = string | boolean | { externalId: string; url?: string } | null | undefined | void;
+
+export interface PublicContext {
+  /** Public HTTP fetch with SSRF guard, default Bookmarkio User-Agent, and timeout (default 8s). */
+  fetch(url: string | URL, init?: RequestInit): Promise<Response>;
+  /** Fetch JSON with status check and optional Zod validation. */
+  json<T = any>(url: string | URL, schema?: z.ZodType<T>, init?: RequestInit): Promise<T>;
+  /** Fetch text with status check. */
+  text(url: string | URL, init?: RequestInit): Promise<string>;
+  /** Lazy public page Open Graph / HTML metadata; only fetches the page when called. */
+  page(): Promise<LinkMeta>;
+  /** Parse Markdown or HTML into sanitized rich HTML, plain text, and extracted attachments. */
+  article(source: string, baseUrl: string, opts?: { html?: boolean; imageBase?: string; selector?: string; skip?: string }): { content?: string; text: string; attachments: Attachment[] };
+  /** Build a fallback Item from page() metadata when a platform API fails. */
+  fallback<Meta = Record<string, unknown>>(overrides?: Partial<Item<Meta>>): Promise<Item<Meta>>;
+}
+
+export interface EnrichContext extends Pick<PublicContext, "fetch" | "json" | "text"> {
+  /** Capture a headless browser screenshot of the bookmark's web page. */
+  screenshot(): Promise<Partial<Item> | undefined>;
+  /** Render a local file preview (first page or frame) via QuickLook. */
+  quickLook(): Promise<Partial<Item> | undefined>;
 }
 
 /** What a link's page says about itself (Open Graph, Twitter card and standard tags). URLs are absolute. */
@@ -131,7 +189,7 @@ export interface LinkMeta {
 }
 
 /** A plugin without loginUrl, feeds and sync (the built-in web plugin) has nothing to sign in to or sync: it gets no accounts. */
-export interface Plugin {
+export interface Plugin<Meta = Record<string, unknown>> {
   id: string;
   name: string;
   loginUrl?: string;
@@ -144,48 +202,55 @@ export interface Plugin {
   feeds?(ctx: SyncContext): Feed[] | Promise<Feed[]>;
   /**
    * Yield one feed's items newest-saved first. Throw NeedsAuth when logged out; any other error counts as breakage.
-   * The runner stops pulling a feed after 20 items in a row it already has from that feed, so a first sync may scroll to the end.
+   * The runner stops pulling a feed after 10 items in a row it already has from that feed, so a first sync may scroll to the end.
    */
-  sync?(ctx: SyncContext, feed: Feed): AsyncIterable<SyncItem>;
+  sync?(ctx: SyncContext, feed: Feed): AsyncIterable<SyncItem<Meta>>;
   importFile?(name: string, file: File): AsyncIterable<Handoff>;
   available?(): boolean; // local data is present
   /** A web browser whose bookmarks it reads; Settings lists it apart from platforms. */
   browser?: true;
   /** Who the page is signed in as. Called before feeds on each sync (which also follows each sign-in); a throw keeps the last answer. */
   whoami?(ctx: SyncContext): Promise<Identity | undefined>;
-  /**
-   * A pasted link this plugin owns, as an Item, or undefined to pass. url is the link as pasted, page its fetched metadata.
-   * Plugins are asked before web, which takes every link; the same externalId as sync merges a pasted link with its synced copy.
-   * A plugin with fetch and a signed-in account is first asked with the URL alone (page.title and siteName are the hostname):
-   * if it claims the link, fetch reads the post and the public page is never loaded.
-   * May read the platform's public API through fetchPublic; must return undefined at once for links that are not its own.
-   */
-  /** Optional public metadata for the selected link before preview or save. Bulk imports enrich later. */
-  previewDetails?(bookmark: Bookmark): Promise<Partial<Item> | undefined>;
-  fromUrl?(url: URL, page: LinkMeta): Item | undefined | Promise<Item | undefined>;
+  /** Fast, pure URL match (no network). Returns externalId, { externalId, url }, true, or undefined/false. */
+  match?(url: URL): MatchResult;
+  /** Optional host-agnostic probe (Mastodon, Discourse, custom-domain Substack). Runs only if no plugin's match() claimed the URL. */
+  probe?(url: URL, ctx: PublicContext): Promise<Item<Meta> | undefined>;
+  /** Public read (no browser login). Used on add/preview, handoff resolution, and public refresh. */
+  read?(url: URL, ctx: PublicContext): Promise<Item<Meta> | undefined>;
+  /** Legacy/compat: optional public metadata for preview before save. Prefer read(). */
+  previewDetails?(bookmark: Bookmark<Meta>): Promise<Partial<Item<Meta>> | undefined>;
+  /** Legacy/compat: claim + read a pasted link. Prefer match() + read(). */
+  fromUrl?(url: URL, page: LinkMeta): Item<Meta> | undefined | Promise<Item<Meta> | undefined>;
   /**
    * One post, complete (a thread, exact dates), read through the signed-in page: refreshes a stored post and reads pasted links.
    * undefined when the post is gone or the URL is not this plugin's. Throw NeedsAuth when logged out.
    */
-  fetch?(ctx: SyncContext, url: URL, opts?: { replies?: boolean }): Promise<Item | undefined>;
+  fetch?(ctx: SyncContext, url: URL, opts?: { replies?: boolean }): Promise<Item<Meta> | undefined>;
   /**
-   * Fields a public read adds to a stored post (a full description, a transcript), without signing in. The app calls it in the
-   * background, one post at a time: for every post at start and for each one as it is saved. undefined: nothing to add, and
-   * nothing was read. A throw is retried at the next start; one naming HTTP 429 pauses the reads for a while.
+   * Refresh strategy:
+   * - "auth": always refresh through signed-in fetch()
+   * - "public": always refresh through public read()/fromUrl()
+   * - "auto": use fetch() when signed in, else fall back to public read()
    */
-  enrich?(bookmark: Bookmark, screenshot: () => Promise<Partial<Item> | undefined>): Promise<Partial<Item> | undefined>;
+  refresh?: "auth" | "public" | "auto";
+  /**
+   * Fields a public/local read adds to a stored post (a transcript, a screenshot, QuickLook), without signing in.
+   * The app calls it in the background, one post at a time.
+   */
+  enrich?(bookmark: Bookmark<Meta>, ctx: EnrichContext): Promise<Partial<Item<Meta>> | undefined>;
+  /** Optional custom merge hook when refreshing/updating an existing bookmark. */
+  merge?(stored: Bookmark<Meta>, fresh: Item<Meta>): Partial<Item<Meta>> | undefined;
+  /** Optional timestamp deep-link formatter (default adds #t=<seconds>). */
+  timestampUrl?(url: URL, seconds: number): URL;
   /** What fetch adds to a partial post, as 2–5 short noun phrases; without it Account.full has nothing to do. */
   full?: string[];
   /**
    * "card" is the entry in the timeline; "detail" is the opened post with everything saved about it.
-   * Return a PluginNode to compose web controls, or build markup with html`` so text is escaped. No scripts: use <details>, <video controls> and links for interaction.
-   * Media the app handles: a content <img>, bare or in a link to the image file, opens in the app's viewer (not .avatar, not
-   * under 64 px wide). A video with no saved copy (no `path`) renders as its poster in an element with data-play="<attachment
-   * index>" (a dark box when there is no poster); the app saves that file on click and plays it in place. data-play="" marks a
-   * poster the app cannot play (it is a link elsewhere); images inside any [data-play] never open the viewer.
-   * Detail only: <button data-action="refresh"> re-reads the post through fetch, data-action="replies" also with opts.replies.
+   * Return a semantic View ({ blocks: [...] }) — mixing { kind: "custom", html } for custom sections —
+   * or return html`` directly for a fully custom UI.
    */
-  render(bookmark: Bookmark, view: "card" | "detail"): Html | PluginNode;
+  render(bookmark: Bookmark<Meta>, view: "card" | "detail"): View | Html | string;
+  /** Optional CSS scoped automatically to [data-plugin="<id>"] for any custom HTML blocks. */
   css?: string;
   /** Its settings page: the app renders the fields and stores the values. */
   settings?: SettingField[];
@@ -197,14 +262,11 @@ export interface Plugin {
  * One field of a plugin's settings page. No plugin ships UI: the app renders the list and stores the values per plugin id.
  * reindex: changing it invalidates a search engine's index (its model), so the app rebuilds that index in the background.
  */
-export type SettingField = {
-  key: string;
-  label: string;
-  reindex?: true;
-  type: "select";
-  default: string;
-  options: { value: string; label: string }[];
-};
+export type SettingField =
+  | { key: string; label: string; reindex?: true; type: "select"; default: string; options: { value: string; label: string }[] }
+  | { key: string; label: string; reindex?: true; type: "boolean"; default: boolean }
+  | { key: string; label: string; reindex?: true; type: "number"; default: number; min?: number; max?: number; step?: number }
+  | { key: string; label: string; reindex?: true; type: "text"; default: string; placeholder?: string };
 
 /** A plugin's current values by field key, defaults filled in. */
 export type Settings = Record<string, boolean | number | string>;
@@ -274,25 +336,6 @@ export interface SemanticState {
 
 export class NeedsAuth extends Error {
   override name = "NeedsAuth";
-}
-
-export class Html {
-  constructor(readonly value: string) {}
-  toString() {
-    return this.value;
-  }
-}
-
-const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-
-/** Tagged template that escapes every interpolation except nested html`` (or arrays of it). */
-export function html(strings: TemplateStringsArray, ...values: unknown[]): Html {
-  const part = (v: unknown): string =>
-    v instanceof Html ? v.value
-    : Array.isArray(v) ? v.map(part).join("")
-    : v == null || v === false ? ""
-    : String(v).replace(/[&<>"']/g, (c) => ESCAPES[c]!);
-  return new Html(strings.reduce((out, s, i) => out + part(values[i - 1]) + s));
 }
 
 /** Where the UI loads an attachment from: the saved copy if there is one. */
@@ -390,7 +433,7 @@ export type AppEvent =
   | { type: "page"; page: PageSummary } // created or changed (title, icon, document, parent, position)
   | { type: "page.deleted"; ids: string[] }; // the page and every page under it
 
-export type RenderedBookmark = Bookmark & { html: string; loadingFullPost?: boolean; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
+export type RenderedBookmark = Bookmark & { html: string; view?: SerializedView; loadingFullPost?: boolean; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
 export type BulkEdit = { ids: string[]; archived?: boolean; addTags?: string[]; removeTags?: string[]; delete?: boolean };
 export type BookmarkSort = "posted" | "saved" | "title" | "author";
 

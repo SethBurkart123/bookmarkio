@@ -1,18 +1,19 @@
-import { PluginMarkup } from "../plugin-markup";
 import { autoUpdate, computePosition, flip, shift } from "@floating-ui/dom";
 import { Node, type Extensions, type Range, type Editor as Tiptap } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { BookmarkXIcon } from "lucide-react";
-import { type FC, type MouseEvent, type PointerEvent, type ReactElement, useEffect, useMemo, useRef, useState } from "react";
+import { type FC, type MouseEvent, type PointerEvent, type ReactElement, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Meta } from "../../plugins/files.ts";
 import { type Attachment, mediaSrc, type RenderedBookmark } from "../../src/contracts.ts";
-import { fileIcon, hideBroken } from "../add.tsx";
+import { fileIcon } from "../add.tsx";
 import { ago, api } from "../api.ts";
+import { card } from "../card.ts";
 import { Skeleton } from "../components/ui/skeleton.tsx";
 import type { Plugin } from "../feed.tsx";
 import { PlatformIcon } from "../filters.tsx";
+import { PluginMetrics, PluginView } from "../plugin-view.tsx";
 import { cn } from "../lib/utils.ts";
 import { PageIcon } from "./backlinks.tsx";
 import { creatorItems, creatorMention } from "./creators.tsx";
@@ -76,10 +77,10 @@ const openPost = (id: string) => dispatchEvent(new CustomEvent("bookmarkest:open
 // The one card open on the page: opening another closes it.
 let openCard: (() => void) | undefined;
 
-type CardProps = { anchor: HTMLElement; plugin: string; html: string; hover(open: boolean): void; close(): void; open(): void };
+type CardProps = { anchor: HTMLElement; b: RenderedBookmark; hover(open: boolean): void; close(): void; open(): void };
 
 /** The bookmark's own card next to a chip. It stays while the pointer is on either, scrolls inside itself and never takes focus; any key closes it. */
-function HoverCard({ anchor, plugin, html, hover, close, open }: CardProps) {
+function HoverCard({ anchor, b, hover, close, open }: CardProps) {
   const card = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = card.current!;
@@ -111,7 +112,7 @@ function HoverCard({ anchor, plugin, html, hover, close, open }: CardProps) {
         className="max-h-[min(28rem,45vh)] cursor-pointer overflow-y-auto overscroll-contain rounded-xl border bg-popover p-4 text-popover-foreground shadow-lg/5"
         onClick={(e) => !(e.target as Element).closest(INTERACTIVE) && open()}
       >
-        <PluginMarkup data-plugin={plugin} data-view="card" className="plugin-body" html={html} />
+        <PluginView bookmark={b} mode="card" />
       </div>
     </div>,
     document.body,
@@ -181,7 +182,7 @@ function Mention({ node }: ReactNodeViewProps) {
         )}
       </span>
       {card && found && chip.current && (
-        <HoverCard plugin={found.b.plugin} anchor={chip.current} html={found.b.html} hover={hover} close={hide} open={() => openPost(found.b.id)} />
+        <HoverCard anchor={chip.current} b={found.b} hover={hover} close={hide} open={() => openPost(found.b.id)} />
       )}
     </NodeViewWrapper>
   );
@@ -196,13 +197,14 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
   const media = b.attachments.find((a) => a.type !== "other");
   // A dead thumbnail leaves the row without one rather than showing a broken image.
   const [dead, setDead] = useState<string>();
-  const doc = useMemo(() => new DOMParser().parseFromString(b.html, "text/html"), [b.html]);
-  // A video shows its poster from the card, never the file: a <video> here would draw the browser's own controls over the row.
-  const src = media?.type === "video" ? (doc.querySelector("video[poster]")?.getAttribute("poster") ?? doc.querySelector("[data-play] img")?.getAttribute("src")) : media && mediaSrc(media);
+  // A video shows its poster, never the file: a <video> here would draw the browser's own controls over the row.
+  const c = card(b);
+  const src = c.src ?? (media?.type === "image" ? mediaSrc(media) : undefined);
   const thumb = src !== dead && src;
   const date = b.createdAt ?? b.savedAt;
-  // The plugin's own counts line from its card, as the grid's tiles read it (shortcut: copied from grid.tsx card(), fold into one export).
-  const metrics = [...doc.querySelectorAll(".metrics")].at(-1)?.outerHTML;
+  // The plugin's own counts line, as the grid's tiles read it.
+  const metrics = c.metrics;
+  const own = metrics?.some((m) => m.time) || c.metricsHtml?.includes("<time");
   return (
     <div className={ROW}>
       {thumb && <img src={thumb} alt="" className={THUMB} onError={() => setDead(thumb)} />}
@@ -211,15 +213,15 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
         {b.author && <span className="truncate text-muted-foreground text-sm">{oneLine(b.author)}</span>}
         <span className="flex h-5 items-center gap-1.5 text-muted-foreground text-xs">
           <PlatformIcon plugin={plugin} post={b} className="size-3.5" />
-          {metrics ? (
-            <PluginMarkup data-plugin={b.plugin} inline
-              className="plugin-body min-w-0 overflow-hidden [&_.metrics]:flex-nowrap! [&_.metrics]:text-xs! [&_.metrics]:leading-5!"
-              html={metrics} />
+          {metrics || c.metricsHtml ? (
+            <span data-plugin={b.plugin} data-view="card" className="plugin-body min-w-0 overflow-hidden [&_.metrics]:flex-nowrap! [&_.metrics]:text-xs! [&_.metrics]:leading-5!">
+              {metrics ? <PluginMetrics as="span" items={metrics} mode="card" /> : <PluginView bookmark={b} html={c.metricsHtml} mode="card" className="contents" />}
+            </span>
           ) : (
             <span className="truncate">{host(b.url)}</span>
           )}
           {/* A counts line that carries its own date keeps it in its place. */}
-          {!metrics?.includes("<time") && (
+          {!own && (
             <time dateTime={date} className="ms-2.5 shrink-0">
               {ago(date)}
             </time>
@@ -232,15 +234,11 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
 
 const INTERACTIVE = "a, button, details, video[controls], audio, input, label";
 
-/** A plugin card clamped like a timeline row, with a fade marking the cut, and its dead images removed. */
+/** A plugin card clamped like a timeline row, with a fade marking the cut (its dead images remove themselves). */
 function fitCard(el: HTMLDivElement) {
   const clamp = new ResizeObserver(() => el.toggleAttribute("data-clamped", el.scrollHeight > el.clientHeight));
   clamp.observe(el);
-  const unhide = hideBroken(el);
-  return () => {
-    clamp.disconnect();
-    unhide();
-  };
+  return () => clamp.disconnect();
 }
 
 const MEDIA = "block w-full rounded-lg";
@@ -349,11 +347,12 @@ function Embed(props: ReactNodeViewProps) {
       ) : found && compact ? (
         <Compact {...found} />
       ) : found ? (
-        <PluginMarkup data-plugin={found.b.plugin}
+        <PluginView
+          bookmark={found.b}
           ref={fitCard}
-          data-view="card"
-          className="plugin-body max-h-200 overflow-clip data-clamped:[mask-image:linear-gradient(#000_calc(100%-3rem),transparent)]"
-          html={found.b.html} />
+          mode="card"
+          className="max-h-200 overflow-clip data-clamped:[mask-image:linear-gradient(#000_calc(100%-3rem),transparent)]"
+        />
       ) : (
         <span className="flex items-center gap-2 text-muted-foreground text-sm">
           <BookmarkXIcon className="size-4 shrink-0" />
