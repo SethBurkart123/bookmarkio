@@ -1044,7 +1044,8 @@
 }
 
 /* Actions: quiet pills with their icon. */
-.plugin-body :where(.bmk-action, button[data-action]) {
+.plugin-body .bmk-action,
+.plugin-body button[data-action] {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -1056,36 +1057,40 @@
   color: var(--foreground);
   font-size: 14px;
   font-weight: 500;
+  text-decoration: none;
   cursor: pointer;
   transition: background-color 120ms ease, opacity 120ms ease;
 }
 
-.plugin-body :where(.bmk-action, button[data-action]):hover {
+.plugin-body .bmk-action:hover,
+.plugin-body button[data-action]:hover {
   background: var(--accent);
   text-decoration: none;
 }
 
-.plugin-body :where(.bmk-action, button[data-action]):focus-visible {
+.plugin-body .bmk-action:focus-visible,
+.plugin-body button[data-action]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
-.plugin-body :where(.bmk-action, button[data-action]) .icon {
+.plugin-body .bmk-action .icon,
+.plugin-body button[data-action] .icon {
   color: var(--muted-foreground);
 }
 
-.plugin-body .bmk-action-primary {
+.plugin-body .bmk-action.bmk-action-primary {
   border-color: transparent;
   background: var(--primary);
   color: var(--primary-foreground);
 }
 
-.plugin-body .bmk-action-primary:hover {
+.plugin-body .bmk-action.bmk-action-primary:hover {
   background: color-mix(in srgb, var(--primary) 88%, var(--primary-foreground));
   text-decoration: none;
 }
 
-.plugin-body .bmk-action-primary .icon {
+.plugin-body .bmk-action.bmk-action-primary .icon {
   color: currentColor;
 }
 
