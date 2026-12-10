@@ -241,6 +241,7 @@ test("sync reads Relay SSR page 1 and paginates page 2 via api.x.com GraphQL acr
             __typename: "TimelineAddEntries",
             entries: [
               relayEntry(relayTweet("100", "alice", "First relay bookmark", {
+                legacy: { conversation_id_str: "100", entities: { media: [{ expanded_url: "https://x.com/alice/status/100/photo/1" }] }, lang: "en" },
                 media_entities2: [{ type: "photo", media_url_https: "https://pbs.twimg.com/media/abc.jpg", original_info: { width: 800, height: 600 } }],
                 quoted_tweet_results: { result: relayTweet("99", "bob", "Quoted relay post") },
               })),

@@ -70,11 +70,12 @@ function richText(tweet: Raw) {
   const source = note?.text ?? tweet.legacy?.full_text ?? tweet.details?.full_text;
   if (typeof source !== "string") throw new Error("X tweet is missing its text");
   const set = note?.entity_set ?? tweet.legacy?.entities ?? {};
-  const mediaEnts = note ? (set.media ?? []) : (set.media ?? tweet.media_entities2 ?? []);
-  const urlEnts = note ? (set.urls ?? []) : (set.urls ?? tweet.url_entities ?? []);
-  const mentionEnts = note ? (set.user_mentions ?? []) : (set.user_mentions ?? tweet.mention_entities ?? []);
-  const hashtagEnts = note ? (set.hashtags ?? []) : (set.hashtags ?? tweet.details?.hashtag_entities ?? []);
-  const symbolEnts = note ? (set.symbols ?? []) : (set.symbols ?? tweet.details?.cashtag_entities ?? []);
+  // Relay tweets include stub legacy.entities.media entries ({ expanded_url } only) alongside full media_entities2.
+  const mediaEnts = note ? (set.media ?? []) : (tweet.media_entities2?.length ? tweet.media_entities2 : (set.media ?? []));
+  const urlEnts = note ? (set.urls ?? []) : (tweet.url_entities?.length ? tweet.url_entities : (set.urls ?? []));
+  const mentionEnts = note ? (set.user_mentions ?? []) : (tweet.mention_entities?.length ? tweet.mention_entities : (set.user_mentions ?? []));
+  const hashtagEnts = note ? (set.hashtags ?? []) : (tweet.details?.hashtag_entities?.length ? tweet.details.hashtag_entities : (set.hashtags ?? []));
+  const symbolEnts = note ? (set.symbols ?? []) : (tweet.details?.cashtag_entities?.length ? tweet.details.cashtag_entities : (set.symbols ?? []));
   const chars = Array.from(source);
   const spans: (Entity & { label: string })[] = [];
   function add(raw: Raw, kind: Entity["kind"], url: string, label: string) {
@@ -167,7 +168,10 @@ function post(tweet: Raw, attachments: Attachment[]): Post {
   if (!tweet.rest_id) throw new Error("X tweet is missing its ID");
   const url = `https://x.com/${user.handle}/status/${tweet.rest_id}`;
   const media: Media[] = [];
-  for (const m of l.extended_entities?.media ?? l.entities?.media ?? tweet.media_entities2 ?? []) {
+  const rawMedia = tweet.media_entities2?.length
+    ? tweet.media_entities2
+    : (l.extended_entities?.media ?? l.entities?.media ?? []);
+  for (const m of rawMedia) {
     const photo = m.type === "photo";
     const info = m.video_info;
     const mp4 = info?.variants?.filter((v: Raw) => v.content_type === "video/mp4")
