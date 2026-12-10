@@ -30,8 +30,9 @@ import {
   ZapIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { useRef, useState, type ReactElement, type ReactNode } from "react";
 import { TAG_COLORS, type Api, type Facets, type TagStyle } from "../src/contracts.ts";
+import { Badge } from "@/components/fluid/badge";
 import { Button } from "@/components/fluid/button";
 import { Combobox, ComboboxList, ComboboxPopup } from "@/components/ui/combobox";
 import { KeyCaps } from "@/lib/key-cap";
@@ -85,25 +86,24 @@ export function TagMark({ color, icon }: TagStyle) {
   return <span aria-hidden className="size-2 shrink-0 rounded-full bg-muted-foreground/48" style={tint ? { background: tint } : undefined} />;
 }
 
-/** A tag as a readable pill in its own colour (tinted fill, border and text of one hue), led by its icon. Neutral when uncoloured. */
+/** A tag as a Fluid badge in its own colour, led by its icon. Gray when uncoloured. */
 export function TagPill({ name, style, onClick, children }: { name: string; style?: TagStyle; onClick?(): void; children?: ReactNode }) {
   const Icon = style?.icon && ICONS[style.icon];
-  const Root = onClick ? "button" : "span";
-  return (
-    <Root
-      {...(onClick && { type: "button" as const, onClick })}
-      style={{ "--tag": style?.color ? `var(--tag-${style.color})` : "var(--color-neutral-500)" } as CSSProperties}
-      className={cn(
-        PILL,
-        "border-[color-mix(in_oklab,var(--tag)_36%,transparent)] bg-[color-mix(in_oklab,var(--tag)_14%,transparent)]",
-        "text-[color-mix(in_oklab,var(--tag)_62%,black)] dark:text-[color-mix(in_oklab,var(--tag)_50%,white)]",
-        onClick && "hover:bg-[color-mix(in_oklab,var(--tag)_22%,transparent)]",
-      )}
-    >
-      {Icon && <Icon aria-hidden className="-ms-0.5 size-3.5 shrink-0" />}
-      <span className="truncate">{name}</span>
-      {children}
-    </Root>
+  const badge = (
+    <Badge color={style?.color ?? "gray"}>
+      <span className="flex items-center gap-1.5">
+        {Icon && <Icon aria-hidden className="-ms-0.5 size-3 shrink-0" />}
+        <span className="truncate">{name}</span>
+        {children}
+      </span>
+    </Badge>
+  );
+  return onClick ? (
+    <button type="button" onClick={onClick} className="min-w-0 max-w-full rounded-full hover:opacity-80">
+      {badge}
+    </button>
+  ) : (
+    badge
   );
 }
 
@@ -268,7 +268,7 @@ export function TagPicker({ value, onChange, tags, id, trigger }: Props) {
         <TagPill key={t} name={t} style={style(t)}>
           <button
             type="button"
-            className="-me-1.5 grid size-5 shrink-0 place-items-center rounded-full opacity-70 hover:bg-[color-mix(in_oklab,var(--tag)_24%,transparent)] hover:opacity-100"
+            className="-me-1.5 grid size-5 shrink-0 place-items-center rounded-full opacity-70 hover:bg-foreground/10 hover:opacity-100"
             aria-label={`Remove tag ${t}`}
             onClick={() => onChange(value.filter((v) => v !== t))}
           >

@@ -121,10 +121,19 @@ export async function fetchPost(access: Access, plugin: Plugin, account: Account
 
 /** A stored bookmark with a fresh read's content; the user's tags and note, its collections, savedAt and saved media stay. */
 export function merge(stored: Bookmark, item: Item): Bookmark {
+  type Place = { reviews?: { author?: string; avatar?: string; photos?: string[] }[] };
+  const previousPlace = stored.meta.place as Place | undefined;
+  const freshPlace = item.meta?.place as Place | undefined;
+  const incoming = item.attachments ?? [];
+  // A public Maps refresh returns review highlights. Keep the detailed reviews and their photos from a connected read.
+  const reviews = Array.isArray(previousPlace?.reviews) ? previousPlace.reviews : [];
+  const keepReviews = reviews.some(r => r?.author) && !(Array.isArray(freshPlace?.reviews) && freshPlace.reviews.some(r => r?.author));
+  const reviewPhotos = keepReviews ? new Set(reviews.flatMap(r => [...r?.photos ?? [], ...(r?.avatar ? [r.avatar] : [])])) : undefined;
+  const photos: Attachment[] = reviewPhotos ? [...reviewPhotos].filter(url => !incoming.some(a => a.url === url)).map(url => ({ type: "image", url })) : [];
   // CDN hosts and signed queries rotate, so saved files match by URL path; one the fresh read leaves out stays, after the fresh ones.
   const key = (a: Attachment) => stored.plugin === "web" ? a.url : URL.parse(a.url)?.pathname ?? a.url;
   const saved = new Map(stored.attachments.filter((a) => a.path).map((a) => [key(a), a]));
-  const attachments = (item.attachments ?? []).map((a) => {
+  const attachments = [...incoming, ...photos].map((a) => {
     const s = saved.get(key(a));
     saved.delete(key(a));
     return s ? { ...a, path: s.path, bytes: s.bytes } : a;
@@ -137,7 +146,8 @@ export function merge(stored: Bookmark, item: Item): Bookmark {
     attachments: [...attachments, ...saved.values()],
     article: item.article ?? stored.article,
     transcript: item.transcript ?? stored.transcript,
-    meta: { ...(!item.transcript && stored.meta.autoCaptions ? { autoCaptions: stored.meta.autoCaptions } : {}), ...item.meta },
+    meta: { ...(!item.transcript && stored.meta.autoCaptions ? { autoCaptions: stored.meta.autoCaptions } : {}), ...item.meta,
+      ...(keepReviews ? { place: { ...(freshPlace ?? previousPlace), reviews } } : {}) },
     partial: item.partial,
     needsPageRead: undefined,
   };
@@ -193,11 +203,21 @@ async function claim(plugin: Plugin, url: URL, page: LinkMeta, propagateErrors =
 /** Ask the owning plugin again, with the public page this handoff skipped. */
 export async function readHandoff(b: Bookmark, plugin: Plugin): Promise<Item | undefined> {
   const url = new URL(b.url);
-  const page = await readMeta(url, true);
+  const details = (candidate: Bookmark) => plugin.previewDetails?.(candidate).catch(() => undefined);
+  let page: LinkMeta;
+  try {
+    page = await readMeta(url, true);
+  } catch (error) {
+    if (error instanceof Error && error.name === "LocalNetwork") throw error;
+    const patch = await details({ ...b, meta: {} });
+    if (patch) return { externalId: b.externalId, url: b.url, title: b.title, text: b.text, author: b.author,
+      createdAt: b.createdAt, attachments: b.attachments, ...patch, meta: { ...b.meta, ...patch.meta } };
+    throw error;
+  }
   const item = await claim(plugin, url, page, true);
   if (!item) return;
   const attachments = item.attachments ?? [];
-  return {
+  const fresh: Item = {
     ...item,
     title: item.title || page.title,
     text: item.text || page.description || "",
@@ -205,6 +225,9 @@ export async function readHandoff(b: Bookmark, plugin: Plugin): Promise<Item | u
       ? [...attachments, { type: "image", url: page.image }] : attachments,
     meta: { siteName: page.siteName, favicon: page.favicon, ...item.meta },
   };
+  if (!plugin.previewDetails) return fresh;
+  const patch = await details({ ...b, ...fresh, attachments: fresh.attachments ?? [], meta: fresh.meta ?? {} });
+  return { ...fresh, ...patch, meta: { ...b.meta, ...fresh.meta, ...patch?.meta } };
 }
 
 // Signed-in reads of pasted links for two minutes, by plugin and link, so the save after a preview does not load the page again.

@@ -691,7 +691,7 @@ const Row = memo(function Row({ b, position, selected, picked, marks, platform, 
             </IconButton>
             <IconButton label="Open original" className={ACTION} render={<a href={b.url} target="_blank" rel="noreferrer" />}>
               {/* With several platforms in the list, the link wears the platform's icon, so every row shows whose it is in the same spot. */}
-              {platform ? <PlatformIcon plugin={platform} className="size-3.5 opacity-70 group-hover/row:opacity-100" /> : <ArrowUpRightIcon />}
+              {platform ? <PlatformIcon plugin={platform} post={b} className="size-3.5 opacity-70 group-hover/row:opacity-100" /> : <ArrowUpRightIcon />}
             </IconButton>
           </TooltipGroup>
         </div>

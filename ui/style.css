@@ -315,8 +315,42 @@
   background: #18181b;
 }
 
+/* A button only wraps a poster that has its own shape and background; its square one would show behind the poster's rounded corners. */
+.plugin-body button[data-play] {
+  background: none;
+}
+
 .plugin-body [data-play]:not([data-play=""]) {
   cursor: pointer;
+}
+
+/* A poster that downloads before it plays says so in place of its play badge; one that links out keeps the badge.
+   Buttons (YouTube, Steam, Discourse) label themselves. */
+.plugin-body [data-play]:not([data-play=""], button) [class$="-play"] {
+  display: none;
+}
+
+.plugin-body [data-play]:not([data-play=""], button)::before {
+  content: "Download";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  height: 40px;
+  margin: auto;
+  padding: 0 16px 0 40px;
+  border-radius: 9999px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 500;
+  pointer-events: none;
+  background: rgb(0 0 0 / 0.65) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.75'%3E%3Cpath d='M12 15V3M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5'/%3E%3C/svg%3E") no-repeat 16px center / 18px;
+}
+
+.plugin-body [data-play][aria-busy="true"]::before {
+  display: none;
 }
 
 .plugin-body [data-play][aria-busy="true"]::after,

@@ -68,7 +68,7 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
         enableSorting: false,
         enableColumnFilter: true,
         meta: { label: "Platform" },
-        cell: ({ row }) => live.current.platform && <PlatformIcon plugin={live.current.platform(row.original.plugin)} />,
+        cell: ({ row }) => live.current.platform && <PlatformIcon plugin={live.current.platform(row.original.plugin)} post={row.original} />,
       },
       {
         id: "title",

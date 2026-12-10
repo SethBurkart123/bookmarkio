@@ -250,7 +250,7 @@ const Tile = memo(function Tile({ b, position, selected, picked, marks, platform
       )}
       <div className="flex flex-col gap-1">
         <div className="flex h-5 items-center gap-1.5 text-muted-foreground text-xs">
-          {platform && <PlatformIcon plugin={platform} className="size-3.5" />}
+          {platform && <PlatformIcon plugin={platform} post={b} className="size-3.5" />}
           <span className="truncate">{b.author}</span>
           <time className="ms-auto shrink-0 tabular-nums">{date(b.createdAt ?? b.savedAt)}</time>
         </div>

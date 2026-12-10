@@ -1,5 +1,11 @@
 const TRACKING = /^(utm_.*|fbclid|gclid|si)$/;
 
+export function googleMapsUrl(url: URL) {
+  return /^(?:maps\.google\.com|maps\.app\.goo\.gl)$/.test(url.hostname)
+    || (url.hostname === "goo.gl" && url.pathname.startsWith("/maps/"))
+    || (/^(?:www\.)?google\.com(?:\.[a-z]{2})?$/.test(url.hostname) && /^\/maps(?:\/|$)/.test(url.pathname));
+}
+
 /** Same link, same string: no fragment, no tracking parameters. */
 export function normalise(url: URL): string {
   const clean = new URL(url);

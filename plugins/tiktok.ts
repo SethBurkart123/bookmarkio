@@ -1,14 +1,30 @@
+import { parseHTML } from "linkedom";
 import { html, mediaSrc, type Item, type LinkMeta, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { verified, verifiedCss } from "./shared/verified";
 
-export type Meta = { kind: "video" | "photo"; name?: string; handle?: string };
+export type Meta = { kind: "video" | "photo"; name?: string; handle?: string; authorAvatar?: string; authorVerified?: boolean };
 
 type OEmbed = { title?: string; author_name?: string; author_unique_id?: string; thumbnail_url?: string };
+type Hydration = { __DEFAULT_SCOPE__?: { "webapp.video-detail"?: { itemInfo?: { itemStruct?: {
+  id?: string; author?: { nickname?: string; uniqueId?: string; avatarThumb?: string; verified?: boolean };
+} } } } };
 
 const POST = /^\/@([\w.-]+)\/(video|photo)\/(\d+)/;
 const TAG = /(#[\p{L}\p{N}_]+)/u;
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const get = (url: string, method = "GET") => fetchPublic(url, { method, headers: { "User-Agent": "bookmarkest" }, signal: AbortSignal.timeout(8_000) });
+
+async function readAuthor(href: string, id: string) {
+  const response = await get(href);
+  if (!response.ok) return;
+  const { document } = parseHTML(await response.text());
+  const source = document.getElementById("__UNIVERSAL_DATA_FOR_REHYDRATION__")?.textContent;
+  if (!source) return;
+  const data: Hydration = JSON.parse(source);
+  const post = data.__DEFAULT_SCOPE__?.["webapp.video-detail"]?.itemInfo?.itemStruct;
+  if (post?.id === id) return post.author;
+}
 
 const fromPage = (page: LinkMeta): Item => ({
   externalId: page.url,
@@ -35,22 +51,30 @@ export default {
     const [, user, kind, id] = target?.pathname.match(POST) ?? [];
     if (!id) return fromPage(page);
     const href = `https://www.tiktok.com/@${user}/${kind}/${id}`;
-    const o = await get(`https://www.tiktok.com/oembed?url=${encodeURIComponent(href)}`).then((r) => r.json() as Promise<OEmbed>).catch(() => ({}) as OEmbed);
+    const [o, author] = await Promise.all([
+      get(`https://www.tiktok.com/oembed?url=${encodeURIComponent(href)}`).then((r) => r.json() as Promise<OEmbed>).catch(() => ({}) as OEmbed),
+      readAuthor(href, id).catch(() => undefined),
+    ]);
+    const name = author?.nickname || o.author_name;
     const poster = o.thumbnail_url ?? page.image;
     return {
       externalId: id,
       url: href,
       text: o.title ?? page.description ?? "",
-      author: o.author_name ?? user,
+      author: name || user,
       createdAt: new Date(Number(BigInt(id) >> 32n) * 1000).toISOString(), // the id's top 32 bits are its Unix time
       attachments: [...poster ? [{ type: "image" as const, url: poster }] : [], ...kind === "video" ? [{ type: "video" as const, url: href }] : []],
-      meta: { kind: kind as Meta["kind"], name: o.author_name, handle: o.author_unique_id ?? user } satisfies Meta,
+      meta: { kind: kind as Meta["kind"], name, handle: author?.uniqueId || o.author_unique_id || user,
+        ...author?.avatarThumb && /^https:\/\//i.test(author.avatarThumb) && { authorAvatar: author.avatarThumb },
+        ...typeof author?.verified === "boolean" && { authorVerified: author.verified } } satisfies Meta,
     };
   },
-  css: `
+  css: `${verifiedCss}
 .tiktok > * + * { margin-top: 8px; }
-.tiktok-author { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.tiktok-author > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tiktok-author { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tiktok-author > .avatar { margin-right: 4px; }
+.tiktok-name { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+.tiktok-author > *, .tiktok-name > b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tiktok-author > .meta { flex: 1; }
 .plugin-body[data-view="card"] .tiktok-caption { -webkit-line-clamp: 3; }
 .plugin-body .tiktok-tag { color: var(--muted-foreground); }
@@ -67,7 +91,8 @@ export default {
     const video = b.attachments[index];
     return html`<article class="tiktok">
       <header class="tiktok-author">
-        ${m.name && html`<b dir="auto">${m.name}</b>`}${m.handle && html`<span class="meta">@${m.handle}</span>`}
+        ${m.authorAvatar && html`<img class="avatar" src="${m.authorAvatar}" alt="" width="36" height="36" loading="lazy" />`}
+        ${m.name && html`<span class="tiktok-name"><b dir="auto">${m.name}</b>${m.authorVerified && verified}</span>`}${m.handle && html`<span class="meta">@${m.handle}</span>`}
         ${view === "detail" && b.createdAt && html`<time class="meta" datetime="${b.createdAt}">${day.format(new Date(b.createdAt))}</time>`}
       </header>
       ${b.text && html`<p class="text tiktok-caption" dir="auto">${caption(b.text)}</p>`}

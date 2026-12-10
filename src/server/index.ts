@@ -1,4 +1,5 @@
 import { tagSpelling } from "../../sync-server/tag-suggestions";
+import { googleMapsUrl } from "../../sync-server/url";
 import { suggestions } from "../retention";
 import { exportLibrary } from "./export";
 import { resolve, sep } from "node:path";
@@ -185,8 +186,13 @@ export async function addFile(deps: Deps, file: Blob, name: string) {
 /** Re-reads a stored post through its plugin's fetch and merges it in (REST and MCP); returns the detail view. */
 export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?: boolean }) {
   const stored = bookmark(id);
-  const plugin = await loadPlugin(stored.plugin);
-  if (!plugin.fetch && plugin.fromUrl) {
+  const url = stored.plugin === "web" ? URL.parse(stored.url) : undefined;
+  const maps = url && googleMapsUrl(url) ? await loadPlugin("googlemaps").catch(() => undefined) : undefined;
+  const plugin = maps?.fromUrl ? maps : await loadPlugin(stored.plugin);
+  const owner = plugin.id === "googlemaps"
+    ? store.accounts().find(a => a.plugin === plugin.id && a.status !== "needs_auth" && (stored.accountId === plugin.id || stored.plugin === "web" || stored.accountId === a.id))
+    : store.account(stored.accountId);
+  if (plugin.fromUrl && (!plugin.fetch || (plugin.id === "googlemaps" && !owner))) {
     const item = await readHandoff(stored, plugin).catch(e => { throw new HTTPException(502, { message: message(e) }); });
     if (!item) throw new HTTPException(502, { message: "Could not read the page" });
     const updated = merge(bookmark(id), item);
@@ -195,7 +201,6 @@ export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?:
     await deps.index.upsert(updated);
     return (await render([updated], "detail"))[0]!;
   }
-  const owner = store.account(stored.accountId);
   if (!plugin.fetch || !owner) throw new HTTPException(400, { message: `${plugin.name} cannot reload single posts` });
   const signedOut = new HTTPException(409, { message: `${plugin.name} is signed out` });
   if (owner.status === "needs_auth") throw signedOut;
@@ -349,7 +354,7 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.get("/api/plugins", async (c) =>
-    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canRefreshPublic: p.fromUrl && !p.fetch ? true : undefined, canSync: !!p.sync, canImport: !!p.importFile, browser: p.browser, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) }))),
+    c.json((await loadPlugins()).map((p) => ({ id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canRefreshPublic: p.fromUrl && (!p.fetch || p.id === "googlemaps") ? true : undefined, canSync: !!p.sync, canImport: !!p.importFile, browser: p.browser, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) }))),
   );
   app.put("/api/plugins/:id/settings", async (c) => c.json(await saveSettingsOf(deps, c.req.param("id"), await body(c, SettingValues))));
 

@@ -68,6 +68,14 @@ function Moments({ video, moments = [], transcript = [] }: { video: HTMLVideoEle
     attach?.(video);
     return () => attach?.(null);
   }, [container, video]);
+  // A portrait video makes a portrait player, not a landscape box with bars either side (index.css reads the width).
+  useEffect(() => {
+    if (!container) return;
+    const fit = () => video.videoWidth && container.style.setProperty("--player-width", `${(70 * video.videoWidth) / video.videoHeight}vh`);
+    fit();
+    video.addEventListener("loadedmetadata", fit);
+    return () => video.removeEventListener("loadedmetadata", fit);
+  }, [video, container]);
   // A carried-over video keeps its place; a fresh one starts at the best match, whenever the search's moments arrive.
   useEffect(() => {
     if (moments.length && !video.currentTime) video.currentTime = moments[0]!.start;

@@ -131,7 +131,7 @@ function MentionLabel({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
   return (
     <>
       <span className="whitespace-nowrap">
-        {File ? <File className={cn(icon, "text-muted-foreground")} /> : <PlatformIcon plugin={plugin} className={icon} />}
+        {File ? <File className={cn(icon, "text-muted-foreground")} /> : <PlatformIcon plugin={plugin} post={b} className={icon} />}
         {author ? <span className="text-muted-foreground">{author}</span> : <span className={underline}>{word}</span>}
       </span>
       {author && " "}
@@ -210,7 +210,7 @@ function Compact({ b, plugin }: { b: RenderedBookmark; plugin: Plugin }) {
         <span className="line-clamp-2 font-medium leading-5">{postLabel(b)}</span>
         {b.author && <span className="truncate text-muted-foreground text-sm">{oneLine(b.author)}</span>}
         <span className="flex h-5 items-center gap-1.5 text-muted-foreground text-xs">
-          <PlatformIcon plugin={plugin} className="size-3.5" />
+          <PlatformIcon plugin={plugin} post={b} className="size-3.5" />
           {metrics ? (
             <PluginMarkup data-plugin={b.plugin} inline
               className="plugin-body min-w-0 overflow-hidden [&_.metrics]:flex-nowrap! [&_.metrics]:text-xs! [&_.metrics]:leading-5!"
@@ -509,7 +509,7 @@ const bookmarkMenu = menu({
       key: b.id,
       group: "Bookmarks",
       label: postLabel(b).slice(0, 120),
-      icon: <PlatformIcon plugin={list.find((p) => p.id === b.plugin) ?? GLOBE} />,
+      icon: <PlatformIcon plugin={list.find((p) => p.id === b.plugin) ?? GLOBE} post={b} />,
       detail: oneLine(b.author) || host(b.url),
       run(editor, range) {
         const chosen = typed?.editor === editor && typed.pos === range.from ? typed.display : undefined;

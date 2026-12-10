@@ -19,8 +19,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { Account, Api, Attachment, Facets } from "../src/contracts.ts";
+import type { Account, Api, Attachment, Bookmark, Facets } from "../src/contracts.ts";
 import type { Filter } from "./feed.tsx";
+import { logoOf } from "./logos.ts";
 import { ShareMenu } from "./share.tsx";
 import { TagRow } from "./tag-row.tsx";
 import {
@@ -236,23 +237,41 @@ export function Filters({ facets, archived = 0, filter, onFilter, accounts = [],
   );
 }
 
-/** The platform's favicon, from its login page or else its home page; undefined for the plain web. */
-export function faviconOf(plugin: Plugin) {
+/** The page a platform's icon comes from: its login page or else its home page; undefined for the plain web. */
+function iconPage(plugin: Plugin) {
   const page = plugin.loginUrl ?? plugin.site;
   if (!page) return;
   // A login page on another host (YouTube's is accounts.google.com) names the site it returns to in a query value.
   const url = new URL(page);
-  return `${new URL([...url.searchParams.values()].find((v) => /^https?:\/\//.test(v)) ?? url).origin}/favicon.ico`;
+  return new URL([...url.searchParams.values()].find((v) => /^https?:\/\//.test(v)) ?? url);
 }
 
-/** The platform's favicon with its initial behind it for when that fails to load; a globe for the plain web. */
-export function PlatformIcon({ plugin, className }: { plugin: Plugin; className?: string }) {
-  const favicon = faviconOf(plugin);
+export function faviconOf(plugin: Plugin) {
+  const page = iconPage(plugin);
+  return page && `${page.origin}/favicon.ico`;
+}
+
+/**
+ * The platform's mark: its real logo where its favicon is missing or blurry, else its favicon with its initial behind it for
+ * when that fails to load; a globe for the plain web. `post` is the saved link, so one saved as a plain web page still wears
+ * the logo of the platform it points to, else its own favicon.
+ */
+export function PlatformIcon({ plugin, post, className }: { plugin: Plugin; post?: Pick<Bookmark, "url" | "meta">; className?: string }) {
+  const page = iconPage(plugin) ?? (plugin.id === "web" && post ? URL.parse(post.url) : null);
+  const logo = page && logoOf(page.hostname);
+  if (logo)
+    return (
+      <svg aria-hidden viewBox="0 0 24 24" fill={logo.color} className={cn("size-4 shrink-0", className)}>
+        <path d={logo.path} />
+      </svg>
+    );
   const Fallback = plugin.id === "files" ? FileIcon : GlobeIcon;
+  const own = faviconOf(plugin);
+  const favicon = own ?? (plugin.id === "web" && typeof post?.meta.favicon === "string" ? post.meta.favicon : undefined);
   if (!favicon) return <Fallback className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
   return (
     <span aria-hidden className={cn("relative grid size-4 shrink-0 place-items-center rounded-sm bg-muted font-medium text-[10px] text-muted-foreground uppercase", className)}>
-      {plugin.name[0]}
+      {own ? plugin.name[0] : <Fallback className="size-3" />}
       <img src={favicon} alt="" className="absolute inset-0 size-full rounded-sm" onError={(e) => e.currentTarget.remove()} />
     </span>
   );

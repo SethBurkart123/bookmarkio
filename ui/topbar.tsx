@@ -132,7 +132,7 @@ export function TopBar({ facets, plugins, filters: picked, onFilters, bar, view,
     ? []
     : posts.map((b) => ({
         key: b.id,
-        icon: <PlatformIcon plugin={platform(b.plugin)} />,
+        icon: <PlatformIcon plugin={platform(b.plugin)} post={b} />,
         label: b.title || b.author || platform(b.plugin).name,
         note: b.title ? b.author : b.text.split("\n", 1)[0],
         run: () => dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: b.id })),

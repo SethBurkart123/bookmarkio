@@ -1,5 +1,6 @@
 import { html, mediaSrc, type Attachment, type Bookmark, type Html, type Item, type LinkMeta, type Plugin } from "../src/contracts";
 import { fetchPublic } from "../src/outbound";
+import { verified, verifiedCss } from "./shared/verified";
 
 // Bluesky's AppView returns open-union views (`$type`); fields vary by embed kind.
 type Raw = Record<string, any>;
@@ -115,7 +116,6 @@ const ICONS = {
   reposts: ["m2 9 3-3 3 3", "M13 18H7a2 2 0 0 1-2-2V6", "m22 15-3 3-3-3", "M11 6h6a2 2 0 0 1 2 2v10"],
   likes: ["M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"],
   quotes: ["M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z", "M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"],
-  verified: ["M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z", "m16 9-5.5 5.5L8 12"],
   thread: ["M12 3v6", "M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0", "M12 15v6"],
   reply: ["M20 18v-2a4 4 0 0 0-4-4H4", "m9 17-5-5 5-5"],
   play: ["M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"],
@@ -149,7 +149,7 @@ const avatar = (a: Author) => a.avatar ? html`<img class="avatar" src="${a.avata
 function header(p: Post, view: View, quoted: boolean, thread?: number) {
   const time = p.createdAt && (quoted || view === "card") && html`<time datetime="${p.createdAt}">${day.format(new Date(p.createdAt))}</time>`;
   return html`<header class="bsky-head">${avatar(p.author)}<span class="bsky-who">
-    <span class="bsky-name"><b>${p.author.name}</b>${p.author.verified && icon("verified", "Verified")}</span>
+    <span class="bsky-name"><b>${p.author.name}</b>${p.author.verified && verified}</span>
     <span class="meta">@${p.author.handle}</span>
     ${thread && html`<span class="meta bsky-cue">${icon("thread", "Thread")}${thread}</span>`}
     ${time && html`<a class="meta bsky-time" href="${p.url}">${time}</a>`}
@@ -212,7 +212,7 @@ export default {
     }
   },
   // Card: avatar gutter + content column. Detail: header row, content full width; parents and thread joined by a line.
-  css: `
+  css: `${verifiedCss}
 .bsky-post, .bsky-parent, .bsky-reply { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; }
 .bsky-head { display: contents; }
 .bsky-head > .avatar { grid-column: 1; grid-row: span 2; }
@@ -221,7 +221,7 @@ export default {
 .bsky-who > * { overflow: hidden; text-overflow: ellipsis; }
 .bsky-name { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
 .bsky-name b { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.plugin-body .bsky-name .icon { color: var(--brand); }
+.plugin-body .bsky-name .verified { color: var(--brand); }
 .plugin-body a.bsky-time { flex: none; margin-left: auto; color: inherit; }
 .bsky-who > .bsky-cue { display: inline-flex; flex: none; align-self: center; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
 .plugin-body .bsky-cue .icon { width: 14px; height: 14px; }

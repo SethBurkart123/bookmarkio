@@ -182,7 +182,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
     <>
       <Bar>
         {close}
-        <PlatformIcon plugin={site} />
+        <PlatformIcon plugin={site} post={b} />
         {[...new Set(b.memberships?.map((m) => m.collection) ?? b.collections)].filter(Boolean).map((c) => (
           <span key={c} className={cn(PILL, "text-muted-foreground")}>
             {c}
@@ -210,7 +210,7 @@ export function Detail({ id, refresh, tags, platform, reach, edit, moments, onRe
         </span>
       </Bar>
       <div className="@container">
-        <div className="mx-auto grid max-w-240 gap-8 p-6 @4xl:grid-cols-[minmax(0,1fr)_15rem] @4xl:gap-12 @4xl:p-8">
+        <div className="mx-auto grid max-w-240 gap-8 p-(--post-pad) [--post-pad:1.5rem] @4xl:grid-cols-[minmax(0,1fr)_15rem] @4xl:gap-12 @4xl:[--post-pad:2rem]">
           <div ref={setMain} className="grid min-w-0 content-start gap-6">
             {b.article ? (
               <Reader b={b} article={b.article} refreshing={reloading === b.id} onRefresh={() => void reload().catch((e: Error) => toastManager.add({ type: "error", title: e.message }))} />
