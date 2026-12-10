@@ -65,13 +65,13 @@ test("tools follow the grant; an edited grant applies to the next request", asyn
   const { json } = await call("POST", "/api/connections", { name: "scoped", grant: grant({ bookmarks: { read: true }, notes: { read: true } }) });
   const ai = await connect(json.connection.grant, json.key);
   expect(await ai.names()).toEqual(["list_bookmarks", "list_pages", "page_graph", "read_page"]);
-  expect((await ai.tool("write_plugin", { id: "x", source: "" })).error).toContain("not found");
+  expect((await ai.tool("browser_probe", { url: "https://example.org" })).error).toContain("not found");
   await call("PATCH", `/api/connections/${json.connection.id}`, { grant: grant({ bookmarks: { create: true } }) });
   expect(await ai.names()).toEqual(["add_bookmark"]);
   await ai.close();
 
   const admin = await connect(ADMIN);
-  expect(await admin.names()).toContain("write_plugin");
+  expect(await admin.names()).toContain("browser_probe");
   await admin.close();
 });
 

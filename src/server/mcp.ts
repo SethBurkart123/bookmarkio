@@ -6,8 +6,8 @@ import { activeFiles, loadFile, loadPlugin, loadPlugins, pluginFile } from "../p
 import { accountName, allows, type Grant } from "../contracts";
 import { connections } from "../connections";
 import { fetchPost, resolveLink } from "../links";
-import { install, sources } from "../sources";
 import { tools } from "../pages";
+import { paths } from "../paths";
 import { validateSelection } from "../search";
 import { store } from "../store";
 import { normalizeView } from "../view";
@@ -23,51 +23,44 @@ Ids come from list_bookmarks and list_pages. Edit a page with the revision read_
 A page this connection may not see is referenced as [[page:private-<n>]]: keep such references as they are.
 This connection sees only what the user granted it: tools it may not use are not listed.`;
 
-const INSTRUCTIONS = `Bookmarkio pulls a user's saved posts from platforms into one local database. Each platform is a plugin:
-one TypeScript file that default-exports a Plugin created with definePlugin<Meta>(...) imported from "bookmarkio" (its SDK is ${CONTRACTS};
-read it: Plugin, Feed, SyncContext, PublicContext, Item, Author, View, Block, NeedsAuth, html, blocks, definePackagePlugin).
-All plugins (bundled and personal) import from "bookmarkio".
+const INSTRUCTIONS = `Bookmarkio pulls a user's saved posts from platforms into one local database. Each platform is a TypeScript plugin file
+that default-exports definePlugin<Meta>(...) imported from "bookmarkio" (SDK contract: ${CONTRACTS}; personal plugins dir: ${paths.personal}).
+Edit plugin files directly on disk with your file tools — Bookmarkio hot-loads changes from disk on the next call with no restart.
+
+Plugin shape:
 - match(url) synchronously claims URLs without network calls; read(url, ctx) reads public metadata via ctx.json/ctx.fetch/ctx.page();
   probe(url, ctx) handles host-agnostic platforms (Mastodon, Discourse).
-- feeds(ctx) lists the account's saved lists (Bookmarks, Likes, playlists); sync(ctx, feed) drives the signed-in Playwright page ctx.page
-  and yields that feed's Items newest-saved first.
-- render(bookmark, "card" | "detail") returns a semantic View ({ blocks: [...] }) — mixing { kind: "custom", html } whenever a section needs custom markup —
+- feeds(ctx) lists saved collections; sync(ctx, feed) drives the signed-in Playwright page ctx.page and yields Items newest-saved first.
+- render(bookmark, "card" | "detail") returns a semantic View ({ blocks: [...] }) — mixing { kind: "custom", html } when a bespoke widget is needed —
   or returns html\`\` directly for a fully custom UI (with optional scoped css). No scripts.
-A plugin file may also "export const engine" (SearchEngine) and "export const reranker" (Reranker), beside or instead of the default export.
-Each may declare settings (SettingField[]: select, boolean, number, or text); the app renders the fields, stores values, and passes them in ctx.settings.
+- Put author info on Item.creator and site info on Item.site so Feed, Grid, Table, Detail, and Creators stay consistent.
+- A plugin file may also "export const engine" (SearchEngine) and/or "export const reranker" (Reranker), with optional SettingField[] settings.
 
-Rules: plugins run on a real person's account.
-- Read-only: never like, post, follow or change anything on the site.
+Rules (plugins run on a real person's account):
+- Read-only: never like, post, follow, or mutate state on the site.
 - One request at a time, with human-ish pauses (1-3 s) between pages.
-- Never hard-code tokens, cookies, query ids or usernames: read them from the signed-in page at run time.
-- Logged out: throw new NeedsAuth(). Site shape changed: throw an Error saying exactly what was expected and what came back.
-- Prefer semantic View blocks (header, title, text, article, code, chips, media, link-card, quote, poll, facts, metrics, thread, comments, actions, disclosure)
-  over custom CSS so Feed, Grid, Table, Detail, and Hosted views stay consistent. Use { kind: "custom", html } + optional scoped css only when a bespoke widget is needed.
-- Put author info (name, handle, avatar, verified, url) on Item.creator and site info on Item.site so Grid, Table, and Creators work automatically.
+- Never hard-code tokens, cookies, query ids, or usernames: read them from the signed-in page at run time.
+- Logged out: throw new NeedsAuth(). Site shape changed: throw an Error saying what was expected vs what came back.
 
 A. Repair a paused account
-1. inspect_account: its error, last sync log, plugin source, AND lastFailure (an automatic snapshot captured right when the failed sync/fetch threw: exact final URL, DOM, screenshot, console errors, and recent JSON / GraphQL / multipart / error XHR responses).
-2. Read the files in lastFailure first! Only call capture if lastFailure is missing or you need to load a different page/scrolls.
-3. write_plugin with the fix.
-4. test_sync until every feed returns correct items (and test_url with accountId if the plugin also implements fetch/render).
-5. resume_account.
+1. inspect({ accountId }): get lastError, sync log, pluginFile path on disk, and lastFailure (automatic snapshot captured right when the sync/fetch threw: URL, DOM, screenshot, console errors, raw navigation HTML, and recent JSON / GraphQL / multipart / error responses).
+2. Read the files in lastFailure first. Only call browser_probe if lastFailure is missing or you need to explore another URL, scroll, or run a read-only JS probe script with (page, log).
+3. Edit pluginFile directly on disk.
+4. test_plugin({ accountId }) (and test_plugin({ url, accountId }) if the plugin implements fetch/render) until items and views are right.
+5. manage_account({ action: "resume", accountId }).
 
 B. Add a new signed-in platform
-0. list_sources: a Git source may already offer it (state "available"); then install_plugin it and go on at step 3.
-1. read_plugin an existing plugin (list_plugins) as the example; the contract is ${CONTRACTS}.
-2. write_plugin a first version under a new id: name, loginUrl, feeds (ids must stay stable: the user's on/off switches
-   key on them), and a sync that throws new Error("not built yet"). list_plugins must show it loading.
-3. connect_account: a sign-in window opens on the user's screen. Ask the human to log in and close the window, then poll
-   list_accounts until the account's status leaves needs_auth. Its first sync then fails with "not built yet"; expected.
-4. capture the saved-items pages (scrolls for more) and read the saved DOM, screenshot and responses: endpoint, pagination, fields.
-5. write_plugin the real sync, Meta type, and semantic View render (card and detail).
-6. test_sync with a limit above one page until every feed returns correct items across several pages (any failure returns log + lastFailure automatically).
-7. resume_account for a real sync.
+1. inspect() to see existing plugin file paths (read one as an example) and personalPluginsDir.
+2. Write a minimal <personalPluginsDir>/<id>.ts with id, name, loginUrl, stable feeds, and a placeholder sync that throws "not built yet". Call inspect() to verify it loads cleanly.
+3. manage_account({ action: "connect", plugin: "<id>" }) to open a sign-in window for the user. Ask them to sign in and close it, then poll inspect() until status leaves needs_auth.
+4. browser_probe({ accountId, url, scrolls, script }) to inspect how the site loads saved items (DOM, screenshot, raw HTML, API responses, or ad-hoc JS exploration).
+5. Implement sync, Meta, and render in <personalPluginsDir>/<id>.ts.
+6. test_plugin({ accountId, limit: 25 }) to verify pagination across multiple pages, then manage_account({ action: "resume", accountId }).
 
 C. Add a public link plugin (no sign-in needed)
-1. capture with just url (omit accountId) to inspect how the site lays out its DOM and API responses in a signed-out headless browser.
-2. write_plugin with match(url) / probe(url, ctx), read(url, ctx), and render(b, view).
-3. test_url with url and plugin to dry-run match/read/render (card + detail) without saving anything to the library.
+1. browser_probe({ url, script }) (omit accountId) to inspect the page's DOM, screenshot, and network requests in a signed-out headless browser.
+2. Write <personalPluginsDir>/<id>.ts with match/probe, read, and render.
+3. test_plugin({ url, plugin: "<id>" }) to dry-run match/read/render (card + detail) without saving to the library.
 
 ${LIBRARY}`;
 
@@ -95,7 +88,7 @@ function loadError(e: any): string {
 
 function account(id: string) {
   const a = store.account(id);
-  if (!a) throw new Error(`Unknown account: ${id}. Call list_accounts for valid ids.`);
+  if (!a) throw new Error(`Unknown account: ${id}. Call inspect() for valid account ids.`);
   return a;
 }
 
@@ -197,142 +190,81 @@ function server(deps: Deps, grant: Grant) {
   );
 
   mcp.registerTool(
-    "list_accounts",
-    { description: "List accounts (one per signed-in platform profile) with status (idle | syncing | paused | needs_auth), lastError, the signed-in identity, the display name, its sign-in (profile, shared by accounts of different plugins) and count of saved bookmarks. A paused account has a broken plugin to repair." },
-    async () => {
-      const platforms = new Map((await loadPlugins()).map((p) => [p.id, p.name]));
-      return json(store.listAccounts().map((a) => ({ ...a, name: accountName(a, platforms.get(a.plugin) ?? a.plugin) })));
-    },
-  );
-
-  mcp.registerTool(
-    "inspect_account",
+    "inspect",
     {
-      description: `Start of a repair: the account, its lastError, the log of its last sync run, its plugin's file path and current source, and lastFailure (if the last failed sync/fetch captured the browser's DOM, screenshot, console errors and recent JSON/error XHR responses right when it threw — inspect these files before calling capture). Plugins default-export the Plugin interface from ${CONTRACTS}.`,
-      inputSchema: { accountId: z.string() },
+      description: `Inspect Bookmarkio accounts and plugins. Omit accountId to list all accounts (status, lastError, identity, profile, count), all plugin files (id, name, loginUrl, file path, load status/error), and SDK/folder paths. Pass accountId to inspect one account in detail: its lastError, last sync log, pluginFile path on disk, and lastFailure (DOM, screenshot, console errors, raw navigation HTML, and captured responses from the last failed sync/fetch).`,
+      inputSchema: { accountId: z.string().optional() },
     },
     async ({ accountId }) => {
-      const a = account(accountId);
-      const file = pluginFile(a.plugin);
-      const lastFailure = await deps.access.lastFailure?.(accountId);
-      return json({
-        account: a,
-        lastError: a.lastError,
-        log: deps.sync.log(accountId),
-        pluginFile: file,
-        pluginSource: await Bun.file(file).text(),
-        ...(lastFailure && { lastFailure }),
-      });
+      if (accountId) {
+        const a = account(accountId);
+        const file = pluginFile(a.plugin);
+        const lastFailure = await deps.access.lastFailure?.(accountId);
+        return json({
+          account: a,
+          lastError: a.lastError,
+          log: deps.sync.log(accountId),
+          pluginFile: file,
+          contracts: CONTRACTS,
+          ...(lastFailure && { lastFailure }),
+        });
+      }
+      const platforms = new Map((await loadPlugins()).map((p) => [p.id, p.name]));
+      const accounts = store.listAccounts().map((a) => ({ ...a, name: accountName(a, platforms.get(a.plugin) ?? a.plugin) }));
+      const plugins = await Promise.all(
+        [...activeFiles()].map(async ([id, file]) => {
+          try {
+            const mod = await loadFile(file);
+            const name = (mod.default ?? mod.engine ?? mod.reranker)!.name;
+            const loginUrl = mod.default?.loginUrl;
+            return { id, name, loginUrl, file, loads: true };
+          } catch (e) {
+            return { id, file, loads: false, error: loadError(e) };
+          }
+        }),
+      );
+      return json({ contracts: CONTRACTS, personalPluginsDir: paths.personal, accounts, plugins });
     },
   );
 
   mcp.registerTool(
-    "capture",
+    "browser_probe",
     {
       description:
-        "Open a URL headlessly and save what it loads: final URL, title, DOM, screenshot, console errors, and fetch/xhr responses (JSON, GraphQL, multipart/streaming, or HTTP >= 400). Pass accountId to use that account's signed-in browser profile, or omit accountId for a disposable signed-out browser. Returns file paths on disk; scrolls loads more of an infinite feed.",
-      inputSchema: { accountId: z.string().optional(), url: z.string().url(), waitMs: z.number().int().min(0).optional(), scrolls: z.number().int().min(0).optional() },
-    },
-    async ({ accountId, url, waitMs, scrolls }) =>
-      json(await deps.access.capture(accountId ? account(accountId).profile : undefined, url, { waitMs, scrolls })),
-  );
-
-  mcp.registerTool(
-    "list_plugins",
-    {
-      description:
-        "List every plugin file with its id, name, loginUrl, file path and whether it loads. A file that fails to load (syntax error, no plugin exports) is listed with its error.",
-    },
-    async () => {
-      const plugins = [...activeFiles()].map(async ([id, file]) => {
-        try {
-          const mod = await loadFile(file);
-          const name = (mod.default ?? mod.engine ?? mod.reranker)!.name;
-          const loginUrl = mod.default?.loginUrl;
-          return { id, name, loginUrl, file, loads: true };
-        } catch (e) {
-          return { id, file, loads: false, error: loadError(e) };
-        }
-      });
-      return json(await Promise.all(plugins));
-    },
-  );
-
-  mcp.registerTool(
-    "list_sources",
-    {
-      description:
-        "List where plugins come from: local folders and files in load order (state active, or shadowed by an earlier one with the same id), then Git sources with the plugins they offer (state available, installed or update).",
-    },
-    async () => json(await sources()),
-  );
-
-  mcp.registerTool(
-    "install_plugin",
-    {
-      description: "Install (or update) a plugin from a Git source listed by list_sources: copies it into the user's plugin folder. Returns whether the file changed.",
-      inputSchema: { location: z.string().describe("The Git source's location, as list_sources gives it."), id: z.string() },
-    },
-    async ({ location, id }) => json(install(location, id)),
-  );
-
-  mcp.registerTool(
-    "connect_account",
-    {
-      description:
-        "Create an account for a plugin and open its sign-in window on the user's screen. Returns the account at once, status needs_auth. Ask the human to log in in that window and then close it; poll list_accounts until this account's status leaves needs_auth before continuing. Pass profile (from list_accounts) to reuse an existing sign-in, so a shared login (Google) needs one click; without it the sign-in is new.",
-      inputSchema: { plugin: z.string(), profile: z.string().optional() },
-    },
-    async ({ plugin, profile }) => json(await connect(deps, plugin, profile)),
-  );
-
-  mcp.registerTool(
-    "read_plugin",
-    { description: "Read a plugin's TypeScript source by plugin id (e.g. \"x\", \"reddit\").", inputSchema: { id: z.string() } },
-    async ({ id }) => json({ file: pluginFile(id), source: await Bun.file(pluginFile(id)).text() }),
-  );
-
-  mcp.registerTool(
-    "write_plugin",
-    {
-      description: `Create or replace a plugin's TypeScript source (the whole file); a new id creates a new plugin in the user's plugin folder. It must import from "bookmarkio" and export a default Plugin, named engine, or named reranker (${CONTRACTS}). Takes effect on the next sync with no restart; run test_sync to check it before resume_account.`,
-      inputSchema: { id: z.string(), source: z.string() },
-    },
-    async ({ id, source }) => {
-      const file = pluginFile(id);
-      await Bun.write(file, source);
-      return json({ file, bytes: source.length });
-    },
-  );
-
-  mcp.registerTool(
-    "test_sync",
-    {
-      description:
-        "Dry-run the account's plugin, freshly loaded from disk, on its signed-in profile. Stores nothing. Returns each feed with the items it yielded (limit is per feed), the log lines, and if it threw: the error plus lastFailure (DOM, screenshot, console errors, and captured responses).",
-      inputSchema: { accountId: z.string(), limit: z.number().int().min(1).optional() },
-    },
-    async ({ accountId, limit }) => {
-      const a = account(accountId);
-      const res = await deps.sync.test(a.id, limit);
-      const lastFailure = res.error ? await deps.access.lastFailure?.(a.id) : undefined;
-      return json({ ...res, ...(lastFailure && { lastFailure }) });
-    },
-  );
-
-  mcp.registerTool(
-    "test_url",
-    {
-      description:
-        "Dry-run a plugin's URL handling (match/probe/read, or signed-in fetch when accountId is given) and its card + detail renderers on a URL. Stores nothing. Useful when building or debugging public link plugins or single-post fetch/render.",
+        "Open a URL headlessly in Camoufox and capture what it loads: final URL, title, DOM (page.html), screenshot (page.png), console errors, raw navigation HTML, and fetch/xhr responses (JSON, GraphQL, multipart/streaming, or HTTP >= 400). Pass accountId to use that account's signed-in browser profile, or omit accountId for a disposable signed-out browser. Optionally pass script (an async JS body with arguments `(page, log)`) to inspect globals, click read-only tabs, test selectors, or log data before saving the snapshot.",
       inputSchema: {
         url: z.string().url(),
-        plugin: z.string().optional().describe("Plugin id to test; omit to auto-select via match/probe."),
-        accountId: z.string().optional().describe("Account id to test signed-in fetch() instead of public read()."),
-        replies: z.boolean().optional().describe("Pass { replies: true } to signed-in fetch()."),
+        accountId: z.string().optional(),
+        waitMs: z.number().int().min(0).optional(),
+        scrolls: z.number().int().min(0).optional(),
+        script: z.string().optional().describe("Optional read-only async JS body receiving (page, log). Return any JSON-serializable value."),
       },
     },
-    async ({ url, plugin: pluginId, accountId, replies }) => {
+    async ({ accountId, url, waitMs, scrolls, script }) =>
+      json(await deps.access.capture(accountId ? account(accountId).profile : undefined, url, { waitMs, scrolls, script })),
+  );
+
+  mcp.registerTool(
+    "test_plugin",
+    {
+      description:
+        "Dry-run a freshly loaded plugin from disk without storing anything. Mode 1 (sync): pass accountId (and optional limit per feed) to dry-run whoami/feeds/sync, returning yielded items, logs, and error + lastFailure if it threw. Mode 2 (url): pass url (with optional plugin id, or accountId to test signed-in fetch) to dry-run match/probe/read/fetch and render both card and detail Views.",
+      inputSchema: {
+        accountId: z.string().optional(),
+        limit: z.number().int().min(1).optional().describe("Max items per feed in sync mode (default 5)."),
+        url: z.string().url().optional().describe("URL to test in url mode (match/probe/read/fetch + render)."),
+        plugin: z.string().optional().describe("Plugin id in url mode; omit to auto-select."),
+        replies: z.boolean().optional().describe("Pass { replies: true } to signed-in fetch() in url mode."),
+      },
+    },
+    async ({ accountId, limit, url, plugin: pluginId, replies }) => {
+      if (!url) {
+        if (!accountId) throw new Error("Provide either accountId (to dry-run sync) or url (to dry-run read/fetch/render).");
+        const a = account(accountId);
+        const res = await deps.sync.test(a.id, limit);
+        const lastFailure = res.error ? await deps.access.lastFailure?.(a.id) : undefined;
+        return json({ ...res, ...(lastFailure && { lastFailure }) });
+      }
       try {
         if (accountId) {
           const a = account(accountId);
@@ -382,57 +314,50 @@ function server(deps: Deps, grant: Grant) {
   );
 
   mcp.registerTool(
-    "resume_account",
-    { description: "Clear the account's error, unpause it and start a real sync. Call after test_sync returns correct items.", inputSchema: { accountId: z.string() } },
-    async ({ accountId }) => {
-      resume(deps, account(accountId).id);
-      return json(store.account(accountId));
-    },
-  );
-
-  mcp.registerTool(
-    "cancel_sync",
-    { description: "Stop the account's running or queued sync; what it stored so far stays.", inputSchema: { accountId: z.string() } },
-    async ({ accountId }) => {
-      deps.sync.cancel(account(accountId).id);
-      return json(store.account(accountId));
-    },
-  );
-
-  mcp.registerTool(
-    "list_search_engines",
+    "manage_account",
     {
       description:
-        "List the search engines and rerankers, built in and from plugins, with their settings (declaration and values). Engines come enabled first in the order they are asked, with progress while an index is being built and the last error; reranker is the enabled one's id.",
+        'Manage an account lifecycle. action="connect": create an account for plugin (optional profile to share a login) and open a visible sign-in window for the user. action="resume": clear accountId\'s error, unpause it, and start a real sync (call after test_plugin succeeds). action="cancel": stop accountId\'s running or queued sync.',
+      inputSchema: {
+        action: z.enum(["connect", "resume", "cancel"]),
+        accountId: z.string().optional().describe("Required for resume and cancel."),
+        plugin: z.string().optional().describe("Required for connect."),
+        profile: z.string().optional().describe("Optional shared browser profile name for connect."),
+      },
     },
-    async () => json(await deps.index.state()),
+    async ({ action, accountId, plugin, profile }) => {
+      if (action === "connect") {
+        if (!plugin) throw new Error('action="connect" requires plugin');
+        return json(await connect(deps, plugin, profile));
+      }
+      if (!accountId) throw new Error(`action="${action}" requires accountId`);
+      const id = account(accountId).id;
+      if (action === "resume") resume(deps, id);
+      else deps.sync.cancel(id);
+      return json(store.account(id));
+    },
   );
 
   mcp.registerTool(
-    "set_search",
+    "manage_search",
     {
       description:
-        "Change search (ids from list_search_engines). engines: the enabled engine ids in the order they are asked; a newly enabled one indexes the library in the background. weights: per-engine numbers from 0 to 10, default 1. reranker: the one to enable, null for none. settings: values for one plugin's settings (a platform, engine or reranker); keys left out stay. Returns the new state.",
-      inputSchema: { ...Selection, settings: z.object({ id: z.string(), values: SettingValues }).optional() },
+        "Inspect or update search engines, rerankers, and plugin settings. Call with no arguments to list engines/rerankers and their settings. Pass engines/weights/reranker/settings to update configuration, or reindex (true for all, or an engine id) to trigger a background reindex.",
+      inputSchema: {
+        ...Selection,
+        settings: z.object({ id: z.string(), values: SettingValues }).optional(),
+        reindex: z.union([z.boolean(), z.string()]).optional(),
+      },
     },
-    async ({ settings, ...change }) => {
+    async ({ settings, reindex, ...change }) => {
+      const hasChange = Object.values(change).some((v) => v !== undefined) || !!settings;
       if (settings) {
         const { engines, rerankers } = await deps.index.state();
         validateSelection(change, engines, rerankers);
         await saveSettingsOf(deps, settings.id, settings.values);
       }
-      return json(await deps.index.set(change));
-    },
-  );
-
-  mcp.registerTool(
-    "reindex_search",
-    {
-      description: "Feed the whole library again to one enabled search engine, or to every enabled one, in the background. Returns the state at once; poll list_search_engines for progress.",
-      inputSchema: { engine: z.string().optional() },
-    },
-    async ({ engine }) => {
-      void deps.index.reindex(engine);
+      if (hasChange) await deps.index.set(change);
+      if (reindex) void deps.index.reindex(typeof reindex === "string" ? reindex : undefined);
       return json(await deps.index.state());
     },
   );

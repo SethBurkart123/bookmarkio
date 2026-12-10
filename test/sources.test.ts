@@ -123,15 +123,16 @@ test("a file that only exports a search engine is listed under the engine's name
   await call("DELETE /api/sources", { location: dir });
 });
 
-test("write_plugin: a new id goes to the personal folder, an existing one to the file it loads from", async () => {
+test("inspect reports the active file path for external and personal plugins", async () => {
   const ext = join(tmp, "dev");
   await call("POST /api/sources", { location: ext });
   const client = new Client({ name: "test", version: "1" });
   await client.connect(keyed(server.url));
-  const tool = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
-  expect(await tool("write_plugin", { id: "fresh", source: plugin("fresh", "Fresh") })).toMatchObject({ file: join(paths.personal, "fresh.ts") });
-  mine.push(join(paths.personal, "fresh.ts"));
-  expect(await tool("write_plugin", { id: "extp", source: plugin("extp", "Fixed") })).toMatchObject({ file: join(ext, "extp.ts") });
+  const tool = async (name: string, args: Record<string, unknown> = {}) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
+  const overview = await tool("inspect");
+  expect(overview.personalPluginsDir).toBe(paths.personal);
+  expect(overview.plugins.find((p: any) => p.id === "extp")).toMatchObject({ file: join(ext, "extp.ts"), loads: true });
+  write(join(ext, "extp.ts"), plugin("extp", "Fixed"));
   expect(await plugins()).toContainEqual({ id: "extp", name: "Fixed" });
   await client.close();
   await call("DELETE /api/sources", { location: ext });
@@ -197,7 +198,7 @@ test("Git sources: catalogue without running code, install, update, uninstall, r
   expect(await plugins()).toContainEqual({ id: "alpha", name: "Alpha 2" });
 });
 
-test("Git sources: plugins at the root without plugins.json, failures and install_plugin over MCP", async () => {
+test("Git sources: plugins at the root without plugins.json and failures", async () => {
   const url = `file://${gitRepo("loose-repo", { "gamma.ts": plugin("gamma", "Gamma"), "plugins.json": "{ not json" })}`;
   mine.push(join(paths.personal, "gamma.ts"));
   expect(await call("POST /api/sources", { location: url })).toMatchObject({ error: "plugins.json is not valid JSON", plugins: [{ id: "gamma", name: "gamma", state: "available" }] });
@@ -207,13 +208,8 @@ test("Git sources: plugins at the root without plugins.json, failures and instal
   expect(failed.error).toEndWith("does not appear to be a git repository");
   expect((await list()).some((s) => s.location.endsWith("no-repo"))).toBe(false);
 
-  const client = new Client({ name: "test", version: "1" });
-  await client.connect(keyed(server.url));
-  const result: any = await client.callTool({ name: "install_plugin", arguments: { location: url, id: "gamma" } });
-  expect(JSON.parse(result.content[0].text)).toEqual({ id: "gamma", changed: true });
-  const listed: any = await client.callTool({ name: "list_sources", arguments: {} });
-  expect(JSON.parse(listed.content[0].text).find((s: Source) => s.location === url).plugins[0].state).toBe("installed");
-  await client.close();
+  expect(await call("POST /api/plugins/install", { location: url, id: "gamma" })).toEqual({ id: "gamma", changed: true });
+  expect((await source(url))!.plugins[0]!.state).toBe("installed");
   expect(await plugins()).toContainEqual({ id: "gamma", name: "Gamma" });
   await call("DELETE /api/sources", { location: url });
 });

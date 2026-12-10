@@ -248,15 +248,15 @@ test("tag colours and icons are set and cleared independently, and shown in face
   expect(await tag("read later")).toEqual({ name: "read later", count: 1, color: "blue" }); // a rejected PUT changes nothing
 });
 
-test("MCP add_bookmark and list_plugins", async () => {
+test("MCP add_bookmark and inspect", async () => {
   const client = new Client({ name: "test", version: "1" });
   await client.connect(keyed(server.url));
   const call = async (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args }) as Promise<any>;
   const added = JSON.parse((await call("add_bookmark", { url: at("/bare"), tags: ["agent"] })).content[0].text);
   expect(added).toMatchObject({ id: `web:${at("/bare")}`, tags: ["agent"] });
   expect((await call("add_bookmark", { url: "ftp://x" })).isError).toBe(true);
-  const listed = JSON.parse((await call("list_plugins")).content[0].text);
-  expect(listed.find((p: any) => p.id === "web")).toEqual({ id: "web", name: "Links", file: join(paths.plugins, "web.ts"), loads: true });
+  const inspected = JSON.parse((await call("inspect")).content[0].text);
+  expect(inspected.plugins.find((p: any) => p.id === "web")).toEqual({ id: "web", name: "Links", file: join(paths.plugins, "web.ts"), loads: true });
   await client.close();
 }, 60_000);
 

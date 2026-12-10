@@ -81,14 +81,20 @@ test("accounts in one profile share one session and run serially; other profiles
   expect(b).toBe("b=signed-in");
 });
 
-test("capture saves JSON responses, DOM and screenshot", async () => {
-  const capture = await access.capture("capture", server.url.href, { waitMs: 1000, scrolls: 1 });
+test("capture saves JSON responses, DOM, screenshot, and runs optional probe script", async () => {
+  const capture = await access.capture("capture", server.url.href, {
+    waitMs: 1000,
+    scrolls: 1,
+    script: `const txt = await page.locator("p").textContent(); log("saw", txt); return { txt };`,
+  });
   const response = capture.responses.find((r) => r.url.endsWith("/api/saved"))!;
   expect(response).toMatchObject({ method: "GET", status: 200 });
   expect(await Bun.file(response.file).json()).toEqual(DATA);
   expect(response.bytes).toBe(JSON.stringify(DATA).length);
   expect(existsSync(capture.html) && existsSync(capture.screenshot)).toBe(true);
   expect(await Bun.file(capture.html).text()).toContain("fixture");
+  expect(capture.log).toEqual(["saw fixture"]);
+  expect(capture.result).toEqual({ txt: "fixture" });
 });
 
 test("a throwing fn rejects with its error and leaves no browser behind", async () => {

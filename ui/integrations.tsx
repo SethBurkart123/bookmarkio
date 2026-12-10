@@ -519,9 +519,9 @@ export function fixPrompt(a: Account) {
 ${a.lastError ?? "(no error recorded)"}
 
 Repair the plugin using the bookmarkio MCP server at ${location.origin}/mcp (it needs an admin key from Settings > AI connections). Follow this loop:
-1. inspect_account "${a.id}": read the error, the last sync log, the plugin source, and lastFailure (the browser DOM, screenshot, console errors, and JSON/error responses captured right when the sync failed).
-2. Read the files in lastFailure first; only call capture if lastFailure is missing or you need a different URL/scrolls.
-3. write_plugin: rewrite the plugin to match what the platform sends now.
-4. test_sync "${a.id}": dry-run it. If it errors or the items look wrong, go back to step 2.
-5. resume_account "${a.id}": only once test_sync returns correct items.`;
+1. inspect({ accountId: "${a.id}" }): get the error, sync log, pluginFile path on disk, and lastFailure (DOM, screenshot, console errors, raw HTML, and captured responses from the failed run).
+2. Read the files in lastFailure first; only call browser_probe if lastFailure is missing or you need to load another URL, scroll, or run a read-only JS probe script.
+3. Edit pluginFile directly on disk to match what the platform sends now.
+4. test_plugin({ accountId: "${a.id}" }): dry-run it. If it errors or the items look wrong, go back to step 2.
+5. manage_account({ action: "resume", accountId: "${a.id}" }): only once test_plugin returns correct items.`;
 }

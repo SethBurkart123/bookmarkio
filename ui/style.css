@@ -889,26 +889,50 @@
 
 /* ---- Thread, files, actions, disclosure -------------------------------------------------------------------------------- */
 
-/* A thread of posts: each post's avatar sits on a rail that runs down to the next. */
+/* A thread of posts. Each post is a two-column layout: a 36px avatar gutter + 12px gap (48px) on the left, the content column on the right.
+   The post's article is indented by the gutter and its header is pulled back out into it, so the avatar sits in the gutter, the
+   name/handle/time sit in the content column, and every other block (text, media, quotes, metrics, ...) stays in the content column,
+   even when a post has no header. The rail is drawn in the gutter only, so it never touches text. */
 .plugin-body .bmk-thread {
+  --bmk-thread-avatar: 36px;
+  --bmk-thread-gap: 12px;
+  --bmk-thread-gutter: calc(var(--bmk-thread-avatar) + var(--bmk-thread-gap));
   padding: 0;
   list-style: none;
 }
 
 .plugin-body .bmk-thread > li {
   position: relative;
-  padding-bottom: 1rem;
+  padding-bottom: 1.25rem;
 }
 
 .plugin-body .bmk-thread > li:last-child {
   padding-bottom: 0;
 }
 
+.plugin-body .bmk-thread > li > .bmk-view {
+  padding-inline-start: var(--bmk-thread-gutter);
+}
+
+.plugin-body .bmk-thread > li > .bmk-view > :is(.bmk-header, .bmk-context):first-child {
+  margin-inline-start: calc(-1 * var(--bmk-thread-gutter));
+}
+
+.plugin-body .bmk-thread > li > .bmk-view > .bmk-header {
+  gap: var(--bmk-thread-gap);
+}
+
+.plugin-body .bmk-thread > li > .bmk-view > .bmk-header .avatar {
+  width: var(--bmk-thread-avatar);
+  height: var(--bmk-thread-avatar);
+}
+
+/* Rail: centred on the avatar (36 / 2 - 1 = 17px), from 4px below this avatar to 4px above the next one; none after the last post. */
 .plugin-body .bmk-thread > li:not(:last-child)::before {
   content: "";
   position: absolute;
-  inset-block: 44px -4px;
-  inset-inline-start: 17px;
+  inset-block: calc(var(--bmk-thread-avatar) + 4px) 4px;
+  inset-inline-start: calc(var(--bmk-thread-avatar) / 2 - 1px);
   width: 2px;
   border-radius: 9999px;
   background: var(--border);
@@ -916,7 +940,7 @@
 
 .plugin-body .bmk-thread-active .bmk-header .avatar {
   outline: 2px solid var(--brand);
-  outline-offset: 1px;
+  outline-offset: 0;
 }
 
 .plugin-body .bmk-comments > h4 {

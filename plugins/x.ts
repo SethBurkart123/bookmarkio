@@ -537,6 +537,14 @@ function textRuns(p: Post, card?: string, quoted?: string): TextRun[] | undefine
   }
   while (start < end && /\s/.test(p.text[start]!)) start++;
   while (end > start && /\s/.test(p.text[end - 1]!)) end--;
+  // Relay tweets omit the quote/media t.co permalink from url_entities; strip a bare trailing t.co link when media or a quote is attached.
+  if (p.media.length || quoted || card) {
+    const lastEntityEnd = p.entities.reduce((max, e) => (e.end <= end ? Math.max(max, e.end) : max), start);
+    const tail = p.text.slice(lastEntityEnd, end);
+    const m = /(?:^|\s)https:\/\/t\.co\/[A-Za-z0-9]+$/.exec(tail);
+    if (m) end = lastEntityEnd + m.index;
+    while (end > start && /\s/.test(p.text[end - 1]!)) end--;
+  }
   if (start === end) return;
   const runs: TextRun[] = [];
   let at = start;
@@ -982,9 +990,9 @@ export default definePlugin<Meta>({
           blocks: blocks(headerBlock(q, "card", false), ...contentBlocks(q, b, view)),
         })),
         ...(threadPosts
-          ? threadPosts.map((t, i) => ({
+          ? threadPosts.map((t) => ({
               blocks: blocks(
-                i === 0 && headerBlock(t, view, false),
+                headerBlock(t, view, false),
                 ...contentBlocks(t, b, view),
                 ...(t === p ? ownFooter : []),
               ),

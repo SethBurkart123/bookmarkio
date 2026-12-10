@@ -273,7 +273,7 @@ export function createAccess(): Access {
         await done;
       }),
 
-    capture: (profile, url, { waitMs = 5000, scrolls = 0 } = {}) =>
+    capture: (profile, url, { waitMs = 5000, scrolls = 0, script } = {}) =>
       withPage(profile, async (page) => {
         const dir = join(paths.captures, `${profile ?? "public"}-${Date.now()}`);
         await mkdir(dir, { recursive: true });
@@ -313,11 +313,27 @@ export function createAccess(): Access {
         page.on("pageerror", onPageError);
 
         try {
-          await page.goto(url);
+          await page.goto(url, { waitUntil: "domcontentloaded" });
           await page.waitForTimeout(waitMs);
           for (let i = 0; i < scrolls; i++) {
             await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
             await page.waitForTimeout(1500);
+          }
+          const log: string[] = [];
+          let result: unknown;
+          let error: string | undefined;
+          if (script) {
+            const logFn = (...args: unknown[]) => {
+              log.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+            };
+            const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+              ...args: string[]
+            ) => (page: Page, log: (...args: unknown[]) => void) => Promise<unknown>;
+            try {
+              result = await new AsyncFunction("page", "log", script)(page, logFn);
+            } catch (e) {
+              error = e instanceof Error ? e.stack ?? e.message : String(e);
+            }
           }
           const html = join(dir, "page.html");
           const screenshot = join(dir, "page.png");
@@ -334,6 +350,9 @@ export function createAccess(): Access {
             screenshot,
             ...(consoleErrors.length && { consoleErrors }),
             responses,
+            ...(log.length && { log }),
+            ...(result !== undefined && { result }),
+            ...(error && { error }),
           };
         } finally {
           page.off("response", onResponse);

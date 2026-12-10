@@ -390,3 +390,42 @@ test("fetch reads Relay SSR TweetDetail conversation with parents, replies and c
   expect(saved?.meta?.replies?.map((r) => r.id)).toEqual(["52"]);
   expect(saved?.meta?.moreReplies).toBe(true);
 });
+
+test("thread detail renders a header for every post and strips trailing unlinked t.co quote/media links", () => {
+  const who = { name: "Ada Lovelace", handle: "adalovelace", verified: true, avatar: "https://pbs.twimg.com/a_normal.jpg" };
+  const quoted = {
+    id: "q1", url: "https://x.com/vivien/status/q1", createdAt: "2026-11-26T00:00:00.000Z",
+    author: { name: "Vivien", handle: "vivien", verified: true }, text: "Plato's Key", counts: {}, media: [], entities: [],
+  };
+  const b = {
+    id: "x:1", accountId: "x", plugin: "x", externalId: "1", url: "https://x.com/adalovelace/status/1",
+    savedAt: "2026-12-09T00:00:00.000Z", createdAt: "2026-12-09T00:00:00.000Z",
+    attachments: [{ type: "image" as const, url: "https://pbs.twimg.com/media/1.jpg" }],
+    collections: ["Bookmarks"], tags: [], text: "",
+    meta: {
+      author: who,
+      text: "First post https://t.co/tvpwDqinId",
+      entities: [],
+      media: [{ attachment: 0, type: "photo" as const }],
+      counts: { likes: 10 },
+      threadIndex: 0,
+      thread: [
+        {
+          id: "2", url: "https://x.com/adalovelace/status/2", createdAt: "2026-12-09T00:01:00.000Z",
+          author: who, text: "Second post https://t.co/k11ZvCoy4I", entities: [], media: [], counts: {}, quoted,
+        },
+      ],
+    },
+  };
+  const view = renderView(x, b, "detail");
+  const thread = view.blocks.find((blk) => blk.kind === "thread");
+  expect(thread?.kind).toBe("thread");
+  if (thread?.kind === "thread") {
+    expect(thread.posts).toHaveLength(2);
+    expect(thread.posts[0]?.blocks[0]?.kind).toBe("header");
+    expect(thread.posts[1]?.blocks[0]?.kind).toBe("header");
+  }
+  const html = renderHtml(x, b, "detail");
+  expect(html).not.toContain("https://t.co/tvpwDqinId");
+  expect(html).not.toContain("https://t.co/k11ZvCoy4I");
+});

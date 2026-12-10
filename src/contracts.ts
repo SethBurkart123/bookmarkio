@@ -361,7 +361,10 @@ export interface Capture {
   html: string; // path of the saved DOM
   screenshot: string; // path of a PNG of the page
   consoleErrors?: string[];
-  responses: CapturedResponse[]; // JSON, GraphQL, multipart/streaming, or error fetch/xhr responses seen while the page loaded
+  responses: CapturedResponse[]; // JSON, GraphQL, multipart/streaming, raw document HTML, or error fetch/xhr responses
+  log?: string[]; // messages logged by an optional probe script
+  result?: unknown; // JSON-serializable return value of an optional probe script
+  error?: string; // error thrown by an optional probe script (DOM/screenshot/responses are still saved)
 }
 
 /** Snapshot saved automatically when a signed-in sync or fetch throws, before the page closes. */
@@ -377,7 +380,7 @@ export interface Access {
   signIn(profile: string, url: string): Promise<void>;
   /** Runs fn headlessly. An undefined profile opens a disposable signed-out browser. A separate tab can join an active headless session on the same profile. */
   withPage<T>(profile: string | undefined, fn: (page: BrowserPage) => Promise<T>, opts?: { separateTab?: boolean; captureOnError?: string }): Promise<T>;
-  capture(profile: string | undefined, url: string, opts?: { waitMs?: number; scrolls?: number }): Promise<Capture>;
+  capture(profile: string | undefined, url: string, opts?: { waitMs?: number; scrolls?: number; script?: string }): Promise<Capture>;
   /** The last automatic failure snapshot for key (account id), if present and unexpired. */
   lastFailure?(key: string): Promise<FailureCapture | undefined>;
   /** Removes any saved failure snapshot for key (account id). */

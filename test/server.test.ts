@@ -410,33 +410,28 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["add_bookmark", "add_file", "cancel_sync", "capture", "connect_account", "create_page", "delete_page", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_pages", "list_plugins", "list_search_engines", "list_sources", "page_graph", "read_page", "read_plugin", "refresh_bookmark", "reindex_search", "resume_account", "set_search", "tag_bookmarks", "test_sync", "test_url", "update_page", "write_plugin"],
+    ["add_bookmark", "add_file", "browser_probe", "create_page", "delete_page", "inspect", "list_bookmarks", "list_pages", "manage_account", "manage_search", "page_graph", "read_page", "refresh_bookmark", "tag_bookmarks", "test_plugin", "update_page"],
   );
 
-  const source = plugin("srvnew", "return html`new`;");
-  expect((await client.callTool({ name: "write_plugin", arguments: { id: "srvnew", source } })).isError).toBeFalsy();
-  expect(text(await client.callTool({ name: "read_plugin", arguments: { id: "srvnew" } })).source).toBe(source);
-  expect((await client.callTool({ name: "write_plugin", arguments: { id: "../x", source } })).isError).toBe(true);
-
-  expect(text(await client.callTool({ name: "test_sync", arguments: { accountId: "feed" } }))).toEqual({ feeds: [], log: ["fake test"] });
+  expect(text(await client.callTool({ name: "test_plugin", arguments: { accountId: "feed" } }))).toEqual({ feeds: [], log: ["fake test"] });
   const fakeFailure = { dir: "/f", url: "https://x.com/i/bookmarks", capturedAt: new Date().toISOString(), error: "no timeline response", html: "/f/page.html", screenshot: "/f/page.png", responses: [] };
   (sync.test as any).mockResolvedValueOnce({ feeds: [], log: ["boom"], error: "no timeline response" });
   lastFailure.mockResolvedValueOnce(fakeFailure);
-  expect(text(await client.callTool({ name: "test_sync", arguments: { accountId: "feed" } }))).toEqual({
+  expect(text(await client.callTool({ name: "test_plugin", arguments: { accountId: "feed" } }))).toEqual({
     feeds: [], log: ["boom"], error: "no timeline response", lastFailure: fakeFailure,
   });
 
   lastFailure.mockResolvedValueOnce(fakeFailure);
-  const inspected = text(await client.callTool({ name: "inspect_account", arguments: { accountId: "feed" } }));
-  expect(inspected.pluginSource).toContain('id: "srv"');
+  const inspected = text(await client.callTool({ name: "inspect", arguments: { accountId: "feed" } }));
+  expect(inspected.pluginFile).toBe(join(paths.plugins, "srv.ts"));
   expect(inspected.log).toEqual(["line 1"]);
   expect(inspected.lastFailure).toEqual(fakeFailure);
 
-  await client.callTool({ name: "capture", arguments: { url: "https://example.org/docs" } });
-  expect(access.capture).toHaveBeenLastCalledWith(undefined, "https://example.org/docs", { waitMs: undefined, scrolls: undefined });
+  await client.callTool({ name: "browser_probe", arguments: { url: "https://example.org/docs", script: "log('hi'); return 42;" } });
+  expect(access.capture).toHaveBeenLastCalledWith(undefined, "https://example.org/docs", { waitMs: undefined, scrolls: undefined, script: "log('hi'); return 42;" });
 
-  expect(text(await client.callTool({ name: "list_search_engines", arguments: {} })).engines[0]).toMatchObject({ id: "keyword", enabled: true });
-  const set = (args: Record<string, unknown>) => client.callTool({ name: "set_search", arguments: args });
+  expect(text(await client.callTool({ name: "manage_search", arguments: {} })).engines[0]).toMatchObject({ id: "keyword", enabled: true });
+  const set = (args: Record<string, unknown>) => client.callTool({ name: "manage_search", arguments: args });
   expect(text(await set({ engines: ["keyword"], weights: { keyword: 0.5 }, settings: { id: "srveng", values: { boost: "on" } } })).engines).toMatchObject([{ id: "keyword", enabled: true, weight: 0.5 }, { id: "semantic", enabled: false }, { id: "srveng", enabled: false, values: { boost: "on" } }]);
   expect((await set({ engines: ["nope"], settings: { id: "srveng", values: { boost: "off" } } })).isError).toBe(true);
   expect(store.setting("settings:srveng", {})).toMatchObject({ boost: "on" });
@@ -466,25 +461,26 @@ test("MCP: an agent adds a new platform end to end", async () => {
   const client = new Client({ name: "test", version: "1" });
   await client.connect(keyed(server.url));
   const call = async (name: string, args: Record<string, unknown> = {}) => JSON.parse(((await client.callTool({ name, arguments: args })) as any).content[0].text);
-  const listed = async (id: string) => (await call("list_plugins")).find((p: any) => p.id === id);
+  const listed = async (id: string) => (await call("inspect")).plugins.find((p: any) => p.id === id);
 
   await Bun.write(join(paths.plugins, "srvbroken.ts"), 'export default {\n  id: "srvbroken",,\n};');
   expect(await listed("srv")).toEqual({ id: "srv", name: "SRV", loginUrl: "https://srv.test/login", file: join(paths.plugins, "srv.ts"), loads: true });
   expect(await listed("srvbroken")).toMatchObject({ id: "srvbroken", loads: false, error: expect.stringContaining('line 2:19 Expected identifier but found ","') });
   rmSync(join(paths.plugins, "srvbroken.ts"));
 
-  expect(await call("write_plugin", { id: "srvadd", source: plugin("srvadd", "return html`a`;") })).toMatchObject({ file: join(paths.personal, "srvadd.ts") });
+  const overview = await call("inspect");
+  await Bun.write(join(overview.personalPluginsDir, "srvadd.ts"), plugin("srvadd", "return html`a`;"));
   expect(await listed("srvadd")).toMatchObject({ name: "SRVADD", loginUrl: "https://srvadd.test/login", loads: true });
 
-  expect(await call("connect_account", { plugin: "srvadd" })).toEqual({ id: "srvadd", plugin: "srvadd", profile: "default", status: "needs_auth", enabled: true, uid: expect.any(String) });
+  expect(await call("manage_account", { action: "connect", plugin: "srvadd" })).toEqual({ id: "srvadd", plugin: "srvadd", profile: "default", status: "needs_auth", enabled: true, uid: expect.any(String) });
   expect(access.signIn).toHaveBeenLastCalledWith("default", "https://srvadd.test/login");
   finishSignIn();
   await Bun.sleep(20);
-  expect((await call("list_accounts")).find((a: Account) => a.id === "srvadd")).toMatchObject({ status: "idle" });
+  expect((await call("inspect")).accounts.find((a: Account) => a.id === "srvadd")).toMatchObject({ status: "idle" });
 
-  expect(await call("test_sync", { accountId: "srvadd" })).toEqual({ feeds: [], log: ["fake test"] });
+  expect(await call("test_plugin", { accountId: "srvadd" })).toEqual({ feeds: [], log: ["fake test"] });
   (sync.run as any).mockClear();
-  expect(await call("resume_account", { accountId: "srvadd" })).toMatchObject({ id: "srvadd", status: "idle" });
+  expect(await call("manage_account", { action: "resume", accountId: "srvadd" })).toMatchObject({ id: "srvadd", status: "idle" });
   expect(sync.run).toHaveBeenCalledWith("srvadd");
   store.deleteAccount("srvadd"); // frees "default" for e2e.test.ts
   await client.close();

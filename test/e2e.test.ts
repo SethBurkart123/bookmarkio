@@ -241,18 +241,18 @@ test("8. a broken plugin pauses the account and an agent repairs it over MCP", a
     return JSON.parse(result.content[0].text);
   };
 
-  const inspected = await call("inspect_account", { accountId: ID });
+  const inspected = await call("inspect", { accountId: ID });
   expect(inspected.lastError).toBe(paused.lastError);
   expect(inspected.log.join("\n")).toContain("failed:");
-  expect(inspected.pluginSource).toContain("body.items.map");
+  expect(await Bun.file(inspected.pluginFile).text()).toContain("body.items.map");
 
-  const capture = await call("capture", { accountId: ID, url: BASE + "/", waitMs: 500 });
+  const capture = await call("browser_probe", { accountId: ID, url: BASE + "/", waitMs: 500 });
   const response = capture.responses.find((r: any) => r.url.includes("/api/list/bookmarks"));
   expect(response.status).toBe(200);
   expect((await Bun.file(response.file).json()).data.entries[0]).toMatchObject({ rest_id: "p6", user: { screen_name: "travel" } });
 
-  await call("write_plugin", { id: "e2efix", source: pluginSource(PARSE_V2) });
-  const dry = await call("test_sync", { accountId: ID, limit: 2 });
+  await Bun.write(inspected.pluginFile, pluginSource(PARSE_V2));
+  const dry = await call("test_plugin", { accountId: ID, limit: 2 });
   expect(dry.error).toBeUndefined();
   expect(dry.feeds.map((f: any) => [f.feed.name, f.items.map((i: any) => i.externalId)])).toEqual([
     ["Bookmarks", ["p6", "p1"]],
@@ -260,7 +260,7 @@ test("8. a broken plugin pauses the account and an agent repairs it over MCP", a
   ]);
 
   const from = events.length;
-  await call("resume_account", { accountId: ID });
+  await call("manage_account", { action: "resume", accountId: ID });
   expect(await until("the resumed sync", () => runEnded(from))).toMatchObject({ status: "idle" });
   await client.close();
   timings.repairLoop = performance.now() - t;
