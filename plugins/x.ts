@@ -61,24 +61,29 @@ function author(tweet: Raw): Author {
     name,
     handle,
     avatar: user.avatar?.image_url ?? user.legacy?.profile_image_url_https,
-    verified: !!(user.is_blue_verified || user.verification?.verified || user.legacy?.verified),
+    verified: !!(user.is_blue_verified || user.verification?.is_blue_verified || user.verification?.verified || user.legacy?.verified),
   };
 }
 
 function richText(tweet: Raw) {
   const note = tweet.note_tweet?.note_tweet_results?.result;
-  const source = note?.text ?? tweet.legacy.full_text;
+  const source = note?.text ?? tweet.legacy?.full_text ?? tweet.details?.full_text;
   if (typeof source !== "string") throw new Error("X tweet is missing its text");
-  const set = note?.entity_set ?? tweet.legacy.entities ?? {};
+  const set = note?.entity_set ?? tweet.legacy?.entities ?? {};
+  const mediaEnts = note ? (set.media ?? []) : (set.media ?? tweet.media_entities2 ?? []);
+  const urlEnts = note ? (set.urls ?? []) : (set.urls ?? tweet.url_entities ?? []);
+  const mentionEnts = note ? (set.user_mentions ?? []) : (set.user_mentions ?? tweet.mention_entities ?? []);
+  const hashtagEnts = note ? (set.hashtags ?? []) : (set.hashtags ?? tweet.details?.hashtag_entities ?? []);
+  const symbolEnts = note ? (set.symbols ?? []) : (set.symbols ?? tweet.details?.cashtag_entities ?? []);
   const chars = Array.from(source);
   const spans: (Entity & { label: string })[] = [];
   function add(raw: Raw, kind: Entity["kind"], url: string, label: string) {
     if (raw.indices && url) spans.push({ start: raw.indices[0], end: raw.indices[1], kind, url, label });
   }
-  for (const e of [...(set.media ?? []), ...(set.urls ?? [])]) add(e, "link", e.expanded_url ?? e.url, e.expanded_url ?? e.url);
-  for (const e of set.user_mentions ?? []) add(e, "mention", "https://x.com/" + e.screen_name, chars.slice(...e.indices).join(""));
-  for (const e of set.hashtags ?? []) add(e, "hashtag", "https://x.com/hashtag/" + encodeURIComponent(e.text), chars.slice(...e.indices).join(""));
-  for (const e of set.symbols ?? []) add(e, "symbol", "https://x.com/search?q=%24" + encodeURIComponent(e.text), chars.slice(...e.indices).join(""));
+  for (const e of [...mediaEnts, ...urlEnts]) add(e, "link", e.expanded_url ?? e.url, e.expanded_url ?? e.url);
+  for (const e of mentionEnts) add(e, "mention", "https://x.com/" + e.screen_name, chars.slice(...e.indices).join(""));
+  for (const e of hashtagEnts) add(e, "hashtag", "https://x.com/hashtag/" + encodeURIComponent(e.text), chars.slice(...e.indices).join(""));
+  for (const e of symbolEnts) add(e, "symbol", "https://x.com/search?q=%24" + encodeURIComponent(e.text), chars.slice(...e.indices).join(""));
   let cursor = 0, text = "";
   const entities: Entity[] = [];
   for (const span of spans.sort((a, b) => a.start - b.start)) {
@@ -123,8 +128,11 @@ function linkCard(tweet: Raw): Post["card"] {
   if (!card || card.name?.startsWith("poll")) return;
   const fields = Object.fromEntries((card.binding_values ?? []).map((b: Raw) => [b.key, b.value]));
   const target = fields.card_url?.string_value ?? card.url;
-  const urls = [...(tweet.note_tweet?.note_tweet_results?.result?.entity_set?.urls ?? []),
-    ...(tweet.legacy.entities?.urls ?? [])];
+  const urls = [
+    ...(tweet.note_tweet?.note_tweet_results?.result?.entity_set?.urls ?? []),
+    ...(tweet.legacy?.entities?.urls ?? []),
+    ...(tweet.url_entities ?? []),
+  ];
   const url = urls.find(e => e.url === target)?.expanded_url ?? target;
   if (fields.unified_card?.string_value) {
     const unified = JSON.parse(fields.unified_card.string_value);
@@ -142,17 +150,24 @@ function linkCard(tweet: Raw): Post["card"] {
     title: fields.title?.string_value,
     description: fields.description?.string_value,
     url,
-    image: (fields.photo_image_full_size_original ?? fields.thumbnail_image_original ?? fields.thumbnail_image)?.image_value?.url,
+    image: (
+      fields.photo_image_full_size_original
+      ?? fields.photo_image_full_size_large
+      ?? fields.thumbnail_image_original
+      ?? fields.thumbnail_image
+    )?.image_value?.url,
   };
 }
 
 function post(tweet: Raw, attachments: Attachment[]): Post {
   const user = author(tweet);
-  const l = tweet.legacy;
+  const l = tweet.legacy ?? {};
+  const d = tweet.details ?? {};
+  const c = tweet.counts ?? {};
   if (!tweet.rest_id) throw new Error("X tweet is missing its ID");
   const url = `https://x.com/${user.handle}/status/${tweet.rest_id}`;
   const media: Media[] = [];
-  for (const m of l.extended_entities?.media ?? l.entities?.media ?? []) {
+  for (const m of l.extended_entities?.media ?? l.entities?.media ?? tweet.media_entities2 ?? []) {
     const photo = m.type === "photo";
     const info = m.video_info;
     const mp4 = info?.variants?.filter((v: Raw) => v.content_type === "video/mp4")
@@ -185,22 +200,28 @@ function post(tweet: Raw, attachments: Attachment[]): Post {
       duration: durationMs != null ? durationMs / 1000 : undefined,
     });
   }
+  const rawCreated = l.created_at ?? d.created_at_ms;
+  const replyingTo =
+    l.in_reply_to_screen_name
+    ?? tweet.reply_to_user_results?.result?.core?.screen_name
+    ?? tweet.reply_to_user_results?.result?.legacy?.screen_name
+    ?? undefined;
   return {
     id: tweet.rest_id,
     url,
     author: user,
-    createdAt: new Date(l.created_at).toISOString(),
+    createdAt: rawCreated != null ? new Date(rawCreated).toISOString() : "",
     ...richText(tweet),
     media,
     language: l.lang,
-    replyingTo: l.in_reply_to_screen_name ?? undefined,
+    replyingTo,
     card: linkCard(tweet),
     poll: pollData(tweet),
     counts: {
-      replies: l.reply_count,
-      reposts: l.retweet_count,
-      likes: l.favorite_count,
-      bookmarks: l.bookmark_count,
+      replies: l.reply_count ?? c.reply_count,
+      reposts: l.retweet_count ?? c.retweet_count,
+      likes: l.favorite_count ?? c.favorite_count,
+      bookmarks: l.bookmark_count ?? c.bookmark_count,
       views: tweet.views?.count != null ? Number(tweet.views.count) : undefined,
     },
   };
@@ -209,7 +230,7 @@ function post(tweet: Raw, attachments: Attachment[]): Post {
 function unwrap(result?: Raw): Raw | undefined {
   if (result?.__typename === "TweetWithVisibilityResults") result = result.tweet;
   if (!result || ["TweetTombstone", "TweetUnavailable"].includes(result.__typename)) return;
-  if (!result.legacy) throw new Error("Unexpected X tweet result: " + result.__typename);
+  if (!result.legacy && !result.details) throw new Error("Unexpected X tweet result: " + result.__typename);
   return result;
 }
 
@@ -217,14 +238,21 @@ function unwrap(result?: Raw): Raw | undefined {
 const unescape = (s: string) => s.replace(/&(amp|lt|gt);/g, (_, c: string) => ({ amp: "&", lt: "<", gt: ">" })[c]!);
 const byline = (a: Author) => `${a.name} (@${a.handle})`;
 const attributed = (p: Post) => `\n\n${byline(p.author)}: ${unescape(p.text)}`;
-const authorId = (t: Raw) => t.legacy.user_id_str ?? t.core?.user_results?.result?.rest_id;
-const selfReply = (t: Raw) => !!t.legacy.in_reply_to_user_id_str && t.legacy.in_reply_to_user_id_str === authorId(t);
+const authorId = (t: Raw) => t.legacy?.user_id_str ?? t.core?.user_results?.result?.rest_id;
+const replyToUserId = (t: Raw) => t.legacy?.in_reply_to_user_id_str ?? t.reply_to_user_results?.rest_id ?? t.reply_to_user_results?.result?.rest_id;
+const replyToStatusId = (t: Raw) => t.legacy?.in_reply_to_status_id_str ?? t.reply_to_results?.rest_id;
+const selfReply = (t: Raw) => {
+  const to = replyToUserId(t);
+  return !!to && to === authorId(t);
+};
+const quotedResult = (t: Raw) => t.quoted_status_result?.result ?? t.quoted_tweet_results?.result;
+const retweetResult = (t: Raw) => t.legacy?.retweeted_status_result ?? t.legacy?.retweeted_status_results;
 
 function withQuote(tweet: Raw, attachments: Attachment[], log: (message: string) => void) {
   const result = post(tweet, attachments);
-  const quote = unwrap(tweet.quoted_status_result?.result);
+  const quote = unwrap(quotedResult(tweet));
   if (quote) result.quoted = post(quote, attachments);
-  else if (tweet.legacy.is_quote_status) log("Skipped unavailable quoted post");
+  else if (tweet.legacy?.is_quote_status || tweet.quoted_tweet_results) log("Skipped unavailable quoted post");
   return result;
 }
 
@@ -240,12 +268,12 @@ function toViewAuthor(a: Author): ViewAuthor {
 
 function item(wrapper: Raw | undefined, log: (message: string) => void, source: "sync" | "fetch"): Item<Meta> | undefined {
   if (!wrapper) return;
-  const repost = wrapper.legacy.retweeted_status_result;
+  const repost = retweetResult(wrapper);
   const tweet = repost ? unwrap(repost.result) : wrapper;
   if (!tweet) return;
   const attachments: Attachment[] = [];
   const { id, url, createdAt, ...body } = withQuote(tweet, attachments, log);
-  const inThread = !!tweet.legacy.self_thread?.id_str || selfReply(tweet);
+  const inThread = !!tweet.legacy?.self_thread?.id_str || selfReply(tweet);
   const meta: Meta = { ...body, inThread: inThread || undefined, repostedBy: repost ? author(wrapper) : undefined };
   const saved: Item<Meta> = {
     externalId: id,
@@ -258,8 +286,8 @@ function item(wrapper: Raw | undefined, log: (message: string) => void, source: 
     text: unescape(body.text) + (body.quoted ? attributed(body.quoted) : ""),
   };
   if (source === "sync") {
-    const truncated = (tweet.legacy.truncated || tweet.note_tweet) && !tweet.note_tweet?.note_tweet_results?.result?.text;
-    if (inThread || tweet.legacy.in_reply_to_status_id_str || body.replyingTo || truncated) saved.partial = true;
+    const truncated = (tweet.legacy?.truncated || tweet.note_tweet) && !tweet.note_tweet?.note_tweet_results?.result?.text;
+    if (inThread || replyToStatusId(tweet) || body.replyingTo || truncated) saved.partial = true;
   }
   return saved;
 }
@@ -275,7 +303,89 @@ function checkLogin(page: Page) {
     throw new NeedsAuth("Sign in to X to read saved posts");
 }
 
-async function openDetail(page: Page, url: string, id: string) {
+// X's newer Relay web client (x-web) streams initial GraphQL responses into inline <script> tags as Result.Ok payloads,
+// then removes those <script> elements during hydration — so we parse them from the raw HTTP document HTML.
+function parseTsrPayloadsFromText(text: string): Raw[] {
+  const payloads: Raw[] = [];
+  if (!text.includes("Result.Ok") || !text.includes('value:"')) return payloads;
+  let pos = 0;
+  while ((pos = text.indexOf('value:"', pos)) !== -1) {
+    // Only decode value:"..." fields that belong to a Result.Ok chunk nearby.
+    const ctx = text.slice(Math.max(0, pos - 40), pos);
+    if (!ctx.includes("Result.Ok")) {
+      pos += 7;
+      continue;
+    }
+    const start = pos + 6;
+    let i = start + 1;
+    while (i < text.length) {
+      if (text[i] === "\\") { i += 2; continue; }
+      if (text[i] === '"') break;
+      i++;
+    }
+    pos = i + 1;
+    if (i >= text.length) break;
+    try {
+      const inner = JSON.parse(text.slice(start, i + 1));
+      if (typeof inner === "string" && inner.startsWith("{")) payloads.push(JSON.parse(inner));
+    } catch {}
+  }
+  return payloads;
+}
+
+async function readPageScripts(page: Page): Promise<string[]> {
+  if (typeof page.evaluate !== "function") return [];
+  return page.evaluate(() => Array.from(document.scripts, (s) => s.textContent ?? "")).catch(() => []);
+}
+
+function viewerFromText(text: string) {
+  // Classic X UI: window.__INITIAL_STATE__
+  if (text.includes("window.__INITIAL_STATE__=")) {
+    try {
+      const state = JSON.parse(text.match(/window\.__INITIAL_STATE__=(\{.*?\});window\.__META_DATA__/s)?.[1] ?? "{}");
+      const user = state.entities?.users?.entities?.[state.session?.user_id];
+      if (user?.name && user?.screen_name) {
+        return { name: user.name, handle: "@" + user.screen_name, avatar: user.profile_image_url_https };
+      }
+    } catch {}
+  }
+  // Relay X UI (x-web): streamed viewer.user_results payload
+  for (const payload of parseTsrPayloadsFromText(text)) {
+    const user = payload.data?.viewer?.user_results?.result;
+    const name = user?.core?.name ?? user?.legacy?.name;
+    const screenName = user?.core?.screen_name ?? user?.legacy?.screen_name;
+    if (name && screenName) {
+      return { name, handle: "@" + screenName, avatar: user.avatar?.image_url ?? user.legacy?.profile_image_url_https };
+    }
+  }
+  return undefined;
+}
+
+async function readDocumentHtml(nav: Response | null | undefined): Promise<string> {
+  if (!nav) return "";
+  try {
+    return await nav.text();
+  } catch {
+    return "";
+  }
+}
+
+function extractTimeline(data: Raw | undefined, feedId: string) {
+  if (feedId === "bookmarks") return data?.bookmark_timeline_v2?.timeline;
+  if (feedId === "likes") return data?.user_result_by_rest_id?.result?.favorites_by_time_timeline_v2?.timeline ?? data?.user?.result?.timeline?.timeline;
+  if (feedId === "reposts") return data?.user_result_by_screen_name?.result?.profile_user_reposts_timeline?.timeline ?? data?.user?.result?.timeline?.timeline;
+  return data?.user?.result?.timeline?.timeline ?? data?.bookmark_timeline_v2?.timeline;
+}
+
+const FEED_OPS: Record<string, string[]> = {
+  bookmarks: ["Bookmarks", "BookmarkTimeline"],
+  likes: ["Likes", "likesQuery"],
+  reposts: ["UserRepostsTimeline"],
+};
+
+type DetailSource = { status(): number; json(): Promise<Raw>; response?: Response };
+
+async function openDetail(page: Page, url: string, id: string): Promise<DetailSource> {
   const operations = new Set<string>();
   const seen = () => "GraphQL operations seen: " + ([...operations].join(", ") || "none");
   async function checkSession() {
@@ -284,18 +394,29 @@ async function openDetail(page: Page, url: string, id: string) {
       || await page.getByTestId("loginButton").isVisible())
       throw new NeedsAuth("X requires sign-in. " + seen());
   }
+  const httpPromise = page.waitForResponse(r => {
+    const api = new URL(r.url());
+    const operation = api.pathname.match(/\/graphql\/[^/]+\/(\w+)$/)?.[1];
+    if (operation) operations.add(operation);
+    return (api.origin === "https://x.com" || api.origin === "https://api.x.com")
+      && operation === "TweetDetail"
+      && JSON.parse(api.searchParams.get("variables") ?? "{}").focalTweetId === id;
+  });
+  // Attach rejection handler immediately so canceling via SSR never causes an unhandled rejection.
+  httpPromise.catch(() => {});
+
   try {
-    const [response] = await Promise.all([
-      page.waitForResponse(r => {
-        const api = new URL(r.url());
-        const operation = api.pathname.match(/\/graphql\/[^/]+\/(\w+)$/)?.[1];
-        if (operation) operations.add(operation);
-        return api.origin === "https://x.com" && operation === "TweetDetail"
-          && JSON.parse(api.searchParams.get("variables") ?? "{}").focalTweetId === id;
-      }),
-      page.goto(url, { waitUntil: "domcontentloaded" }).then(checkSession),
-    ]);
-    return response;
+    const nav = await page.goto(url, { waitUntil: "domcontentloaded" });
+    await checkSession();
+    const html = await readDocumentHtml(nav);
+    if (html) {
+      const payloads = parseTsrPayloadsFromText(html);
+      const ssr = payloads.find((p) => p.data?.threaded_conversation_with_injections_v2)
+        ?? payloads.find((p) => p.data?.tweet_result_by_rest_id);
+      if (ssr) return { status: () => 200, json: async () => ssr };
+    }
+    const response = await httpPromise;
+    return { status: () => response.status(), json: () => response.json(), response };
   } catch (error) {
     if (error instanceof NeedsAuth) throw error;
     await checkSession();
@@ -314,8 +435,13 @@ async function readDetail(response: Pick<Response, "status" | "json">, id: strin
   if (errors.some(e => [32, 89, 215].includes(e.code))) throw new NeedsAuth("X session expired");
   if (errors.some(e => e.code === 88)) throw new Error("X rate limit reached, stopped paging");
   const cursors = new Map<string, string>();
+  const direct = unwrap(json.data?.tweet_result_by_rest_id?.result);
   const instructions = json.data?.threaded_conversation_with_injections_v2?.instructions;
   if (!Array.isArray(instructions)) {
+    if (direct) {
+      if (!tweets.has(direct.rest_id)) tweets.set(direct.rest_id, direct);
+      return { unavailable: false, cursors };
+    }
     if (errors.some(e => [144, 179].includes(e.code))) return { unavailable: true, cursors };
     throw new Error(`X TweetDetail expected conversation instructions, got data keys [${Object.keys(json.data ?? {})}] and error codes [${errors.map(e => e.code)}]`);
   }
@@ -324,34 +450,42 @@ async function readDetail(response: Pick<Response, "status" | "json">, id: strin
   function group(items: Raw[], conversation: boolean) {
     let previous: string | undefined;
     for (const entry of items) {
-      const node = entry.item?.itemContent ?? entry.content?.itemContent;
-      if (entry.entryId === "tweet-" + id && node?.itemType === "TimelineTombstone") unavailable = true;
-      if (node?.cursorType && previous && node.value) cursors.set(previous, node.value);
-      if (conversation && previous === id && ["ShowMore", "ShowMoreThreads"].includes(node?.cursorType))
+      const entryId: string = entry.entryId ?? entry.entry_id ?? "";
+      const node = entry.item?.itemContent ?? entry.item?.content ?? entry.content?.itemContent ?? entry.content?.content;
+      const itemType = node?.itemType ?? node?.__typename;
+      const cursorType = node?.cursorType ?? node?.cursor_type;
+      if (entryId === "tweet-" + id && itemType === "TimelineTombstone") unavailable = true;
+      if (cursorType && previous && node.value) cursors.set(previous, node.value);
+      if (conversation && previous === id && ["ShowMore", "ShowMoreThreads"].includes(cursorType))
         replyCursor ??= node.value;
-      if (!node || node.promotedMetadata || node.itemType !== "TimelineTweet") continue;
+      if (!node || node.promotedMetadata || node.promoted_metadata || itemType !== "TimelineTweet") continue;
       if (!node.tweet_results) throw new Error("X TweetDetail expected tweet_results, got " + Object.keys(node));
       const tweet = unwrap(node.tweet_results.result);
       if (tweet) {
         if (!tweets.has(tweet.rest_id)) tweets.set(tweet.rest_id, tweet);
         if (conversation) replyTweets?.set(tweet.rest_id, tweet);
-      } else if (entry.entryId === "tweet-" + id) unavailable = true;
+      } else if (entryId === "tweet-" + id) unavailable = true;
       previous = tweet?.rest_id;
     }
   }
   for (const instruction of instructions) {
     for (const entry of instruction.entries ?? []) {
+      const entryId: string = entry.entryId ?? entry.entry_id ?? "";
       const content = entry.content;
-      const cursor = content?.itemContent ?? content;
-      if (["Bottom", "ShowMore", "ShowMoreThreads"].includes(cursor?.cursorType) && cursor.value)
+      const cursor = content?.itemContent ?? content?.content ?? content;
+      const cursorType = cursor?.cursorType ?? cursor?.cursor_type;
+      if (["Bottom", "ShowMore", "ShowMoreThreads"].includes(cursorType) && cursor.value)
         replyCursor ??= cursor.value;
-      group(content?.items ?? [entry], /^(tweet|conversationthread)-/.test(entry.entryId));
-      const entryId = /^tweet-(\d+)$/.exec(entry.entryId)?.[1];
-      const ancestor = entryId && tweets.get(entryId);
+      group(content?.items ?? [entry], /^(tweet|conversationthread)-/.test(entryId));
+      const matchedId = /^tweet-(\d+)$/.exec(entryId)?.[1];
+      const ancestor = matchedId && tweets.get(matchedId);
       if (ancestor && !tweets.has(id)) ancestors?.push(ancestor);
     }
-    if (instruction.moduleItems) group(instruction.moduleItems, !instruction.moduleEntryId || instruction.moduleEntryId.startsWith("conversationthread-"));
+    const moduleItems = instruction.moduleItems ?? instruction.module_items;
+    const moduleEntryId: string | undefined = instruction.moduleEntryId ?? instruction.module_entry_id;
+    if (moduleItems) group(moduleItems, !moduleEntryId || moduleEntryId.startsWith("conversationthread-"));
   }
+  if (direct && !tweets.has(direct.rest_id)) tweets.set(direct.rest_id, direct);
   return { unavailable, cursors, replyCursor };
 }
 
@@ -370,9 +504,9 @@ function chain(focal: Raw, tweets: Map<string, Raw>) {
   const own = [...tweets.values()].filter(t => authorId(t) === owner);
   const posts = [focal];
   let parent: Raw | undefined;
-  while ((parent = own.find(t => t.rest_id === posts[0]!.legacy.in_reply_to_status_id_str)) && !posts.includes(parent)) posts.unshift(parent);
+  while ((parent = own.find(t => t.rest_id === replyToStatusId(posts[0]!))) && !posts.includes(parent)) posts.unshift(parent);
   let child: Raw | undefined;
-  while ((child = own.find(t => t.legacy.in_reply_to_status_id_str === posts.at(-1)!.rest_id)) && !posts.includes(child)) posts.push(child);
+  while ((child = own.find(t => replyToStatusId(t) === posts.at(-1)!.rest_id)) && !posts.includes(child)) posts.push(child);
   return posts;
 }
 
@@ -545,14 +679,12 @@ export default definePlugin<Meta>({
   name: "X",
   loginUrl: "https://x.com/home",
   full: ["Whole threads", "The post being replied to", "Quoted posts", "Full text of long posts"],
-  // The page's bootstrap state names the signed-in user; read from the script text, as page globals may be isolated.
+  // The page's bootstrap state (classic __INITIAL_STATE__ or Relay TSR stream) names the signed-in user.
   async whoami({ page }) {
-    await page.goto("https://x.com/home", { waitUntil: "domcontentloaded" });
+    const nav = await page.goto("https://x.com/home", { waitUntil: "domcontentloaded" });
     checkLogin(page);
-    const script = await page.evaluate(() => Array.from(document.scripts, s => s.textContent ?? "").find(s => s.includes("window.__INITIAL_STATE__=")));
-    const state = JSON.parse(script?.match(/window\.__INITIAL_STATE__=(\{.*?\});window\.__META_DATA__/s)?.[1] ?? "{}");
-    const user = state.entities?.users?.entities?.[state.session?.user_id];
-    return user?.name && { name: user.name, handle: "@" + user.screen_name, avatar: user.profile_image_url_https };
+    const html = await readDocumentHtml(nav);
+    return viewerFromText(html) ?? viewerFromText((await readPageScripts(page)).join("\n"));
   },
   match(url) {
     return postLink(url);
@@ -581,15 +713,15 @@ export default definePlugin<Meta>({
     if (!saved) return;
     const replyCursor = detail.replyCursor;
     let posts = chain(focal, tweets);
-    const mixed = ancestors.some(t => authorId(t) !== authorId(focal)) || (focal.legacy.in_reply_to_user_id_str && !selfReply(focal));
+    const mixed = ancestors.some(t => authorId(t) !== authorId(focal)) || (!!replyToUserId(focal) && !selfReply(focal));
     const visited = new Set([link.externalId]);
     const usedCursors = new Set<string>();
     const pause = () => page.waitForTimeout(1200 + Math.random() * 800);
     for (let reads = 1; ; reads++) {
       const first = posts[0]!;
-      const missingParent = !mixed && selfReply(first) && first.legacy.in_reply_to_status_id_str;
+      const missingParent = !mixed && selfReply(first) && replyToStatusId(first);
       const tip = posts.at(-1)!;
-      const cursor = detail.cursors.get(tip.rest_id);
+      const cursor = response.response ? detail.cursors.get(tip.rest_id) : undefined;
       const next = missingParent && !visited.has(missingParent) ? missingParent : undefined;
       if ((!cursor || usedCursors.has(cursor)) && !next) break;
       if (posts.length >= 50 || reads >= 12) {
@@ -597,13 +729,15 @@ export default definePlugin<Meta>({
         break;
       }
       await pause();
-      if (cursor && !usedCursors.has(cursor)) {
+      if (cursor && response.response && !usedCursors.has(cursor)) {
         usedCursors.add(cursor);
-        detail = await readCursor(page, response, cursor, link.externalId, tweets, replyTweets);
-      } else {
+        detail = await readCursor(page, response.response, cursor, link.externalId, tweets, replyTweets);
+      } else if (next) {
         visited.add(next);
         response = await openDetail(page, "https://x.com/i/status/" + next, next);
         detail = await readDetail(response, next, tweets);
+      } else {
+        break;
       }
       posts = chain(focal, tweets);
     }
@@ -619,15 +753,15 @@ export default definePlugin<Meta>({
     if (mixed) meta.parents = ancestors.map(related);
     if (meta.thread.length) meta.inThread = true;
     const more = replyCursor && !usedCursors.has(replyCursor);
-    if (opts.replies && more) {
+    if (opts.replies && more && initial.response) {
       await pause();
-      await readCursor(page, initial, replyCursor, link.externalId, new Map(), replyTweets);
+      await readCursor(page, initial.response, replyCursor, link.externalId, new Map(), replyTweets);
     }
     meta.moreReplies = !!more && !opts.replies;
     const threadIds = new Set([focal.rest_id, ...posts.map(t => t.rest_id), ...ancestors.map(t => t.rest_id)]);
     const children = Map.groupBy(
       [...replyTweets.values()].filter(t => !threadIds.has(t.rest_id)),
-      t => t.legacy.in_reply_to_status_id_str,
+      t => replyToStatusId(t),
     );
     const saveReply = (t: Raw): Post => {
       const reply = withQuote(t, saved.attachments!, log);
@@ -643,68 +777,113 @@ export default definePlugin<Meta>({
     { id: "likes", name: "Likes", icon: "heart" },
     { id: "reposts", name: "Reposts", icon: "repost" },
   ],
-  async *sync({ page, log }, feed) {
+  async *sync({ page, account, log }, feed) {
     const reposts = feed.id === "reposts";
-    const operation = reposts ? "UserRepostsTimeline" : feed.name;
+    const operations = FEED_OPS[feed.id] ?? [feed.name];
     let owner: string | undefined;
     let path = "/i/bookmarks";
     if (feed.id !== "bookmarks") {
-      const profile = page.getByTestId("AppTabBar_Profile_Link");
-      if (!await profile.count()) await page.goto("https://x.com/home");
-      const href = await profile.getAttribute("href").catch(() => { checkLogin(page); throw new Error("X profile link missing"); });
-      if (!href || !/^\/[\w]+$/.test(href)) throw new Error("Invalid X profile link");
-      owner = href.slice(1).toLowerCase();
-      path = href + "/" + feed.id;
+      const findHandle = async (html = "") => {
+        const known = account.identity?.handle?.replace(/^@/, "");
+        if (known && /^\w+$/.test(known)) return known;
+        const fromHtml = html ? viewerFromText(html)?.handle?.replace(/^@/, "") : undefined;
+        if (fromHtml && /^\w+$/.test(fromHtml)) return fromHtml;
+        const fromScripts = viewerFromText((await readPageScripts(page)).join("\n"))?.handle?.replace(/^@/, "");
+        if (fromScripts && /^\w+$/.test(fromScripts)) return fromScripts;
+        const profile = page.getByTestId("AppTabBar_Profile_Link");
+        if (await profile.count()) {
+          const href = await profile.getAttribute("href").catch(() => null);
+          if (href && /^\/\w+$/.test(href)) return href.slice(1);
+        }
+        return undefined;
+      };
+      let handle = await findHandle();
+      if (!handle) {
+        const nav = await page.goto("https://x.com/home", { waitUntil: "domcontentloaded" });
+        checkLogin(page);
+        handle = await findHandle(await readDocumentHtml(nav));
+      }
+      if (!handle) {
+        checkLogin(page);
+        throw new Error("X profile handle missing (neither account identity, Relay viewer, nor AppTabBar_Profile_Link found)");
+      }
+      owner = handle.toLowerCase();
+      path = "/" + handle + "/" + feed.id;
     }
     const queue: Response[] = [];
     const collect = (r: Response) => {
       const url = new URL(r.url());
-      if (url.hostname === "x.com" && url.pathname.includes("/graphql/") && url.pathname.endsWith("/" + operation)) queue.push(r);
+      if (
+        (url.hostname === "x.com" || url.hostname === "api.x.com")
+        && url.pathname.includes("/graphql/")
+        && operations.some((op) => url.pathname.endsWith("/" + op))
+      ) {
+        queue.push(r);
+      }
     };
     page.on("response", collect);
     const seen = new Set<string>();
     const cursors = new Set<string>();
     try {
-      await page.goto("https://x.com" + path, { waitUntil: "domcontentloaded" });
+      const nav = await page.goto("https://x.com" + path, { waitUntil: "domcontentloaded" });
+      checkLogin(page);
+      const navHtml = await readDocumentHtml(nav);
+      let ssrPage1 = navHtml
+        ? parseTsrPayloadsFromText(navHtml).find((p) => Array.isArray(extractTimeline(p.data, feed.id)?.instructions))
+        : undefined;
       for (let n = 1; ; n++) {
         const deadline = Date.now() + 30000;
-        while (!queue.length) {
+        let json: Raw | undefined;
+        let headers: Record<string, string> = {};
+        if (n === 1 && ssrPage1) {
+          json = ssrPage1;
+          ssrPage1 = undefined;
+        }
+        while (!json) {
           checkLogin(page);
+          if (queue.length) {
+            const response = queue.shift()!;
+            const status = response.status();
+            if (status === 401 || status === 403) throw new NeedsAuth("X requires sign-in");
+            if (!response.ok()) throw new Error(`X ${feed.name}: HTTP ${status}, stopped paging`);
+            json = await response.json();
+            headers = response.headers();
+            break;
+          }
           if (Date.now() > deadline) throw new Error(`X ${feed.name}: no timeline response for page ${n}`);
           if (n > 1) await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
           await page.waitForTimeout(400);
         }
-        const response = queue.shift()!;
-        const status = response.status();
-        if (status === 401 || status === 403) throw new NeedsAuth("X requires sign-in");
-        if (!response.ok()) throw new Error(`X ${feed.name}: HTTP ${status}, stopped paging`);
-        const json = await response.json();
+        if (!json) throw new Error(`X ${feed.name}: no timeline response for page ${n}`);
         const errors: Raw[] = json.errors ?? [];
         if (errors.some(e => [32, 89, 215].includes(e.code))) throw new NeedsAuth("X session expired");
         if (errors.some(e => e.code === 88)) throw new Error("X rate limit reached, stopped paging");
-        const timeline = owner ? json.data?.user?.result?.timeline?.timeline : json.data?.bookmark_timeline_v2?.timeline;
+        const timeline = extractTimeline(json.data, feed.id);
         if (!Array.isArray(timeline?.instructions))
-          throw new Error(`X ${operation}: expected timeline instructions, got ${typeof timeline?.instructions} (data keys: ${Object.keys(json.data ?? {})})`);
+          throw new Error(`X ${operations.join("/")}: expected timeline instructions, got ${typeof timeline?.instructions} (data keys: ${Object.keys(json.data ?? {})})`);
         let bottom: string | undefined, recognized = false, entries = 0;
         for (const instruction of timeline.instructions) {
-          if (instruction.type === "TimelineTerminateTimeline") recognized = true;
+          const insType = instruction.type ?? instruction.__typename;
+          if (insType === "TimelineTerminateTimeline") recognized = true;
           if (!Array.isArray(instruction.entries)) continue;
           recognized = true;
           for (const entry of instruction.entries) {
             const c = entry.content;
-            if (c.cursorType === "Bottom") bottom = c.value;
-            if (c.cursorType) continue;
+            const cursorType = c?.cursorType ?? c?.cursor_type;
+            if (cursorType === "Bottom") bottom = c.value;
+            if (cursorType) continue;
             entries++;
-            const node = c.itemContent;
-            if (!node || node.promotedMetadata || node.itemType !== "TimelineTweet") {
-              log("Skipped X timeline entry: " + (node?.itemType ?? c.entryType));
+            const node = c?.itemContent ?? c?.content;
+            const itemType = node?.itemType ?? node?.__typename;
+            if (!node || node.promotedMetadata || node.promoted_metadata || itemType !== "TimelineTweet") {
+              log("Skipped X timeline entry: " + (itemType ?? c?.entryType ?? c?.__typename));
               continue;
             }
             if (reposts && !node.tweet_results)
-              throw new Error(`X ${operation}: expected tweet_results, got fields ${Object.keys(node)}`);
+              throw new Error(`X ${operations.join("/")}: expected tweet_results, got fields ${Object.keys(node)}`);
             const wrapper = unwrap(node.tweet_results?.result);
             if (reposts && wrapper) {
-              const repost = wrapper.legacy.retweeted_status_result;
+              const repost = retweetResult(wrapper);
               if (!repost || author(wrapper).handle.toLowerCase() !== owner) {
                 log("Skipped non-owner repost or ordinary post");
                 continue;
@@ -727,7 +906,6 @@ export default definePlugin<Meta>({
         if (!bottom || !entries) return;
         if (cursors.has(bottom)) throw new Error("X repeated a pagination cursor");
         cursors.add(bottom);
-        const headers = response.headers();
         const remaining = Number(headers["x-rate-limit-remaining"]);
         const resetMs = Number(headers["x-rate-limit-reset"]) * 1000 - Date.now();
         const quotaDelay = remaining >= 0 && resetMs > 0 ? resetMs / Math.max(1, remaining) : 0;

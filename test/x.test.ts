@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import type { Page, Response } from "playwright-core";
-import x from "../plugins/x";
-import { NeedsAuth } from "../src/contracts";
+import x, { type Meta } from "../plugins/x";
+import { NeedsAuth, type Item } from "../src/contracts";
 import { renderHtml, renderView } from "./plugin-helper";
 
 const url = new URL("https://x.com/example/status/1");
@@ -154,4 +154,239 @@ test("the opened post offers to load its conversation, then shows replies with t
   expect(loaded).not.toContain("<img src=x");
   expect(loaded).toContain("&lt;img src=x onerror=");
   expect(loaded).toContain('class="thread-branch"');
+});
+
+function tsrHtml(...payloads: unknown[]) {
+  const chunks = payloads.map((p, i) => {
+    const encoded = JSON.stringify(JSON.stringify(p));
+    return `<script>($R=>$R[1].next($R[${i}]={kind:1,result:{kind:"Result.Ok",value:${encoded}}}))</script>`;
+  });
+  return `<!doctype html><html><body>${chunks.join("")}</body></html>`;
+}
+
+function relayTweet(id: string, user: string, text: string, extra: Record<string, unknown> = {}) {
+  return {
+    __typename: "Tweet",
+    rest_id: id,
+    core: {
+      user_results: {
+        result: {
+          rest_id: `u-${user}`,
+          core: { name: user, screen_name: user },
+          avatar: { image_url: `https://pbs.twimg.com/${user}_normal.jpg` },
+          verification: { is_blue_verified: true },
+        },
+      },
+    },
+    details: { created_at_ms: Date.parse("2026-12-09T01:00:00.000Z"), full_text: text, hashtag_entities: [], cashtag_entities: [] },
+    counts: { reply_count: 2, retweet_count: 3, favorite_count: 10, bookmark_count: 5 },
+    legacy: { conversation_id_str: id, entities: {}, lang: "en" },
+    media_entities2: [],
+    mention_entities: [],
+    url_entities: [],
+    views: { count: "420" },
+    ...extra,
+  };
+}
+
+test("whoami reads both Classic __INITIAL_STATE__ and Relay TSR viewer payloads", async () => {
+  const classicHtml = `<script>window.__INITIAL_STATE__=${JSON.stringify({
+    session: { user_id: "1" },
+    entities: { users: { entities: { "1": { name: "Classic User", screen_name: "classic", profile_image_url_https: "https://example.org/c.jpg" } } } },
+  })};window.__META_DATA__={};</script>`;
+  const classicPage = {
+    url: () => "https://x.com/home",
+    goto: async () => ({ status: () => 200, text: async () => classicHtml }),
+  } as unknown as Page;
+  expect(await x.whoami!({ page: classicPage, account, settings: {}, log() {} })).toEqual({
+    name: "Classic User", handle: "@classic", avatar: "https://example.org/c.jpg",
+  });
+
+  const relayHtml = tsrHtml({
+    data: {
+      viewer: {
+        user_results: {
+          result: {
+            core: { name: "Relay User", screen_name: "relay" },
+            avatar: { image_url: "https://example.org/r.jpg" },
+          },
+        },
+      },
+    },
+  });
+  const relayPage = {
+    url: () => "https://x.com/home",
+    goto: async () => ({ status: () => 200, text: async () => relayHtml }),
+  } as unknown as Page;
+  expect(await x.whoami!({ page: relayPage, account, settings: {}, log() {} })).toEqual({
+    name: "Relay User", handle: "@relay", avatar: "https://example.org/r.jpg",
+  });
+});
+
+test("sync reads Relay SSR page 1 and paginates page 2 via api.x.com GraphQL across Bookmarks, Likes and Reposts", async () => {
+  const relayEntry = (t: unknown) => ({
+    entry_id: `tweet-${(t as { rest_id: string }).rest_id}`,
+    content: { __typename: "TimelineTimelineItem", content: { __typename: "TimelineTweet", tweet_results: { result: t } } },
+  });
+  const relayCursor = (value: string) => ({
+    entry_id: "cursor-bottom-1",
+    content: { __typename: "TimelineTimelineCursor", cursor_type: "Bottom", value },
+  });
+
+  const bmPage1 = tsrHtml({
+    data: {
+      bookmark_timeline_v2: {
+        timeline: {
+          instructions: [{
+            __typename: "TimelineAddEntries",
+            entries: [
+              relayEntry(relayTweet("100", "alice", "First relay bookmark", {
+                media_entities2: [{ type: "photo", media_url_https: "https://pbs.twimg.com/media/abc.jpg", original_info: { width: 800, height: 600 } }],
+                quoted_tweet_results: { result: relayTweet("99", "bob", "Quoted relay post") },
+              })),
+              relayCursor("cursor-2"),
+            ],
+          }],
+        },
+      },
+    },
+  });
+  const bmPage2 = {
+    data: {
+      bookmark_timeline_v2: {
+        timeline: {
+          instructions: [{
+            __typename: "TimelineAddEntries",
+            entries: [relayEntry(relayTweet("101", "carol", "Second page bookmark"))],
+          }],
+        },
+      },
+    },
+  };
+
+  const events = new EventEmitter();
+  let scrolled = 0;
+  const page = {
+    url: () => "https://x.com/i/history",
+    on: (ev: string, fn: (...a: any[]) => void) => events.on(ev, fn),
+    off: (ev: string, fn: (...a: any[]) => void) => events.off(ev, fn),
+    waitForTimeout: async () => {},
+    evaluate: async () => {
+      if (++scrolled === 1) {
+        events.emit("response", {
+          url: () => "https://api.x.com/graphql/abc123/BookmarkTimeline?variables=%7B%7D",
+          status: () => 200,
+          ok: () => true,
+          headers: () => ({}),
+          json: async () => bmPage2,
+        });
+      }
+    },
+    goto: async () => ({ status: () => 200, ok: () => true, text: async () => bmPage1 }),
+  } as unknown as Page;
+
+  const items: Item<Meta>[] = [];
+  for await (const it of x.sync!({ page, account, settings: {}, log() {} }, { id: "bookmarks", name: "Bookmarks" })) {
+    if (!("handoff" in it)) items.push(it);
+  }
+  expect(items.map((i) => i.externalId)).toEqual(["100", "101"]);
+  expect(items[0]?.meta?.counts).toEqual({ replies: 2, reposts: 3, likes: 10, bookmarks: 5, views: 420 });
+  expect(items[0]?.meta?.author.verified).toBe(true);
+  expect(items[0]?.meta?.quoted?.id).toBe("99");
+  expect(items[0]?.attachments?.[0]?.url).toBe("https://pbs.twimg.com/media/abc.jpg?name=orig");
+
+  // Reposts using Relay's profile_user_reposts_timeline + plural retweeted_status_results
+  const repHtml = tsrHtml({
+    data: {
+      user_result_by_screen_name: {
+        result: {
+          profile_user_reposts_timeline: {
+            timeline: {
+              instructions: [{
+                __typename: "TimelineAddEntries",
+                entries: [
+                  relayEntry(relayTweet("200", "me", "RT @orig: hi", {
+                    legacy: {
+                      conversation_id_str: "200",
+                      entities: {},
+                      lang: "en",
+                      retweeted_status_results: { result: relayTweet("201", "orig", "Original reposted text") },
+                    },
+                  })),
+                ],
+              }],
+            },
+          },
+        },
+      },
+    },
+  });
+  const repPage = {
+    url: () => "https://x.com/me/reposts",
+    on: () => {},
+    off: () => {},
+    waitForTimeout: async () => {},
+    goto: async () => ({ status: () => 200, ok: () => true, text: async () => repHtml }),
+  } as unknown as Page;
+  const reposted: Item<Meta>[] = [];
+  for await (const it of x.sync!(
+    { page: repPage, account: { ...account, identity: { name: "Me", handle: "@me" } }, settings: {}, log() {} },
+    { id: "reposts", name: "Reposts" },
+  )) {
+    if (!("handoff" in it)) reposted.push(it);
+  }
+  expect(reposted.map((i) => i.externalId)).toEqual(["201"]);
+  expect(reposted[0]?.meta?.repostedBy?.handle).toBe("me");
+});
+
+test("fetch reads Relay SSR TweetDetail conversation with parents, replies and cursor", async () => {
+  const parent = relayTweet("50", "upstage", "Parent announcement");
+  const focal = relayTweet("51", "max", "@upstage nice", {
+    reply_to_results: { rest_id: "50" },
+    reply_to_user_results: { rest_id: "u-upstage", result: { core: { screen_name: "upstage" } } },
+  });
+  const reply = relayTweet("52", "reader", "@max agreed", {
+    reply_to_results: { rest_id: "51" },
+    reply_to_user_results: { rest_id: "u-max", result: { core: { screen_name: "max" } } },
+  });
+  const detailHtml = tsrHtml(
+    // First payload only has single tweet; plugin must prefer the full conversation payload below.
+    { data: { tweet_result_by_rest_id: { result: focal } } },
+    {
+      data: {
+        tweet_result_by_rest_id: { result: focal },
+        threaded_conversation_with_injections_v2: {
+          instructions: [{
+            __typename: "TimelineAddEntries",
+            entries: [
+              { entry_id: "tweet-50", content: { __typename: "TimelineTimelineItem", content: { __typename: "TimelineTweet", tweet_results: { result: parent } } } },
+              { entry_id: "tweet-51", content: { __typename: "TimelineTimelineItem", content: { __typename: "TimelineTweet", tweet_results: { result: focal } } } },
+              {
+                entry_id: "conversationthread-52",
+                content: {
+                  __typename: "TimelineTimelineModule",
+                  items: [{ entry_id: "conversationthread-52-tweet-52", item: { content: { __typename: "TimelineTweet", tweet_results: { result: reply } } } }],
+                },
+              },
+              { entry_id: "cursor-bottom-1", content: { __typename: "TimelineTimelineCursor", cursor_type: "Bottom", value: "more-replies" } },
+            ],
+          }],
+        },
+      },
+    },
+  );
+  const page = {
+    url: () => "https://x.com/max/status/51",
+    waitForTimeout: async () => {},
+    getByTestId: () => ({ isVisible: async () => false }),
+    locator: () => ({ count: async () => 0 }),
+    goto: async () => ({ status: () => 200, ok: () => true, text: async () => detailHtml }),
+    waitForResponse: () => new Promise(() => {}),
+  } as unknown as Page;
+
+  const saved = await x.fetch!({ page, account, settings: {}, log() {} }, new URL("https://x.com/max/status/51"));
+  expect(saved?.externalId).toBe("51");
+  expect(saved?.meta?.parents?.map((p) => p.id)).toEqual(["50"]);
+  expect(saved?.meta?.replies?.map((r) => r.id)).toEqual(["52"]);
+  expect(saved?.meta?.moreReplies).toBe(true);
 });

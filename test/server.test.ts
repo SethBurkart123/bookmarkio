@@ -410,7 +410,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["add_bookmark", "add_file", "cancel_sync", "capture", "connect_account", "create_page", "delete_page", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_pages", "list_plugins", "list_search_engines", "list_sources", "page_graph", "read_page", "read_plugin", "refresh_bookmark", "reindex_search", "resume_account", "set_search", "tag_bookmarks", "test_sync", "update_page", "write_plugin"],
+    ["add_bookmark", "add_file", "cancel_sync", "capture", "connect_account", "create_page", "delete_page", "inspect_account", "install_plugin", "list_accounts", "list_bookmarks", "list_pages", "list_plugins", "list_search_engines", "list_sources", "page_graph", "read_page", "read_plugin", "refresh_bookmark", "reindex_search", "resume_account", "set_search", "tag_bookmarks", "test_sync", "test_url", "update_page", "write_plugin"],
   );
 
   const source = plugin("srvnew", "return html`new`;");
@@ -420,11 +420,20 @@ test("MCP tools over HTTP", async () => {
 
   expect(text(await client.callTool({ name: "test_sync", arguments: { accountId: "feed" } }))).toEqual({ feeds: [], log: ["fake test"] });
   const fakeFailure = { dir: "/f", url: "https://x.com/i/bookmarks", capturedAt: new Date().toISOString(), error: "no timeline response", html: "/f/page.html", screenshot: "/f/page.png", responses: [] };
+  (sync.test as any).mockResolvedValueOnce({ feeds: [], log: ["boom"], error: "no timeline response" });
+  lastFailure.mockResolvedValueOnce(fakeFailure);
+  expect(text(await client.callTool({ name: "test_sync", arguments: { accountId: "feed" } }))).toEqual({
+    feeds: [], log: ["boom"], error: "no timeline response", lastFailure: fakeFailure,
+  });
+
   lastFailure.mockResolvedValueOnce(fakeFailure);
   const inspected = text(await client.callTool({ name: "inspect_account", arguments: { accountId: "feed" } }));
   expect(inspected.pluginSource).toContain('id: "srv"');
   expect(inspected.log).toEqual(["line 1"]);
   expect(inspected.lastFailure).toEqual(fakeFailure);
+
+  await client.callTool({ name: "capture", arguments: { url: "https://example.org/docs" } });
+  expect(access.capture).toHaveBeenLastCalledWith(undefined, "https://example.org/docs", { waitMs: undefined, scrolls: undefined });
 
   expect(text(await client.callTool({ name: "list_search_engines", arguments: {} })).engines[0]).toMatchObject({ id: "keyword", enabled: true });
   const set = (args: Record<string, unknown>) => client.callTool({ name: "set_search", arguments: args });

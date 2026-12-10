@@ -347,6 +347,7 @@ export interface CapturedResponse {
   method: string;
   url: string;
   status: number;
+  contentType?: string;
   requestHeaders: Record<string, string>;
   postData?: string;
   bytes: number;
@@ -355,18 +356,19 @@ export interface CapturedResponse {
 
 export interface Capture {
   dir: string;
+  url?: string;
+  title?: string;
   html: string; // path of the saved DOM
   screenshot: string; // path of a PNG of the page
-  responses: CapturedResponse[]; // JSON fetch/xhr responses seen while the page loaded
+  consoleErrors?: string[];
+  responses: CapturedResponse[]; // JSON, GraphQL, multipart/streaming, or error fetch/xhr responses seen while the page loaded
 }
 
 /** Snapshot saved automatically when a signed-in sync or fetch throws, before the page closes. */
 export interface FailureCapture extends Capture {
   url: string;
-  title?: string;
   capturedAt: string;
   error?: string;
-  consoleErrors?: string[];
 }
 
 /** Browser profiles by name (`Account.profile`), not by account: every account in a profile shares its cookies and device. */
@@ -375,7 +377,7 @@ export interface Access {
   signIn(profile: string, url: string): Promise<void>;
   /** Runs fn headlessly. An undefined profile opens a disposable signed-out browser. A separate tab can join an active headless session on the same profile. */
   withPage<T>(profile: string | undefined, fn: (page: BrowserPage) => Promise<T>, opts?: { separateTab?: boolean; captureOnError?: string }): Promise<T>;
-  capture(profile: string, url: string, opts?: { waitMs?: number; scrolls?: number }): Promise<Capture>;
+  capture(profile: string | undefined, url: string, opts?: { waitMs?: number; scrolls?: number }): Promise<Capture>;
   /** The last automatic failure snapshot for key (account id), if present and unexpired. */
   lastFailure?(key: string): Promise<FailureCapture | undefined>;
   /** Removes any saved failure snapshot for key (account id). */

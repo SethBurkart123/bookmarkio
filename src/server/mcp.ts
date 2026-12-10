@@ -2,13 +2,15 @@ import { basename, join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { activeFiles, loadFile, loadPlugins, pluginFile } from "../plugins";
+import { activeFiles, loadFile, loadPlugin, loadPlugins, pluginFile } from "../plugins";
 import { accountName, allows, type Grant } from "../contracts";
 import { connections } from "../connections";
+import { fetchPost, resolveLink } from "../links";
 import { install, sources } from "../sources";
 import { tools } from "../pages";
 import { validateSelection } from "../search";
 import { store } from "../store";
+import { normalizeView } from "../view";
 import { add, addFile, connect, edit, refreshBookmark, resume, saveSettingsOf, Selection, SettingValues, type Deps } from "./index";
 
 const CONTRACTS = join(import.meta.dir, "../contracts.ts");
@@ -44,24 +46,28 @@ Rules: plugins run on a real person's account.
 - Put author info (name, handle, avatar, verified, url) on Item.creator and site info on Item.site so Grid, Table, and Creators work automatically.
 
 A. Repair a paused account
-1. inspect_account: its error, last sync log, plugin source, AND lastFailure (an automatic snapshot captured right when the failed sync/fetch threw: exact final URL, DOM, screenshot, console errors, and the recent JSON/error XHR responses).
+1. inspect_account: its error, last sync log, plugin source, AND lastFailure (an automatic snapshot captured right when the failed sync/fetch threw: exact final URL, DOM, screenshot, console errors, and recent JSON / GraphQL / multipart / error XHR responses).
 2. Read the files in lastFailure first! Only call capture if lastFailure is missing or you need to load a different page/scrolls.
 3. write_plugin with the fix.
-4. test_sync until every feed returns correct items.
+4. test_sync until every feed returns correct items (and test_url with accountId if the plugin also implements fetch/render).
 5. resume_account.
 
-B. Add a new platform
+B. Add a new signed-in platform
 0. list_sources: a Git source may already offer it (state "available"); then install_plugin it and go on at step 3.
 1. read_plugin an existing plugin (list_plugins) as the example; the contract is ${CONTRACTS}.
 2. write_plugin a first version under a new id: name, loginUrl, feeds (ids must stay stable: the user's on/off switches
    key on them), and a sync that throws new Error("not built yet"). list_plugins must show it loading.
 3. connect_account: a sign-in window opens on the user's screen. Ask the human to log in and close the window, then poll
    list_accounts until the account's status leaves needs_auth. Its first sync then fails with "not built yet"; expected.
-4. capture the saved-items pages (scrolls for more) and read the saved responses: endpoint, pagination, fields.
-5. write_plugin the real sync and the Meta type it stores in item.meta.
-6. test_sync with a limit above one page until every feed returns correct items across several pages.
-7. write_plugin render (card and detail) and css.
-8. resume_account for a real sync.
+4. capture the saved-items pages (scrolls for more) and read the saved DOM, screenshot and responses: endpoint, pagination, fields.
+5. write_plugin the real sync, Meta type, and semantic View render (card and detail).
+6. test_sync with a limit above one page until every feed returns correct items across several pages (any failure returns log + lastFailure automatically).
+7. resume_account for a real sync.
+
+C. Add a public link plugin (no sign-in needed)
+1. capture with just url (omit accountId) to inspect how the site lays out its DOM and API responses in a signed-out headless browser.
+2. write_plugin with match(url) / probe(url, ctx), read(url, ctx), and render(b, view).
+3. test_url with url and plugin to dry-run match/read/render (card + detail) without saving anything to the library.
 
 ${LIBRARY}`;
 
@@ -224,10 +230,11 @@ function server(deps: Deps, grant: Grant) {
     "capture",
     {
       description:
-        "Open a URL headlessly in the account's signed-in browser profile and save what it loads: every JSON fetch/xhr response (url, method, request headers, post data, body file), the DOM and a screenshot. Returns an index of files on disk; read them to find the data the plugin should pull. scrolls loads more of an infinite feed.",
-      inputSchema: { accountId: z.string(), url: z.string().url(), waitMs: z.number().int().min(0).optional(), scrolls: z.number().int().min(0).optional() },
+        "Open a URL headlessly and save what it loads: final URL, title, DOM, screenshot, console errors, and fetch/xhr responses (JSON, GraphQL, multipart/streaming, or HTTP >= 400). Pass accountId to use that account's signed-in browser profile, or omit accountId for a disposable signed-out browser. Returns file paths on disk; scrolls loads more of an infinite feed.",
+      inputSchema: { accountId: z.string().optional(), url: z.string().url(), waitMs: z.number().int().min(0).optional(), scrolls: z.number().int().min(0).optional() },
     },
-    async ({ accountId, url, waitMs, scrolls }) => json(await deps.access.capture(account(accountId).profile, url, { waitMs, scrolls })),
+    async ({ accountId, url, waitMs, scrolls }) =>
+      json(await deps.access.capture(accountId ? account(accountId).profile : undefined, url, { waitMs, scrolls })),
   );
 
   mcp.registerTool(
@@ -302,10 +309,76 @@ function server(deps: Deps, grant: Grant) {
     "test_sync",
     {
       description:
-        "Dry-run the account's plugin, freshly loaded from disk, on its signed-in profile. Stores nothing. Returns each feed with the items it yielded (limit is per feed), the log lines and the error if it threw.",
+        "Dry-run the account's plugin, freshly loaded from disk, on its signed-in profile. Stores nothing. Returns each feed with the items it yielded (limit is per feed), the log lines, and if it threw: the error plus lastFailure (DOM, screenshot, console errors, and captured responses).",
       inputSchema: { accountId: z.string(), limit: z.number().int().min(1).optional() },
     },
-    async ({ accountId, limit }) => json(await deps.sync.test(account(accountId).id, limit)),
+    async ({ accountId, limit }) => {
+      const a = account(accountId);
+      const res = await deps.sync.test(a.id, limit);
+      const lastFailure = res.error ? await deps.access.lastFailure?.(a.id) : undefined;
+      return json({ ...res, ...(lastFailure && { lastFailure }) });
+    },
+  );
+
+  mcp.registerTool(
+    "test_url",
+    {
+      description:
+        "Dry-run a plugin's URL handling (match/probe/read, or signed-in fetch when accountId is given) and its card + detail renderers on a URL. Stores nothing. Useful when building or debugging public link plugins or single-post fetch/render.",
+      inputSchema: {
+        url: z.string().url(),
+        plugin: z.string().optional().describe("Plugin id to test; omit to auto-select via match/probe."),
+        accountId: z.string().optional().describe("Account id to test signed-in fetch() instead of public read()."),
+        replies: z.boolean().optional().describe("Pass { replies: true } to signed-in fetch()."),
+      },
+    },
+    async ({ url, plugin: pluginId, accountId, replies }) => {
+      try {
+        if (accountId) {
+          const a = account(accountId);
+          const p = await loadPlugin(pluginId ?? a.plugin);
+          if (!p.fetch) throw new Error(`Plugin ${p.id} does not implement fetch()`);
+          const item = await fetchPost(deps.access, p, a, new URL(url), { replies });
+          if (!item) return json({ plugin: p.id, item: null });
+          const b = {
+            ...item,
+            id: `${a.id}:${item.externalId}`,
+            accountId: a.id,
+            plugin: p.id,
+            savedAt: new Date().toISOString(),
+            attachments: item.attachments ?? [],
+            meta: item.meta ?? {},
+            collections: [],
+            tags: [],
+          };
+          const card = p.render?.(b, "card");
+          const detail = p.render?.(b, "detail");
+          return json({
+            plugin: p.id,
+            item,
+            cardView: card !== undefined ? normalizeView(card) : undefined,
+            detailView: detail !== undefined ? normalizeView(detail) : undefined,
+          });
+        }
+        const { bookmark: b, claims } = await resolveLink(url, deps.access, true, pluginId, true);
+        const p = await loadPlugin(b.plugin).catch(() => undefined);
+        const card = p?.render?.(b, "card");
+        const detail = p?.render?.(b, "detail");
+        return json({
+          plugin: b.plugin,
+          claims,
+          bookmark: b,
+          cardView: card !== undefined ? normalizeView(card) : undefined,
+          detailView: detail !== undefined ? normalizeView(detail) : undefined,
+        });
+      } catch (e) {
+        const lastFailure = accountId ? await deps.access.lastFailure?.(accountId) : undefined;
+        return json({
+          error: e instanceof Error ? e.message : String(e),
+          ...(lastFailure && { lastFailure }),
+        });
+      }
+    },
   );
 
   mcp.registerTool(

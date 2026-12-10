@@ -7,7 +7,7 @@ import { paths } from "../paths.ts";
 
 const HOST_OS = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux";
 const MAX_BUFFERED_RESPONSES = 40;
-const MAX_BUFFERED_BODY_BYTES = 512 * 1024;
+const MAX_BUFFERED_BODY_BYTES = 1024 * 1024;
 const MAX_CONSOLE_ERRORS = 30;
 const FAILURE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -90,6 +90,36 @@ type BufferedResponse = {
   body: Promise<Buffer | undefined>;
 };
 
+const SENSITIVE_HEADERS = new Set(["cookie", "authorization", "proxy-authorization", "x-csrf-token"]);
+
+function sanitizeHeaders(headers: Record<string, string>): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    clean[k] = SENSITIVE_HEADERS.has(k.toLowerCase()) ? "[redacted]" : v;
+  }
+  return clean;
+}
+
+function shouldCaptureResponse(resourceType: string, isNavigation: boolean, url: string, contentType: string, status: number): boolean {
+  const ct = contentType.toLowerCase();
+  if (resourceType === "document") return isNavigation && ct.includes("html") && status >= 200 && status < 300;
+  if (!["fetch", "xhr"].includes(resourceType)) return false;
+  if (status >= 400) return true;
+  if (ct.includes("json") || ct.includes("multipart") || ct.includes("ndjson") || ct.includes("event-stream")) return true;
+  try {
+    return new URL(url).pathname.toLowerCase().includes("/graphql");
+  } catch {
+    return false;
+  }
+}
+
+function responseExtension(contentType: string): string {
+  const ct = contentType.toLowerCase();
+  if (ct.includes("json")) return "json";
+  if (ct.includes("html")) return "html";
+  return "txt";
+}
+
 const raceTimeout = <T>(p: Promise<T>, ms: number): Promise<T | undefined> =>
   Promise.race([p.catch(() => undefined), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms))]);
 
@@ -104,15 +134,14 @@ async function runWithFailureCapture<T>(page: Page, key: string, fn: (page: Page
 
   const onResponse = (response: PwResponse) => {
     const request = response.request();
-    if (!["fetch", "xhr"].includes(request.resourceType())) return;
     const contentType = response.headers()["content-type"] ?? "";
     const status = response.status();
-    if (!contentType.includes("json") && status < 400) return;
+    if (!shouldCaptureResponse(request.resourceType(), request.isNavigationRequest(), response.url(), contentType, status)) return;
     const entry: BufferedResponse = {
       method: request.method(),
       url: response.url(),
       status,
-      requestHeaders: request.headers(),
+      requestHeaders: sanitizeHeaders(request.headers()),
       postData: request.postData() ?? undefined,
       contentType,
       body: response.body().then((buf) => (buf.byteLength <= MAX_BUFFERED_BODY_BYTES ? buf : buf.subarray(0, MAX_BUFFERED_BODY_BYTES)), () => undefined),
@@ -173,13 +202,14 @@ async function saveFailureSnapshot(
   for (let i = 0; i < buffered.length; i++) {
     const entry = buffered[i]!;
     const body = await raceTimeout(entry.body, 500);
-    const ext = entry.contentType.includes("json") ? "json" : "txt";
+    const ext = responseExtension(entry.contentType);
     const file = join(dir, `${i}.${ext}`);
     const bytes = body ? await Bun.write(file, body) : await Bun.write(file, "");
     responses.push({
       method: entry.method,
       url: entry.url,
       status: entry.status,
+      contentType: entry.contentType || undefined,
       requestHeaders: entry.requestHeaders,
       postData: entry.postData,
       bytes,
@@ -245,21 +275,25 @@ export function createAccess(): Access {
 
     capture: (profile, url, { waitMs = 5000, scrolls = 0 } = {}) =>
       withPage(profile, async (page) => {
-        const dir = join(paths.captures, `${profile}-${Date.now()}`);
+        const dir = join(paths.captures, `${profile ?? "public"}-${Date.now()}`);
         await mkdir(dir, { recursive: true });
         const saved: Promise<CapturedResponse | undefined>[] = [];
-        page.on("response", (response) => {
+        const consoleErrors: string[] = [];
+        const onResponse = (response: PwResponse) => {
           const request = response.request();
-          if (!["fetch", "xhr"].includes(request.resourceType())) return;
-          if (!response.headers()["content-type"]?.includes("json")) return;
-          const file = join(dir, `${saved.length}.json`);
+          const contentType = response.headers()["content-type"] ?? "";
+          const status = response.status();
+          if (!shouldCaptureResponse(request.resourceType(), request.isNavigationRequest(), response.url(), contentType, status)) return;
+          const ext = responseExtension(contentType);
+          const file = join(dir, `${saved.length}.${ext}`);
           saved.push(
             response.body().then(
               async (body) => ({
                 method: request.method(),
                 url: response.url(),
-                status: response.status(),
-                requestHeaders: request.headers(),
+                status,
+                contentType: contentType || undefined,
+                requestHeaders: sanitizeHeaders(request.headers()),
                 postData: request.postData() ?? undefined,
                 bytes: await Bun.write(file, body),
                 file,
@@ -267,20 +301,45 @@ export function createAccess(): Access {
               () => undefined, // body gone (redirect or page navigated away)
             ),
           );
-        });
+        };
+        const onConsole = (msg: ConsoleMessage) => {
+          if (msg.type() === "error" && consoleErrors.length < MAX_CONSOLE_ERRORS) consoleErrors.push(msg.text().slice(0, 500));
+        };
+        const onPageError = (err: Error) => {
+          if (consoleErrors.length < MAX_CONSOLE_ERRORS) consoleErrors.push(`pageerror: ${err.message}`.slice(0, 500));
+        };
+        page.on("response", onResponse);
+        page.on("console", onConsole);
+        page.on("pageerror", onPageError);
 
-        await page.goto(url);
-        await page.waitForTimeout(waitMs);
-        for (let i = 0; i < scrolls; i++) {
-          await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-          await page.waitForTimeout(1500);
+        try {
+          await page.goto(url);
+          await page.waitForTimeout(waitMs);
+          for (let i = 0; i < scrolls; i++) {
+            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+            await page.waitForTimeout(1500);
+          }
+          const html = join(dir, "page.html");
+          const screenshot = join(dir, "page.png");
+          const finalUrl = page.url();
+          const title = await raceTimeout(page.title(), 2000);
+          await Bun.write(html, await page.content());
+          await page.screenshot({ path: screenshot });
+          const responses = (await Promise.all(saved)).filter((r) => r !== undefined);
+          return {
+            dir,
+            url: finalUrl,
+            title: title || undefined,
+            html,
+            screenshot,
+            ...(consoleErrors.length && { consoleErrors }),
+            responses,
+          };
+        } finally {
+          page.off("response", onResponse);
+          page.off("console", onConsole);
+          page.off("pageerror", onPageError);
         }
-        const html = join(dir, "page.html");
-        const screenshot = join(dir, "page.png");
-        await Bun.write(html, await page.content());
-        await page.screenshot({ path: screenshot });
-        const responses = (await Promise.all(saved)).filter((r) => r !== undefined);
-        return { dir, html, screenshot, responses };
       }),
 
     async lastFailure(key) {
