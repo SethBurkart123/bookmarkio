@@ -162,10 +162,10 @@ test("1-2. creating an account signs in and syncs every post once, rendered, wit
   expect(stored.map((b) => b.externalId).sort()).toEqual(["p1", "p2", "p3", "p4", "p5"]);
   const collections = Object.fromEntries(stored.map((b) => [b.externalId, b.collections.sort()]));
   expect(collections).toEqual({ p1: ["Bookmarks"], p2: ["Bookmarks"], p3: ["Bookmarks", "Likes"], p4: ["Bookmarks", "Likes"], p5: ["Likes"] });
-  expect(stored.every((b) => b.html.includes(`<article class="fx-card">`))).toBe(true);
+  expect(stored.every((b) => JSON.stringify(b.view).includes(`<article class=\\"fx-card\\">`))).toBe(true);
 
   const detail = await getJson<RenderedBookmark>(`/api/bookmarks/${ID}:p3`);
-  expect(detail.html).toContain(`<article class="fx-detail"><b>runner</b>`);
+  expect(detail.view.blocks[0]?.kind === "custom" && detail.view.blocks[0].html).toContain(`<article class="fx-detail"><b>runner</b>`);
 
   const facets = await getJson<Facets>("/api/facets");
   expect(facets.plugins.find((p) => p.id === "e2efix")).toEqual({
@@ -187,7 +187,8 @@ test("3. images are downloaded and served", async () => {
   });
   const p2 = stored.find((b) => b.externalId === "p2")!;
   expect(await (await api(`/media/${p2.attachments[0]!.path}`)).text()).toBe("image bytes of /img/p2.png");
-  expect((await getJson(`/api/bookmarks/${ID}:p2`)).html).toContain(`src="/media/${p2.attachments[0]!.path}"`);
+  const p2Detail = await getJson<RenderedBookmark>(`/api/bookmarks/${ID}:p2`);
+  expect(p2Detail.view.blocks[0]?.kind === "custom" && p2Detail.view.blocks[0].html).toContain(`src="/media/${p2.attachments[0]!.path}"`);
   expect((await getJson("/api/media/usage")).accounts[ID]).toBeGreaterThan(0);
 });
 

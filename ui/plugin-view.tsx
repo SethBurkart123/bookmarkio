@@ -33,10 +33,10 @@ type Download = { busy?: boolean; error?: string; path?: string };
 type ActionError = Error & { status?: number };
 
 export type PluginViewProps = Omit<ComponentProps<"div">, "ref" | "children" | "dangerouslySetInnerHTML"> & {
-  bookmark: Pick<RenderedBookmark, "id" | "plugin" | "attachments"> & Partial<Pick<RenderedBookmark, "view" | "html">>;
+  bookmark: Pick<RenderedBookmark, "id" | "plugin" | "attachments"> & Partial<Pick<RenderedBookmark, "view">>;
   /** Defaults to bookmark.view. */
   view?: SerializedView;
-  /** What to show when there is no view (defaults to bookmark.html). */
+  /** Optional raw HTML fallback when rendering without a view. */
   html?: string;
   mode: ViewMode;
   /** The post is saved here, so an unsaved video can be downloaded and played in place (the opened post). */
@@ -117,7 +117,7 @@ const onlyCustom = (view?: SerializedView) => (view && view.blocks.length === 1 
 // ---------------------------------------------------------------------------------------------------------------------------
 // The root
 
-export function PluginView({ bookmark, view = bookmark.view, html = bookmark.html ?? "", mode, playable = false, onAction, describeError, ref, className, onClick, ...props }: PluginViewProps) {
+export function PluginView({ bookmark, view = bookmark.view, html = "", mode, playable = false, onAction, describeError, ref, className, onClick, ...props }: PluginViewProps) {
   const [downloads, setDownloads] = useState<{ id: string; items: Record<number, Download> }>({ id: bookmark.id, items: {} });
   const items = downloads.id === bookmark.id ? downloads.items : {};
   const patch = (index: number, next: Download) => setDownloads((d) => ({ id: bookmark.id, items: { ...(d.id === bookmark.id ? d.items : {}), [index]: next } }));

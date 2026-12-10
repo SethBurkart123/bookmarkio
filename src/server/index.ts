@@ -7,7 +7,7 @@ import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import ui from "../../ui/index.html";
-import { DEFAULT_MEDIA_POLICY, html, normalizeView, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type SerializedView, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
+import { DEFAULT_MEDIA_POLICY, normalizeView, TAG_COLORS, type Access, type Account, type Bookmark, type Media, type Plugin, type SearchIndex, type SerializedView, type SettingField, type Settings, type Sync, type TagStyle } from "../contracts";
 import { enrichFirst } from "../enrich";
 import { ADDED, fileHandoff, merge, readHandoff, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload, removeOrphanMedia } from "../media";
@@ -18,7 +18,6 @@ import { encode as encodeReference, pages, routes } from "../pages";
 import { deviceSyncRoutes } from "../device-sync/routes";
 import { routes as connectionRoutes } from "../connections";
 import { db, emit, store, subscribe } from "../store";
-import { renderViewToHtml } from "./view-html";
 import { mcp } from "./mcp";
 
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
@@ -270,20 +269,17 @@ export function resume(deps: Deps, id: string) {
   void deps.sync.run(id);
 }
 
-/** One bad plugin must not break the feed, so a missing plugin or a throwing render falls back to escaped text. */
+/** One bad plugin must not break the feed, so a missing plugin or a throwing render falls back to plain blocks. */
 async function render(bookmarks: Bookmark[], view: "card" | "detail") {
   const plugins = new Map<string, Plugin<any> | undefined>();
   for (const b of bookmarks)
     if (!plugins.has(b.plugin)) plugins.set(b.plugin, await loadPlugin(b.plugin).catch(() => undefined));
   return bookmarks.map((b) => {
     const plugin = plugins.get(b.plugin);
-    let renderedView: SerializedView | undefined;
-    let body: string;
+    let renderedView: SerializedView;
     try {
       if (!plugin) throw new Error(`Missing plugin: ${b.plugin}`);
-      const rendered = plugin.render(b, view);
-      renderedView = normalizeView(rendered);
-      body = String(renderViewToHtml(renderedView, b, view));
+      renderedView = normalizeView(plugin.render(b, view));
     } catch (e) {
       if (plugin) console.warn(`render ${b.plugin} (${b.id}) failed:`, e);
       renderedView = {
@@ -292,9 +288,8 @@ async function render(bookmarks: Bookmark[], view: "card" | "detail") {
           ...(b.text ? [{ kind: "text" as const, content: b.text }] : []),
         ],
       };
-      body = String(html`${b.title && html`<h3>${b.title}</h3>`}<p>${b.text}</p>`);
     }
-    return { ...b, html: body, view: renderedView, ...(view === "card" && { article: undefined, pdf: undefined }), memberships: view === "detail" ? store.memberships(b.id) : undefined };
+    return { ...b, view: renderedView, ...(view === "card" && { article: undefined, pdf: undefined }), memberships: view === "detail" ? store.memberships(b.id) : undefined };
   });
 }
 

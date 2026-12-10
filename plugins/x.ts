@@ -765,9 +765,21 @@ export default definePlugin<Meta>({
     if (mixed) meta.parents = ancestors.map(related);
     if (meta.thread.length) meta.inThread = true;
     const more = replyCursor && !usedCursors.has(replyCursor);
-    if (opts.replies && more && initial.response) {
+    if (opts.replies && more) {
       await pause();
-      await readCursor(page, initial.response, replyCursor, link.externalId, new Map(), replyTweets);
+      if (initial.response) {
+        await readCursor(page, initial.response, replyCursor, link.externalId, new Map(), replyTweets);
+      } else if (typeof page.evaluate === "function") {
+        // Relay SSR loaded page 1 from HTML; scrolling triggers api.x.com/graphql/.../TweetDetail for the next reply page.
+        const nextDetail = page.waitForResponse((r) => {
+          const api = new URL(r.url());
+          return (api.origin === "https://x.com" || api.origin === "https://api.x.com")
+            && /\/graphql\/[^/]+\/TweetDetail$/.test(api.pathname);
+        }, { timeout: 6000 }).catch(() => undefined);
+        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+        const resp = await nextDetail;
+        if (resp) await readDetail(resp, link.externalId, new Map(), undefined, replyTweets);
+      }
     }
     meta.moreReplies = !!more && !opts.replies;
     const threadIds = new Set([focal.rest_id, ...posts.map(t => t.rest_id), ...ancestors.map(t => t.rest_id)]);

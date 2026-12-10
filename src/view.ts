@@ -250,3 +250,59 @@ export const blocks = (...items: (Block | false | "" | null | undefined)[]): Blo
 export function linksToImage(href: string) {
   return /\.(avif|gif|jpe?g|png|webp)$/i.test(URL.parse(href, "http://localhost")?.pathname ?? "");
 }
+
+const VALID_BLOCK_KINDS = new Set([
+  "context", "header", "title", "text", "article", "code", "chips", "media",
+  "link-card", "quote", "poll", "facts", "metrics", "thread", "comments", "file", "actions", "disclosure", "custom",
+]);
+const VALID_ATTACHMENT_TYPES = new Set(["image", "video", "audio", "other"]);
+
+/** Runtime sanity checks for plugin-produced items; used by MCP test_plugin to catch mistakes early. */
+export function validateItem(item: Record<string, unknown>, label = "item"): string[] {
+  const warnings: string[] = [];
+  if (typeof item.externalId !== "string" || !item.externalId.trim()) warnings.push(`${label}: missing non-empty externalId`);
+  if (typeof item.url !== "string" || !URL.parse(item.url)) warnings.push(`${label}: invalid url (${String(item.url)})`);
+  if (item.createdAt !== undefined && (typeof item.createdAt !== "string" || Number.isNaN(Date.parse(item.createdAt)))) {
+    warnings.push(`${label}: invalid createdAt (${String(item.createdAt)})`);
+  }
+  if (item.attachments !== undefined) {
+    if (!Array.isArray(item.attachments)) {
+      warnings.push(`${label}: attachments must be an array`);
+    } else {
+      item.attachments.forEach((a: any, i: number) => {
+        if (!a || !VALID_ATTACHMENT_TYPES.has(a.type)) warnings.push(`${label}.attachments[${i}]: invalid type (${String(a?.type)})`);
+        if (typeof a?.url !== "string" || !URL.parse(a.url)) warnings.push(`${label}.attachments[${i}]: invalid url (${String(a?.url)})`);
+      });
+    }
+  }
+  return warnings;
+}
+
+/** Runtime sanity checks for a normalized SerializedView; catches unknown block kinds or missing required fields. */
+export function validateView(view: SerializedView | undefined, label = "view"): string[] {
+  const warnings: string[] = [];
+  if (!view || !Array.isArray(view.blocks)) {
+    warnings.push(`${label}: expected { blocks: [...] }`);
+    return warnings;
+  }
+  if (!view.blocks.length) warnings.push(`${label}: blocks array is empty`);
+  const checkBlocks = (list: SerializedBlock[], path: string) => {
+    list.forEach((blk: any, i: number) => {
+      const at = `${path}[${i}]`;
+      if (!blk || typeof blk.kind !== "string" || !VALID_BLOCK_KINDS.has(blk.kind)) {
+        warnings.push(`${at}: unknown block kind (${String(blk?.kind)})`);
+        return;
+      }
+      if (blk.kind === "title" && typeof blk.text !== "string") warnings.push(`${at}: title block missing text`);
+      if (blk.kind === "media" && !Array.isArray(blk.items)) warnings.push(`${at}: media block missing items array`);
+      if (blk.kind === "quote") warnings.push(...validateView(blk.view, `${at}.view`));
+      if (blk.kind === "thread") {
+        if (!Array.isArray(blk.posts) || !blk.posts.length) warnings.push(`${at}: thread block missing posts`);
+        else blk.posts.forEach((p: SerializedView, j: number) => warnings.push(...validateView(p, `${at}.posts[${j}]`)));
+      }
+      if (blk.kind === "disclosure" && Array.isArray(blk.blocks)) checkBlocks(blk.blocks, `${at}.blocks`);
+    });
+  };
+  checkBlocks(view.blocks, `${label}.blocks`);
+  return warnings;
+}

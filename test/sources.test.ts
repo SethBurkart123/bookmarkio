@@ -70,9 +70,9 @@ test("a folder outside the repo is a live location: its plugins import bookmarke
   expect(await plugins()).toContainEqual({ id: "extp", name: "Ext" });
 
   store.saveBookmark(bookmark("extp"));
-  expect((await call("GET /api/bookmarks/:id".replace(":id", "extp:1"))).html).toBe('<article class="bmk-view"><p>Ext &lt;hi&gt;</p></article>');
+  expect((await call("GET /api/bookmarks/:id".replace(":id", "extp:1"))).view).toEqual({ blocks: [{ kind: "custom", html: "<p>Ext &lt;hi&gt;</p>" }] });
   write(join(ext, "extp.ts"), plugin("extp", "Edited"));
-  expect((await call("GET /api/bookmarks/extp:1")).html).toBe('<article class="bmk-view"><p>Edited &lt;hi&gt;</p></article>');
+  expect((await call("GET /api/bookmarks/extp:1")).view).toEqual({ blocks: [{ kind: "custom", html: "<p>Edited &lt;hi&gt;</p>" }] });
   store.deleteAccount("extp");
 });
 
@@ -111,7 +111,7 @@ test("removing a location whose plugin has accounts keeps the accounts; the plug
   expect(await call("DELETE /api/sources", { location: join(tmp, "loose", "solo.ts") })).toEqual({});
   expect((await plugins()).some((p) => p.id === "solo")).toBe(false);
   expect((await call("GET /api/accounts")).map((a: any) => a.id)).toContain("solo");
-  expect((await call("GET /api/bookmarks/solo:1")).html).toBe("<p>&lt;hi&gt;</p>"); // the escaped-text fallback
+  expect((await call("GET /api/bookmarks/solo:1")).view).toEqual({ blocks: [{ kind: "text", content: "<hi>" }] }); // the plain-text fallback
   store.deleteAccount("solo");
 });
 

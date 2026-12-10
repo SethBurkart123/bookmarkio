@@ -11,12 +11,11 @@ if (!build.success) throw new AggregateError(build.logs, "Could not build Bookma
 const plugins = [...new Bun.Glob("*.ts").scanSync("plugins")].filter((p) => p !== "fuzzy.ts").sort();
 const entry = [
   'import { normalizeView } from "./src/contracts";',
-  'import { renderViewToHtml } from "./src/server/view-html";',
   ...plugins.map((path, i) => `import p${i} from "./plugins/${path}";`),
   `const plugins = [${plugins.map((_, i) => "p" + i)}];`,
   'export const catalog = plugins.map(({ id, name, loginUrl, site }) => ({ id, name, loginUrl, site, canFetch: false, canSync: false }));',
   'export const css = plugins.filter((p) => p.css).map((p) => "@scope ([data-plugin=" + JSON.stringify(p.id) + "]) {" + p.css.replace(/\\.plugin-body\\b/g, ":scope") + "}").join("\\n");',
-  'export function render(bookmark, viewMode) { const plugin = plugins.find((p) => p.id === bookmark.plugin); if (!plugin) return; const view = normalizeView(plugin.render(bookmark, viewMode)); return { view, html: String(renderViewToHtml(view, bookmark, viewMode)) }; }',
+  'export function render(bookmark, viewMode) { const plugin = plugins.find((p) => p.id === bookmark.plugin); if (!plugin) return; return normalizeView(plugin.render(bookmark, viewMode)); }',
   'export function timestampUrl(pluginId, url, seconds) { const plugin = plugins.find((p) => p.id === pluginId); return plugin?.timestampUrl ? plugin.timestampUrl(new URL(url.href), seconds) : Object.assign(new URL(url.href), { hash: "t=" + seconds }); }',
 ].join("\n");
 const renderer = await Bun.build({
@@ -25,7 +24,7 @@ const renderer = await Bun.build({
     name: "hosted-renderers",
     setup(build) {
       build.onResolve({ filter: /^hosted-render-entry$/ }, () => ({ path: "entry.ts", namespace: "hosted" }));
-      build.onResolve({ filter: /^bookmark(?:io|est)$/ }, () => ({ path: resolve(process.cwd(), "src/sdk.ts") }));
+      build.onResolve({ filter: /^bookmarkio$/ }, () => ({ path: resolve(process.cwd(), "src/sdk.ts") }));
       build.onLoad({ filter: /.*/, namespace: "hosted" }, () => ({ contents: entry, loader: "ts", resolveDir: process.cwd() }));
       build.onResolve({ filter: /^\./, namespace: "hosted" }, (args) => ({ path: resolve(process.cwd(), args.path.endsWith(".ts") ? args.path : args.path + ".ts") }));
     },

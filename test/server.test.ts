@@ -207,9 +207,9 @@ test("bookmarks render through plugins, escape, fall back, and follow search ord
   store.saveBookmark(bookmark("feed", "srv", 1, "hi <script>x</script>"));
   store.saveBookmark(bookmark("feed", "srvbad", 2, "bad <b>"));
   const feed: any[] = await (await api("/api/bookmarks?plugin=srv")).json();
-  expect(feed[0].html).toBe('<article class="bmk-view"><p class=card>hi &lt;script&gt;x&lt;/script&gt;</p></article>');
+  expect(feed[0].view).toEqual({ blocks: [{ kind: "custom", html: "<p class=card>hi &lt;script&gt;x&lt;/script&gt;</p>" }] });
   const bad: any[] = await (await api("/api/bookmarks?plugin=srvbad")).json();
-  expect(bad[0].html).toBe("<p>bad &lt;b&gt;</p>");
+  expect(bad[0].view).toEqual({ blocks: [{ kind: "text", content: "bad <b>" }] });
   searchIds = ["feed:1", "feed:2"];
   expect((await (await api("/api/bookmarks?q=x")).json()).map((b: any) => b.id)).toEqual(["feed:1", "feed:2"]);
   searchIds = ["feed:2", "feed:1"];
@@ -284,7 +284,7 @@ test("scope: any of several platforms or platform/collection pairs, with every t
 
 test("one bookmark renders its detail view; PATCH normalises tags, removes notes, re-indexes", async () => {
   store.saveBookmark({ ...bookmark("one", "srv", 1, "hello"), note: "old" });
-  expect((await (await api("/api/bookmarks/one:1")).json()).html).toBe('<article class="bmk-view"><p class=detail>hello</p></article>');
+  expect((await (await api("/api/bookmarks/one:1")).json()).view).toEqual({ blocks: [{ kind: "custom", html: "<p class=detail>hello</p>" }] });
   expect((await api("/api/bookmarks/one:404")).status).toBe(404);
 
   const patch = (body: unknown) => api("/api/bookmarks/one:1", { method: "PATCH", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });

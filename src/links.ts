@@ -1,10 +1,11 @@
+import { encode } from "../sync-server/page-model";
 import { normalise } from "../sync-server/url";
 import type { Access, Account, Attachment, Bookmark, Handoff, Item, LinkMeta, MatchResult, Media, Plugin, SearchIndex, SyncContext } from "./contracts";
 import { extractArticle } from "./article";
 import { fetchPublic } from "./outbound";
 import { loadPlugins, settingsOf } from "./plugins";
 import { createPublicContext } from "./sdk";
-import { store } from "./store";
+import { db, emit, store } from "./store";
 
 const MAX_CHARS = 2_000_000; // YouTube's Open Graph tags sit about 870 KB into the page
 const USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -368,6 +369,82 @@ export function moveLinks() {
     store.saveBookmark({ ...b, collections: [...new Set(b.collections.map((c) => (c === "Links" ? ADDED : c)))] });
   }
   store.setSetting("linksMoved", true);
+}
+
+/**
+ * Reclaims previously saved `web` bookmarks whose URL is now deterministically matched by a dedicated plugin
+ * (e.g. Google Maps or Facebook links saved before those plugins implemented match()/read()).
+ */
+export async function reclaimWebLinks(plugins?: Plugin<any>[]): Promise<number> {
+  const candidates = (plugins ?? await loadPlugins()).filter((p) => p.id !== "web" && typeof p.match === "function");
+  if (!candidates.length) return 0;
+  let moved = 0;
+  const webBookmarks = store.bookmarks({ plugin: "web" });
+  for (const b of webBookmarks) {
+    const url = httpUrl(b.url);
+    if (!url) continue;
+    let owner: Plugin<any> | undefined;
+    let matched: { externalId: string; url: string } | undefined;
+    for (const p of candidates) {
+      try {
+        const m = normalizeMatch(p.match!(url), url);
+        if (m) { owner = p; matched = m; break; }
+      } catch {}
+    }
+    if (!owner || !matched) continue;
+    const accountId = store.accounts().find((a) => a.plugin === owner!.id)?.id ?? owner.id;
+    const newId = `${accountId}:${matched.externalId}`;
+    if (newId === b.id) continue;
+
+    db.transaction(() => {
+      const memberships = store.memberships(b.id);
+      const existing = store.bookmark(newId);
+      if (existing) {
+        const merged: Bookmark = {
+          ...existing,
+          tags: [...new Set([...existing.tags, ...b.tags])],
+          note: existing.note || b.note,
+          collections: [...new Set([...existing.collections, ...b.collections])],
+        };
+        store.saveBookmark(merged);
+      } else {
+        const meta = b.meta ?? {};
+        const hasDedicatedMeta = owner!.id === "googlemaps" && "place" in meta;
+        const migrated: Bookmark = {
+          ...b,
+          id: newId,
+          accountId,
+          plugin: owner!.id,
+          externalId: matched!.externalId,
+          url: matched!.url,
+          ...(owner!.read && !hasDedicatedMeta && { needsPageRead: true }),
+        };
+        db.query("INSERT INTO bookmarks (id, account_id, plugin, saved_at, doc) VALUES (?, ?, ?, ?, ?)")
+          .run(migrated.id, migrated.accountId, migrated.plugin, migrated.savedAt, JSON.stringify(migrated));
+      }
+      for (const m of memberships) {
+        const target = m.plugin === "web"
+          ? { account: accountId, plugin: owner!.id, collection: m.collection, folder: m.folder }
+          : m;
+        db.query("INSERT OR IGNORE INTO memberships VALUES (?, ?, ?, ?, ?)")
+          .run(newId, target.account, target.plugin, target.collection, target.folder.length ? JSON.stringify(target.folder) : "");
+      }
+      // Keep any [[bookmark:<oldId>]] note references pointing to the reclaimed id.
+      const oldToken = `bookmark:${encode(b.id)}`;
+      const newToken = `bookmark:${encode(newId)}`;
+      const pagesTable = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pages'").get();
+      if (pagesTable) {
+        for (const row of db.query<{ id: string; doc: string }, [string]>("SELECT id, doc FROM pages WHERE instr(doc, ?) > 0").all(oldToken)) {
+          const updated = row.doc.replaceAll(oldToken, newToken);
+          if (updated !== row.doc) db.query("UPDATE pages SET doc = ? WHERE id = ?").run(updated, row.id);
+        }
+      }
+      db.query("DELETE FROM bookmarks WHERE id = ?").run(b.id);
+    }).immediate();
+    emit({ type: "bookmark", id: newId, accountId });
+    moved++;
+  }
+  return moved;
 }
 
 /** File a claim without fetching the page or opening a signed-in session. */

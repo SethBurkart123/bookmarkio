@@ -458,7 +458,7 @@ export type AppEvent =
   | { type: "page"; page: PageSummary } // created or changed (title, icon, document, parent, position)
   | { type: "page.deleted"; ids: string[] }; // the page and every page under it
 
-export type RenderedBookmark = Bookmark & { html: string; view?: SerializedView; loadingFullPost?: boolean; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
+export type RenderedBookmark = Bookmark & { view: SerializedView; loadingFullPost?: boolean; memberships?: { account: string; plugin: string; collection: string; folder: string[] }[] };
 export type BulkEdit = { ids: string[]; archived?: boolean; addTags?: string[]; removeTags?: string[]; delete?: boolean };
 export type BookmarkSort = "posted" | "saved" | "title" | "author";
 
@@ -627,15 +627,15 @@ export interface Api {
   };
   /** Distinct (plugin, author) pairs whose author contains q (any case), most saved first; limit defaults to 8, at most 50. avatar: their face, when a post has it. */
   "GET /api/creators": { query: { q?: string; limit?: number }; out: { plugin: string; author: string; count: number; avatar: string | null }[] };
-  /** html is the view asked for, detail by default. */
+  /** view is the view asked for, detail by default. */
   "GET /api/bookmarks/:id": { query: { view?: "card" | "detail" }; out: RenderedBookmark };
   /** note "" removes it. addTags and removeTags change the stored tags; tags replaces them. */
   "PATCH /api/bookmarks/:id": { in: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string; expectedNote?: string }; out: Bookmark };
-  /** What the link would be saved as, read by plugin (one that claims it; the first by default); html is the detail view. claims: every platform plugin that takes the link, when more than one does. quick: from the public page only, no signed-in read. Stores nothing. */
+  /** What the link would be saved as, read by plugin (one that claims it; the first by default); view is the detail view. claims: every platform plugin that takes the link, when more than one does. quick: from the public page only, no signed-in read. Stores nothing. */
   "POST /api/bookmarks/preview": { in: { url: string; plugin?: string; quick?: boolean }; out: RenderedBookmark & { needsAuthenticatedPreview?: boolean; claims?: { id: string; name: string; loginUrl?: string; site?: string }[] } };
   /** Saves a link (http/https) into Added and any collections given. An already saved link comes back with the new tags and collections merged in. */
   "POST /api/bookmarks": { in: { url: string; plugin?: string; tags?: string[]; note?: string; collections?: string[] }; out: Bookmark };
-  /** Re-reads the post through its plugin's fetch, keeping tags, note, collections and savedAt; html is the detail view. 400: the plugin cannot; 409: signed out; 404: gone. */
+  /** Re-reads the post through its plugin's fetch, keeping tags, note, collections and savedAt; view is the detail view. 400: the plugin cannot; 409: signed out; 404: gone. */
   "POST /api/bookmarks/:id/refresh": { in: { replies?: boolean }; out: RenderedBookmark };
   /** Appends a quote (and its video time) citing the post to its note, a page, or a new page. */
   "POST /api/bookmarks/:id/clips": { in: { text: string; seconds?: number; destination: { kind: "bookmark" } | { kind: "page"; id: string } | { kind: "new"; title: string } }; out: { bookmark: Bookmark } | { page: Page } };

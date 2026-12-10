@@ -1,6 +1,6 @@
 import { createAccess } from "./access";
 import { startEnrich } from "./enrich";
-import { moveLinks } from "./links";
+import { moveLinks, reclaimWebLinks } from "./links";
 import { createMedia } from "./media";
 import { createSearchIndex } from "./search";
 import { serve } from "./server";
@@ -9,6 +9,7 @@ import { createSync } from "./sync";
 
 const access = createAccess();
 moveLinks();
+await reclaimWebLinks();
 const index = createSearchIndex(store.bookmarkIds());
 const media = createMedia();
 const sync = createSync({ access, media, index });
@@ -16,7 +17,7 @@ void index.reindex(); // every engine skips what it has, so only a new, swapped 
 startEnrich(index, access, undefined, media);
 sync.start();
 const server = serve({ access, media, index, sync });
-console.log(`bookmarkest listening on ${server.url}`);
+console.log(`bookmarkio listening on ${server.url}`);
 
 // Playwright's own SIGTERM handler closes its browsers but leaves the process running.
 const stop = () => access.close().finally(() => process.exit(0));

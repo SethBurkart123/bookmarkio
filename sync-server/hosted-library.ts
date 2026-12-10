@@ -19,21 +19,20 @@ const escape = (v: unknown) => Bun.escapeHTML(typeof v === "string" ? v : "");
 const platform = (id: string) => catalog.find(p => p.id === id)?.name ?? id;
 function rendered(detail: Fields, view: "card" | "detail" = "detail") {
   const attachments = (Array.isArray(detail.attachments) ? detail.attachments : []).map(a => ({ ...a, path: a.sha256 }));
-  const media = attachments.filter(a => /^[a-f0-9]{64}$/.test(a.path)).map(a => {
-    const src = "/media/" + a.path;
-    if (a.type === "image") return '<img loading="lazy" src="' + src + '" alt="">';
-    if (a.type === "video") return '<video controls preload="metadata" src="' + src + '"></video>';
-    return "";
-  }).join("");
   const item = { ...detail, attachments, meta: detail.meta ?? {},
-    ...(detail.plugin === "files" && attachments[0]?.path && {url:"/media/"+attachments[0].path}) };
+    ...(detail.plugin === "files" && attachments[0]?.path && { url: "/media/" + attachments[0].path }) };
   try {
     const out = render(item, view);
-    if (typeof out === "string") return { ...item, html: out, ...(view === "card" && { article: undefined, pdf: undefined }) };
-    if (out) return { ...item, html: out.html, view: out.view, ...(view === "card" && { article: undefined, pdf: undefined }) };
+    if (out) return { ...item, view: out, ...(view === "card" && { article: undefined, pdf: undefined }) };
   } catch { /* Older plugin records may lack fields required by their current renderer. */ }
-  return { ...item, html:
-    (detail.title ? "<h3>" + escape(detail.title) + "</h3>" : "") + (detail.text ? "<p>" + escape(detail.text) + "</p>" : "") + media };
+  const blocks: unknown[] = [];
+  if (typeof detail.title === "string" && detail.title) blocks.push({ kind: "title", text: detail.title });
+  if (typeof detail.text === "string" && detail.text) blocks.push({ kind: "text", content: detail.text });
+  const mediaItems = attachments.filter(a => /^[a-f0-9]{64}$/.test(a.path) && (a.type === "image" || a.type === "video")).map(a => ({
+    type: a.type, src: "/media/" + a.path,
+  }));
+  if (mediaItems.length) blocks.push({ kind: "media", items: mediaItems });
+  return { ...item, view: { blocks }, ...(view === "card" && { article: undefined, pdf: undefined }) };
 }
 
 export function hostedLibrary(db: Database, library: ReturnType<typeof createLibrary>, mutate: ReturnType<typeof createWriter>,

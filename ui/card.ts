@@ -79,8 +79,8 @@ function fromFields(b: RenderedBookmark, card: Card): Card {
 }
 
 /** The last resort, for a post that is only custom markup with nothing structured to read: its first plain picture and counts line. */
-function fromHtml(b: RenderedBookmark, card: Card): Card {
-  const doc = new DOMParser().parseFromString(b.html, "text/html");
+function fromHtml(markup: string, card: Card): Card {
+  const doc = new DOMParser().parseFromString(markup, "text/html");
   const img = doc.querySelector("img:not([class])");
   card.src ??= img?.getAttribute("src") ?? doc.querySelector("video[poster]")?.getAttribute("poster") ?? undefined;
   if (img) card.ratio = clamp(Number(img.getAttribute("height")) / Number(img.getAttribute("width")) || 9 / 16);
@@ -96,10 +96,10 @@ function fromHtml(b: RenderedBookmark, card: Card): Card {
 export function card(b: RenderedBookmark): Card {
   let c = cards.get(b);
   if (c) return c;
-  const structured = !!b.view && !(b.view.blocks.length === 1 && b.view.blocks[0]!.kind === "custom");
+  const customOnly = b.view?.blocks.length === 1 && b.view.blocks[0]!.kind === "custom" ? b.view.blocks[0].html : undefined;
   c = b.view ? fromView(b, b.view) : { ratio: 9 / 16 };
   c = fromFields(b, c);
-  if (!structured && (!c.src || !c.metrics)) c = fromHtml(b, c);
+  if (customOnly && (!c.src || !c.metrics)) c = fromHtml(customOnly, c);
   cards.set(b, c);
   return c;
 }

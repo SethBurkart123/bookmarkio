@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { keyed } from "./mcp";
 import { NeedsAuth, type Access, type AppEvent, type Bookmark, type Facets, type Item, type RenderedBookmark, type Sync } from "../src/contracts";
-import { ADDED, claimWait, merge, moveLinks } from "../src/links";
+import { ADDED, claimWait, merge, moveLinks, reclaimWebLinks } from "../src/links";
 import { createMedia } from "../src/media";
 import { paths } from "../src/paths";
 import { createSearchIndex } from "../src/search";
@@ -137,9 +137,7 @@ test("preview renders what a link would be saved as and stores nothing", async (
     collections: ["Added"],
     tags: [],
   });
-  expect(b.html).toContain('class="bmk-view"');
-  expect(b.html).toContain("Fixture &amp; Article");
-  expect(b.view?.blocks.some((blk) => blk.kind === "title" && blk.text === "Fixture & Article")).toBe(true);
+  expect(b.view.blocks.some((blk) => blk.kind === "title" && blk.text === "Fixture & Article")).toBe(true);
   expect(store.has(b.id)).toBe(false);
 });
 
@@ -159,7 +157,7 @@ test("saving stores, announces, indexes and saves the preview image; the same li
   const found = (await (await fetch(server.url + "/api/bookmarks?q=fixture%20article")).json()) as Bookmark[];
   expect(found.map((b) => b.id)).toContain(id);
   const detail = await (await fetch(`${server.url}/api/bookmarks/${encodeURIComponent(id)}`)).json();
-  expect(detail.html).toContain(at("/article"));
+  expect(JSON.stringify(detail.view)).toContain(at("/article"));
 
   let saved: Bookmark | undefined;
   for (let i = 0; i < 100 && !saved?.attachments[0]?.path; i++, await Bun.sleep(20)) saved = store.bookmark(id);
@@ -177,7 +175,7 @@ test("a plugin that owns the link takes it, under its account, merging with the 
   store.saveBookmark({ id: "tube-acc:abc", accountId: "tube-acc", plugin: "tube", externalId: "abc", url: "https://tube.test/watch?v=abc", text: "", savedAt: "2026-01-01T00:00:00Z", attachments: [], meta: {}, collections: ["Liked"], tags: ["music"] });
   const { body } = await json(await post("/api/bookmarks", { url: at("/watch?v=abc"), tags: ["new"] }));
   expect(body).toMatchObject({ id: "tube-acc:abc", plugin: "tube", collections: ["Liked", "Added"], tags: ["music", "new"] });
-  expect((await json(await post("/api/bookmarks/preview", { url: at("/watch?v=xyz") }))).body).toMatchObject({ id: "tube-acc:xyz", title: "Tube video", html: '<article class="bmk-view"><p class="tube">Tube video</p></article>' });
+  expect((await json(await post("/api/bookmarks/preview", { url: at("/watch?v=xyz") }))).body).toMatchObject({ id: "tube-acc:xyz", title: "Tube video", view: { blocks: [{ kind: "custom", html: '<p class="tube">Tube video</p>' }] } });
   store.deleteAccount("tube-acc");
 }, 60_000);
 
@@ -279,7 +277,7 @@ test("a pasted link a plugin can fetch is read through its account, never from t
   requested.length = 0;
 
   const preview = (await json(await post("/api/bookmarks/preview", { url: at("/post/2") }))).body;
-  expect(preview).toMatchObject({ id: "post-acc:2", accountId: "post-acc", plugin: "post", text: "a fresh post", collections: ["Added"], html: '<article class="bmk-view"><p class="post">a fresh post</p></article>' });
+  expect(preview).toMatchObject({ id: "post-acc:2", accountId: "post-acc", plugin: "post", text: "a fresh post", collections: ["Added"], view: { blocks: [{ kind: "custom", html: '<p class="post">a fresh post</p>' }] } });
   expect(store.has("post-acc:2")).toBe(false);
 
   await post("/api/bookmarks/preview", { url: at("/post/1") });
@@ -332,7 +330,7 @@ test("refresh merges the fresh read, clears partial, and keeps tags, note, colle
 
   expect(status).toBe(200);
   expect(body).toMatchObject({ id: "post-acc:4", title: "Thread", text: "zebra walrus thread", note: "mine", tags: ["keep"], collections: ["Likes"], savedAt: "2026-01-01T00:00:00.000Z", attachments: [image] });
-  expect(body.html).toBe('<article class="bmk-view"><p class="post">zebra walrus thread</p></article>');
+  expect(body.view).toEqual({ blocks: [{ kind: "custom", html: '<p class="post">zebra walrus thread</p>' }] });
   expect(store.bookmark("post-acc:4")).toMatchObject({ text: "zebra walrus thread", attachments: [image] });
   expect(store.bookmark("post-acc:4")?.partial).toBeUndefined();
   expect(events).toContainEqual({ type: "bookmark", id: "post-acc:4", accountId: "post-acc" });
@@ -441,4 +439,18 @@ test("the extension saves a bookmark and appends a selected passage once", async
   expect((await request("/api/bookmarks/bulk", { ids: [saved.id], delete: true })).status).toBe(403);
   expect((await request("/mcp")).status).toBe(403);
   expect((await request("/api/accounts")).status).toBe(403);
+});
+
+test("reclaimWebLinks migrates previously-web bookmarks to newly matching plugins while keeping tags, notes, and memberships", async () => {
+  const url = at("/watch?v=reclaim1");
+  const oldId = `web:${url}`;
+  store.saveBookmark({
+    id: oldId, accountId: "web", plugin: "web", externalId: url, url, title: "Old Tube", text: "",
+    savedAt: "2026-01-01T00:00:00.000Z", attachments: [], meta: {}, collections: [ADDED], tags: ["video"], note: "watch later",
+  });
+  expect(await reclaimWebLinks()).toBeGreaterThanOrEqual(1);
+  expect(store.bookmark(oldId)).toBeUndefined();
+  const moved = store.bookmarks({ plugin: "tube" }).find((b) => b.externalId === "reclaim1");
+  expect(moved).toMatchObject({ plugin: "tube", externalId: "reclaim1", tags: ["video"], note: "watch later", collections: [ADDED] });
+  expect(store.memberships(moved!.id).some((m) => m.plugin === "tube" && m.collection === ADDED)).toBe(true);
 });

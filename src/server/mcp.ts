@@ -10,7 +10,7 @@ import { tools } from "../pages";
 import { paths } from "../paths";
 import { validateSelection } from "../search";
 import { store } from "../store";
-import { normalizeView } from "../view";
+import { normalizeView, validateItem, validateView } from "../view";
 import { add, addFile, connect, edit, refreshBookmark, resume, saveSettingsOf, Selection, SettingValues, type Deps } from "./index";
 
 const CONTRACTS = join(import.meta.dir, "../contracts.ts");
@@ -184,7 +184,7 @@ function server(deps: Deps, grant: Grant) {
       inputSchema: { id: z.string(), replies: z.boolean().optional() },
     },
     async ({ id, replies }) => {
-      const { html, ...b } = await refreshBookmark(deps, id, { replies });
+      const { view: _v, ...b } = await refreshBookmark(deps, id, { replies });
       return json(b);
     },
   );
@@ -266,7 +266,13 @@ function server(deps: Deps, grant: Grant) {
         const a = account(accountId);
         const res = await deps.sync.test(a.id, limit);
         const lastFailure = res.error ? await deps.access.lastFailure?.(a.id) : undefined;
-        return json({ ...res, ...(lastFailure && { lastFailure }) });
+        const warnings: string[] = [];
+        for (const f of res.feeds) {
+          f.items.forEach((it, i) => {
+            if (!("handoff" in it)) warnings.push(...validateItem(it as unknown as Record<string, unknown>, `${f.feed.id}[${i}]`));
+          });
+        }
+        return json({ ...res, ...(warnings.length && { warnings }), ...(lastFailure && { lastFailure }) });
       }
       try {
         if (accountId) {
@@ -288,23 +294,39 @@ function server(deps: Deps, grant: Grant) {
           };
           const card = p.render?.(b, "card");
           const detail = p.render?.(b, "detail");
+          const cardView = card !== undefined ? normalizeView(card) : undefined;
+          const detailView = detail !== undefined ? normalizeView(detail) : undefined;
+          const warnings = [
+            ...validateItem(item as unknown as Record<string, unknown>, "item"),
+            ...(cardView ? validateView(cardView, "cardView") : []),
+            ...(detailView ? validateView(detailView, "detailView") : []),
+          ];
           return json({
             plugin: p.id,
             item,
-            cardView: card !== undefined ? normalizeView(card) : undefined,
-            detailView: detail !== undefined ? normalizeView(detail) : undefined,
+            cardView,
+            detailView,
+            ...(warnings.length && { warnings }),
           });
         }
         const { bookmark: b, claims } = await resolveLink(url, deps.access, true, pluginId, true);
         const p = await loadPlugin(b.plugin).catch(() => undefined);
         const card = p?.render?.(b, "card");
         const detail = p?.render?.(b, "detail");
+        const cardView = card !== undefined ? normalizeView(card) : undefined;
+        const detailView = detail !== undefined ? normalizeView(detail) : undefined;
+        const warnings = [
+          ...validateItem(b as unknown as Record<string, unknown>, "bookmark"),
+          ...(cardView ? validateView(cardView, "cardView") : []),
+          ...(detailView ? validateView(detailView, "detailView") : []),
+        ];
         return json({
           plugin: b.plugin,
           claims,
           bookmark: b,
-          cardView: card !== undefined ? normalizeView(card) : undefined,
-          detailView: detail !== undefined ? normalizeView(detail) : undefined,
+          cardView,
+          detailView,
+          ...(warnings.length && { warnings }),
         });
       } catch (e) {
         const lastFailure = accountId ? await deps.access.lastFailure?.(accountId) : undefined;

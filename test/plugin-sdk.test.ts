@@ -16,6 +16,7 @@ import { fileHandoff, merge, normalizeItem, resolveLink } from "../src/links";
 import { paths } from "../src/paths";
 import { clearPluginCache } from "../src/plugins";
 import { createPublicContext, definePlugin } from "../src/sdk";
+import { validateItem, validateView } from "../src/view";
 import { renderViewToHtml } from "../src/server/view-html";
 import { serve, type Deps } from "../src/server";
 import { store } from "../src/store";
@@ -327,4 +328,15 @@ test("createPublicContext provides lazy cached page(), fallback(), and Zod-valid
   } finally {
     site.stop(true);
   }
+});
+
+test("validateItem and validateView flag malformed plugin output cleanly", () => {
+  expect(validateItem({ externalId: "1", url: "https://example.org/1", createdAt: "2026-01-01T00:00:00.000Z", attachments: [{ type: "image", url: "https://example.org/a.png" }] })).toEqual([]);
+  const itemWarnings = validateItem({ externalId: "", url: "not-a-url", createdAt: "bad-date", attachments: [{ type: "bogus", url: "nope" }] });
+  expect(itemWarnings).toHaveLength(5);
+
+  expect(validateView({ blocks: [{ kind: "title", text: "Hello" }] })).toEqual([]);
+  const viewWarnings = validateView({ blocks: [{ kind: "nope" as any }, { kind: "thread", posts: [] } as any] });
+  expect(viewWarnings.some((w) => w.includes("unknown block kind"))).toBe(true);
+  expect(viewWarnings.some((w) => w.includes("thread block missing posts"))).toBe(true);
 });
