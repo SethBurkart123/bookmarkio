@@ -469,6 +469,7 @@ export function serve(deps: Deps, port = PORT) {
     const { id, profile } = account(c.req.param("id"));
     const bookmarks = store.deleteAccount(id); // a running sync of this account stops at its next item
     await Promise.all(bookmarks.map((b) => deps.index.remove(b.id)));
+    await deps.access.clearFailure?.(id);
     // The profile goes with its last account; until then it holds the other accounts' sessions.
     if (!store.accounts().some((a) => a.profile === profile)) await deps.access.deleteProfile(profile);
     await removeOrphanMedia(id, bookmarks);

@@ -31,10 +31,14 @@ const engineFile = join(paths.plugins, "srveng.ts");
 await Bun.write(engineFile, `export const engine = { id: "srveng", name: "Eng", settings: ${JSON.stringify(fields)}, index: async () => {}, remove: async () => {}, query: async () => [] };`);
 
 let finishSignIn = () => {};
+const lastFailure = mock(async (_key: string) => undefined as any);
+const clearFailure = mock(async (_key: string) => {});
 const access = {
   signIn: mock((_id: string, _url: string) => new Promise<void>((done) => (finishSignIn = done))),
   withPage: mock(),
   capture: mock(async () => ({ dir: "/c", html: "/c/page.html", screenshot: "/c/shot.png", responses: [] }) satisfies Capture),
+  lastFailure,
+  clearFailure,
   deleteProfile: mock(async (_id: string) => {}),
 } as unknown as Access;
 const media = { save: mock(), usage: mock(async () => ({})), delete: mock(async (_id?: string) => {}) } as unknown as Media;
@@ -415,9 +419,12 @@ test("MCP tools over HTTP", async () => {
   expect((await client.callTool({ name: "write_plugin", arguments: { id: "../x", source } })).isError).toBe(true);
 
   expect(text(await client.callTool({ name: "test_sync", arguments: { accountId: "feed" } }))).toEqual({ feeds: [], log: ["fake test"] });
+  const fakeFailure = { dir: "/f", url: "https://x.com/i/bookmarks", capturedAt: new Date().toISOString(), error: "no timeline response", html: "/f/page.html", screenshot: "/f/page.png", responses: [] };
+  lastFailure.mockResolvedValueOnce(fakeFailure);
   const inspected = text(await client.callTool({ name: "inspect_account", arguments: { accountId: "feed" } }));
   expect(inspected.pluginSource).toContain('id: "srv"');
   expect(inspected.log).toEqual(["line 1"]);
+  expect(inspected.lastFailure).toEqual(fakeFailure);
 
   expect(text(await client.callTool({ name: "list_search_engines", arguments: {} })).engines[0]).toMatchObject({ id: "keyword", enabled: true });
   const set = (args: Record<string, unknown>) => client.callTool({ name: "set_search", arguments: args });

@@ -44,8 +44,8 @@ Rules: plugins run on a real person's account.
 - Put author info (name, handle, avatar, verified, url) on Item.creator and site info on Item.site so Grid, Table, and Creators work automatically.
 
 A. Repair a paused account
-1. inspect_account: its error, last sync log and plugin source.
-2. capture the page the plugin reads, and read the saved responses to see what the site serves now.
+1. inspect_account: its error, last sync log, plugin source, AND lastFailure (an automatic snapshot captured right when the failed sync/fetch threw: exact final URL, DOM, screenshot, console errors, and the recent JSON/error XHR responses).
+2. Read the files in lastFailure first! Only call capture if lastFailure is missing or you need to load a different page/scrolls.
 3. write_plugin with the fix.
 4. test_sync until every feed returns correct items.
 5. resume_account.
@@ -202,13 +202,21 @@ function server(deps: Deps, grant: Grant) {
   mcp.registerTool(
     "inspect_account",
     {
-      description: `Start of a repair: the account, its lastError, the log of its last sync run, and its plugin's file path and current source. Plugins default-export the Plugin interface from ${CONTRACTS}.`,
+      description: `Start of a repair: the account, its lastError, the log of its last sync run, its plugin's file path and current source, and lastFailure (if the last failed sync/fetch captured the browser's DOM, screenshot, console errors and recent JSON/error XHR responses right when it threw — inspect these files before calling capture). Plugins default-export the Plugin interface from ${CONTRACTS}.`,
       inputSchema: { accountId: z.string() },
     },
     async ({ accountId }) => {
       const a = account(accountId);
       const file = pluginFile(a.plugin);
-      return json({ account: a, lastError: a.lastError, log: deps.sync.log(accountId), pluginFile: file, pluginSource: await Bun.file(file).text() });
+      const lastFailure = await deps.access.lastFailure?.(accountId);
+      return json({
+        account: a,
+        lastError: a.lastError,
+        log: deps.sync.log(accountId),
+        pluginFile: file,
+        pluginSource: await Bun.file(file).text(),
+        ...(lastFailure && { lastFailure }),
+      });
     },
   );
 

@@ -1,20 +1,26 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Camoufox, launchOptions } from "camoufox-js";
-import type { Browser, BrowserContext, Page } from "playwright-core";
-import type { Access, CapturedResponse } from "../contracts.ts";
+import type { Browser, BrowserContext, ConsoleMessage, Page, Response as PwResponse } from "playwright-core";
+import type { Access, CapturedResponse, FailureCapture } from "../contracts.ts";
 import { paths } from "../paths.ts";
 
 const HOST_OS = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "linux";
+const MAX_BUFFERED_RESPONSES = 40;
+const MAX_BUFFERED_BODY_BYTES = 512 * 1024;
+const MAX_CONSOLE_ERRORS = 30;
+const FAILURE_TTL_MS = 24 * 60 * 60 * 1000;
 
 type Identity = { config: Record<string, unknown>; firefox_user_prefs: Record<string, unknown> };
 
-function profileDir(profile: string) {
-  // The name is a directory we later delete recursively, so it must not escape paths.profiles.
-  if (!/^[\w-]+$/.test(profile)) throw new Error(`invalid profile name: ${profile}`);
-  return join(paths.profiles, profile);
+function safeName(kind: string, value: string) {
+  // Used in directory names we later delete recursively, so it must not escape its parent folder.
+  if (!/^[\w-]+$/.test(value)) throw new Error(`invalid ${kind}: ${value}`);
+  return value;
 }
 
+const profileDir = (profile: string) => join(paths.profiles, safeName("profile name", profile));
+const failureDir = (key: string) => join(paths.captures, `failure-${safeName("capture key", key)}`);
 const identityFile = (profile: string) => `${profileDir(profile)}.fingerprint.json`;
 
 /** The device this profile presents, generated on first use and replayed on every launch after. */
@@ -74,28 +80,150 @@ function session<T>(profile: string, headless: boolean, fn: (context: BrowserCon
 
 const firstPage = async (context: BrowserContext) => context.pages()[0] ?? (await context.newPage());
 
+type BufferedResponse = {
+  method: string;
+  url: string;
+  status: number;
+  requestHeaders: Record<string, string>;
+  postData?: string;
+  contentType: string;
+  body: Promise<Buffer | undefined>;
+};
+
+const raceTimeout = <T>(p: Promise<T>, ms: number): Promise<T | undefined> =>
+  Promise.race([p.catch(() => undefined), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms))]);
+
+/**
+ * Buffers recent fetch/xhr responses and console errors in memory while `fn(page)` runs.
+ * On success nothing touches disk; on error (except cancellation/account deletion) it snapshots
+ * the live page DOM, screenshot, URL and buffered responses before the page closes.
+ */
+async function runWithFailureCapture<T>(page: Page, key: string, fn: (page: Page) => Promise<T>): Promise<T> {
+  const buffered: BufferedResponse[] = [];
+  const consoleErrors: string[] = [];
+
+  const onResponse = (response: PwResponse) => {
+    const request = response.request();
+    if (!["fetch", "xhr"].includes(request.resourceType())) return;
+    const contentType = response.headers()["content-type"] ?? "";
+    const status = response.status();
+    if (!contentType.includes("json") && status < 400) return;
+    const entry: BufferedResponse = {
+      method: request.method(),
+      url: response.url(),
+      status,
+      requestHeaders: request.headers(),
+      postData: request.postData() ?? undefined,
+      contentType,
+      body: response.body().then((buf) => (buf.byteLength <= MAX_BUFFERED_BODY_BYTES ? buf : buf.subarray(0, MAX_BUFFERED_BODY_BYTES)), () => undefined),
+    };
+    buffered.push(entry);
+    if (buffered.length > MAX_BUFFERED_RESPONSES) buffered.shift();
+  };
+  const onConsole = (msg: ConsoleMessage) => {
+    if (msg.type() !== "error") return;
+    consoleErrors.push(msg.text().slice(0, 500));
+    if (consoleErrors.length > MAX_CONSOLE_ERRORS) consoleErrors.shift();
+  };
+  const onPageError = (err: Error) => {
+    consoleErrors.push(`pageerror: ${err.message}`.slice(0, 500));
+    if (consoleErrors.length > MAX_CONSOLE_ERRORS) consoleErrors.shift();
+  };
+
+  page.on("response", onResponse);
+  page.on("console", onConsole);
+  page.on("pageerror", onPageError);
+  try {
+    return await fn(page);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg !== "cancelled" && msg !== "account deleted") {
+      await saveFailureSnapshot(page, key, msg, buffered, consoleErrors).catch(() => {});
+    }
+    throw err;
+  } finally {
+    page.off("response", onResponse);
+    page.off("console", onConsole);
+    page.off("pageerror", onPageError);
+    buffered.length = 0;
+  }
+}
+
+async function saveFailureSnapshot(
+  page: Page,
+  key: string,
+  error: string,
+  buffered: BufferedResponse[],
+  consoleErrors: string[],
+) {
+  const dir = failureDir(key);
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  const html = join(dir, "page.html");
+  const screenshot = join(dir, "page.png");
+  const url = page.url();
+  const [title, content] = await Promise.all([
+    raceTimeout(page.title(), 2000),
+    raceTimeout(page.content(), 3000),
+    raceTimeout(page.screenshot({ path: screenshot }), 4000),
+  ]);
+  await Bun.write(html, content ?? "");
+
+  const responses: CapturedResponse[] = [];
+  for (let i = 0; i < buffered.length; i++) {
+    const entry = buffered[i]!;
+    const body = await raceTimeout(entry.body, 500);
+    const ext = entry.contentType.includes("json") ? "json" : "txt";
+    const file = join(dir, `${i}.${ext}`);
+    const bytes = body ? await Bun.write(file, body) : await Bun.write(file, "");
+    responses.push({
+      method: entry.method,
+      url: entry.url,
+      status: entry.status,
+      requestHeaders: entry.requestHeaders,
+      postData: entry.postData,
+      bytes,
+      file,
+    });
+  }
+
+  const snapshot: FailureCapture = {
+    dir,
+    url,
+    title: title || undefined,
+    capturedAt: new Date().toISOString(),
+    error,
+    html,
+    screenshot,
+    consoleErrors: consoleErrors.length ? consoleErrors : undefined,
+    responses,
+  };
+  await Bun.write(join(dir, "capture.json"), JSON.stringify(snapshot, null, 2));
+}
+
 export function createAccess(): Access {
-  const withPage: Access["withPage"] = async (profile, fn, { separateTab } = {}) => {
+  const withPage: Access["withPage"] = async (profile, fn, { separateTab, captureOnError } = {}) => {
+    const run = (page: Page) => (captureOnError ? runWithFailureCapture(page, captureOnError, fn) : fn(page));
     if (profile === undefined) {
       const browser = Camoufox({ headless: true, block_webrtc: true, timeout: 8000 });
       browsers.add(browser);
       try {
         const page = await (await browser).newPage({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
-        return await fn(page);
+        return await run(page);
       } finally {
         browsers.delete(browser);
-        await browser.then(b => b.close()).catch(() => {});
+        await browser.then((b) => b.close()).catch(() => {});
       }
     }
     const running = separateTab && active.get(profile);
-    if (!running) return session(profile, true, async (context) => fn(await firstPage(context)));
-    const run = running.context.then(async (context) => {
+    if (!running) return session(profile, true, async (context) => run(await firstPage(context)));
+    const tabRun = running.context.then(async (context) => {
       const page = await context.newPage();
-      try { return await fn(page); }
+      try { return await run(page); }
       finally { await page.close().catch(() => {}); }
-    }).finally(() => running.tabs.delete(run));
-    running.tabs.add(run);
-    return run;
+    }).finally(() => running.tabs.delete(tabRun));
+    running.tabs.add(tabRun);
+    return tabRun;
   };
 
   return {
@@ -154,6 +282,28 @@ export function createAccess(): Access {
         const responses = (await Promise.all(saved)).filter((r) => r !== undefined);
         return { dir, html, screenshot, responses };
       }),
+
+    async lastFailure(key) {
+      const dir = failureDir(key);
+      const file = Bun.file(join(dir, "capture.json"));
+      if (!(await file.exists())) return undefined;
+      try {
+        const snapshot = (await file.json()) as FailureCapture;
+        const age = Date.now() - Date.parse(snapshot.capturedAt);
+        if (!Number.isFinite(age) || age > FAILURE_TTL_MS) {
+          await rm(dir, { recursive: true, force: true });
+          return undefined;
+        }
+        return snapshot;
+      } catch {
+        await rm(dir, { recursive: true, force: true });
+        return undefined;
+      }
+    },
+
+    async clearFailure(key) {
+      await rm(failureDir(key), { recursive: true, force: true });
+    },
 
     deleteProfile: (profile) =>
       exclusive(profile, async () => {

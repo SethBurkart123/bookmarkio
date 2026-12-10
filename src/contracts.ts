@@ -360,13 +360,26 @@ export interface Capture {
   responses: CapturedResponse[]; // JSON fetch/xhr responses seen while the page loaded
 }
 
+/** Snapshot saved automatically when a signed-in sync or fetch throws, before the page closes. */
+export interface FailureCapture extends Capture {
+  url: string;
+  title?: string;
+  capturedAt: string;
+  error?: string;
+  consoleErrors?: string[];
+}
+
 /** Browser profiles by name (`Account.profile`), not by account: every account in a profile shares its cookies and device. */
 export interface Access {
   /** Opens a visible browser on the profile; resolves when the user closes it. */
   signIn(profile: string, url: string): Promise<void>;
   /** Runs fn headlessly. An undefined profile opens a disposable signed-out browser. A separate tab can join an active headless session on the same profile. */
-  withPage<T>(profile: string | undefined, fn: (page: BrowserPage) => Promise<T>, opts?: { separateTab?: boolean }): Promise<T>;
+  withPage<T>(profile: string | undefined, fn: (page: BrowserPage) => Promise<T>, opts?: { separateTab?: boolean; captureOnError?: string }): Promise<T>;
   capture(profile: string, url: string, opts?: { waitMs?: number; scrolls?: number }): Promise<Capture>;
+  /** The last automatic failure snapshot for key (account id), if present and unexpired. */
+  lastFailure?(key: string): Promise<FailureCapture | undefined>;
+  /** Removes any saved failure snapshot for key (account id). */
+  clearFailure?(key: string): Promise<void>;
   /** Deletes the profile with its identity and captures. */
   deleteProfile(profile: string): Promise<void>;
   /** Closes every open browser. */

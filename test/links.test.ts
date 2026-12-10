@@ -282,7 +282,7 @@ test("a pasted link a plugin can fetch is read through its account, never from t
   const reads = withPage.mock.calls.length;
   const { body } = await json(await post("/api/bookmarks", { url: at("/post/1"), tags: ["new"] }));
   expect(body).toMatchObject({ id: "post-acc:1", text: "the whole thread", meta: { thread: ["second"] }, collections: ["Likes", "Added"], tags: ["keep", "new"], savedAt: "2026-01-01T00:00:00.000Z" });
-  expect(withPage).toHaveBeenLastCalledWith("pp", expect.any(Function), { separateTab: true });
+  expect(withPage).toHaveBeenLastCalledWith("pp", expect.any(Function), { separateTab: true, captureOnError: "post-acc" });
   expect(withPage.mock.calls.length).toBe(reads); // the save took the preview's read
   expect(requested.filter((p) => p.startsWith("/post/"))).toEqual([]);
 }, 60_000);

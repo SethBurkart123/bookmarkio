@@ -119,7 +119,7 @@ export function normalizeItem<Meta>(item: Item<Meta>): Item<Meta> {
 export async function fetchPost(access: Access, plugin: Plugin<any>, account: Account, url: URL, opts?: { replies?: boolean }) {
   const read = (page: SyncContext["page"]) => plugin.fetch!({ page, account, log: () => {}, settings: settingsOf(plugin) }, url, opts);
   try {
-    const item = await access.withPage(account.profile, read, { separateTab: true });
+    const item = await access.withPage(account.profile, read, { separateTab: true, captureOnError: account.id });
     return item ? normalizeItem(item) : undefined;
   } catch (e) {
     if (e instanceof Error && e.name === "NeedsAuth" && stillOurs(account)) store.updateAccount(account.id, { status: "needs_auth" });

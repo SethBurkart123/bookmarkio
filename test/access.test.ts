@@ -97,6 +97,35 @@ test("a throwing fn rejects with its error and leaves no browser behind", async 
   expect(Bun.spawnSync(["pgrep", "-f", join(paths.profiles, "throws")]).exitCode).toBe(1);
 });
 
+test("captureOnError snapshots browser state and buffered JSON responses on throw, nothing on success", async () => {
+  await access.withPage("failcap-ok", async (page) => {
+    await page.goto(server.url.href);
+    await page.waitForTimeout(300);
+  }, { captureOnError: "ok-acct" });
+  expect(await access.lastFailure!("ok-acct")).toBeUndefined();
+
+  await expect(access.withPage("failcap-err", async (page) => {
+    await page.goto(server.url.href);
+    await page.waitForTimeout(400);
+    await page.evaluate(() => console.error("timeline missing"));
+    throw new Error("no timeline response for page 1");
+  }, { captureOnError: "broken-acct" })).rejects.toThrow("no timeline response for page 1");
+
+  const snap = await access.lastFailure!("broken-acct");
+  expect(snap).toBeDefined();
+  expect(snap!.url).toBe(server.url.href);
+  expect(snap!.error).toBe("no timeline response for page 1");
+  expect(snap!.consoleErrors).toContain("timeline missing");
+  expect(existsSync(snap!.html) && existsSync(snap!.screenshot)).toBe(true);
+  expect(await Bun.file(snap!.html).text()).toContain("fixture");
+  const resp = snap!.responses.find((r) => r.url.endsWith("/api/saved"));
+  expect(resp).toMatchObject({ method: "GET", status: 200 });
+  expect(await Bun.file(resp!.file).json()).toEqual(DATA);
+
+  await access.clearFailure!("broken-acct");
+  expect(await access.lastFailure!("broken-acct")).toBeUndefined();
+});
+
 test("deleteProfile removes the profile and its fingerprint", async () => {
   await access.deleteProfile("persist");
   const cookie = await access.withPage("persist", async (page) => {
