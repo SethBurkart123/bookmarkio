@@ -34,7 +34,6 @@ export async function readPlugin<Meta = Record<string, unknown>>(
   }
   if (plugin.probe) return plugin.probe(url, ctx);
   if (plugin.read) return plugin.read(url, ctx);
-  if (plugin.fromUrl) return plugin.fromUrl(url, fullPage);
   return undefined;
 }
 

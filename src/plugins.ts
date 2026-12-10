@@ -6,14 +6,13 @@ import { paths } from "./paths";
 import * as sdk from "./sdk";
 import { emit, store, subscribe } from "./store";
 
-// Plugins in any folder import the SDK as "bookmarkio" (with "bookmarkest" kept as a compatibility alias),
+// Plugins in any folder import the SDK as "bookmarkio",
 // sharing the exact module instance the app uses so `instanceof Html` and `instanceof NeedsAuth` always hold.
 plugin({
   name: "bookmarkio",
   setup(build) {
     const exports = { ...sdk };
     build.module("bookmarkio", () => ({ exports, loader: "object" }));
-    build.module("bookmarkest", () => ({ exports, loader: "object" }));
   },
 });
 

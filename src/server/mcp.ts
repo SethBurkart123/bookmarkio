@@ -231,17 +231,20 @@ function server(deps: Deps, grant: Grant) {
     "browser_probe",
     {
       description:
-        "Open a URL headlessly in Camoufox and capture what it loads: final URL, title, DOM (page.html), screenshot (page.png), console errors, raw navigation HTML, and fetch/xhr responses (JSON, GraphQL, multipart/streaming, or HTTP >= 400). Pass accountId to use that account's signed-in browser profile, or omit accountId for a disposable signed-out browser. Optionally pass script (an async JS body with arguments `(page, log)`) to inspect globals, click read-only tabs, test selectors, or log data before saving the snapshot.",
+        "Open a URL headlessly in Camoufox and capture what it loads: final URL, title, DOM, screenshot, console errors, raw navigation HTML, and fetch/xhr responses (JSON, GraphQL, multipart/streaming, or HTTP >= 400). Pass accountId to use that account's signed-in profile, or omit for a signed-out browser. Optionally pass script (an async JS body with `(page, log)`) to click tabs, inspect globals, test selectors, or log data. Set keepOpen: true to keep the live tab open and get a sessionId (auto-closes after 3 min idle); pass sessionId on follow-up calls to keep interacting with the same tab without reloading (set close: true when done).",
       inputSchema: {
-        url: z.string().url(),
-        accountId: z.string().optional(),
+        url: z.string().url().optional().describe("URL to load. Required unless continuing/closing an existing sessionId."),
+        accountId: z.string().optional().describe("Account id for signed-in profile (omit for signed-out; ignored when reusing sessionId)."),
         waitMs: z.number().int().min(0).optional(),
         scrolls: z.number().int().min(0).optional(),
         script: z.string().optional().describe("Optional read-only async JS body receiving (page, log). Return any JSON-serializable value."),
+        keepOpen: z.boolean().optional().describe("Keep this live tab open after the call and return a sessionId for follow-up probes."),
+        sessionId: z.string().optional().describe("Reuse an open tab returned by an earlier keepOpen: true browser_probe."),
+        close: z.boolean().optional().describe("Close the sessionId tab after this step (or immediately if no url/script is given)."),
       },
     },
-    async ({ accountId, url, waitMs, scrolls, script }) =>
-      json(await deps.access.capture(accountId ? account(accountId).profile : undefined, url, { waitMs, scrolls, script })),
+    async ({ accountId, url, waitMs, scrolls, script, keepOpen, sessionId, close }) =>
+      json(await deps.access.capture(accountId ? account(accountId).profile : undefined, url, { waitMs, scrolls, script, keepOpen, sessionId, close })),
   );
 
   mcp.registerTool(

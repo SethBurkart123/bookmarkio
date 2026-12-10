@@ -10,6 +10,7 @@ const MAX_BUFFERED_RESPONSES = 40;
 const MAX_BUFFERED_BODY_BYTES = 1024 * 1024;
 const MAX_CONSOLE_ERRORS = 30;
 const FAILURE_TTL_MS = 24 * 60 * 60 * 1000;
+const PROBE_IDLE_MS = 3 * 60 * 1000;
 
 type Identity = { config: Record<string, unknown>; firefox_user_prefs: Record<string, unknown> };
 
@@ -231,8 +232,125 @@ async function saveFailureSnapshot(
   await Bun.write(join(dir, "capture.json"), JSON.stringify(snapshot, null, 2));
 }
 
+type ProbeSession = {
+  id: string;
+  profile?: string;
+  page: Page;
+  dir: string;
+  step: number;
+  timer: Timer;
+  busy: Promise<unknown>;
+  close: () => Promise<void>;
+};
+
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+  ...args: string[]
+) => (page: Page, log: (...args: unknown[]) => void) => Promise<unknown>;
+
+async function runProbeStep(
+  page: Page,
+  dir: string,
+  step: number,
+  url: string | undefined,
+  opts: { waitMs: number; scrolls: number; script?: string },
+) {
+  await mkdir(dir, { recursive: true });
+  const prefix = step === 0 ? "" : `step${step}-`;
+  const saved: Promise<CapturedResponse | undefined>[] = [];
+  const consoleErrors: string[] = [];
+  const onResponse = (response: PwResponse) => {
+    const request = response.request();
+    const contentType = response.headers()["content-type"] ?? "";
+    const status = response.status();
+    if (!shouldCaptureResponse(request.resourceType(), request.isNavigationRequest(), response.url(), contentType, status)) return;
+    const ext = responseExtension(contentType);
+    const file = join(dir, `${prefix}${saved.length}.${ext}`);
+    saved.push(
+      response.body().then(
+        async (body) => ({
+          method: request.method(),
+          url: response.url(),
+          status,
+          contentType: contentType || undefined,
+          requestHeaders: sanitizeHeaders(request.headers()),
+          postData: request.postData() ?? undefined,
+          bytes: await Bun.write(file, body),
+          file,
+        }),
+        () => undefined, // body gone (redirect or page navigated away)
+      ),
+    );
+  };
+  const onConsole = (msg: ConsoleMessage) => {
+    if (msg.type() === "error" && consoleErrors.length < MAX_CONSOLE_ERRORS) consoleErrors.push(msg.text().slice(0, 500));
+  };
+  const onPageError = (err: Error) => {
+    if (consoleErrors.length < MAX_CONSOLE_ERRORS) consoleErrors.push(`pageerror: ${err.message}`.slice(0, 500));
+  };
+  page.on("response", onResponse);
+  page.on("console", onConsole);
+  page.on("pageerror", onPageError);
+
+  try {
+    if (url) await page.goto(url, { waitUntil: "domcontentloaded" });
+    if (opts.waitMs > 0) await page.waitForTimeout(opts.waitMs);
+    for (let i = 0; i < opts.scrolls; i++) {
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await page.waitForTimeout(1500);
+    }
+    const log: string[] = [];
+    let result: unknown;
+    let error: string | undefined;
+    if (opts.script) {
+      const logFn = (...args: unknown[]) => {
+        log.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+      };
+      try {
+        result = await new AsyncFunction("page", "log", opts.script)(page, logFn);
+      } catch (e) {
+        error = e instanceof Error ? e.stack ?? e.message : String(e);
+      }
+    }
+    const html = join(dir, `${prefix}page.html`);
+    const screenshot = join(dir, `${prefix}page.png`);
+    const finalUrl = page.url();
+    const title = await raceTimeout(page.title(), 2000);
+    await Bun.write(html, await page.content());
+    await page.screenshot({ path: screenshot });
+    const responses = (await Promise.all(saved)).filter((r) => r !== undefined);
+    return {
+      dir,
+      url: finalUrl,
+      title: title || undefined,
+      html,
+      screenshot,
+      ...(consoleErrors.length && { consoleErrors }),
+      responses,
+      ...(log.length && { log }),
+      ...(result !== undefined && { result }),
+      ...(error && { error }),
+    };
+  } finally {
+    page.off("response", onResponse);
+    page.off("console", onConsole);
+    page.off("pageerror", onPageError);
+  }
+}
+
 export function createAccess(): Access {
-  const withPage: Access["withPage"] = async (profile, fn, { separateTab, captureOnError } = {}) => {
+  const probeSessions = new Map<string, ProbeSession>();
+
+  /** Releases any idle probe session holding `profile` so syncs, sign-in, or new captures never deadlock. */
+  async function closeProbeSessions(profile?: string) {
+    const victims = [...probeSessions.values()].filter((s) => profile === undefined || s.profile === profile);
+    await Promise.allSettled(victims.map((s) => s.close()));
+  }
+
+  const runWithPage = async <T>(
+    profile: string | undefined,
+    fn: (page: Page) => Promise<T>,
+    { separateTab, captureOnError }: { separateTab?: boolean; captureOnError?: string } = {},
+  ): Promise<T> => {
     const run = (page: Page) => (captureOnError ? runWithFailureCapture(page, captureOnError, fn) : fn(page));
     if (profile === undefined) {
       const browser = Camoufox({ headless: true, block_webrtc: true, timeout: 8000 });
@@ -256,11 +374,17 @@ export function createAccess(): Access {
     return tabRun;
   };
 
+  const withPage: Access["withPage"] = async (profile, fn, opts = {}) => {
+    if (profile !== undefined && !opts.separateTab) await closeProbeSessions(profile);
+    return runWithPage(profile, fn, opts);
+  };
+
   return {
     withPage,
 
-    signIn: (profile, url) =>
-      session(profile, false, async (context) => {
+    signIn: async (profile, url) => {
+      await closeProbeSessions(profile);
+      return session(profile, false, async (context) => {
         // Closing a window on macOS need not quit the browser, so "done" means every tab and popup is closed.
         const done = new Promise<void>((resolve) => {
           const watch = (page: Page) => page.on("close", () => context.pages().length === 0 && resolve());
@@ -271,95 +395,97 @@ export function createAccess(): Access {
         // A failed load stays on screen for the user to retry; it does not end the sign-in.
         (await firstPage(context)).goto(url).catch(() => {});
         await done;
-      }),
+      });
+    },
 
-    capture: (profile, url, { waitMs = 5000, scrolls = 0, script } = {}) =>
-      withPage(profile, async (page) => {
-        const dir = join(paths.captures, `${profile ?? "public"}-${Date.now()}`);
-        await mkdir(dir, { recursive: true });
-        const saved: Promise<CapturedResponse | undefined>[] = [];
-        const consoleErrors: string[] = [];
-        const onResponse = (response: PwResponse) => {
-          const request = response.request();
-          const contentType = response.headers()["content-type"] ?? "";
-          const status = response.status();
-          if (!shouldCaptureResponse(request.resourceType(), request.isNavigationRequest(), response.url(), contentType, status)) return;
-          const ext = responseExtension(contentType);
-          const file = join(dir, `${saved.length}.${ext}`);
-          saved.push(
-            response.body().then(
-              async (body) => ({
-                method: request.method(),
-                url: response.url(),
-                status,
-                contentType: contentType || undefined,
-                requestHeaders: sanitizeHeaders(request.headers()),
-                postData: request.postData() ?? undefined,
-                bytes: await Bun.write(file, body),
-                file,
-              }),
-              () => undefined, // body gone (redirect or page navigated away)
-            ),
-          );
-        };
-        const onConsole = (msg: ConsoleMessage) => {
-          if (msg.type() === "error" && consoleErrors.length < MAX_CONSOLE_ERRORS) consoleErrors.push(msg.text().slice(0, 500));
-        };
-        const onPageError = (err: Error) => {
-          if (consoleErrors.length < MAX_CONSOLE_ERRORS) consoleErrors.push(`pageerror: ${err.message}`.slice(0, 500));
-        };
-        page.on("response", onResponse);
-        page.on("console", onConsole);
-        page.on("pageerror", onPageError);
-
-        try {
-          await page.goto(url, { waitUntil: "domcontentloaded" });
-          await page.waitForTimeout(waitMs);
-          for (let i = 0; i < scrolls; i++) {
-            await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-            await page.waitForTimeout(1500);
-          }
-          const log: string[] = [];
-          let result: unknown;
-          let error: string | undefined;
-          if (script) {
-            const logFn = (...args: unknown[]) => {
-              log.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+    capture: async (profile, url, { waitMs, scrolls = 0, script, keepOpen, sessionId, close } = {}) => {
+      if (sessionId) {
+        const existing = probeSessions.get(sessionId);
+        if (!existing) throw new Error(`Unknown or expired probe session: ${sessionId}. Start a new browser_probe with url.`);
+        const runStep = async () => {
+          clearTimeout(existing.timer);
+          if (close && !url && !script && !scrolls && !waitMs) {
+            await existing.close();
+            return {
+              dir: existing.dir,
+              sessionId,
+              closed: true,
+              html: join(existing.dir, "page.html"),
+              screenshot: join(existing.dir, "page.png"),
+              responses: [],
             };
-            const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
-              ...args: string[]
-            ) => (page: Page, log: (...args: unknown[]) => void) => Promise<unknown>;
-            try {
-              result = await new AsyncFunction("page", "log", script)(page, logFn);
-            } catch (e) {
-              error = e instanceof Error ? e.stack ?? e.message : String(e);
-            }
           }
-          const html = join(dir, "page.html");
-          const screenshot = join(dir, "page.png");
-          const finalUrl = page.url();
-          const title = await raceTimeout(page.title(), 2000);
-          await Bun.write(html, await page.content());
-          await page.screenshot({ path: screenshot });
-          const responses = (await Promise.all(saved)).filter((r) => r !== undefined);
-          return {
-            dir,
-            url: finalUrl,
-            title: title || undefined,
-            html,
-            screenshot,
-            ...(consoleErrors.length && { consoleErrors }),
-            responses,
-            ...(log.length && { log }),
-            ...(result !== undefined && { result }),
-            ...(error && { error }),
-          };
-        } finally {
-          page.off("response", onResponse);
-          page.off("console", onConsole);
-          page.off("pageerror", onPageError);
+          const step = ++existing.step;
+          const res = await runProbeStep(existing.page, existing.dir, step, url, {
+            waitMs: waitMs ?? (url ? 5000 : 0),
+            scrolls,
+            script,
+          });
+          if (close) {
+            await existing.close();
+            return { ...res, sessionId, closed: true };
+          }
+          existing.timer = setTimeout(() => void existing.close(), PROBE_IDLE_MS);
+          existing.timer.unref();
+          return { ...res, sessionId };
+        };
+        const next = existing.busy.then(runStep, runStep);
+        existing.busy = next.catch(() => {});
+        return next;
+      }
+
+      if (!url) throw new Error("browser_probe requires url when sessionId is not provided.");
+      const dir = join(paths.captures, `${profile ?? "public"}-${Date.now()}`);
+      if (!keepOpen) {
+        return withPage(profile, (page) => runProbeStep(page, dir, 0, url, { waitMs: waitMs ?? 5000, scrolls, script }));
+      }
+
+      if (profile !== undefined) await closeProbeSessions(profile);
+      const id = crypto.randomUUID().slice(0, 8);
+      const ready = Promise.withResolvers<Page>();
+      const done = Promise.withResolvers<void>();
+      let closed = false;
+      const lifecycle = runWithPage(profile, async (page) => {
+        ready.resolve(page);
+        await done.promise;
+      }).catch((err) => {
+        ready.reject(err);
+      });
+
+      const page = await ready.promise;
+      const closeSession = async () => {
+        if (closed) return;
+        closed = true;
+        clearTimeout(entry.timer);
+        probeSessions.delete(id);
+        done.resolve();
+        await lifecycle;
+      };
+      const entry: ProbeSession = {
+        id,
+        profile,
+        page,
+        dir,
+        step: 0,
+        timer: setTimeout(() => void closeSession(), PROBE_IDLE_MS),
+        busy: Promise.resolve(),
+        close: closeSession,
+      };
+      entry.timer.unref();
+      probeSessions.set(id, entry);
+
+      try {
+        const res = await runProbeStep(page, dir, 0, url, { waitMs: waitMs ?? 5000, scrolls, script });
+        if (close) {
+          await closeSession();
+          return { ...res, sessionId: id, closed: true };
         }
-      }),
+        return { ...res, sessionId: id };
+      } catch (err) {
+        await closeSession();
+        throw err;
+      }
+    },
 
     async lastFailure(key) {
       const dir = failureDir(key);
@@ -383,17 +509,20 @@ export function createAccess(): Access {
       await rm(failureDir(key), { recursive: true, force: true });
     },
 
-    deleteProfile: (profile) =>
-      exclusive(profile, async () => {
+    deleteProfile: async (profile) => {
+      await closeProbeSessions(profile);
+      return exclusive(profile, async () => {
         await rm(profileDir(profile), { recursive: true, force: true });
         await rm(identityFile(profile), { force: true });
         // Captures hold signed-in responses; "<profile>-<timestamp>" so that deleting "x" leaves "x-2" alone.
         const captures = new RegExp(`^${profile}-\\d+$`);
         for (const dir of await readdir(paths.captures).catch(() => []))
           if (captures.test(dir)) await rm(join(paths.captures, dir), { recursive: true });
-      }),
+      });
+    },
 
     close: async () => {
+      await closeProbeSessions();
       await Promise.allSettled([...browsers].map((context) => context.then((browser) => browser.close())));
     },
   };

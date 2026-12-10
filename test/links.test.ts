@@ -19,7 +19,8 @@ await Bun.write(
   join(paths.plugins, "tube.ts"),
   `import { html } from "${contracts}";
 export default { id: "tube", name: "Tube", loginUrl: "https://tube.test/login", feeds: () => [], async *sync() {},
-  fromUrl: (url, page) => url.pathname === "/watch" ? { externalId: url.searchParams.get("v"), url: url.href, title: page.title, text: "" } : undefined,
+  match: (url) => url.pathname === "/watch" ? (url.searchParams.get("v") ?? undefined) : undefined,
+  read: async (url, ctx) => ({ externalId: url.searchParams.get("v")!, url: url.href, title: (await ctx.page()).title, text: "" }),
   render: (b) => html\`<p class="tube">\${b.title}</p>\` };`,
 );
 // A platform plugin that reads /post links through the signed-in page, like X: the test's stub page answers.
@@ -27,7 +28,8 @@ await Bun.write(
   join(paths.plugins, "post.ts"),
   `import { html } from "${contracts}";
 export default { id: "post", name: "Post",
-  fromUrl: (url, page) => url.pathname.startsWith("/post/") ? { externalId: url.pathname.slice(6), url: url.href, title: page.title, text: "public" } : undefined,
+  match: (url) => url.pathname.startsWith("/post/") ? url.pathname.slice(6) : undefined,
+  read: async (url, ctx) => ({ externalId: url.pathname.slice(6), url: url.href, title: (await ctx.page()).title, text: "public" }),
   fetch: async (ctx, url, opts) => ctx.page.read(url.pathname.slice(6), opts),
   render: (b) => html\`<p class="post">\${b.text}</p>\` };`,
 );
@@ -37,19 +39,21 @@ for (const id of ["clip", "reel"])
   await Bun.write(
     join(paths.plugins, `${id}.ts`),
     `export default { id: "${id}", name: "${id}", loginUrl: "https://${id}.test/login",
-  fromUrl(url) {
+  match(url) {
     globalThis.claimCalls["${id}"] = (globalThis.claimCalls["${id}"] ?? 0) + 1;
-    return url.pathname === "/clip" ? { externalId: "c", url: url.href, text: "" } : undefined;
-  }, render: () => "" };`,
+    return url.pathname === "/clip" ? "c" : undefined;
+  },
+  read: async (url) => ({ externalId: "c", url: url.href, text: "" }),
+  render: () => "" };`,
   );
-// Plugins that answer /async from an API, and throw on or never answer /hang.
+// Plugins that probe /async from an API, and throw on or never answer /hang.
 await Bun.write(
   join(paths.plugins, "api.ts"),
   `export default { id: "api", name: "Api", render: () => "",
-  fromUrl: async (url) => url.pathname === "/async" ? { externalId: "a", url: url.href, text: "" } : undefined };`,
+  probe: async (url) => url.pathname === "/async" ? { externalId: "a", url: url.href, text: "" } : undefined };`,
 );
-await Bun.write(join(paths.plugins, "broken.ts"), `export default { id: "broken", name: "Broken", render: () => "", fromUrl(url) { if (url.pathname === "/hang") throw new Error("boom"); } };`);
-await Bun.write(join(paths.plugins, "stuck.ts"), `export default { id: "stuck", name: "Stuck", render: () => "", fromUrl: (url) => url.pathname === "/hang" ? new Promise(() => {}) : undefined };`);
+await Bun.write(join(paths.plugins, "broken.ts"), `export default { id: "broken", name: "Broken", render: () => "", probe(url) { if (url.pathname === "/hang") throw new Error("boom"); } };`);
+await Bun.write(join(paths.plugins, "stuck.ts"), `export default { id: "stuck", name: "Stuck", render: () => "", probe: (url) => url.pathname === "/hang" ? new Promise(() => {}) : undefined };`);
 
 const PNG = new Uint8Array(100).fill(7);
 const MB = 1024 * 1024;

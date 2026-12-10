@@ -217,10 +217,6 @@ export interface Plugin<Meta = Record<string, unknown>> {
   probe?(url: URL, ctx: PublicContext): Promise<Item<Meta> | undefined>;
   /** Public read (no browser login). Used on add/preview, handoff resolution, and public refresh. */
   read?(url: URL, ctx: PublicContext): Promise<Item<Meta> | undefined>;
-  /** Legacy/compat: optional public metadata for preview before save. Prefer read(). */
-  previewDetails?(bookmark: Bookmark<Meta>): Promise<Partial<Item<Meta>> | undefined>;
-  /** Legacy/compat: claim + read a pasted link. Prefer match() + read(). */
-  fromUrl?(url: URL, page: LinkMeta): Item<Meta> | undefined | Promise<Item<Meta> | undefined>;
   /**
    * One post, complete (a thread, exact dates), read through the signed-in page: refreshes a stored post and reads pasted links.
    * undefined when the post is gone or the URL is not this plugin's. Throw NeedsAuth when logged out.
@@ -229,7 +225,7 @@ export interface Plugin<Meta = Record<string, unknown>> {
   /**
    * Refresh strategy:
    * - "auth": always refresh through signed-in fetch()
-   * - "public": always refresh through public read()/fromUrl()
+   * - "public": always refresh through public read()
    * - "auto": use fetch() when signed in, else fall back to public read()
    */
   refresh?: "auth" | "public" | "auto";
@@ -356,6 +352,8 @@ export interface CapturedResponse {
 
 export interface Capture {
   dir: string;
+  sessionId?: string; // returned when keepOpen is true; pass back to browser_probe to run follow-up actions in the same tab
+  closed?: boolean; // true when a persistent probe session was closed
   url?: string;
   title?: string;
   html: string; // path of the saved DOM
@@ -365,6 +363,15 @@ export interface Capture {
   log?: string[]; // messages logged by an optional probe script
   result?: unknown; // JSON-serializable return value of an optional probe script
   error?: string; // error thrown by an optional probe script (DOM/screenshot/responses are still saved)
+}
+
+export interface CaptureOptions {
+  waitMs?: number;
+  scrolls?: number;
+  script?: string;
+  keepOpen?: boolean;
+  sessionId?: string;
+  close?: boolean;
 }
 
 /** Snapshot saved automatically when a signed-in sync or fetch throws, before the page closes. */
@@ -380,7 +387,7 @@ export interface Access {
   signIn(profile: string, url: string): Promise<void>;
   /** Runs fn headlessly. An undefined profile opens a disposable signed-out browser. A separate tab can join an active headless session on the same profile. */
   withPage<T>(profile: string | undefined, fn: (page: BrowserPage) => Promise<T>, opts?: { separateTab?: boolean; captureOnError?: string }): Promise<T>;
-  capture(profile: string | undefined, url: string, opts?: { waitMs?: number; scrolls?: number; script?: string }): Promise<Capture>;
+  capture(profile: string | undefined, url: string | undefined, opts?: CaptureOptions): Promise<Capture>;
   /** The last automatic failure snapshot for key (account id), if present and unexpired. */
   lastFailure?(key: string): Promise<FailureCapture | undefined>;
   /** Removes any saved failure snapshot for key (account id). */

@@ -40,7 +40,7 @@ const write = (file: string, text: string) => {
   writeFileSync(file, text);
 };
 const plugin = (id: string, name: string, extra = "") =>
-  `import { html, type Plugin } from "bookmarkest";\n${extra}\nexport default { id: "${id}", name: "${name}", render: (b) => html\`<p>${name} \${b.text}</p>\` } satisfies Plugin;`;
+  `import { html, type Plugin } from "bookmarkio";\n${extra}\nexport default { id: "${id}", name: "${name}", render: (b) => html\`<p>${name} \${b.text}</p>\` } satisfies Plugin;`;
 
 const bookmark = (plugin: string): Bookmark => ({
   id: `${plugin}:1`, accountId: plugin, plugin, externalId: "1", url: "https://e.test/1", text: "<hi>", savedAt: "2026-01-01T00:00:00Z", attachments: [], meta: {}, collections: [], tags: [],

@@ -196,7 +196,7 @@ export async function refreshBookmark(deps: Deps, id: string, opts?: { replies?:
   }
   const owner = store.account(stored.accountId) ??
     store.accounts().find((a) => a.plugin === plugin.id && a.status !== "needs_auth");
-  const canPublic = !!(plugin.read || plugin.fromUrl);
+  const canPublic = !!plugin.read;
   const mode = plugin.refresh ?? (plugin.fetch ? "auth" : "public");
   if (canPublic && (mode === "public" || (mode === "auto" && !owner))) {
     const item = await readHandoff(stored, plugin).catch((e) => { throw new HTTPException(502, { message: message(e) }); });
@@ -370,7 +370,7 @@ export function serve(deps: Deps, port = PORT) {
 
   app.get("/api/plugins", async (c) =>
     c.json((await loadPlugins()).map((p) => {
-      const canPublic = !!(p.read || p.fromUrl);
+      const canPublic = !!p.read;
       const canRefreshPublic = canPublic && (p.refresh === "public" || p.refresh === "auto" || (!p.refresh && !p.fetch)) ? true : undefined;
       return { id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canRefreshPublic, canSync: !!p.sync, canImport: !!p.importFile, browser: p.browser, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) };
     })),

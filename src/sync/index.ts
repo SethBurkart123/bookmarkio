@@ -78,7 +78,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
       const feeds = await plugin.feeds!(ctx);
       found({ feeds });
       for (const feed of feeds) {
-        const onItem = startFeed(feed, !!(plugin.match || plugin.read || plugin.fromUrl));
+        const onItem = startFeed(feed, !!(plugin.match || plugin.read));
         if (!onItem) continue;
         for await (const item of plugin.sync!(ctx, feed)) if (await onItem(item)) break;
         walked?.(feed);

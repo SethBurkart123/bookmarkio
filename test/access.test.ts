@@ -97,6 +97,29 @@ test("capture saves JSON responses, DOM, screenshot, and runs optional probe scr
   expect(capture.result).toEqual({ txt: "fixture" });
 });
 
+test("capture with keepOpen keeps the same live tab across follow-up sessionId calls and closes cleanly", async () => {
+  const step1 = await access.capture("probe-live", server.url.href, {
+    waitMs: 300,
+    keepOpen: true,
+    script: `await page.evaluate(() => { window.__probeCount = 1; }); return "opened";`,
+  });
+  expect(step1.sessionId).toBeTruthy();
+  expect(step1.result).toBe("opened");
+
+  const step2 = await access.capture(undefined, undefined, {
+    sessionId: step1.sessionId,
+    script: `const next = await page.evaluate(() => ++window.__probeCount); log("count", next); return next;`,
+  });
+  expect(step2.sessionId).toBe(step1.sessionId);
+  expect(step2.result).toBe(2);
+  expect(step2.log).toEqual(["count 2"]);
+  expect(step2.closed).toBeUndefined();
+
+  const step3 = await access.capture(undefined, undefined, { sessionId: step1.sessionId, close: true });
+  expect(step3.closed).toBe(true);
+  await expect(access.capture(undefined, undefined, { sessionId: step1.sessionId })).rejects.toThrow("Unknown or expired probe session");
+});
+
 test("a throwing fn rejects with its error and leaves no browser behind", async () => {
   const boom = new Error("boom");
   await expect(access.withPage("throws", () => Promise.reject(boom))).rejects.toBe(boom);

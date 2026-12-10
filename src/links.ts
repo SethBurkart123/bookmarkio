@@ -209,22 +209,19 @@ async function withTimeout<T>(fn: () => Promise<T> | T, label: string, propagate
   }
 }
 
-/** Read an item from a plugin using read() (new API) or fromUrl() (legacy compat). */
+/** Read an item from a plugin using read(). */
 async function readWithPlugin(
   plugin: Plugin<any>,
   url: URL,
   getPage: () => Promise<LinkMeta>,
   propagateErrors = false,
 ): Promise<Item | undefined> {
+  if (!plugin.read) return undefined;
   let loadedPage: LinkMeta | undefined;
   const loadPage = async () => (loadedPage ??= await getPage());
   const ctx = createPublicContext(url, loadPage);
   const item = await withTimeout(
-    async () => {
-      if (plugin.read) return plugin.read(url, ctx);
-      if (plugin.fromUrl) return plugin.fromUrl(url, await loadPage());
-      return undefined;
-    },
+    () => plugin.read!(url, ctx),
     `${plugin.id} could not read ${url}`,
     propagateErrors,
   );
@@ -238,7 +235,6 @@ async function readWithPlugin(
 /** Ask the owning plugin again, with the public page this handoff skipped. */
 export async function readHandoff(b: Bookmark, plugin: Plugin<any>): Promise<Item | undefined> {
   const url = new URL(b.url);
-  const details = (candidate: Bookmark) => plugin.previewDetails?.(candidate).catch(() => undefined);
   let loadedPage: LinkMeta | undefined;
   let pageError: unknown;
   const getPage = async () => {
@@ -253,25 +249,11 @@ export async function readHandoff(b: Bookmark, plugin: Plugin<any>): Promise<Ite
     }
   };
 
-  let item: Item | undefined;
-  try {
-    item = await readWithPlugin(plugin, url, getPage, true);
-  } catch (error) {
-    if (error instanceof Error && error.name === "LocalNetwork") throw error;
-    const patch = await details({ ...b, meta: {} });
-    if (patch) {
-      return normalizeItem({
-        externalId: b.externalId, url: b.url, title: b.title, text: b.text, author: b.author,
-        creator: b.creator, site: b.site, createdAt: b.createdAt, attachments: b.attachments,
-        ...patch, meta: { ...b.meta, ...patch.meta },
-      });
-    }
-    throw error;
-  }
+  const item = await readWithPlugin(plugin, url, getPage, true);
   if (!item) return;
   const page = loadedPage;
   const attachments = item.attachments ?? [];
-  const fresh: Item = normalizeItem({
+  return normalizeItem({
     ...item,
     title: item.title || page?.title,
     text: item.text || page?.description || "",
@@ -280,14 +262,10 @@ export async function readHandoff(b: Bookmark, plugin: Plugin<any>): Promise<Ite
     site: item.site ?? (page ? { name: page.siteName, icon: page.favicon } : undefined),
     meta: { ...(page ? { siteName: page.siteName, favicon: page.favicon } : {}), ...item.meta },
   });
-  if (!plugin.previewDetails) return fresh;
-  const patch = await details({ ...b, ...fresh, attachments: fresh.attachments ?? [], meta: fresh.meta ?? {} });
-  return normalizeItem({ ...fresh, ...patch, meta: { ...b.meta, ...fresh.meta, ...patch?.meta } });
 }
 
 // Signed-in reads of pasted links for two minutes, by plugin and link, so the save after a preview does not load the page again.
 const reads = new Map<string, Item>();
-const previews = new Map<string, Promise<Partial<Item> | undefined>>();
 
 /**
  * What a pasted link would be stored as, and every platform plugin that claims it; stores nothing. The chosen claimant
@@ -326,26 +304,9 @@ export async function resolveLink(href: string, access: Access | undefined, prev
     }
   }
 
-  // Phase 2: Legacy fromUrl-only plugins (those without match/probe).
-  const legacyPlugins = nonWeb.filter((p) => !p.match && !p.probe && p.fromUrl);
-  const legacyItems = new Map<Plugin<any>, Item>();
-  const pageFirst = !!bulk || !nonWeb.some((p) => reader(p) && (!quick || reads.has(key(p))));
-  if (legacyPlugins.length) {
-    const first = pageFirst && !bulk ? await readPage() : bare;
-    await Promise.all(legacyPlugins.map(async (p) => {
-      const item = await withTimeout(() => p.fromUrl!(url, first), `${p.id} could not claim ${url}`);
-      if (item) {
-        if (first.video && !item.attachments?.some((a) => a.type === "video")) {
-          item.attachments = [...(item.attachments ?? []), { type: "video", url: first.video }];
-        }
-        legacyItems.set(p, normalizeItem(item));
-      }
-    }));
-  }
-
-  // Phase 3: Host-agnostic probe() plugins (Mastodon, Discourse, custom-domain Substack) — ONLY when no deterministic claim matched and not bulk.
+  // Phase 2: Host-agnostic probe() plugins (Mastodon, Discourse, custom-domain Substack) — ONLY when no deterministic claim matched and not bulk.
   const probedItems = new Map<Plugin<any>, Item>();
-  if (!bulk && matched.size === 0 && legacyItems.size === 0) {
+  if (!bulk && matched.size === 0) {
     const probePlugins = nonWeb.filter((p) => p.probe && (choice === undefined || p.id === choice));
     if (probePlugins.length) {
       await Promise.all(probePlugins.map(async (p) => {
@@ -356,7 +317,7 @@ export async function resolveLink(href: string, access: Access | undefined, prev
     }
   }
 
-  const claims = nonWeb.filter((p) => matched.has(p) || legacyItems.has(p) || probedItems.has(p));
+  const claims = nonWeb.filter((p) => matched.has(p) || probedItems.has(p));
   const chosen = choice === undefined ? claims[0] : claims.find((p) => p.id === choice);
   if (choice !== undefined && choice !== "web" && !chosen) throw new Error(`${choice} does not take this link`);
 
@@ -382,8 +343,6 @@ export async function resolveLink(href: string, access: Access | undefined, prev
       item = { externalId: m.externalId, url: m.url, title: bulk.item.title || url.hostname, text: "" };
     } else if (probedItems.has(plugin)) {
       item = probedItems.get(plugin);
-    } else if (pageFirst && legacyItems.has(plugin)) {
-      item = legacyItems.get(plugin);
     } else {
       item = await readWithPlugin(plugin, url, readPage, plugin.id === "web");
     }
@@ -392,17 +351,6 @@ export async function resolveLink(href: string, access: Access | undefined, prev
     const accountId = store.accounts().find((a) => a.plugin === plugin.id)?.id ?? plugin.id;
     const saved = bulk && plugin.fetch ? { ...item, partial: true as const } : item;
     const bookmark = added(saved, plugin, accountId, !bulk && plugin.id === "web" && !!item.article, !!bulk);
-    if (!bulk && plugin.previewDetails) {
-      const cacheKey = key(plugin);
-      let pending = previews.get(cacheKey);
-      if (!pending) {
-        pending = plugin.previewDetails(bookmark).catch(() => undefined);
-        previews.set(cacheKey, pending);
-        setTimeout(() => previews.delete(cacheKey), 120_000).unref();
-      }
-      const patch = await pending;
-      if (patch) return { bookmark: { ...bookmark, ...patch, meta: { ...bookmark.meta, ...patch.meta } }, claims };
-    }
     return { bookmark, claims, unread: quick && !!account };
   }
   throw new Error("No plugin takes links: plugins/web.ts is missing");

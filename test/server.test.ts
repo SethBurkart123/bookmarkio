@@ -427,8 +427,8 @@ test("MCP tools over HTTP", async () => {
   expect(inspected.log).toEqual(["line 1"]);
   expect(inspected.lastFailure).toEqual(fakeFailure);
 
-  await client.callTool({ name: "browser_probe", arguments: { url: "https://example.org/docs", script: "log('hi'); return 42;" } });
-  expect(access.capture).toHaveBeenLastCalledWith(undefined, "https://example.org/docs", { waitMs: undefined, scrolls: undefined, script: "log('hi'); return 42;" });
+  await client.callTool({ name: "browser_probe", arguments: { url: "https://example.org/docs", script: "log('hi'); return 42;", keepOpen: true } });
+  expect(access.capture).toHaveBeenLastCalledWith(undefined, "https://example.org/docs", { waitMs: undefined, scrolls: undefined, script: "log('hi'); return 42;", keepOpen: true, sessionId: undefined, close: undefined });
 
   expect(text(await client.callTool({ name: "manage_search", arguments: {} })).engines[0]).toMatchObject({ id: "keyword", enabled: true });
   const set = (args: Record<string, unknown>) => client.callTool({ name: "manage_search", arguments: args });
