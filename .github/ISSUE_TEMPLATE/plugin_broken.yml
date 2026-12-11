@@ -1,0 +1,23 @@
+name: Broken plugin
+description: Report a problem importing or syncing with a supported platform.
+labels: [plugin-broken]
+body:
+  - type: input
+    id: platform
+    attributes:
+      label: Platform or plugin
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Bookmarkio version
+    validations:
+      required: true
+  - type: textarea
+    id: failure
+    attributes:
+      label: What failed?
+      description: Include the import or sync steps and any error message. Remove account details and credentials.
+    validations:
+      required: true
