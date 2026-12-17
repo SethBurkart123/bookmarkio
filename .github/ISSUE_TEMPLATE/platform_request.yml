@@ -1,0 +1,17 @@
+name: Platform request
+description: Suggest a platform for Bookmarkio to support.
+labels: [platform-request]
+body:
+  - type: input
+    id: platform
+    attributes:
+      label: Platform name and URL
+    validations:
+      required: true
+  - type: textarea
+    id: content
+    attributes:
+      label: What would you like to import or sync?
+      description: Describe what you save on the platform and how you currently access or export it.
+    validations:
+      required: true

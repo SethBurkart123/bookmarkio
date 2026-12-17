@@ -1,0 +1,17 @@
+name: Bug report
+description: Report a problem with Bookmarkio.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Bookmarkio version and macOS version
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include what you did, what happened, and what you expected.
+    validations:
+      required: true
