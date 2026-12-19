@@ -19,6 +19,7 @@ import { deviceSyncRoutes } from "../device-sync/routes";
 import { routes as connectionRoutes } from "../connections";
 import { db, emit, store, subscribe } from "../store";
 import { mcp } from "./mcp";
+import { browserRoute, listen as listenForBrowsers, pairedBrowser, routes as captureRoutes } from "../capture";
 
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
 
@@ -101,7 +102,7 @@ export async function signIn(deps: Deps, id: string) {
   try {
     await deps.access.signIn(started.profile, await loginUrl(started.plugin));
     if (!stillOurs(started)) return; // deleted or replaced while the window was open
-    store.updateAccount(id, { status: "idle" });
+    store.updateAccount(id, { status: "idle", capture: undefined });
     await deps.sync.run(id);
   } catch (e) {
     if (stillOurs(started)) store.updateAccount(id, { lastError: message(e) });
@@ -307,10 +308,14 @@ export function serve(deps: Deps, port = PORT) {
     const { method, path } = c.req;
     const extension = origin === EXTENSION && (
       (method === "GET" && ["/api/facets", "/api/bookmarks"].includes(path)) ||
-      (method === "POST" && (path === "/api/bookmarks" || /^\/api\/bookmarks\/[^/]+\/clips$/.test(path))) ||
+      (method === "POST" && (path === "/api/bookmarks" || path === "/api/capture/pair" || /^\/api\/bookmarks\/[^/]+\/clips$/.test(path))) ||
       (method === "PATCH" && /^\/api\/bookmarks\/[^/]+$/.test(path))
     );
-    if (origin !== undefined && origin !== `http://${host}` && !extension) return c.json({ error: "Forbidden origin" }, 403);
+    // A paired browser (Firefox, Edge, another computer) carries its token instead of the pinned origin; pairing itself needs the code.
+    const paired = (browserRoute(method, path) && !!pairedBrowser(c)) || (method === "POST" && path === "/api/capture/pair");
+    if (origin !== undefined && origin !== `http://${host}` && !extension && !paired) return c.json({ error: "Forbidden origin" }, 403);
+    // The token only opens the extension's routes; the rest of the API stays same-origin.
+    if (c.req.header("x-bookmarkio-listener") && !paired) return c.json({ error: "Not found" }, 404);
     await next();
   });
 
@@ -587,7 +592,7 @@ export function serve(deps: Deps, port = PORT) {
         z.object({ kind: z.literal("new"), title: z.string().max(500) }),
       ]),
     }));
-    const extension = c.req.header("origin") === EXTENSION;
+    const extension = c.req.header("origin") === EXTENSION || !!pairedBrowser(c);
     if (extension && destination.kind !== "bookmark") throw new HTTPException(403, { message: "The extension can only clip to the bookmark note" });
     const storedForClip = bookmark(c.req.param("id"));
     const clipPlugin = await loadPlugin(storedForClip.plugin).catch(() => undefined);
@@ -749,6 +754,7 @@ export function serve(deps: Deps, port = PORT) {
 
   routes(app);
   connectionRoutes(app);
+  captureRoutes(app, deps);
   const stopDevices = deviceSyncRoutes(app, deps.index);
 
   app.post("/mcp", (c) => mcp(deps, c.req.raw));
@@ -768,5 +774,6 @@ export function serve(deps: Deps, port = PORT) {
   };
   const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: process.env.NODE_ENV !== "production" && { hmr: false }, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
   const stopWatching = watchPlugins();
-  return { url: `http://127.0.0.1:${server.port}`, stop: () => { stopDevices(); stopWatching(); return server.stop(true); } };
+  const stopListener = listenForBrowsers(app, () => server.port ?? port);
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => { stopDevices(); stopWatching(); stopListener(); return server.stop(true); } };
 }

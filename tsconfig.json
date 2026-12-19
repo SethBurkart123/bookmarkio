@@ -13,7 +13,8 @@
     "types": ["bun"],
     "paths": {
       "@/*": ["./ui/*"],
-      "bookmarkio": ["./src/sdk.ts"]
+      "bookmarkio": ["./src/sdk.ts"],
+      "bookmarkio/capture": ["./src/capture/types.ts"]
     }
   },
   "include": ["src", "plugins", "ui", "test"],

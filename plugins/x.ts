@@ -21,6 +21,7 @@ import {
   type TextRun,
   type View,
 } from "bookmarkio";
+import { defineCapture } from "bookmarkio/capture";
 
 // X varies optional fields by tweet type and by web client version.
 type Raw = Record<string, any>;
@@ -686,6 +687,103 @@ function replyNode(r: Post, b: Bookmark<Meta>): CommentNode {
   };
 }
 
+
+const FEEDS = [
+  { id: "bookmarks", name: "Bookmarks", icon: "bookmark" },
+  { id: "likes", name: "Likes", icon: "heart" },
+  { id: "reposts", name: "Reposts", icon: "repost" },
+] as const;
+
+const GRAPHQL_HOST = "^(api\\.)?(x|twitter)\\.com$";
+const operation = (url: string) => new URL(url).pathname.match(/\/graphql\/[^/]+\/(\w+)$/)?.[1];
+// The mutation behind each button, the feed it changes, and whether it adds or removes.
+const MUTATIONS: Record<string, [feed: string, added: boolean, idKey: string]> = {
+  CreateBookmark: ["bookmarks", true, "tweet_id"],
+  DeleteBookmark: ["bookmarks", false, "tweet_id"],
+  FavoriteTweet: ["likes", true, "tweet_id"],
+  UnfavoriteTweet: ["likes", false, "tweet_id"],
+  CreateRetweet: ["reposts", true, "tweet_id"],
+  DeleteRetweet: ["reposts", false, "source_tweet_id"],
+};
+
+/** Every tweet in a GraphQL response, wherever X nested it. */
+function tweetsIn(node: unknown, out: Raw[] = [], depth = 0): Raw[] {
+  if (!node || typeof node !== "object" || depth > 40) return out;
+  if (Array.isArray(node)) {
+    for (const n of node) tweetsIn(n, out, depth + 1);
+    return out;
+  }
+  const o = node as Raw;
+  if (o.tweet_results?.result) {
+    try {
+      const t = unwrap(o.tweet_results.result);
+      if (t) out.push(t);
+    } catch { /* an unexpected result type is skipped, like sync does */ }
+  }
+  for (const [key, value] of Object.entries(o)) if (key !== "tweet_results" && value && typeof value === "object") tweetsIn(value, out, depth + 1);
+  return out;
+}
+
+/** Passive capture: what you bookmark, like and repost on x.com, filed as you do it, with the same parser sync uses. */
+export const capture = defineCapture<Meta>({
+  matches: ["https://x.com/*", "https://twitter.com/*", "https://mobile.x.com/*"],
+  feeds: [...FEEDS],
+  backfill: [
+    { feed: "bookmarks", url: "https://x.com/i/bookmarks", hint: "Scroll to the end once to back up older bookmarks" },
+    { feed: "likes", url: "https://x.com/", hint: "Open your profile's Likes tab and scroll to back up older likes" },
+  ],
+  // The first rule a response matches wins, so the catch-all for sightings comes last.
+  responses: [
+    { id: "mutation", host: GRAPHQL_HOST, path: `/graphql/[^/]+/(${Object.keys(MUTATIONS).join("|")})$`, method: ["POST"], requestBody: true },
+    { id: "bookmarks", host: GRAPHQL_HOST, path: "/graphql/[^/]+/(Bookmarks|BookmarkTimeline)$" },
+    { id: "likes", host: GRAPHQL_HOST, path: "/graphql/[^/]+/(Likes|likesQuery)$" },
+    { id: "graphql", host: GRAPHQL_HOST, path: "/graphql/[^/]+/\\w+$" },
+  ],
+  setup(cap) {
+    let me: string | undefined;
+    const log = (m: string) => cap.log(m);
+    const parsed = (tweets: Raw[]) => tweets.flatMap((t) => { try { return item(t, log, "sync") ?? []; } catch { return []; } });
+
+    cap.observe('a[data-testid="AppTabBar_Profile_Link"]', (link) => {
+      const handle = link.getAttribute("href")?.match(/^\/(\w+)$/)?.[1];
+      if (!handle || handle.toLowerCase() === me) return;
+      me = handle.toLowerCase();
+      cap.identify({ handle: "@" + handle });
+    });
+
+    cap.onResponse("mutation", (res) => {
+      const op = operation(res.url);
+      const known = op && MUTATIONS[op];
+      if (!known || res.status !== 200) return;
+      const body = res.json() as Raw | undefined;
+      if (body?.errors?.length) return;
+      const [feed, added, key] = known;
+      const id = String((res.requestJson() as Raw | undefined)?.variables?.[key] ?? "");
+      if (!/^\d+$/.test(id)) return;
+      if (added) cap.saveRef(feed, id, `https://x.com/i/status/${id}`);
+      else cap.unsave(feed, id);
+    });
+
+    cap.onResponse("bookmarks", (res) => {
+      if (res.status !== 200) return;
+      for (const saved of parsed(tweetsIn(extractTimeline((res.json() as Raw)?.data, "bookmarks")))) cap.save("bookmarks", saved);
+    });
+
+    // Only your own Likes tab lists your likes; anyone else's is a sighting.
+    cap.onResponse("likes", (res) => {
+      if (res.status !== 200) return;
+      const items = parsed(tweetsIn(extractTimeline((res.json() as Raw)?.data, "likes")));
+      const own = me && location.pathname.toLowerCase() === `/${me}/likes`;
+      for (const it of items) own ? cap.save("likes", it) : cap.seen(it);
+    });
+
+    cap.onResponse("graphql", (res) => {
+      if (res.status !== 200) return;
+      for (const it of parsed(tweetsIn(res.json()))) cap.seen(it);
+    });
+  },
+});
+
 export default definePlugin<Meta>({
   id: "x",
   name: "X",
@@ -796,11 +894,7 @@ export default definePlugin<Meta>({
     meta.replies = [...threadIds].flatMap(id => children.get(id) ?? []).map(saveReply);
     return saved;
   },
-  feeds: () => [
-    { id: "bookmarks", name: "Bookmarks", icon: "bookmark" },
-    { id: "likes", name: "Likes", icon: "heart" },
-    { id: "reposts", name: "Reposts", icon: "repost" },
-  ],
+  feeds: () => [...FEEDS],
   async *sync({ page, account, log }, feed) {
     const reposts = feed.id === "reposts";
     const operations = FEED_OPS[feed.id] ?? [feed.name];

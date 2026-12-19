@@ -454,3 +454,35 @@ test("reclaimWebLinks migrates previously-web bookmarks to newly matching plugin
   expect(moved).toMatchObject({ plugin: "tube", externalId: "reclaim1", tags: ["video"], note: "watch later", collections: [ADDED] });
   expect(store.memberships(moved!.id).some((m) => m.plugin === "tube" && m.collection === ADDED)).toBe(true);
 });
+
+test("a browser pairs automatically from the pinned extension, by code from anywhere else, and its token opens only the extension's routes", async () => {
+  const call = (path: string, init: { method?: string; origin?: string; token?: string; body?: unknown } = {}) => fetch(server.url + path, {
+    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+    headers: { ...(init.origin && { Origin: init.origin }), ...(init.token && { Authorization: `Bearer ${init.token}` }), "Content-Type": "application/json" },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const firefox = "moz-extension://4a1f9c2e-0000-4000-8000-000000000000";
+  const auto = await json(await call("/api/capture/pair", { origin: "chrome-extension://dihoimbggeggklbfncdidllenhhdlkhj", body: { name: "Chrome" } }));
+  expect(auto.status).toBe(200);
+  expect(auto.body.token).toStartWith("bmc_");
+
+  expect((await call("/api/capture/pair", { origin: firefox, body: { name: "Firefox" } })).status).toBe(403);
+  expect((await call("/api/capture/pair", { origin: firefox, body: { name: "Firefox", code: "000000" } })).status).toBe(403);
+  const { code } = (await json(await call("/api/capture/code", { body: {} }))).body;
+  const paired = await json(await call("/api/capture/pair", { origin: firefox, body: { name: "Firefox", code } }));
+  expect(paired.status).toBe(200);
+  const token = paired.body.token as string;
+  // The code works once.
+  expect((await call("/api/capture/pair", { origin: firefox, body: { name: "Again", code } })).status).toBe(403);
+
+  expect((await call("/api/capture/scripts", { origin: firefox })).status).toBe(403);
+  expect((await call("/api/capture/scripts", { origin: firefox, token })).status).toBe(200);
+  expect((await call("/api/facets", { origin: firefox, token })).status).toBe(200);
+  expect((await call("/api/accounts", { origin: firefox, token })).status).toBe(403);
+  expect((await call("/mcp", { origin: firefox, token, body: {} })).status).toBe(403);
+
+  const listed = (await json(await call("/api/capture/browsers"))).body as { id: string; name: string }[];
+  expect(listed.map((b) => b.name)).toEqual(expect.arrayContaining(["Chrome", "Firefox"]));
+  await call(`/api/capture/browsers/${listed.find((b) => b.name === "Firefox")!.id}`, { method: "DELETE" });
+  expect((await call("/api/capture/scripts", { origin: firefox, token })).status).toBe(403);
+});

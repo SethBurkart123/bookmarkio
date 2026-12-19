@@ -1,5 +1,6 @@
 import { COMPLETE_PER_RUN, type Access, type Account, type Bookmark, type Feed, type Identity, type SyncItem, type SyncContext, type Media, type SearchIndex, type Sync } from "../contracts";
-import { fileHandoff, merge, normalizeItem, reload } from "../links";
+import { fileHandoff, reload } from "../links";
+import { fileItem } from "../ingest";
 import { loadPlugin, loadPlugins, settingsOf } from "../plugins";
 import { store } from "../store";
 
@@ -70,6 +71,8 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     walked?: (feed: Feed) => void,
   ) {
     const plugin = await loadPlugin(account.plugin);
+    // A capture-only account has no signed-in profile: the browser extension fills it as you browse.
+    if (account.capture === "only") throw new Error(`${plugin.name} is captured from your browser; sign in here to also sync it in the background`);
     if (!plugin.feeds || !plugin.sync) throw new Error(`${plugin.name} has nothing to sync`);
     const walk = async (ctx: SyncContext) => {
       // Stored before feeds, so a sign-in shows who it is after one page load, even if the sync then fails.
@@ -140,41 +143,19 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
             if (added) { fresh++; index(bookmark.id, log); }
             return false;
           }
-          const normalized = normalizeItem(item);
-          const id = `${accountId}:${normalized.externalId}`;
-          if (store.deleted(account.plugin, normalized.externalId)) return false;
-          const stored = store.bookmark(id) ?? (claimsLinks ? store.claimed(account.plugin, normalized.externalId) : undefined);
-          const filing = { account: accountId, plugin: account.plugin, collection: feed.name };
-          if (stored && store.count({ ids: [stored.id], accountId, collection: feed.name })) {
+          const filed = await fileItem(account, feed.name, item, { claimsLinks, savedAt: new Date(startMs - fresh).toISOString() });
+          if (filed.status === "deleted") return false;
+          if (filed.status === "known") {
             if (completeScan || feed.unordered || !wasDone || ++known < KNOWN_IN_A_ROW) return false;
             log(`${feed.name}: stopped after ${KNOWN_IN_A_ROW} known in a row`);
             return true;
           }
           known = 0;
-          // Already saved from another feed: only its collections grow, so notes, tags and saved media stay.
-          if (stored) {
-            const b = stored.collections.length ? stored : merge(stored, normalized, await loadPlugin(account.plugin).catch(() => undefined));
-            if (stored.accountId === accountId) b.collections = [...new Set([...b.collections, feed.name])];
-            store.saveBookmark(b, filing);
-            index(b.id, log);
-            return false;
+          if (filed.status === "new") {
+            fresh++;
+            saveMedia(filed.bookmark.id, log);
           }
-          const bookmark: Bookmark = {
-            ...normalized,
-            id,
-            accountId,
-            plugin: account.plugin,
-            // Items without a savedAt keep the platform's order inside this run.
-            savedAt: normalized.savedAt ?? new Date(startMs - fresh).toISOString(),
-            attachments: normalized.attachments ?? [],
-            meta: normalized.meta ?? {},
-            collections: [feed.name],
-            tags: [],
-          };
-          store.saveBookmark(bookmark);
-          fresh++;
-          saveMedia(id, log);
-          index(id, log);
+          index(filed.bookmark.id, log);
           return false;
         };
       }, walked);
@@ -253,7 +234,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
   function tick() {
     const now = Date.now();
     for (const a of store.accounts()) {
-      if (!a.enabled || a.status !== "idle") continue;
+      if (!a.enabled || a.status !== "idle" || a.capture === "only") continue;
       let due = a.nextSyncAt;
       if (due === undefined && a.lastSyncedAt) {
         due = nextSyncAfter(Date.parse(a.lastSyncedAt));

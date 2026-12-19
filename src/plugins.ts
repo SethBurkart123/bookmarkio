@@ -4,6 +4,7 @@ import { plugin } from "bun";
 import type { Plugin, Reranker, SearchEngine, SettingField, Settings } from "./contracts";
 import { paths } from "./paths";
 import * as sdk from "./sdk";
+import * as captureApi from "./capture/types";
 import { emit, store, subscribe } from "./store";
 
 // Plugins in any folder import the SDK as "bookmarkio",
@@ -13,6 +14,7 @@ plugin({
   setup(build) {
     const exports = { ...sdk };
     build.module("bookmarkio", () => ({ exports, loader: "object" }));
+    build.module("bookmarkio/capture", () => ({ exports: { ...captureApi }, loader: "object" }));
   },
 });
 
@@ -27,7 +29,7 @@ const isDir = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDir
 
 const pluginDir = (location: string) => isDir(join(location, "plugins")) ? join(location, "plugins") : location;
 
-type Loaded = { default?: Plugin<any>; engine?: SearchEngine; reranker?: Reranker };
+type Loaded = { default?: Plugin<any>; engine?: SearchEngine; reranker?: Reranker; capture?: captureApi.CaptureSpec<any> };
 
 const fileCache = new Map<string, { stamp: string; hash: bigint; loaded: Loaded }>();
 
@@ -140,6 +142,10 @@ export async function loadFile(file: string): Promise<Loaded> {
     throw new Error("Invalid search engine");
   if (mod.reranker && typeof mod.reranker.rerank !== "function") throw new Error("Invalid reranker");
   if (mod.default && reserved.has(mod.default.id)) throw new Error(`Reserved plugin id: ${mod.default.id}`);
+  if (mod.capture !== undefined) {
+    if (!mod.default) throw new Error(`${file} exports capture but no platform (default)`);
+    captureApi.validateCapture(mod.capture, mod.default.id);
+  }
 
   if (stamp) fileCache.set(file, { stamp, hash: BigInt(version), loaded: mod });
   return mod;
@@ -156,6 +162,17 @@ async function loadAll(): Promise<Loaded[]> {
   // A plugin that fails to load (say, mid-repair) is left out rather than taking the others down.
   const loaded = await Promise.all([...activeFiles().values()].map((f) => loadFile(f).catch((err) => void console.error(`plugin ${f} failed to load`, err))));
   return loaded.filter((m) => m !== undefined);
+}
+
+/** Every plugin with a browser capture export, with the file it builds from and that file's content hash. */
+export async function capturePlugins(): Promise<{ plugin: Plugin<any>; capture: captureApi.CaptureSpec<any>; file: string; hash: string }[]> {
+  const out = [];
+  for (const [, file] of activeFiles()) {
+    const mod = await loadFile(file).catch(() => undefined);
+    if (!mod?.default || !mod.capture) continue;
+    out.push({ plugin: mod.default, capture: mod.capture, file, hash: String(fileCache.get(file)?.hash ?? Bun.hash(await Bun.file(file).text())) });
+  }
+  return out;
 }
 
 export const loadPlugins = async (): Promise<Plugin<any>[]> => (await loadAll()).flatMap((m) => m.default ?? []);
