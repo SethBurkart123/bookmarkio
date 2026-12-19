@@ -170,8 +170,15 @@ export default defineUnlistedScript(() => {
       if (once(`${feed}:${post.externalId}`, "save")) send({ kind: "save", feed, item: post });
     },
     saveRef(feed: string, externalId: string, url?: string) {
-      const item = seen.get(externalId) ?? { externalId, url: url ?? location.href, text: "", partial: true, meta: { captureStub: true } };
-      if (once(`${feed}:${externalId}`, "save")) send({ kind: "save", feed, item });
+      const key = `${feed}:${externalId}`;
+      const full = seen.get(externalId);
+      if (full) {
+        if (once(key, "save")) send({ kind: "save", feed, item: full });
+        return;
+      }
+      // A stub is marked apart from a full save, so a later full save of the same post (say, from the Bookmarks list) still goes.
+      if (sent.get(key) === "save" || !once(key, "stub")) return;
+      send({ kind: "save", feed, item: { externalId, url: url ?? location.href, text: "", partial: true, meta: { captureStub: true } } });
     },
     unsave(feed: string, externalId: string) {
       if (once(`${feed}:${externalId}`, "unsave")) send({ kind: "unsave", feed, externalId });

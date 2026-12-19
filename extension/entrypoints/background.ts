@@ -152,7 +152,8 @@ export default defineBackground(() => {
         js: [{ file: "capture-hook.js" }],
       });
 
-    const signature = JSON.stringify(scripts.map((s) => [s.id, s.matches, s.includeGlobs, s.js?.map((j) => j.file ?? j.code?.length)]));
+    // The bundle hashes, not the code, say whether a plugin changed: two builds can have the same length.
+    const signature = JSON.stringify([scripts.map((s) => [s.id, s.matches, s.includeGlobs]), wanted.map((p) => [p.id, p.hash])]);
     const existing = await browser.userScripts.getScripts();
     const { registered } = await browser.storage.session.get("registered").catch(() => ({ registered: undefined }));
     if (registered !== signature || existing.length !== scripts.length) {
@@ -235,10 +236,14 @@ export default defineBackground(() => {
     if (flushing) return;
     flushing = true;
     try {
+      // Records the backend asked to retry are passed over for the rest of this flush, so later ones (above all the
+      // identify record that would unblock them) still go.
+      const waiting = new Set<string>();
       for (;;) {
         const batch = await withQueue((q) => {
           const fresh = q.filter((r) => Date.now() - r.queuedAt < QUEUE_DAYS * 86_400_000);
-          return [fresh, fresh.slice(0, BATCH)];
+          const ready = fresh.filter((r) => !waiting.has(r.id));
+          return [fresh, [...ready.filter((r) => r.kind === "identify"), ...ready.filter((r) => r.kind !== "identify")].slice(0, BATCH)];
         });
         if (!batch.length) return;
         let results: { id: string; ok: boolean; retry?: boolean; error?: string }[];
@@ -250,12 +255,13 @@ export default defineBackground(() => {
           return;
         }
         const done = new Set(results.filter((r) => r.ok || !r.retry).map((r) => r.id));
+        for (const r of results) if (!done.has(r.id)) waiting.add(r.id);
         const sentOk = results.filter((r) => r.ok).length;
         await withQueue((q) => [q.filter((r) => !done.has(r.id)), undefined]);
         const { sent = 0 } = (await browser.storage.local.get("sent")) as { sent?: number };
         await browser.storage.local.set({ sent: sent + sentOk, lastSentAt: new Date().toISOString(), lastError: results.find((r) => !r.ok)?.error });
-        // What is left waits on the backend (say, to learn who is signed in); the next alarm tries again.
-        if (done.size < batch.length) return;
+        // A batch that filed nothing means the backend can't take more now; the next alarm tries again.
+        if (!done.size) return;
       }
     } finally {
       flushing = false;
@@ -266,7 +272,13 @@ export default defineBackground(() => {
 
   // ---- status for the popup and settings ----
 
+  let lastUserScripts: string | undefined;
+
   async function status(): Promise<Status> {
+    // Allowing user scripts in the browser sends no event, so the first status after it changes registers the scripts.
+    const scriptsNow = await userScriptsState();
+    if (lastUserScripts !== undefined && scriptsNow !== lastUserScripts) await register().catch(() => {});
+    lastUserScripts = scriptsNow;
     const stored = (await browser.storage.local.get(["queue", "sent", "lastSentAt", "lastError", "setupDone"])) as {
       queue?: unknown[]; sent?: number; lastSentAt?: string; lastError?: string; setupDone?: boolean;
     };
@@ -274,7 +286,7 @@ export default defineBackground(() => {
       server: await address(),
       connection,
       connectionError,
-      userScripts: await userScriptsState(),
+      userScripts: scriptsNow,
       capture: await captureSettings(),
       catalog: await catalog(),
       running,

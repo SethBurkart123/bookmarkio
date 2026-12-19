@@ -135,13 +135,14 @@ export default defineUnlistedScript(() => {
           const requestBody = typeof args[0] === "string" ? args[0] : undefined;
           xhr.addEventListener("loadend", () => {
             try {
+              if (xhr.readyState !== XMLHttpRequest.DONE) return; // reopened by the page before this ran
               let body: string | undefined;
               if (xhr.responseType === "" || xhr.responseType === "text") body = xhr.responseText;
               else if (xhr.responseType === "json") body = xhr.response == null ? undefined : JSON.stringify(xhr.response);
               else if (xhr.responseType === "arraybuffer" && xhr.response) body = new TextDecoder().decode(xhr.response as ArrayBuffer);
               if (body !== undefined && body.length <= MAX_BODY) deliver(matched, meta.method, xhr.responseURL || meta.url, xhr.status, body, requestBody);
             } catch { /* blob and document responses are skipped */ }
-          });
+          }, { once: true }); // a reused XHR must not carry this request's body into the next one
         }
       } catch { /* never in the page's way */ }
       return Reflect.apply(target, xhr, args);
