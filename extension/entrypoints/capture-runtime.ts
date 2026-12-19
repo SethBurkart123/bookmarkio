@@ -20,13 +20,23 @@ export default defineUnlistedScript(() => {
   // randomUUID needs a secure context, and a plugin may match plain-http pages ("*://…").
   const uuid = () => crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-  function send(record: Omit<CaptureRecord, "id" | "plugin" | "at" | "who">) {
-    const full: CaptureRecord = { ...record, id: uuid(), plugin, at: stamp(), who };
+  function post(record: CaptureRecord) {
     try {
-      void runtime?.sendMessage({ type: "record", record: full })?.catch?.((e: unknown) => debug(`not sent: ${e}`));
+      void runtime?.sendMessage({ type: "record", record })?.catch?.((e: unknown) => debug(`not sent: ${e}`));
     } catch (e) {
       debug(`not sent: ${e}`);
     }
+  }
+
+  // Saves made before the page names its account wait for identify(), so they file under this page's account and not
+  // the last one seen. A plugin that never identifies sends them after a few seconds, and the background fills in who.
+  const early: CaptureRecord[] = [];
+  const sendEarly = () => early.splice(0).forEach((r) => post({ ...r, who }));
+  function send(record: Omit<CaptureRecord, "id" | "plugin" | "at" | "who">) {
+    const full: CaptureRecord = { ...record, id: uuid(), plugin, at: stamp(), who };
+    if (who || record.kind === "identify") return post(full);
+    if (!early.length) setTimeout(sendEarly, 5000);
+    early.push(full);
   }
 
   // Saves in one burst (a list page) keep their order: each is a millisecond older than the one before.
@@ -150,6 +160,7 @@ export default defineUnlistedScript(() => {
       if (!next?.handle || next.handle === who?.handle) return;
       who = { handle: next.handle, name: next.name, avatar: next.avatar };
       send({ kind: "identify" });
+      sendEarly();
     },
     log: debug,
   };

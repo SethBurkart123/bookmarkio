@@ -1,4 +1,4 @@
-import type { Feed } from "../../src/contracts";
+import type { Feed, Handoff, Item } from "../../src/contracts";
 import { chromeVersion } from "./browsers";
 
 /** Capture state shared by the background, the popup and the settings page. All of it lives in storage.local. */
@@ -36,8 +36,8 @@ export interface CaptureRecord {
   who?: Who;
   kind: "save" | "unsave" | "identify";
   feed?: string;
-  item?: { externalId: string; url: string; text: string; [key: string]: unknown };
-  handoff?: { handoff: true; url: string; title?: string };
+  item?: Item;
+  handoff?: Handoff;
   externalId?: string;
 }
 
@@ -91,7 +91,8 @@ export async function catalog(): Promise<CatalogPlugin[]> {
 
 /**
  * Whether user scripts can run. Chrome 138+ needs the extension's "Allow user scripts" switch, and the namespace throws
- * until then; capture needs 138's per-plugin worlds, so older Chromium is only the saver. Firefox grants it as an optional permission.
+ * until then. Earlier versions needed Developer mode instead; setup guides only the switch, so older Chromium is only the
+ * saver. Firefox grants it as an optional permission.
  */
 export async function userScriptsState(): Promise<UserScripts> {
   if (import.meta.env.FIREFOX) {

@@ -27,6 +27,7 @@ export function App() {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  const [loadError, setLoadError] = useState<string>();
   const [status] = useStatus(4000);
   const saveable = /^https?:/.test(tab?.url ?? "");
 
@@ -34,7 +35,8 @@ export function App() {
     const [current] = await browser.tabs.query({ active: true, currentWindow: true });
     setTab(current);
     const web = /^https?:/.test(current?.url ?? "");
-    const [f, b] = await Promise.all([api<Facets>("/api/facets"), web ? lookup(current!.url!) : undefined]).catch(() => []);
+    const [f, b] = await Promise.all([api<Facets>("/api/facets"), web ? lookup(current!.url!) : undefined]).catch((e) => (setLoadError(say(e)), []));
+    if (f) setLoadError(undefined);
     setFacets(f);
     if (b) {
       setStored(b);
@@ -133,6 +135,11 @@ export function App() {
             {!isLocal(status.server) && <Button variant="secondary" onClick={() => openSettings()}>Settings</Button>}
           </div>
         )
+      ) : loadError && !facets ? (
+        <div className="flex items-center gap-3 p-4">
+          <p className="flex-1 text-destructive-foreground">{loadError}</p>
+          <Button variant="secondary" onClick={() => void load()}>Try again</Button>
+        </div>
       ) : !tab || !facets ? (
         <div className="h-[251px]" />
       ) : (
@@ -294,7 +301,7 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
   if (plugin && capture.on && capture.plugins[plugin.id]?.on) {
     if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Fix", run: () => openSettings("#scripts") } };
     else if (status.missingSites.includes(plugin.id)) row = { text: `Allow Bookmarkio on ${plugin.name}`, action: { label: "Allow", run: () => void turnOn(plugin) } };
-    else if (capture.paused) row = { text: "Capture is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
+    else if (capture.paused) row = { text: "Backing up is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
     else if (status.running.includes(plugin.id)) row = { text: `Backing up ${plugin.name}` };
     else row = { text: `Reload to start backing up ${plugin.name}`, action: { label: "Reload", run: () => void browser.tabs.reload(tab.id!) } };
   } else if (plugin) {
@@ -314,7 +321,7 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
           {row.action ? (
             <Button size="sm" variant="secondary" onClick={row.action.run}>{row.action.label}</Button>
           ) : (
-            <button aria-label="Pause capture" title="Pause capture" onClick={() => void updateCapture((c) => ({ ...c, paused: true }))} className="-me-1 grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
+            <button aria-label="Pause backing up" title="Pause backing up" onClick={() => void updateCapture((c) => ({ ...c, paused: true }))} className="-me-1 grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
               <PauseIcon className="size-4" />
             </button>
           )}

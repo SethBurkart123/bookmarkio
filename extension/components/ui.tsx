@@ -17,9 +17,9 @@ export const FIELD =
 
 const VARIANTS = {
   primary: "bg-primary text-primary-foreground hover:bg-primary/90",
-  secondary: "border border-input bg-card hover:bg-accent",
+  secondary: "border border-input bg-card text-foreground hover:bg-accent",
   ghost: "text-muted-foreground hover:bg-accent hover:text-foreground",
-  done: "border border-input bg-card [&_svg]:text-success",
+  done: "border border-input bg-card text-foreground [&_svg]:text-success",
 };
 
 export function Button({ variant = "primary", size = "md", busy, className, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {

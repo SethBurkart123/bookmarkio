@@ -3,10 +3,6 @@
 export const BROWSERS = {
   chrome: { name: "Chrome", scheme: "chrome" },
   edge: { name: "Edge", scheme: "edge" },
-  brave: { name: "Brave", scheme: "brave" },
-  opera: { name: "Opera", scheme: "opera" },
-  vivaldi: { name: "Vivaldi", scheme: "vivaldi" },
-  arc: { name: "Arc", scheme: "arc" },
   helium: { name: "Helium", scheme: "chrome" },
   chromium: { name: "Chromium", scheme: "chrome" },
   firefox: { name: "Firefox", scheme: undefined },
@@ -24,17 +20,12 @@ export function detectBrowser(): BrowserId {
   const brands = ((navigator as Navigator & { userAgentData?: { brands?: { brand: string }[] } }).userAgentData?.brands ?? []).map((b) => b.brand.toLowerCase());
   const has = (name: string) => brands.some((b) => b.includes(name));
   if (/Edg\//.test(ua) || has("edge")) return "edge";
-  if (/OPR\//.test(ua) || has("opera")) return "opera";
-  if ("brave" in navigator) return "brave";
-  if (/Vivaldi/.test(ua) || has("vivaldi")) return "vivaldi";
   if (has("helium")) return "helium";
-  // Arc names itself only through a stylesheet variable on its pages (the service worker has no document).
-  if (has("arc") || (typeof document !== "undefined" && getComputedStyle(document.documentElement).getPropertyValue("--arc-palette-title"))) return "arc";
   if (has("google chrome")) return "chrome";
   return "chromium";
 }
 
-/** Opens this extension's details page, where the switch is. Falls back to chrome://, which most forks alias. */
+/** Opens this extension's details page, where the switch is. Falls back to chrome://, which other Chromium browsers alias. */
 export async function openExtensionDetails(id: BrowserId) {
   for (const scheme of new Set([BROWSERS[id].scheme, "chrome"])) {
     if (!scheme) continue;

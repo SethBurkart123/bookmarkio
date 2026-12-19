@@ -62,8 +62,8 @@ export function Welcome({ onExit }: { onExit(): void }) {
         {step === "choose" && (
           <Page title="Back up what you save as you browse?" lead={`What you save on ${names} goes to Bookmarkio as you save it. Nothing else leaves your browser.`}>
             <div className="grid gap-3">
-              <Choice selected={capture === true} onClick={() => setCapture(true)}>Yes, back up what I save</Choice>
-              <Choice selected={capture === false} onClick={() => setCapture(false)}>No, only save pages and links</Choice>
+              <Choice selected={capture === true} onClick={() => setCapture(true)}>Yes</Choice>
+              <Choice selected={capture === false} onClick={() => setCapture(false)}>No, just pages and links</Choice>
             </div>
             <Footer>
               <Button size="lg" disabled={capture === undefined} onClick={async () => {
@@ -149,7 +149,7 @@ function Done({ status, capture, onScripts, onExit }: { status: Status; capture:
           <li className="flex items-center gap-3 px-4 py-3">
             <div className="min-w-0 flex-1">
               <div className="font-medium text-foreground">Allow user scripts</div>
-              Capture starts once they're on.
+              Backing up starts once they're on.
             </div>
             <Button variant="secondary" onClick={onScripts}>Allow</Button>
           </li>

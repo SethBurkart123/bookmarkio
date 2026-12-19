@@ -79,7 +79,6 @@ export default defineBackground(() => {
     const key = `bundle:${p.id}`;
     const cached = (await browser.storage.local.get(key))[key] as { hash: string; code: string } | undefined;
     if (cached?.hash === p.hash) return cached.code;
-    if (connection !== "ok") return cached?.code;
     const code = await request(`/api/capture/scripts/${p.id}`).then((r) => r.text(), () => undefined);
     if (!code) return cached?.code;
     await browser.storage.local.set({ [key]: { hash: p.hash, code } });
@@ -201,7 +200,7 @@ export default defineBackground(() => {
   async function accept(record: CaptureRecord, world?: string) {
     if (!record || typeof record !== "object" || !KINDS.has(record.kind) || typeof record.id !== "string") return;
     // A plugin speaks only for itself: its world names it.
-    if (world && record.plugin !== world) return;
+    if (record.plugin !== world) return;
     const settings = await captureSettings();
     if (!settings.on || settings.paused || !settings.plugins[record.plugin]?.on) return;
     if (JSON.stringify(record).length > MAX_RECORD) return;

@@ -10,13 +10,13 @@ export type Filed = { status: "deleted" } | { status: "known" } | { status: "mer
  * Files one item a platform reported as saved in a collection, the one path synced and captured items share,
  * so both write the same bookmark ids and never duplicate.
  * claimsLinks: the plugin also claims pasted links, so a link saved by hand counts as this item.
- * fillStubs: a stored partial stub (a captured save seen only by id) takes the fuller item; sync leaves stored posts as they are.
+ * A stored stub (a captured save seen only by id) takes the fuller item, from capture or sync.
  */
 export async function fileItem(
   account: Pick<Account, "id" | "plugin">,
   collection: string,
   raw: Item,
-  opts: { claimsLinks: boolean; savedAt: string; fillStubs?: boolean; plugin?: Plugin<any> },
+  opts: { claimsLinks: boolean; savedAt: string; plugin?: Plugin<any> },
 ): Promise<Filed> {
   const normalized = normalizeItem(raw);
   const id = `${account.id}:${normalized.externalId}`;
@@ -24,7 +24,7 @@ export async function fileItem(
   const stored = store.bookmark(id) ?? (opts.claimsLinks ? store.claimed(account.plugin, normalized.externalId) : undefined);
   const filing = { account: account.id, plugin: account.plugin, collection };
   const plugin = () => opts.plugin ? Promise.resolve(opts.plugin) : loadPlugin(account.plugin).catch(() => undefined);
-  const stub = opts.fillStubs && stored?.partial && stored.meta?.captureStub && !normalized.meta?.captureStub;
+  const stub = stored?.partial && stored.meta?.captureStub && !normalized.meta?.captureStub;
   // Already saved: only its collections grow, so notes, tags and saved media stay; a stub takes the fuller item.
   if (stored) {
     if (!stub && store.count({ ids: [stored.id], accountId: account.id, collection })) return { status: "known" };

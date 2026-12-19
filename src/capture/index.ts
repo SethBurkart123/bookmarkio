@@ -167,7 +167,7 @@ async function fileRecord(deps: Deps, record: z.infer<typeof RecordSchema>, plug
   }
   if (!record.item) return fail("save without item or handoff");
   const savedAt = Number.isFinite(Date.parse(record.at)) ? new Date(record.at).toISOString() : new Date().toISOString();
-  const filed = await fileItem(account, feed.name, record.item, { claimsLinks: !!(plugin.match || plugin.read), savedAt, fillStubs: true, plugin });
+  const filed = await fileItem(account, feed.name, record.item, { claimsLinks: !!(plugin.match || plugin.read), savedAt, plugin });
   if ("bookmark" in filed) {
     // A filled stub merges, and its media is new too; media already on disk is skipped.
     void deps.media.save(filed.bookmark).catch(() => {});

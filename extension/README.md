@@ -12,7 +12,7 @@ bun run build:firefox    # .output/firefox-mv3, Firefox 136 or later
 - **Chromium:** open the browser's extensions page, turn on Developer mode, click Load unpacked and pick `.output/chrome-mv3`.
 - **Firefox:** open `about:debugging#/runtime/this-firefox`, click Load Temporary Add-on and pick `.output/firefox-mv3/manifest.json`.
 
-Setup opens on install. It detects the browser and shows its steps for allowing user scripts: the per-extension "Allow user scripts" switch on Chromium 138 and later, and one permission prompt on Firefox. Older Chromium is the saver only.
+Setup opens on install. It detects the browser and shows its steps for allowing user scripts: the per-extension "Allow user scripts" switch on Chromium 138 and later, and one permission prompt on Firefox. Older Chromium, which needed Developer mode instead, is the saver only.
 
 ## How capture runs
 

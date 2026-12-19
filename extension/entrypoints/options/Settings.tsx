@@ -39,7 +39,8 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
           {capture.on && (
             <>
               {status.userScripts !== "on" && (
-                <li id="scripts" className="animate-rise bg-muted p-4">
+                <li id="scripts" className="flex animate-rise flex-col gap-4 bg-muted p-4">
+                  <div className="font-medium">Allow user scripts to start backing up</div>
                   <UserScriptsGuide state={status.userScripts} />
                 </li>
               )}
@@ -64,12 +65,14 @@ function Row({ title, children }: { title: string; children: ReactNode }) {
 
 function Activity({ status }: { status: Status }) {
   const [busy, setBusy] = useState(false);
-  const sent = `${status.sent.toLocaleString()} ${status.sent === 1 ? "save" : "saves"} sent${status.lastSentAt ? `, last ${ago(status.lastSentAt)}` : ""}`;
+  const sent = status.sent
+    ? `${status.sent.toLocaleString()} ${status.sent === 1 ? "save" : "saves"} sent${status.lastSentAt ? `, last ${ago(status.lastSentAt)}` : ""}`
+    : "Nothing sent yet";
   return (
     <li className="flex items-center gap-4 px-4 py-3 text-muted-foreground text-sm">
       <span className="flex-1">
         {sent}
-        {status.queued > 0 && `. ${status.queued.toLocaleString()} waiting${status.connection !== "ok" ? " until Bookmarkio is reachable" : ""}.`}
+        {status.queued > 0 && `. ${status.queued.toLocaleString()} waiting${status.connection !== "ok" ? " until Bookmarkio is reachable" : ""}`}
         {status.lastError && <span className="block text-warning-foreground">{status.lastError}</span>}
       </span>
       {status.queued > 0 && <Button size="sm" variant="secondary" busy={busy} onClick={() => (setBusy(true), void ask({ type: "flush" }).finally(() => setBusy(false)))}>Send now</Button>}
