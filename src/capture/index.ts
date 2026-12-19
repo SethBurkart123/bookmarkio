@@ -223,6 +223,13 @@ export function routes(app: Hono, deps: Deps) {
   });
 
   app.post("/api/capture/code", (c) => c.json(pairingCode()));
+  app.get("/api/capture/listen", (c) => c.json({ listen: listenAddress() }));
+  app.put("/api/capture/listen", async (c) => {
+    const { listen } = await body(c, z.object({ listen: z.string().trim().regex(/^(\[[0-9a-f:]+\]|[\w.-]+):\d{1,5}$/i, "Use host:port, like 0.0.0.0:4748").nullable() }));
+    store.setSetting("captureListen", listen);
+    restartListener?.();
+    return c.json({ listen: listenAddress() });
+  });
   app.get("/api/capture/browsers", (c) => c.json(browsers()));
   app.delete("/api/capture/browsers/:id", (c) => {
     db.query("DELETE FROM capture_browsers WHERE id = ?").run(c.req.param("id"));
@@ -260,29 +267,46 @@ export function routes(app: Hono, deps: Deps) {
   });
 }
 
+let restartListener: (() => void) | undefined;
+
+/** The address the listener for other computers binds, e.g. "0.0.0.0:4748"; unset means no listener. */
+export const listenAddress = () => store.setting<string | null>("captureListen", null) ?? process.env.BOOKMARKIO_CAPTURE_LISTEN ?? null;
+
 /**
  * capture.listen ("0.0.0.0:4748"): a second listener for browsers on other computers. It serves only pairing by code and the
- * routes a paired browser's token reaches, and hands each to the app as a loopback request.
+ * routes a paired browser's token reaches, and hands each to the app as a loopback request. Restarts when the setting changes.
  */
 export function listen(app: Hono, port: () => number) {
-  const setting = store.setting<string | undefined>("captureListen", undefined) ?? process.env.BOOKMARKIO_CAPTURE_LISTEN;
-  const parsed = setting?.match(/^\[?([^\]]*?)\]?:(\d{1,5})$/);
-  if (!parsed) return () => {};
-  const [, hostname = "0.0.0.0", portText = ""] = parsed;
-  const server = Bun.serve({
-    hostname,
-    port: Number(portText),
-    fetch(req) {
-      const url = new URL(req.url);
-      const allowed = (req.method === "POST" && url.pathname === "/api/capture/pair") || browserRoute(req.method, url.pathname);
-      if (req.method === "OPTIONS") return new Response(null, { status: 204 });
-      if (!allowed) return Response.json({ error: "Not found" }, { status: 404 });
-      const headers = new Headers(req.headers);
-      headers.set("host", `127.0.0.1:${port()}`);
-      headers.set("x-bookmarkio-listener", "1");
-      return app.fetch(new Request(`http://127.0.0.1:${port()}${url.pathname}${url.search}`, { method: req.method, headers, body: req.body }));
-    },
-  });
-  console.log(`Capture listener on ${hostname}:${server.port} (pairing by code only)`);
-  return () => void server.stop(true);
+  let server: ReturnType<typeof Bun.serve> | undefined;
+  const start = () => {
+    server?.stop(true);
+    server = undefined;
+    const parsed = listenAddress()?.match(/^\[?([^\]]*?)\]?:(\d{1,5})$/);
+    if (!parsed) return;
+    const [, hostname = "0.0.0.0", portText = ""] = parsed;
+    try {
+      server = Bun.serve({
+        hostname,
+        port: Number(portText),
+        fetch(req) {
+          const url = new URL(req.url);
+          const allowed = (req.method === "POST" && url.pathname === "/api/capture/pair") || browserRoute(req.method, url.pathname);
+          if (!allowed) return Response.json({ error: "Not found" }, { status: 404 });
+          const headers = new Headers(req.headers);
+          headers.set("host", `127.0.0.1:${port()}`);
+          headers.set("x-bookmarkio-listener", "1");
+          return app.fetch(new Request(`http://127.0.0.1:${port()}${url.pathname}${url.search}`, { method: req.method, headers, body: req.body }));
+        },
+      });
+      console.log(`Listening for browsers on ${hostname}:${server.port} (pairing by code only)`);
+    } catch (e) {
+      console.warn(`Could not listen for browsers on ${hostname}:${portText}: ${e instanceof Error ? e.message : e}`);
+    }
+  };
+  start();
+  restartListener = start;
+  return () => {
+    restartListener = undefined;
+    server?.stop(true);
+  };
 }

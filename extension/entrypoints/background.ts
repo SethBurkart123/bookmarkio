@@ -1,16 +1,323 @@
-import { appendHighlight, save } from "../api";
+import { address, api, ApiError, appendHighlight, pair, save, token } from "../lib/api";
+import {
+  captureSettings, catalog, originsOf, RUNTIME, sitesOf, userScriptsState,
+  type CaptureRecord, type CatalogPlugin, type Connection, type Request, type Status, type Who,
+} from "../lib/capture";
+import { detectBrowser } from "../lib/browsers";
+
+const QUEUE_DAYS = 7;
+const BATCH = 100;
+const QUIET_MS = 2000;
+const MAX_RECORD = 2 * 1024 * 1024;
+const KINDS = new Set(["save", "unsave", "identify"]);
 
 export default defineBackground(() => {
-  browser.runtime.onInstalled.addListener(() => {
+  // ---- saving: the context menu ----
+
+  browser.runtime.onInstalled.addListener(async ({ reason }) => {
+    await browser.contextMenus.removeAll();
     browser.contextMenus.create({ id: "save", title: "Save to Bookmarkio", contexts: ["page", "link"] });
     browser.contextMenus.create({ id: "highlight", title: "Save highlight to Bookmarkio", contexts: ["selection"] });
+    // First install opens setup; an update re-registers capture scripts, which the browser clears on update.
+    if (reason === "install") await browser.tabs.create({ url: browser.runtime.getURL("/options.html#welcome") });
+    void refresh();
   });
+  browser.runtime.onStartup.addListener(() => void refresh());
 
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
     const saving = info.menuItemId === "highlight" ? save(info.pageUrl!).then((b) => appendHighlight(b.id, info.selectionText!)) : save(info.linkUrl ?? info.pageUrl!);
     const ok = await saving.then(() => true, () => false);
-    await browser.action.setBadgeBackgroundColor({ tabId: tab?.id, color: ok ? "#10b981" : "#ef4444" });
-    await browser.action.setBadgeText({ tabId: tab?.id, text: ok ? "✓" : "!" });
-    await browser.action.setTitle({ tabId: tab?.id, title: ok ? "Saved" : "Bookmarkio is not running" });
+    await badge(tab?.id, ok ? "saved" : "error");
   });
+
+  async function badge(tabId: number | undefined, state: "saved" | "error") {
+    await browser.action.setBadgeBackgroundColor({ tabId, color: state === "saved" ? "#10b981" : "#ef4444" });
+    await browser.action.setBadgeText({ tabId, text: state === "saved" ? "✓" : "!" });
+    await browser.action.setTitle({ tabId, title: state === "saved" ? "Saved to Bookmarkio" : "Bookmarkio is not reachable" });
+    if (state === "saved") setTimeout(() => void browser.action.setBadgeText({ tabId, text: "" }), 4000);
+  }
+
+  // ---- pairing ----
+
+  let connection: Connection = "down";
+  let connectionError: string | undefined;
+  const browserName = async () => (await detectBrowser().catch(() => undefined))?.name ?? "Browser";
+
+  /** Makes sure this browser has a token for the backend; the store build on the same computer gets one without a code. */
+  async function connect(code?: string): Promise<Connection> {
+    try {
+      if (code || !(await token())) await pair(await browserName(), code);
+      await api("/api/capture/scripts").catch(async (e) => {
+        // A revoked token: forget it and pair again once.
+        if (e instanceof ApiError && e.status === 401 && !code) {
+          await browser.storage.local.remove("pairing");
+          await pair(await browserName());
+          return;
+        }
+        throw e;
+      });
+      connection = "ok";
+      connectionError = undefined;
+    } catch (e) {
+      connection = e instanceof ApiError && (e.status === 403 || e.status === 401) ? "unpaired" : "down";
+      connectionError = e instanceof Error ? e.message : String(e);
+      if (code) throw e;
+    }
+    return connection;
+  }
+
+  // ---- capture scripts ----
+
+  let running: string[] = [];
+  let missingSites: string[] = [];
+  let needsUpdate: string[] = [];
+
+  async function loadCatalog(): Promise<CatalogPlugin[]> {
+    if (connection !== "ok") return catalog();
+    try {
+      const { plugins } = await api<{ plugins: CatalogPlugin[] }>("/api/capture/scripts");
+      await browser.storage.local.set({ catalog: plugins });
+      return plugins;
+    } catch {
+      return catalog();
+    }
+  }
+
+  /** The plugin's browser bundle, from the cache while its hash still matches. */
+  async function bundleFor(p: CatalogPlugin): Promise<string | undefined> {
+    const key = `bundle:${p.id}`;
+    const cached = (await browser.storage.local.get(key))[key] as { hash: string; code: string } | undefined;
+    if (cached?.hash === p.hash) return cached.code;
+    if (connection !== "ok") return cached?.code;
+    const res = await fetch(`${await address()}/api/capture/scripts/${p.id}`, { headers: { Authorization: `Bearer ${await token()}` } });
+    if (!res.ok) return cached?.code;
+    const code = await res.text();
+    await browser.storage.local.set({ [key]: { hash: p.hash, code } });
+    return code;
+  }
+
+  let registering: Promise<void> = Promise.resolve();
+
+  /** Registers exactly the scripts the settings call for, and nothing while capture is off or user scripts are not allowed. */
+  function register() {
+    registering = registering.then(doRegister, doRegister);
+    return registering;
+  }
+
+  async function doRegister() {
+    const settings = await captureSettings();
+    const plugins = await catalog();
+    if ((await userScriptsState()) !== "on") {
+      running = [];
+      return;
+    }
+    const wanted: CatalogPlugin[] = [];
+    const missing: string[] = [];
+    const outdated: string[] = [];
+    if (settings.on)
+      for (const p of plugins) {
+        if (!settings.plugins[p.id]?.on) continue;
+        if (p.runtime > RUNTIME) outdated.push(p.id);
+        else if (!(await browser.permissions.contains({ origins: originsOf(sitesOf(p, settings)) }))) missing.push(p.id);
+        else wanted.push(p);
+      }
+    missingSites = missing;
+    needsUpdate = outdated;
+
+    const scripts: Browser.userScripts.RegisteredUserScript[] = [];
+    for (const p of wanted) {
+      const code = await bundleFor(p).catch(() => undefined);
+      if (!code) continue;
+      try {
+        await browser.userScripts.configureWorld({ worldId: p.id, messaging: true });
+      } catch {
+        await browser.userScripts.configureWorld({ messaging: true }); // no per-world settings (Chrome before 133)
+      }
+      scripts.push({
+        id: `plugin-${p.id}`,
+        matches: sitesOf(p, settings),
+        includeGlobs: p.globs,
+        runAt: "document_start",
+        world: "USER_SCRIPT",
+        worldId: p.id,
+        js: [{ code: `var __bookmarkioPlugin = ${JSON.stringify(p.id)}, __bookmarkioBundle = ${JSON.stringify(p.hash)};` }, { file: "capture-runtime.js" }, { code }],
+      });
+    }
+    if (scripts.length)
+      scripts.unshift({
+        id: "hook",
+        matches: [...new Set(scripts.flatMap((s) => s.matches ?? []))],
+        runAt: "document_start",
+        world: "MAIN",
+        js: [{ file: "capture-hook.js" }],
+      });
+
+    const signature = JSON.stringify(scripts.map((s) => [s.id, s.matches, s.includeGlobs, s.js?.map((j) => j.file ?? j.code?.length)]));
+    const existing = await browser.userScripts.getScripts();
+    const { registered } = await browser.storage.session.get("registered").catch(() => ({ registered: undefined }));
+    if (registered !== signature || existing.length !== scripts.length) {
+      if (existing.length) await browser.userScripts.unregister();
+      if (scripts.length)
+        await browser.userScripts.register(scripts).catch(() =>
+          // Without worldId support every plugin shares the one user-script world; the hook still names each plugin.
+          browser.userScripts.register(scripts.map(({ worldId: _, ...s }) => s)),
+        );
+      await browser.storage.session.set({ registered: signature }).catch(() => {});
+    }
+    running = wanted.map((p) => p.id).filter((id) => scripts.some((s) => s.id === `plugin-${id}`));
+  }
+
+  /** Reconnects, reloads the plugin list and re-registers: on install, startup, every half hour, and whenever settings change. */
+  async function refresh() {
+    await connect();
+    await loadCatalog();
+    await register().catch((e) => console.warn("Bookmarkio could not register capture scripts", e));
+    void flush();
+  }
+
+  browser.alarms.create("refresh", { periodInMinutes: 30 });
+  browser.alarms.create("flush", { periodInMinutes: 1 });
+  browser.alarms.onAlarm.addListener((alarm) => void (alarm.name === "refresh" ? refresh() : flush()));
+
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    if (changes.server || changes.pairing) void refresh();
+    else if (changes.capture) void register();
+  });
+  browser.permissions.onAdded.addListener(() => void register());
+  // A site taken away in the browser's own settings stops that plugin instead of leaving it on with nothing running.
+  browser.permissions.onRemoved.addListener(() => void register());
+
+  // ---- records ----
+
+  type Queued = CaptureRecord & { queuedAt: number };
+
+  let queueLock: Promise<unknown> = Promise.resolve();
+  function withQueue<T>(fn: (q: Queued[]) => [Queued[], T]): Promise<T> {
+    const run = queueLock.then(async () => {
+      const q = ((await browser.storage.local.get("queue")).queue as Queued[] | undefined) ?? [];
+      const [next, out] = fn(q);
+      await browser.storage.local.set({ queue: next });
+      return out;
+    });
+    queueLock = run.catch(() => {});
+    return run;
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  async function accept(record: CaptureRecord, world?: string) {
+    if (!record || typeof record !== "object" || !KINDS.has(record.kind) || typeof record.id !== "string") return;
+    // A plugin speaks only for itself: its world names it.
+    if (world && record.plugin !== world) return;
+    const settings = await captureSettings();
+    if (!settings.on || settings.paused || !settings.plugins[record.plugin]?.on) return;
+    if (JSON.stringify(record).length > MAX_RECORD) return;
+    const { who: known = {} } = (await browser.storage.local.get("who")) as { who?: Record<string, Who> };
+    if (record.kind === "identify" && record.who) await browser.storage.local.set({ who: { ...known, [record.plugin]: record.who } });
+    const stamped = { ...record, who: record.who ?? known[record.plugin], queuedAt: Date.now() };
+    await withQueue((q) => [[...q, stamped], undefined]);
+    clearTimeout(timer);
+    timer = setTimeout(() => void flush(), QUIET_MS);
+  }
+
+  type Sender = { id?: string; userScriptWorldId?: string };
+  const runtime = browser.runtime as typeof browser.runtime & { onUserScriptMessage?: typeof browser.runtime.onMessage };
+  runtime.onUserScriptMessage?.addListener((message: unknown, sender: Sender) => {
+    const m = message as { type?: string; record?: CaptureRecord };
+    if (m?.type === "record" && m.record) void accept(m.record, sender.userScriptWorldId || undefined);
+  });
+
+  let flushing = false;
+
+  /** Sends what is queued, up to 100 at a time; keeps what the backend says to retry, for up to a week. */
+  async function flush(): Promise<void> {
+    if (flushing) return;
+    flushing = true;
+    try {
+      for (;;) {
+        const batch = await withQueue((q) => {
+          const fresh = q.filter((r) => Date.now() - r.queuedAt < QUEUE_DAYS * 86_400_000);
+          return [fresh, fresh.slice(0, BATCH)];
+        });
+        if (!batch.length) return;
+        let results: { id: string; ok: boolean; retry?: boolean; error?: string }[];
+        try {
+          results = (await api<{ results: typeof results }>("/api/capture/records", { method: "POST", body: { records: batch.map(({ queuedAt: _, ...r }) => r) } })).results;
+        } catch (e) {
+          await browser.storage.local.set({ lastError: e instanceof Error ? e.message : String(e) });
+          if (e instanceof ApiError && e.status === 401) void connect();
+          return;
+        }
+        const done = new Set(results.filter((r) => r.ok || !r.retry).map((r) => r.id));
+        const sentOk = results.filter((r) => r.ok).length;
+        await withQueue((q) => [q.filter((r) => !done.has(r.id)), undefined]);
+        const { sent = 0 } = (await browser.storage.local.get("sent")) as { sent?: number };
+        await browser.storage.local.set({ sent: sent + sentOk, lastSentAt: new Date().toISOString(), lastError: results.find((r) => !r.ok)?.error });
+        // What is left waits on the backend (say, to learn who is signed in); the next alarm tries again.
+        if (done.size < batch.length) return;
+      }
+    } finally {
+      flushing = false;
+    }
+  }
+
+  browser.tabs.onRemoved.addListener(() => void flush());
+
+  // ---- status for the popup and settings ----
+
+  async function status(): Promise<Status> {
+    const stored = (await browser.storage.local.get(["queue", "sent", "lastSentAt", "lastError", "setupDone"])) as {
+      queue?: unknown[]; sent?: number; lastSentAt?: string; lastError?: string; setupDone?: boolean;
+    };
+    return {
+      server: await address(),
+      connection,
+      connectionError,
+      userScripts: await userScriptsState(),
+      capture: await captureSettings(),
+      catalog: await catalog(),
+      running,
+      missingSites,
+      needsUpdate,
+      queued: stored.queue?.length ?? 0,
+      sent: stored.sent ?? 0,
+      lastSentAt: stored.lastSentAt,
+      lastError: stored.lastError,
+      setupDone: !!stored.setupDone,
+    };
+  }
+
+  async function answer(m: Request) {
+    switch (m.type) {
+      case "status":
+        return status();
+      case "refresh":
+        await refresh();
+        return status();
+      case "flush":
+        await flush();
+        return status();
+      case "pair":
+        try {
+          await connect(m.code);
+          await loadCatalog();
+          await register();
+          return { ok: true, status: await status() };
+        } catch (e) {
+          return { ok: false, error: e instanceof Error ? e.message : String(e) };
+        }
+    }
+  }
+
+  // sendResponse with return true works in every browser; a returned promise does not everywhere yet.
+  browser.runtime.onMessage.addListener((message: unknown, sender: Sender, sendResponse: (r: unknown) => void) => {
+    if (sender.id !== browser.runtime.id || sender.userScriptWorldId !== undefined) return;
+    const m = message as Request;
+    if (!m || !["status", "refresh", "flush", "pair"].includes(m.type)) return;
+    void answer(m).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
+    return true;
+  });
+
+  void refresh();
 });

@@ -583,6 +583,9 @@ export interface Api {
   "POST /api/capture/code": { out: { code: string; expiresAt: string } };
   "GET /api/capture/browsers": { out: PairedBrowser[] };
   "DELETE /api/capture/browsers/:id": {};
+  /** host:port of the listener for browsers on other computers; null turns it off. */
+  "GET /api/capture/listen": { out: { listen: string | null } };
+  "PUT /api/capture/listen": { in: { listen: string | null }; out: { listen: string | null } };
   "GET /api/device-sync": { out: DeviceSyncState };
   "POST /api/device-sync/connect": { in: { remote: string; email: string; password: string; register: boolean }; out: DeviceSyncState };
   "POST /api/device-sync/disconnect": {};
