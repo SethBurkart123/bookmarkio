@@ -64,13 +64,9 @@ export async function reach(server: string) {
  */
 export async function pair(name: string, code?: string) {
   const server = await address();
-  const res = await fetch(server + "/api/capture/pair", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, code }),
-  });
-  if (!res.ok) throw new ApiError((await res.json().catch(() => undefined))?.error ?? res.statusText, res.status);
-  const { token } = (await res.json()) as { token: string };
+  const { token } = await api<{ token: string }>("/api/capture/pair", { method: "POST", body: { name, code } });
   await browser.storage.local.set({ pairing: { address: server, token } });
-  return token;
 }
+
+/** A typed address, with https:// assumed when it has no scheme. */
+export const parseUrl = (value: string) => URL.parse(value.trim()) ?? URL.parse(`https://${value.trim()}`);

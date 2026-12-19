@@ -29,7 +29,7 @@ const KEEP_RECORD_IDS_MS = 14 * 24 * 60 * 60_000;
 let code: { value: string; expires: number; tries: number } | undefined;
 
 /** A fresh 6-digit code for pairing a browser with this backend; it lasts ten minutes and five wrong tries. */
-export function pairingCode() {
+function pairingCode() {
   code = { value: String(randomInt(0, 1_000_000)).padStart(6, "0"), expires: Date.now() + CODE_MS, tries: 0 };
   return { code: code.value, expiresAt: new Date(code.expires).toISOString() };
 }
@@ -44,7 +44,7 @@ function takeCode(given: string) {
   return false;
 }
 
-export function browsers(): PairedBrowser[] {
+function browsers(): PairedBrowser[] {
   return db.query<{ doc: string }, []>("SELECT doc FROM capture_browsers ORDER BY id").all().map((r) => JSON.parse(r.doc));
 }
 
@@ -163,8 +163,8 @@ async function fileRecord(deps: Deps, record: z.infer<typeof RecordSchema>, plug
   }
 
   if (record.handoff) {
-    const { bookmark, fresh } = await fileHandoff({ ...record.handoff }, account, feed.name, await loadPlugins());
-    if (fresh) void deps.index.upsert(bookmark);
+    const { bookmark, fresh } = await fileHandoff(record.handoff, account, feed.name, await loadPlugins());
+    if (fresh) void deps.index.upsert(bookmark).catch(() => {});
     return { id: record.id, ok: true, bookmark: bookmark.id };
   }
   if (!record.item) return fail("save without item or handoff");
@@ -241,7 +241,6 @@ export function routes(app: Hono, deps: Deps) {
     requireBrowser(c);
     const plugins = await capturePlugins();
     return c.json({
-      runtime: CAPTURE_RUNTIME,
       plugins: plugins.map(({ plugin, capture, hash }) => ({
         id: plugin.id, name: plugin.name, hash, runtime: CAPTURE_RUNTIME,
         matches: capture.matches ?? [], globs: capture.globs, instances: capture.instances,
@@ -257,7 +256,7 @@ export function routes(app: Hono, deps: Deps) {
     const code = await buildCapture(found.file, found.hash).catch((e) => {
       throw new HTTPException(500, { message: `${found.plugin.name} capture did not build: ${e instanceof Error ? e.message : e}` });
     });
-    return c.body(code, 200, { "content-type": "text/javascript; charset=utf-8", "x-bundle-hash": found.hash, "cache-control": "no-store" });
+    return c.body(code, 200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
   });
 
   app.post("/api/capture/records", async (c) => {
@@ -270,7 +269,7 @@ export function routes(app: Hono, deps: Deps) {
 let restartListener: (() => void) | undefined;
 
 /** The address the listener for other computers binds, e.g. "0.0.0.0:4748"; unset means no listener. */
-export const listenAddress = () => store.setting<string | null>("captureListen", null) ?? process.env.BOOKMARKIO_CAPTURE_LISTEN ?? null;
+const listenAddress = () => store.setting<string | null>("captureListen", null) ?? process.env.BOOKMARKIO_CAPTURE_LISTEN ?? null;
 
 /**
  * capture.listen ("0.0.0.0:4748"): a second listener for browsers on other computers. It serves only pairing by code and the

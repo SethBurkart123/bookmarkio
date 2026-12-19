@@ -19,7 +19,7 @@ import { deviceSyncRoutes } from "../device-sync/routes";
 import { routes as connectionRoutes } from "../connections";
 import { db, emit, store, subscribe } from "../store";
 import { mcp } from "./mcp";
-import { browserRoute, listen as listenForBrowsers, pairedBrowser, routes as captureRoutes } from "../capture";
+import { browserRoute, EXTENSION_ORIGIN, listen as listenForBrowsers, pairedBrowser, routes as captureRoutes } from "../capture";
 
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
 
@@ -297,8 +297,6 @@ async function render(bookmarks: Bookmark[], view: "card" | "detail") {
 export function serve(deps: Deps, port = PORT) {
   const app = new Hono();
 
-  // The companion extension (extension/), its id pinned by the manifest key; any other extension's origin stays out.
-  const EXTENSION = "chrome-extension://dihoimbggeggklbfncdidllenhhdlkhj";
   // write_plugin over MCP is code execution, so only same-machine, same-origin callers get in (blocks DNS rebinding and cross-site requests).
   app.use(async (c, next) => {
     const host = c.req.header("host");
@@ -306,13 +304,10 @@ export function serve(deps: Deps, port = PORT) {
     if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) return c.json({ error: "Forbidden host" }, 403);
     // The extension saves, tags and files bookmarks; it never needs MCP, plugins or accounts.
     const { method, path } = c.req;
-    const extension = origin === EXTENSION && (
-      (method === "GET" && ["/api/facets", "/api/bookmarks"].includes(path)) ||
-      (method === "POST" && (path === "/api/bookmarks" || path === "/api/capture/pair" || /^\/api\/bookmarks\/[^/]+\/clips$/.test(path))) ||
-      (method === "PATCH" && /^\/api\/bookmarks\/[^/]+$/.test(path))
-    );
-    // A paired browser (Firefox, Edge, another computer) carries its token instead of the pinned origin; pairing itself needs the code.
-    const paired = (browserRoute(method, path) && !!pairedBrowser(c)) || (method === "POST" && path === "/api/capture/pair");
+    // The pinned extension (its id fixed by the manifest key) reaches the extension's routes by origin; any other browser by token.
+    const pairing = method === "POST" && path === "/api/capture/pair";
+    const extension = origin === EXTENSION_ORIGIN && (browserRoute(method, path) || pairing);
+    const paired = (browserRoute(method, path) && !!pairedBrowser(c)) || pairing;
     if (origin !== undefined && origin !== `http://${host}` && !extension && !paired) return c.json({ error: "Forbidden origin" }, 403);
     // The token only opens the extension's routes; the rest of the API stays same-origin.
     if (c.req.header("x-bookmarkio-listener") && !paired) return c.json({ error: "Not found" }, 404);
@@ -592,7 +587,7 @@ export function serve(deps: Deps, port = PORT) {
         z.object({ kind: z.literal("new"), title: z.string().max(500) }),
       ]),
     }));
-    const extension = c.req.header("origin") === EXTENSION || !!pairedBrowser(c);
+    const extension = c.req.header("origin") === EXTENSION_ORIGIN || !!pairedBrowser(c);
     if (extension && destination.kind !== "bookmark") throw new HTTPException(403, { message: "The extension can only clip to the bookmark note" });
     const storedForClip = bookmark(c.req.param("id"));
     const clipPlugin = await loadPlugin(storedForClip.plugin).catch(() => undefined);

@@ -4,7 +4,7 @@ import type { BunPlugin } from "bun";
 import { paths } from "../paths";
 
 /** A bundle this big means the plugin pulled in code it does not need in the browser. */
-export const MAX_BUNDLE = 1024 * 1024;
+const MAX_BUNDLE = 1024 * 1024;
 
 const TYPES = resolve(import.meta.dir, "types.ts");
 const SDK = resolve(import.meta.dir, "../sdk.ts");

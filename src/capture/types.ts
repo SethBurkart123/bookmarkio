@@ -34,12 +34,6 @@ export interface CaptureApi<Meta = Record<string, unknown>> {
   onResponse(rule: string, handler: (res: CapturedResponse) => void): void;
   /** On the page now or added later; each element once. */
   observe(selector: string, handler: (el: Element) => void): void;
-  /** Trusted (user) clicks only. */
-  onClick(selector: string, handler: (el: Element) => void): void;
-  /** Single-page route changes, and once for the first page. */
-  onNavigate(handler: (url: URL) => void): void;
-  /** Resolves true as soon as check() holds, false after ms. */
-  after(ms: number, check: () => boolean): Promise<boolean>;
 
   /** Remembered in this page only, so a later saveRef can send the full post. Never leaves the browser. */
   seen(item: Item<Meta>): void;
@@ -57,7 +51,7 @@ export interface CaptureSpec<Meta = Record<string, unknown>> {
   /** Globs on top of matches, for what match patterns can't say, e.g. "https://*.google.*\/maps/*". */
   globs?: string[];
   /** Self-hosted platforms: also run on each origin the user adds. */
-  instances?: { known?: string[]; detect?: { selector: string; attr?: string; startsWith?: string }[] };
+  instances?: { detect?: { selector: string; attr?: string; startsWith?: string }[] };
   /** Feeds a save can go into. */
   feeds: Feed[];
   /** The responses the hook hands to this extractor, tested before any body is read. */

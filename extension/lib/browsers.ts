@@ -1,17 +1,6 @@
 /** Which browser this is, so setup shows the steps that match what the user sees. */
 
-export type BrowserId = "chrome" | "edge" | "brave" | "opera" | "vivaldi" | "arc" | "helium" | "chromium" | "firefox";
-
-export interface BrowserInfo {
-  id: BrowserId;
-  name: string;
-  /** Chromium major version, when it is a Chromium browser. */
-  version?: number;
-  /** The internal page that lists extensions, e.g. edge://extensions. */
-  extensionsPage?: string;
-}
-
-export const BROWSERS: Record<BrowserId, { name: string; scheme?: string }> = {
+export const BROWSERS = {
   chrome: { name: "Chrome", scheme: "chrome" },
   edge: { name: "Edge", scheme: "edge" },
   brave: { name: "Brave", scheme: "brave" },
@@ -19,49 +8,41 @@ export const BROWSERS: Record<BrowserId, { name: string; scheme?: string }> = {
   vivaldi: { name: "Vivaldi", scheme: "vivaldi" },
   arc: { name: "Arc", scheme: "arc" },
   helium: { name: "Helium", scheme: "chrome" },
-  chromium: { name: "your browser", scheme: "chrome" },
-  firefox: { name: "Firefox" },
-};
+  chromium: { name: "Chromium", scheme: "chrome" },
+  firefox: { name: "Firefox", scheme: undefined },
+} as const;
 
-type UAData = { brands?: { brand: string; version: string }[] };
+export type BrowserId = keyof typeof BROWSERS;
 
-/** The best guess from what the browser says about itself; the user can pick another on the setup page. */
-export async function detectBrowser(): Promise<BrowserInfo> {
+/** Chromium's major version, from the user agent. */
+export const chromeVersion = () => Number(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1]) || undefined;
+
+/** The best guess from what the browser says about itself; the setup page lets the user pick another. */
+export function detectBrowser(): BrowserId {
   const ua = navigator.userAgent;
-  if (import.meta.env.FIREFOX || /Firefox\//.test(ua)) return { id: "firefox", name: "Firefox" };
-  const brands = ((navigator as Navigator & { userAgentData?: UAData }).userAgentData?.brands ?? []).map((b) => b.brand);
-  const version = Number(ua.match(/Chrome\/(\d+)/)?.[1]) || undefined;
-  const has = (name: string) => brands.some((b) => b.toLowerCase().includes(name));
-  let id: BrowserId = "chromium";
-  if (/Edg\//.test(ua) || has("edge")) id = "edge";
-  else if (/OPR\//.test(ua) || has("opera")) id = "opera";
-  else if ((navigator as Navigator & { brave?: { isBrave?: () => Promise<boolean> } }).brave) id = "brave";
-  else if (/Vivaldi/.test(ua) || has("vivaldi")) id = "vivaldi";
-  else if (has("helium")) id = "helium";
-  else if (has("arc") || getComputedStyle(document.documentElement).getPropertyValue("--arc-palette-title")) id = "arc";
-  else if (has("google chrome")) id = "chrome";
-  return withPage({ id, name: BROWSERS[id].name, version });
+  if (import.meta.env.FIREFOX || /Firefox\//.test(ua)) return "firefox";
+  const brands = ((navigator as Navigator & { userAgentData?: { brands?: { brand: string }[] } }).userAgentData?.brands ?? []).map((b) => b.brand.toLowerCase());
+  const has = (name: string) => brands.some((b) => b.includes(name));
+  if (/Edg\//.test(ua) || has("edge")) return "edge";
+  if (/OPR\//.test(ua) || has("opera")) return "opera";
+  if ("brave" in navigator) return "brave";
+  if (/Vivaldi/.test(ua) || has("vivaldi")) return "vivaldi";
+  if (has("helium")) return "helium";
+  // Arc names itself only through a stylesheet variable on its pages (the service worker has no document).
+  if (has("arc") || (typeof document !== "undefined" && getComputedStyle(document.documentElement).getPropertyValue("--arc-palette-title"))) return "arc";
+  if (has("google chrome")) return "chrome";
+  return "chromium";
 }
 
-export const withPage = (info: BrowserInfo): BrowserInfo => {
-  const scheme = BROWSERS[info.id].scheme;
-  return { ...info, name: BROWSERS[info.id].name, extensionsPage: scheme && `${scheme}://extensions` };
-};
-
-/** Chrome 138 moved user scripts behind a per-extension "Allow user scripts" switch; before that it was Developer mode. */
-export const usesAllowSwitch = (info: BrowserInfo) => info.id !== "firefox" && (info.version === undefined || info.version >= 138);
-
-/** Opens this extension's details page, where the switch is. Falls back to chrome:// for browsers that alias it. */
-export async function openExtensionDetails(info: BrowserInfo) {
-  const id = browser.runtime.id;
-  for (const page of [info.extensionsPage, "chrome://extensions"]) {
-    if (!page) continue;
+/** Opens this extension's details page, where the switch is. Falls back to chrome://, which most forks alias. */
+export async function openExtensionDetails(id: BrowserId) {
+  for (const scheme of new Set([BROWSERS[id].scheme, "chrome"])) {
+    if (!scheme) continue;
     try {
-      await browser.tabs.create({ url: `${page}/?id=${id}` });
-      return true;
+      await browser.tabs.create({ url: `${scheme}://extensions/?id=${browser.runtime.id}` });
+      return;
     } catch {
       /* this browser does not take that scheme; try the next */
     }
   }
-  return false;
 }

@@ -1,3 +1,5 @@
+import { chromeVersion } from "./browsers";
+
 /** Capture state shared by the background, the popup and the settings page. All of it lives in storage.local. */
 
 /** The capture API version this build's runtime implements; a bundle built for a newer one waits for an extension update. */
@@ -13,7 +15,7 @@ export interface CatalogPlugin {
   runtime: number;
   matches: string[];
   globs?: string[];
-  instances?: { known?: string[]; detect?: { selector: string; attr?: string; startsWith?: string }[] };
+  instances?: { detect?: { selector: string; attr?: string; startsWith?: string }[] };
   feeds: Feed[];
   backfill?: { feed: string; url: string; hint?: string }[];
 }
@@ -71,7 +73,7 @@ export type Request =
   | { type: "pair"; code?: string }
   | { type: "flush" };
 
-export const DEFAULT_CAPTURE: CaptureSettings = { on: false, paused: false, plugins: {} };
+const DEFAULT_CAPTURE: CaptureSettings = { on: false, paused: false, plugins: {} };
 
 export async function captureSettings(): Promise<CaptureSettings> {
   const { capture } = await browser.storage.local.get("capture");
@@ -100,7 +102,7 @@ export async function userScriptsState(): Promise<UserScripts> {
   }
   try {
     // Chrome hides the namespace until the switch is on, so a missing one is "off" there too; only very old Chrome lacks it.
-    if (!browser.userScripts) return !import.meta.env.FIREFOX && Number(navigator.userAgent.match(/Chrome\/(\d+)/)?.[1]) < 120 ? "unsupported" : "off";
+    if (!browser.userScripts) return (chromeVersion() ?? 120) < 120 ? "unsupported" : "off";
     await browser.userScripts.getScripts();
     return "on";
   } catch {
@@ -115,8 +117,7 @@ export const sitesOf = (p: CatalogPlugin, settings: CaptureSettings) => [...p.ma
 export const originsOf = (patterns: string[]) => [...new Set(patterns.map((m) => m.replace(/^([^:]+:\/\/[^/]+)\/.*$/, "$1/*")))];
 
 function patternRegExp(pattern: string) {
-  if (pattern === "<all_urls>") return /^(https?|file|ftp):\/\//;
-  const [, scheme = "", host = "", path = ""] = pattern.match(/^(\*|https?|file|ftp):\/\/([^/]*)(\/.*)$/) ?? [];
+  const [, scheme = "", host = "", path = ""] = pattern.match(/^(\*|https?):\/\/([^/]*)(\/.*)$/) ?? [];
   const esc = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
   const schemePart = scheme === "*" ? "https?" : esc(scheme);
   const hostPart = host === "*" ? "[^/]*" : host.startsWith("*.") ? `([^/]*\\.)?${esc(host.slice(2))}` : esc(host);

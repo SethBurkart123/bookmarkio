@@ -1,10 +1,10 @@
-import { ArrowRightIcon, CheckIcon, LinkIcon, PauseIcon, PlugZapIcon, RadioIcon, SettingsIcon, ShieldAlertIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, LinkIcon, PauseIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
-import { address, api, ApiError, appendHighlight, lookup, reach, save, type Bookmark, type Facets } from "../../lib/api";
 import { addInstance, turnOn } from "../../lib/actions";
+import { api, appendHighlight, lookup, parseUrl, save, type Bookmark, type Facets } from "../../lib/api";
 import { pluginForUrl, updateCapture, type CatalogPlugin, type Status } from "../../lib/capture";
 import { useStatus } from "../../lib/use-status";
-import { Button, cn, Dot, FIELD, listOf, Mark, PlatformMark, plural } from "../../components/ui";
+import { Button, cn, FIELD, Mark, PlatformMark, say } from "../../components/ui";
 
 type Tab = Browser.tabs.Tab;
 
@@ -13,11 +13,12 @@ const openSettings = (hash = "") => {
   window.close();
 };
 
+const hostOf = (url?: string) => (url ? URL.parse(url)?.host.replace(/^www\./, "") : undefined);
+
 export function App() {
   const [tab, setTab] = useState<Tab>();
   const [facets, setFacets] = useState<Facets>();
   const [stored, setStored] = useState<Bookmark>();
-  const [problem, setProblem] = useState<"down" | "unpaired">();
   const [tags, setTags] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [note, setNote] = useState("");
@@ -26,22 +27,17 @@ export function App() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [status] = useStatus(4000);
-  const saveable = !!tab?.url && /^https?:/.test(tab.url);
+  const saveable = /^https?:/.test(tab?.url ?? "");
 
   async function load() {
     const [current] = await browser.tabs.query({ active: true, currentWindow: true });
     setTab(current);
-    try {
-      const [f, b] = await Promise.all([api<Facets>("/api/facets"), current?.url && /^https?:/.test(current.url) ? lookup(current.url) : undefined]);
-      setFacets(f);
-      setProblem(undefined);
-      if (b) {
-        setStored(b);
-        setTags(b.tags);
-        setNote(b.note ?? "");
-      }
-    } catch (e) {
-      setProblem(e instanceof ApiError && e.status === 403 ? "unpaired" : "down");
+    const [f, b] = await Promise.all([api<Facets>("/api/facets"), current?.url && /^https?:/.test(current.url) ? lookup(current.url) : undefined]).catch(() => []);
+    setFacets(f);
+    if (b) {
+      setStored(b);
+      setTags(b.tags);
+      setNote(b.note ?? "");
     }
     // Text selected on the page becomes a highlight; pages scripts cannot reach (chrome://, the store) have none.
     const [selected] = current?.id && /^https?:/.test(current.url ?? "")
@@ -56,26 +52,22 @@ export function App() {
 
   useEffect(() => {
     void load();
-    const keys = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") window.close();
-    };
-    addEventListener("keydown", keys);
-    return () => removeEventListener("keydown", keys);
+    const close = (e: globalThis.KeyboardEvent) => e.key === "Escape" && window.close();
+    addEventListener("keydown", close);
+    return () => removeEventListener("keydown", close);
   }, []);
 
   const edit = <T,>(set: (v: T) => void) => (v: T) => {
     set(v);
     setDirty(true);
   };
-  const addTag = (name: string) => {
-    if (name.trim() && !tags.includes(name.trim())) edit(setTags)([...tags, name.trim()]);
-    setDraft("");
-  };
 
   function onTagKey(e: KeyboardEvent<HTMLInputElement>) {
-    if ((e.key === "Enter" || e.key === ",") && draft.trim()) {
+    const name = draft.trim();
+    if ((e.key === "Enter" || e.key === ",") && name) {
       e.preventDefault();
-      addTag(draft);
+      if (!tags.includes(name)) edit(setTags)([...tags, name]);
+      setDraft("");
     } else if (e.key === "Backspace" && !draft && tags.length) edit(setTags)(tags.slice(0, -1));
   }
 
@@ -101,62 +93,73 @@ export function App() {
       setDraft("");
       setDirty(false);
       setError(undefined);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch (err) {
+      setError(say(err));
     } finally {
       setSaving(false);
     }
   }
 
+  // Unreachable or unpaired: the background already knows which, so the popup only points to where it's fixed.
+  const problem = status && status.connection !== "ok" && !facets ? status.connection : undefined;
+
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col text-sm">
       <header className="flex h-12 items-center gap-2 border-b px-4">
-        <Mark className="size-[18px]" />
-        <span className="font-semibold text-[13.5px] tracking-[-0.01em]">Bookmarkio</span>
-        <span className="flex-1" />
-        <button aria-label="Settings" onClick={() => openSettings()} className="grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+        <Mark className="size-4" />
+        <span className="flex-1 font-semibold">Bookmarkio</span>
+        <button aria-label="Settings" onClick={() => openSettings()} className="-me-2 grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
           <SettingsIcon className="size-4" />
         </button>
       </header>
 
       {problem ? (
-        <Unreachable problem={problem} onRetry={load} />
+        <div className="flex items-center gap-3 p-4">
+          <p className="flex-1 text-muted-foreground">{problem === "unpaired" ? "Pair this browser with Bookmarkio to start saving." : "Bookmarkio isn't running. Open the app, then try again."}</p>
+          <Button variant={problem === "unpaired" ? "primary" : "secondary"} onClick={() => openSettings(problem === "unpaired" ? "#welcome" : "")}>
+            {problem === "unpaired" ? "Pair" : "Settings"}
+          </Button>
+        </div>
       ) : !tab || !facets ? (
-        <div className="h-56" />
+        <div className="h-[251px]" />
       ) : (
         <>
           <form
-            className="flex animate-rise flex-col gap-3 p-4"
+            className="flex flex-col gap-3 p-4"
             onSubmit={submit}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit(e);
-            }}
+            onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && void submit(e)}
           >
-            <PageCard tab={tab} saved={!!stored} />
+            <PageCard tab={tab} />
             {saveable ? (
               <>
                 <TagField tags={tags} draft={draft} facets={facets} setDraft={setDraft} onKey={onTagKey} remove={(t) => edit(setTags)(tags.filter((x) => x !== t))} />
                 {highlight && (
-                  <blockquote className="relative animate-rise rounded-[10px] border-brand/50 border-s-2 bg-accent py-2 ps-3 pe-8 text-[12.5px] leading-relaxed">
+                  <blockquote className="relative animate-rise rounded-xl border-brand/50 border-s-2 bg-accent py-2 ps-3 pe-8">
                     <p className="line-clamp-4 whitespace-pre-line">{highlight}</p>
-                    <button type="button" aria-label="Drop highlight" onClick={() => setHighlight("")} className="absolute end-1.5 top-1.5 grid size-5 place-items-center rounded-full text-muted-foreground hover:text-foreground">
-                      <XIcon className="size-3" />
+                    <button type="button" aria-label="Drop highlight" onClick={() => setHighlight("")} className="absolute end-1 top-1 grid size-6 place-items-center rounded-md text-muted-foreground hover:text-foreground">
+                      <XIcon className="size-3.5" />
                     </button>
                   </blockquote>
                 )}
                 <textarea
-                  placeholder="Add a note"
+                  placeholder="Note"
                   rows={2}
-                  className={cn(FIELD, "resize-none py-2 text-[13px] leading-relaxed")}
+                  className={cn(FIELD, "resize-none py-2")}
                   value={note}
                   onChange={(e) => edit(setNote)(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && void submit(e)}
                 />
-                {error && <p className="text-[12px] text-destructive-foreground">{error}</p>}
-                <SaveButton saved={!!stored && !dirty} update={!!stored} busy={saving} />
+                {error && <p className="text-destructive-foreground">{error}</p>}
+                {stored && !dirty ? (
+                  <Button type="submit" variant="done" size="lg" disabled className="w-full">
+                    <CheckIcon className="animate-pop" strokeWidth={3} /> Saved
+                  </Button>
+                ) : (
+                  <Button type="submit" size="lg" busy={saving} className="w-full">{stored ? "Save changes" : "Save"}</Button>
+                )}
               </>
             ) : (
-              <p className="rounded-[10px] bg-muted px-3 py-2.5 text-[12.5px] text-muted-foreground">This page can't be saved. Paste a link below instead.</p>
+              <p className="text-muted-foreground">This page can't be saved. Paste a link instead.</p>
             )}
           </form>
           <PasteLink current={tab.url} />
@@ -168,23 +171,16 @@ export function App() {
   );
 }
 
-function PageCard({ tab, saved }: { tab: Tab; saved: boolean }) {
-  const host = tab.url ? URL.parse(tab.url)?.host : undefined;
+function PageCard({ tab }: { tab: Tab }) {
+  const host = hostOf(tab.url);
   return (
-    <div className="flex min-w-0 items-start gap-3">
-      <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-[10px] border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
-        {tab.favIconUrl ? <img src={tab.favIconUrl} alt="" className="size-[18px]" /> : <span className="font-semibold text-[13px] text-muted-foreground">{(host ?? "?")[0]?.toUpperCase()}</span>}
+    <div className="flex min-w-0 items-center gap-3">
+      <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border bg-card font-medium text-muted-foreground">
+        {tab.favIconUrl ? <img src={tab.favIconUrl} alt="" className="size-4" /> : (host ?? "?")[0]?.toUpperCase()}
       </span>
-      <div className="min-w-0 flex-1 pt-px">
-        <div className="line-clamp-2 font-medium text-[13.5px] leading-snug tracking-[-0.01em]">{tab.title || host}</div>
-        <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted-foreground">
-          <span className="truncate">{host}</span>
-          {saved && (
-            <span className="inline-flex animate-pop items-center gap-1 rounded-full bg-success/12 px-1.5 py-px font-medium text-[11px] text-success-foreground">
-              <CheckIcon className="size-3" strokeWidth={3} /> Saved
-            </span>
-          )}
-        </div>
+      <div className="min-w-0 flex-1">
+        <div className="line-clamp-2 font-medium leading-snug">{tab.title || host}</div>
+        <div className="truncate text-muted-foreground text-xs">{host}</div>
       </div>
     </div>
   );
@@ -195,24 +191,25 @@ function TagField({ tags, draft, facets, setDraft, onKey, remove }: {
 }) {
   const colors = new Map(facets.tags.map((t) => [t.name, t.color]));
   return (
-    <label className={cn(FIELD, "flex min-h-9 flex-wrap items-center gap-1.5 px-2 py-1")}>
+    // py-1.5 around h-6 chips: the chips' 6px radius plus 6px of padding is the field's 12px.
+    <label className={cn(FIELD, "flex max-h-24 min-h-9 flex-wrap items-center gap-1 overflow-y-auto px-1.5 py-1.5")}>
       {tags.map((t) => (
         <span
           key={t}
           style={{ "--tag": colors.get(t) ? `var(--tag-${colors.get(t)})` : "var(--color-neutral-500)" } as CSSProperties}
-          className="inline-flex h-6 max-w-full animate-pop items-center gap-0.5 rounded-full border border-[color-mix(in_oklab,var(--tag)_32%,transparent)] bg-[color-mix(in_oklab,var(--tag)_12%,transparent)] ps-2 pe-0.5 font-medium text-[12px] text-[color-mix(in_oklab,var(--tag)_62%,black)] dark:text-[color-mix(in_oklab,var(--tag)_55%,white)]"
+          className="inline-flex h-6 max-w-full animate-pop items-center rounded-md bg-[color-mix(in_oklab,var(--tag)_14%,transparent)] ps-2 font-medium text-[color-mix(in_oklab,var(--tag)_62%,black)] dark:text-[color-mix(in_oklab,var(--tag)_55%,white)]"
         >
           <span className="truncate">{t}</span>
-          <button type="button" tabIndex={-1} aria-label={`Remove ${t}`} onClick={() => remove(t)} className="grid size-5 place-items-center rounded-full opacity-60 hover:opacity-100">
-            <XIcon className="size-3" />
+          <button type="button" tabIndex={-1} aria-label={`Remove ${t}`} onClick={() => remove(t)} className="grid size-6 place-items-center opacity-60 hover:opacity-100">
+            <XIcon className="size-3.5" />
           </button>
         </span>
       ))}
       <input
         autoFocus
         list="tags"
-        placeholder={tags.length ? "" : "Add tags"}
-        className="h-7 min-w-16 flex-1 bg-transparent px-1 text-[13px] outline-none placeholder:text-muted-foreground/80"
+        placeholder={tags.length ? "" : "Tags"}
+        className="h-6 min-w-16 flex-1 bg-transparent px-1.5 outline-none placeholder:text-muted-foreground"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={onKey}
@@ -224,28 +221,11 @@ function TagField({ tags, draft, facets, setDraft, onKey, remove }: {
   );
 }
 
-function SaveButton({ saved, update, busy }: { saved: boolean; update: boolean; busy: boolean }) {
-  if (saved)
-    return (
-      <Button type="submit" variant="success" disabled size="lg" className="w-full">
-        <CheckIcon className="animate-pop" strokeWidth={3} /> Saved to Bookmarkio
-      </Button>
-    );
-  return (
-    <Button type="submit" size="lg" busy={busy} className="w-full">
-      {update ? "Save changes" : "Save page"}
-      {!busy && (
-        <kbd className="absolute end-3 grid h-5 min-w-5 place-items-center rounded-[5px] border border-primary-foreground/20 px-1 font-sans text-[11px] text-primary-foreground/60">⏎</kbd>
-      )}
-    </Button>
-  );
-}
-
 function PasteLink({ current }: { current?: string }) {
   const [value, setValue] = useState("");
   const [state, setState] = useState<"idle" | "busy" | "saved" | { error: string }>("idle");
   const input = useRef<HTMLInputElement>(null);
-  const url = URL.parse(value.trim()) ?? URL.parse(`https://${value.trim()}`);
+  const url = parseUrl(value);
   const valid = !!value.trim() && !!url && /^https?:$/.test(url.protocol) && url.hostname.includes(".");
 
   async function submit(e: FormEvent) {
@@ -256,15 +236,16 @@ function PasteLink({ current }: { current?: string }) {
       await save(url.href);
       setState("saved");
       setValue("");
-      setTimeout(() => setState("idle"), 2200);
+      setTimeout(() => setState("idle"), 2000);
     } catch (err) {
-      setState({ error: err instanceof Error ? err.message : String(err) });
+      setState({ error: say(err) });
     }
   }
 
   return (
-    <form onSubmit={submit} className="border-t px-4 py-3">
-      <label className={cn(FIELD, "flex h-9 items-center gap-2 bg-muted/60 px-2.5 focus-within:bg-background")}>
+    <form onSubmit={submit} className="border-t p-4">
+      {/* The 6px button sits 6px inside the 12px field. */}
+      <label className={cn(FIELD, "flex h-9 items-center gap-2 pe-1.5")}>
         {state === "saved" ? <CheckIcon className="size-4 shrink-0 animate-pop text-success" strokeWidth={3} /> : <LinkIcon className="size-4 shrink-0 text-muted-foreground" />}
         <input
           ref={input}
@@ -274,63 +255,21 @@ function PasteLink({ current }: { current?: string }) {
             if (state !== "busy") setState("idle");
           }}
           onPaste={(e) => {
+            // A pasted link saves at once; a typed one waits for Enter.
             const pasted = e.clipboardData.getData("text").trim();
-            // A pasted link saves at once; typing one waits for Enter.
             if (pasted && pasted !== current) setTimeout(() => input.current?.form?.requestSubmit(), 0);
           }}
-          placeholder={state === "saved" ? "Saved. Paste another link" : "Paste a link to save it"}
+          placeholder={state === "saved" ? "Saved" : "Paste a link to save"}
           aria-label="Link to save"
-          className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground/80"
+          className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
         />
         {valid && (
-          <Button type="submit" size="sm" busy={state === "busy"} aria-label="Save link" className="-me-1 h-6 animate-pop rounded-md px-2">
-            {state !== "busy" && <ArrowRightIcon className="size-3.5!" />}
+          <Button type="submit" size="sm" busy={state === "busy"} aria-label="Save link" className="h-6 animate-pop rounded-md px-1.5">
+            {state !== "busy" && <ArrowRightIcon />}
           </Button>
         )}
       </label>
-      {typeof state === "object" && <p className="mt-1.5 text-[12px] text-destructive-foreground">{state.error}</p>}
-    </form>
-  );
-}
-
-function Unreachable({ problem, onRetry }: { problem: "down" | "unpaired"; onRetry(): Promise<void> }) {
-  const [server, setServer] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => void address().then(setServer), []);
-  if (problem === "unpaired")
-    return (
-      <div className="flex animate-rise flex-col items-start gap-3 p-4">
-        <div className="grid size-9 place-items-center rounded-[10px] bg-brand/10 text-brand"><PlugZapIcon className="size-[18px]" /></div>
-        <div>
-          <div className="font-medium text-[14px]">Connect this browser</div>
-          <p className="mt-1 text-[12.5px] text-muted-foreground leading-relaxed">Bookmarkio needs a one-time code to trust this browser. It takes a few seconds.</p>
-        </div>
-        <Button onClick={() => openSettings("#welcome")}>Connect <ArrowRightIcon /></Button>
-      </div>
-    );
-  return (
-    <form
-      className="flex animate-rise flex-col gap-3 p-4"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        const next = server.trim().replace(/\/+$/, "");
-        if (await reach(next).catch(() => false)) await browser.storage.local.set({ server: next });
-        await onRetry();
-        setBusy(false);
-      }}
-    >
-      <div className="flex items-center gap-3">
-        <div className="grid size-9 place-items-center rounded-[10px] bg-warning/12 text-warning-foreground"><PlugZapIcon className="size-[18px]" /></div>
-        <div>
-          <div className="font-medium text-[14px]">Bookmarkio isn't reachable</div>
-          <p className="text-[12.5px] text-muted-foreground">Open the app, then try again.</p>
-        </div>
-      </div>
-      <div className="flex gap-2">
-        <input aria-label="Server address" className={cn(FIELD, "h-9 text-[13px]")} value={server} onChange={(e) => setServer(e.target.value)} />
-        <Button busy={busy} autoFocus>Retry</Button>
-      </div>
+      {typeof state === "object" && <p className="mt-2 text-destructive-foreground">{state.error}</p>}
     </form>
   );
 }
@@ -340,56 +279,45 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
   const { capture, catalog } = status;
   const plugin = pluginForUrl(tab.url, catalog, capture);
   const instance = useInstanceOffer(tab, catalog, !plugin);
-  const shown = plugin ?? instance?.plugin;
-  const feeds = plugin ? listOf(plugin.feeds.map((f) => f.name.toLowerCase())) : "";
 
-  let row: { tone: "ok" | "warn" | "off" | "busy"; text: string; action?: { label: string; run(): void } } | undefined;
+  let row: { text: string; action?: { label: string; run(): void } } | undefined;
   if (plugin && capture.on && capture.plugins[plugin.id]?.on) {
-    if (status.userScripts !== "on") row = { tone: "warn", text: "Allow user scripts to start backing up", action: { label: "Fix", run: () => openSettings("#scripts") } };
-    else if (status.missingSites.includes(plugin.id)) row = { tone: "warn", text: `Bookmarkio can't see ${plugin.name} yet`, action: { label: "Allow", run: () => void turnOn(plugin, capture) } };
-    else if (capture.paused) row = { tone: "off", text: "Capture is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
-    else if (status.running.includes(plugin.id)) row = { tone: "ok", text: `Backing up your ${plugin.name} ${feeds}` };
-    else row = { tone: "busy", text: `Starting ${plugin.name} capture`, action: { label: "Reload tab", run: () => void browser.tabs.reload(tab.id!) } };
+    if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Fix", run: () => openSettings("#scripts") } };
+    else if (status.missingSites.includes(plugin.id)) row = { text: `Allow Bookmarkio on ${plugin.name}`, action: { label: "Allow", run: () => void turnOn(plugin, capture) } };
+    else if (capture.paused) row = { text: "Capture is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
+    else if (status.running.includes(plugin.id)) row = { text: `Backing up ${plugin.name}` };
+    else row = { text: `Reload to start backing up ${plugin.name}`, action: { label: "Reload", run: () => void browser.tabs.reload(tab.id!) } };
   } else if (plugin) {
-    const text = `Back up your ${plugin.name} ${feeds} as you browse`;
+    const text = `Back up ${plugin.name} as you browse`;
     row = status.setupDone || capture.on
-      ? { tone: "off", text, action: { label: "Turn on", run: () => void turnOn(plugin, capture).then((ok) => ok && status.userScripts !== "on" && openSettings("#scripts")) } }
-      : { tone: "off", text, action: { label: "Set up", run: () => openSettings("#welcome") } };
+      ? { text, action: { label: "Turn on", run: () => void turnOn(plugin, capture).then((ok) => ok && status.userScripts !== "on" && openSettings("#scripts")) } }
+      : { text, action: { label: "Set up", run: () => openSettings("#welcome") } };
   } else if (instance) {
-    row = { tone: "off", text: `Capture ${instance.plugin.name} on ${new URL(instance.origin).host}?`, action: { label: "Add", run: () => void addInstance(instance.plugin, instance.origin) } };
-  } else if (!status.setupDone && !capture.on && catalog.length) {
-    row = { tone: "off", text: `Back up what you save on ${listOf(catalog.slice(0, 3).map((p) => p.name))} automatically`, action: { label: "Set up", run: () => openSettings("#welcome") } };
+    row = { text: `Back up ${instance.plugin.name} on ${hostOf(instance.origin)}`, action: { label: "Add", run: () => void addInstance(instance.plugin, instance.origin) } };
   }
 
-  const waiting = status.queued > 0 && capture.on;
+  const waiting = capture.on && status.queued > 0;
   if (!row && !waiting) return null;
+  const shown = plugin ?? instance?.plugin;
   return (
-    <footer className="flex flex-col gap-1.5 border-t bg-muted/50 px-4 py-2.5">
+    <footer className="flex flex-col gap-2 border-t bg-muted px-4 py-3">
       {row && (
-        <div className="flex min-h-7 items-center gap-2.5">
-          {shown ? (
-            <PlatformMark id={shown.id} name={shown.name} site={shown.matches[0]} className="size-6 rounded-md [&_svg]:size-3.5" />
-          ) : (
-            <span className="grid size-6 place-items-center rounded-md border bg-card"><RadioIcon className="size-3.5 text-muted-foreground" /></span>
-          )}
-          <span className="min-w-0 flex-1 text-[12.5px] leading-snug">{row.text}</span>
+        <div className="flex items-center gap-3">
+          {shown && <PlatformMark plugin={shown} className="size-6 rounded-md [&_svg]:size-3.5" />}
+          <span className="min-w-0 flex-1">{row.text}</span>
           {row.action ? (
-            <Button size="sm" variant={row.tone === "warn" ? "primary" : "secondary"} onClick={row.action.run}>{row.action.label}</Button>
+            <Button size="sm" variant="secondary" onClick={row.action.run}>{row.action.label}</Button>
           ) : (
-            <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-              <Dot tone={row.tone} />
-              <button aria-label="Pause capture" title="Pause capture" onClick={() => void updateCapture((c) => ({ ...c, paused: true }))} className="grid size-6 place-items-center rounded-md hover:bg-accent hover:text-foreground">
-                <PauseIcon className="size-3.5" />
-              </button>
-            </span>
+            <button aria-label="Pause capture" title="Pause capture" onClick={() => void updateCapture((c) => ({ ...c, paused: true }))} className="-me-1 grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
+              <PauseIcon className="size-4" />
+            </button>
           )}
         </div>
       )}
       {waiting && (
-        <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-          {status.connection === "ok" ? <Dot tone="busy" /> : <ShieldAlertIcon className="size-3.5 text-warning-foreground" />}
-          {plural(status.queued, "save")} waiting to send{status.connection !== "ok" && " until Bookmarkio is reachable"}
-        </div>
+        <p className="text-muted-foreground text-xs">
+          {status.queued === 1 ? "1 save" : `${status.queued} saves`} waiting to send{status.connection !== "ok" && " when Bookmarkio is reachable"}
+        </p>
       )}
     </footer>
   );
@@ -400,8 +328,7 @@ function useInstanceOffer(tab: Tab, catalog: CatalogPlugin[], look: boolean) {
   const [offer, setOffer] = useState<{ plugin: CatalogPlugin; origin: string }>();
   useEffect(() => {
     const candidates = catalog.filter((p) => p.instances?.detect?.length);
-    if (!look || !tab.id || !tab.url || !/^https:/.test(tab.url) || !candidates.length) return;
-    const origin = new URL(tab.url).origin;
+    if (!look || !tab.id || !tab.url?.startsWith("https:") || !candidates.length) return;
     void browser.scripting
       .executeScript({
         target: { tabId: tab.id },
@@ -409,14 +336,13 @@ function useInstanceOffer(tab: Tab, catalog: CatalogPlugin[], look: boolean) {
         func: (lists: { selector: string; attr?: string; startsWith?: string }[][]) =>
           lists.map((detect) => detect.some((d) => {
             const el = document.querySelector(d.selector);
-            if (!el) return false;
-            const value = d.attr ? el.getAttribute(d.attr) ?? "" : el.textContent ?? "";
-            return !d.startsWith || value.startsWith(d.startsWith);
+            const value = el && (d.attr ? el.getAttribute(d.attr) ?? "" : el.textContent ?? "");
+            return value !== null && (!d.startsWith || value.startsWith(d.startsWith));
           })),
       })
       .then(([r]) => {
-        const hit = (r?.result as boolean[] | undefined)?.findIndex(Boolean) ?? -1;
-        if (hit >= 0) setOffer({ plugin: candidates[hit]!, origin });
+        const hit = (r?.result as boolean[] | undefined)?.indexOf(true) ?? -1;
+        if (hit >= 0) setOffer({ plugin: candidates[hit]!, origin: new URL(tab.url!).origin });
       }, () => {});
   }, [tab.id, tab.url, catalog.length, look]);
   return offer;

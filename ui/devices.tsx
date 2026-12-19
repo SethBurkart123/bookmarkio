@@ -320,23 +320,23 @@ function Browsers() {
   const [listen, setListen] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const load = () => api("GET /api/capture/browsers").then(setList, fail);
+  const showListen = (r: { listen: string | null }) => (setListen(r.listen), setDraft(r.listen ?? ""));
   useEffect(() => {
     void load();
-    void api("GET /api/capture/listen").then((r) => (setListen(r.listen), setDraft(r.listen ?? "")), fail);
+    void api("GET /api/capture/listen").then(showListen, fail);
   }, []);
   // While a code is up, the browser that takes it shows up here on its own.
   useEffect(() => {
     if (!code) return;
     const timer = setInterval(() => {
       if (Date.parse(code.expiresAt) < Date.now()) setCode(undefined);
-      void api("GET /api/capture/browsers").then((next) => {
-        if (next.length > list.length) setCode(undefined);
-        setList(next);
-      }, () => {});
+      void load();
     }, 2000);
     return () => clearInterval(timer);
-  }, [code, list.length]);
-  const saveListen = (value: string | null) => api("PUT /api/capture/listen", { body: { listen: value } }).then((r) => (setListen(r.listen), setDraft(r.listen ?? "")), fail);
+  }, [code]);
+  // The code is used up once a browser has paired with it.
+  useEffect(() => setCode(undefined), [list.length]);
+  const saveListen = (value: string | null) => api("PUT /api/capture/listen", { body: { listen: value } }).then(showListen, fail);
   return (
     <Section title="Browser extension" action={<Button size="compact" variant="ghost" leadingIcon={PlugIcon} onClick={() => api("POST /api/capture/code").then(setCode, fail)}>Pair a browser</Button>}>
       {code && (

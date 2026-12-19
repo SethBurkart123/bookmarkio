@@ -57,7 +57,6 @@ export default defineUnlistedScript(() => {
 
   const responders = new Map<string, ((res: unknown) => void)[]>();
   const observers: { selector: string; handler: (el: Element) => void; done: WeakSet<Element> }[] = [];
-  const navigators: ((url: URL) => void)[] = [];
 
   const safe = (what: string, fn: () => void) => {
     try {
@@ -112,15 +111,6 @@ export default defineUnlistedScript(() => {
     });
   }).observe(document, { childList: true, subtree: true });
 
-  let last = "";
-  const navigated = () => {
-    if (location.href === last) return;
-    last = location.href;
-    for (const n of navigators) safe("navigate", () => n(new URL(location.href)));
-  };
-  setInterval(navigated, 400);
-  addEventListener("popstate", navigated);
-
   const cap = {
     onResponse(rule: string, handler: (res: unknown) => void) {
       responders.set(rule, [...(responders.get(rule) ?? []), handler]);
@@ -128,30 +118,6 @@ export default defineUnlistedScript(() => {
     observe(selector: string, handler: (el: Element) => void) {
       observers.push({ selector, handler, done: new WeakSet() });
       if (document.readyState !== "loading") scan(document);
-    },
-    onClick(selector: string, handler: (el: Element) => void) {
-      document.addEventListener("click", (e) => {
-        if (!e.isTrusted) return;
-        const el = (e.target as Element | null)?.closest?.(selector);
-        if (el) safe(`click ${selector}`, () => handler(el));
-      }, true);
-    },
-    onNavigate(handler: (url: URL) => void) {
-      navigators.push(handler);
-      if (last) safe("navigate", () => handler(new URL(location.href)));
-    },
-    after(ms: number, check: () => boolean) {
-      return new Promise<boolean>((done) => {
-        const until = Date.now() + ms;
-        const tick = () => {
-          let ok = false;
-          try { ok = check(); } catch { /* not yet */ }
-          if (ok) done(true);
-          else if (Date.now() >= until) done(false);
-          else setTimeout(tick, 100);
-        };
-        tick();
-      });
     },
     seen(item: Item) {
       if (!item?.externalId) return;
@@ -197,12 +163,8 @@ export default defineUnlistedScript(() => {
       document.addEventListener("bookmarkio:hook", announce);
       announce();
       safe("setup", () => spec.setup(cap));
-      const ready = () => {
-        scan(document);
-        navigated();
-      };
-      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ready, { once: true });
-      else ready();
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => scan(document), { once: true });
+      else scan(document);
     },
   };
 });

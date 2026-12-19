@@ -3,7 +3,7 @@ import {
   captureSettings, catalog, originsOf, RUNTIME, sitesOf, userScriptsState,
   type CaptureRecord, type CatalogPlugin, type Connection, type Request, type Status, type Who,
 } from "../lib/capture";
-import { detectBrowser } from "../lib/browsers";
+import { BROWSERS, detectBrowser } from "../lib/browsers";
 
 const QUEUE_DAYS = 7;
 const BATCH = 100;
@@ -37,25 +37,28 @@ export default defineBackground(() => {
     if (state === "saved") setTimeout(() => void browser.action.setBadgeText({ tabId, text: "" }), 4000);
   }
 
-  // ---- pairing ----
+  // ---- pairing and the plugin list ----
 
   let connection: Connection = "down";
   let connectionError: string | undefined;
-  const browserName = async () => (await detectBrowser().catch(() => undefined))?.name ?? "Browser";
+  const browserName = () => BROWSERS[detectBrowser()].name;
+  const scripts = () => api<{ plugins: CatalogPlugin[] }>("/api/capture/scripts");
 
-  /** Makes sure this browser has a token for the backend; the store build on the same computer gets one without a code. */
-  async function connect(code?: string): Promise<Connection> {
+  /**
+   * Makes sure this browser has a token (the store build on the same computer gets one without a code) and stores the
+   * plugins the backend can capture. Throws only for a wrong code, so the setup page can say so.
+   */
+  async function connect(code?: string) {
     try {
-      if (code || !(await token())) await pair(await browserName(), code);
-      await api("/api/capture/scripts").catch(async (e) => {
+      if (code || !(await token())) await pair(browserName(), code);
+      const { plugins } = await scripts().catch(async (e) => {
         // A revoked token: forget it and pair again once.
-        if (e instanceof ApiError && e.status === 401 && !code) {
-          await browser.storage.local.remove("pairing");
-          await pair(await browserName());
-          return;
-        }
-        throw e;
+        if (!(e instanceof ApiError && e.status === 401) || code) throw e;
+        await browser.storage.local.remove("pairing");
+        await pair(browserName());
+        return scripts();
       });
+      await browser.storage.local.set({ catalog: plugins });
       connection = "ok";
       connectionError = undefined;
     } catch (e) {
@@ -63,7 +66,6 @@ export default defineBackground(() => {
       connectionError = e instanceof Error ? e.message : String(e);
       if (code) throw e;
     }
-    return connection;
   }
 
   // ---- capture scripts ----
@@ -71,17 +73,6 @@ export default defineBackground(() => {
   let running: string[] = [];
   let missingSites: string[] = [];
   let needsUpdate: string[] = [];
-
-  async function loadCatalog(): Promise<CatalogPlugin[]> {
-    if (connection !== "ok") return catalog();
-    try {
-      const { plugins } = await api<{ plugins: CatalogPlugin[] }>("/api/capture/scripts");
-      await browser.storage.local.set({ catalog: plugins });
-      return plugins;
-    } catch {
-      return catalog();
-    }
-  }
 
   /** The plugin's browser bundle, from the cache while its hash still matches. */
   async function bundleFor(p: CatalogPlugin): Promise<string | undefined> {
@@ -168,10 +159,9 @@ export default defineBackground(() => {
     running = wanted.map((p) => p.id).filter((id) => scripts.some((s) => s.id === `plugin-${id}`));
   }
 
-  /** Reconnects, reloads the plugin list and re-registers: on install, startup, every half hour, and whenever settings change. */
-  async function refresh() {
-    await connect();
-    await loadCatalog();
+  /** Reconnects and re-registers: on install, startup, every half hour, when settings change, and to pair with a code. */
+  async function refresh(code?: string) {
+    await connect(code);
     await register().catch((e) => console.warn("Bookmarkio could not register capture scripts", e));
     void flush();
   }
@@ -312,9 +302,7 @@ export default defineBackground(() => {
         return status();
       case "pair":
         try {
-          await connect(m.code);
-          await loadCatalog();
-          await register();
+          await refresh(m.code);
           return { ok: true, status: await status() };
         } catch (e) {
           return { ok: false, error: e instanceof Error ? e.message : String(e) };

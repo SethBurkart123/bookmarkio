@@ -30,7 +30,6 @@ export default defineUnlistedScript(() => {
 
   /** The first rule of each plugin this request matches. */
   function matching(method: string, url: URL): Rule[] {
-    if (!rules.length) return [];
     const out: Rule[] = [];
     const taken = new Set<string>();
     for (const r of rules) {
@@ -61,7 +60,7 @@ export default defineUnlistedScript(() => {
     let size = 0;
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) return new Blob(chunks as BlobPart[]).text();
       size += value.byteLength;
       if (size > MAX_BODY) {
         void reader.cancel();
@@ -69,20 +68,12 @@ export default defineUnlistedScript(() => {
       }
       chunks.push(value);
     }
-    const all = new Uint8Array(size);
-    let at = 0;
-    for (const c of chunks) {
-      all.set(c, at);
-      at += c.byteLength;
-    }
-    return new TextDecoder().decode(all);
   }
 
   const toUrl = (raw: unknown) => new URL(String(raw), location.href);
 
   // fetch: a Proxy keeps it looking native (name, length, toString).
-  const nativeFetch = window.fetch;
-  window.fetch = new Proxy(nativeFetch, {
+  window.fetch = new Proxy(window.fetch, {
     apply(target, thisArg, args: Parameters<typeof fetch>) {
       let matched: Rule[] = [];
       let request: Promise<string | undefined> | undefined;

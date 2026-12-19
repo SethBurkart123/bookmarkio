@@ -105,7 +105,7 @@
 }
 
 @keyframes rise {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
 }
 @keyframes pop {
@@ -113,16 +113,11 @@
   60% { transform: scale(1.08); opacity: 1; }
   100% { transform: scale(1); }
 }
-@keyframes pulse-ring {
-  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--brand) 45%, transparent); }
-  100% { box-shadow: 0 0 0 10px transparent; }
-}
 .animate-rise { animation: rise 320ms var(--ease-out) both; }
 .animate-pop { animation: pop 380ms var(--ease-out) both; }
-.animate-pulse-ring { animation: pulse-ring 1.6s var(--ease-out) infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-rise, .animate-pop, .animate-pulse-ring { animation: none; }
+  .animate-rise, .animate-pop { animation: none; }
 }
 
 /* the datalist arrow: suggestions show on typing */

@@ -16,5 +16,5 @@ export function useStatus(everyMs = 2500) {
       browser.storage.onChanged.removeListener(changed);
     };
   }, [everyMs, reload]);
-  return [status, reload, setStatus] as const;
+  return [status, reload] as const;
 }
