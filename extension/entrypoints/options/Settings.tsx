@@ -22,7 +22,7 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
         <header className="flex items-center gap-2">
           <Mark />
           <h1 className="flex-1 font-semibold text-xl">Bookmarkio</h1>
-          <Button variant="ghost" onClick={onSetup}>Run setup again</Button>
+          <Button variant="ghost" className="-me-3" onClick={onSetup}>Run setup again</Button>
         </header>
 
         <Card><li className="p-4"><Connect status={status} onConnected={reload} /></li></Card>
@@ -33,15 +33,15 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
           </Row>
           {capture.on && (
             <>
+              <Row title="Pause">
+                <Switch label="Pause" checked={capture.paused} onChange={(paused) => void updateCapture((c) => ({ ...c, paused }))} />
+              </Row>
               {status.userScripts !== "on" && (
-                <li id="scripts" className="bg-muted p-4">
+                <li id="scripts" className="animate-rise bg-muted p-4">
                   <UserScriptsGuide state={status.userScripts} />
                 </li>
               )}
               {status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
-              <Row title="Pause">
-                <Switch label="Pause" checked={capture.paused} onChange={(paused) => void updateCapture((c) => ({ ...c, paused }))} />
-              </Row>
               <Activity status={status} />
             </>
           )}

@@ -346,7 +346,7 @@ function Browsers() {
       )}
       {list.map((b) => (
         <SettingRow key={b.id} icon={<PuzzleIcon />} label={<>{b.name} <span className="text-muted-foreground">{b.lastSeenAt ? `seen ${ago(b.lastSeenAt)}` : `paired ${ago(b.pairedAt)}`}</span></>}>
-          <Confirm label={`Unpair ${b.name}`} question={`Unpair ${b.name}?`} description="It stops saving and capturing until it pairs again." onConfirm={() => api("DELETE /api/capture/browsers/:id", { id: b.id }).then(load, fail)} />
+          <Confirm label={`Unpair ${b.name}`} question={`Unpair ${b.name}?`} description="It stops saving and capturing until it pairs again. The extension on this computer pairs again by itself." onConfirm={() => api("DELETE /api/capture/browsers/:id", { id: b.id }).then(load, fail)} />
         </SettingRow>
       ))}
       {!list.length && !code && (

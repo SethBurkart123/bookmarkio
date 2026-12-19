@@ -25,7 +25,8 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init?: { method: string; body?: unknown }): Promise<T> {
+/** A request to the backend with this browser's token; throws the backend's own error message on failure. */
+export async function request(path: string, init?: { method: string; body?: unknown }) {
   const auth = await token();
   const res = await fetch((await address()) + path, {
     method: init?.method ?? "GET",
@@ -33,8 +34,10 @@ export async function api<T>(path: string, init?: { method: string; body?: unkno
     body: init ? JSON.stringify(init.body ?? {}) : undefined,
   });
   if (!res.ok) throw new ApiError((await res.json().catch(() => undefined))?.error ?? res.statusText, res.status);
-  return res.json();
+  return res;
 }
+
+export const api = async <T,>(path: string, init?: { method: string; body?: unknown }): Promise<T> => (await request(path, init)).json();
 
 export const save = (url: string, input: { tags?: string[]; note?: string; collections?: string[] } = {}) =>
   api<Bookmark>("/api/bookmarks", { method: "POST", body: { url, ...input } });

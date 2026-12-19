@@ -78,7 +78,7 @@ function requireBrowser(c: Context) {
 /** Routes a paired browser's token reaches: capture, plus the saver's own few. Anything else still needs the app's own origin. */
 export function browserRoute(method: string, path: string) {
   return (
-    (method === "GET" && ["/api/health", "/api/facets", "/api/bookmarks", "/api/capture/scripts"].includes(path)) ||
+    (method === "GET" && ["/api/facets", "/api/bookmarks", "/api/capture/scripts"].includes(path)) ||
     (method === "GET" && /^\/api\/capture\/scripts\/[a-z0-9-]+$/.test(path)) ||
     (method === "POST" && ["/api/bookmarks", "/api/capture/records"].includes(path)) ||
     (method === "POST" && /^\/api\/bookmarks\/[^/]+\/clips$/.test(path)) ||
@@ -169,8 +169,11 @@ async function fileRecord(deps: Deps, record: z.infer<typeof RecordSchema>, plug
   if (!record.item) return fail("save without item or handoff");
   const savedAt = Number.isFinite(Date.parse(record.at)) ? new Date(record.at).toISOString() : new Date().toISOString();
   const filed = await fileItem(account, feed.name, record.item, { claimsLinks: !!(plugin.match || plugin.read), savedAt, fillStubs: true, plugin });
-  if (filed.status === "new") void deps.media.save(filed.bookmark).catch(() => {});
-  if (filed.status === "new" || filed.status === "merged") void deps.index.upsert(filed.bookmark).catch(() => {});
+  if ("bookmark" in filed) {
+    // A filled stub merges, and its media is new too; media already on disk is skipped.
+    void deps.media.save(filed.bookmark).catch(() => {});
+    void deps.index.upsert(filed.bookmark).catch(() => {});
+  }
   return { id: record.id, ok: true, bookmark: "bookmark" in filed ? filed.bookmark.id : undefined };
 }
 

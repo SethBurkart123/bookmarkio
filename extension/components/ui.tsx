@@ -1,10 +1,16 @@
 import { LoaderCircleIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { BrandMark } from "../../ui/brand";
 import { cn } from "../../ui/lib/utils";
 import { logoOf } from "../../ui/logos";
 import type { CatalogPlugin } from "../lib/capture";
 
 export { cn };
+
+/** The Bookmarkio ribbon, as the app draws it. */
+export const Mark = ({ className }: { className?: string }) => <BrandMark className={cn("size-5 shrink-0", className)} />;
+
+export const LINK = "text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground";
 
 export const FIELD =
   "w-full rounded-xl border border-input bg-background px-3 text-sm outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus-within:border-ring";
@@ -13,7 +19,7 @@ const VARIANTS = {
   primary: "bg-primary text-primary-foreground hover:bg-primary/90",
   secondary: "border border-input bg-card hover:bg-accent",
   ghost: "text-muted-foreground hover:bg-accent hover:text-foreground",
-  done: "bg-success/12 text-success-foreground",
+  done: "border border-input bg-card [&_svg]:text-success",
 };
 
 export function Button({ variant = "primary", size = "md", busy, className, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -26,7 +32,7 @@ export function Button({ variant = "primary", size = "md", busy, className, chil
       {...props}
       disabled={props.disabled || busy}
       className={cn(
-        "inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap font-medium text-sm transition-[background-color,color,transform] duration-150 active:scale-[0.98] disabled:pointer-events-none [&_svg]:size-3.5 [&_svg]:shrink-0",
+        "inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap font-medium text-sm transition-[background-color,color,opacity,transform] duration-150 active:scale-[0.98] disabled:pointer-events-none [&_svg]:size-3.5 [&_svg]:shrink-0",
         size === "sm" ? "h-7 rounded-lg px-2.5" : size === "lg" ? "h-10 rounded-xl px-4" : "h-8 rounded-lg px-3",
         variant !== "done" && "disabled:opacity-50",
         VARIANTS[variant],
@@ -55,20 +61,10 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
   );
 }
 
-/** The Bookmarkio ribbon mark (brand/final/mark.svg). */
-export function Mark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 120 120" aria-hidden className={cn("size-5 shrink-0", className)} fill="currentColor">
-      <path d="M34 14h52v8l-52 16z" />
-      <path d="M34 43l52-16v73l-26-18-26 18z" />
-    </svg>
-  );
-}
-
 const X_LOGO = { color: "currentColor", path: "M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" };
 
 /** The platform's own mark where the app has one. */
-export const markOf = (host: string) => (host === "x.com" || host.endsWith(".x.com") ? X_LOGO : logoOf(host));
+const markOf = (host: string) => (host === "x.com" || host.endsWith(".x.com") ? X_LOGO : logoOf(host));
 
 /** The host a plugin's first match pattern names. */
 export const siteOf = (plugin: CatalogPlugin) => plugin.matches[0]?.match(/^[^:]+:\/\/(?:\*\.)?([^/]+)/)?.[1];

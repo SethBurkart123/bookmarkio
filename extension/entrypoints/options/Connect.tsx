@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, t
 import { isLocal, LOCAL, parseUrl, reach } from "../../lib/api";
 import type { Status } from "../../lib/capture";
 import { ask } from "../../lib/messages";
-import { Button, cn, FIELD } from "../../components/ui";
+import { Button, cn, FIELD, LINK } from "../../components/ui";
 
 const where = (server: string) => (isLocal(server) ? "on this computer" : `at ${new URL(server).host}`);
 
@@ -41,7 +41,7 @@ export function Connect({ status, onConnected, titled = true }: { status: Status
       {editing ? (
         <Address server={status.server} onDone={() => setEditing(false)} />
       ) : (
-        <button onClick={() => setEditing(true)} className="self-start text-muted-foreground text-sm hover:text-foreground">
+        <button onClick={() => setEditing(true)} className={cn(LINK, "self-start text-sm")}>
           {local ? "Bookmarkio is on another computer?" : "Change address"}
         </button>
       )}
@@ -84,7 +84,7 @@ function Address({ server, onDone }: { server: string; onDone(): void }) {
         <Button type="submit" size="lg" variant="secondary">Connect</Button>
       </div>
       <p className={cn("text-muted-foreground text-sm", error && "text-destructive-foreground")}>
-        {error ?? (parsed && !isLocal(parsed.origin) && parsed.protocol === "http:" ? "Plain http isn't encrypted. Use it only at home or over a VPN." : "On another computer, turn on Browsers on other computers in Bookmarkio's Devices settings.")}
+        {error ?? (parsed && !isLocal(parsed.origin) && parsed.protocol === "http:" ? "Plain http isn't encrypted. Use it only at home or over a VPN." : "On the other computer, open Bookmarkio's Settings, then Devices, and set a listen address for Browsers on other computers.")}
       </p>
     </form>
   );

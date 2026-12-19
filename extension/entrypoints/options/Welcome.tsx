@@ -19,7 +19,9 @@ export function Welcome({ onExit }: { onExit(): void }) {
   const steps: Step[] = capture === false ? ["connect", "choose", "done"] : ["connect", "choose", "platforms", "scripts", "done"];
   const index = steps.indexOf(step);
   const next = () => setStep(steps[index + 1]!);
-  const names = listOf(status.catalog.map((p) => p.name));
+  const names = status.catalog.length > 3
+    ? `${status.catalog.slice(0, 3).map((p) => p.name).join(", ")} and ${status.catalog.length - 3} more`
+    : listOf(status.catalog.map((p) => p.name));
 
   return (
     <div className="flex min-h-screen justify-center px-6 py-16">
@@ -72,10 +74,10 @@ export function Welcome({ onExit }: { onExit(): void }) {
         )}
 
         {step === "scripts" && (
-          <Page title="Allow user scripts" lead="Capture runs as a user script. Browsers keep user scripts off until you allow them.">
+          <Page title="Allow user scripts">
             <UserScriptsGuide state={status.userScripts} />
             <Footer>
-              <Button size="lg" variant={status.userScripts === "on" ? "primary" : "ghost"} onClick={async () => {
+              <Button size="lg" variant={status.userScripts === "on" ? "primary" : "ghost"} className={cn(status.userScripts !== "on" && "-me-4")} onClick={async () => {
                 await browser.storage.local.set({ setupDone: true });
                 next();
               }}>
@@ -129,10 +131,18 @@ function Done({ status, capture, onScripts, onExit }: { status: Status; capture:
   return (
     <Page
       title={waiting ? "Saving is ready" : "You're all set"}
-      lead={running ? `Bookmarkio is backing up ${listOf(on.map((p) => p.name))}. Tabs already open start after a reload.` : waiting ? "Capture starts once user scripts are allowed." : undefined}
+      lead={running ? `Bookmarkio is backing up ${listOf(on.map((p) => p.name))}. Tabs already open start after a reload.` : undefined}
     >
-      {waiting && <Button variant="secondary" className="self-start" onClick={onScripts}>Allow user scripts</Button>}
       <Card className="text-muted-foreground">
+        {waiting && (
+          <li className="flex items-center gap-3 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="font-medium text-foreground">Allow user scripts</div>
+              Capture starts once they're on.
+            </div>
+            <Button variant="secondary" onClick={onScripts}>Allow</Button>
+          </li>
+        )}
         <li className="px-4 py-3">
           <div className="font-medium text-foreground">Pin Bookmarkio to the toolbar</div>
           {shortcut && <>Or press <span className="inline-flex gap-1">{shortcut.map((k) => <Kbd key={k}>{k}</Kbd>)}</span> on any page.</>}

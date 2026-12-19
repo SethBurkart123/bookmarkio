@@ -1,7 +1,8 @@
 /**
  * Runs first in each capture plugin's own user-script world, before that plugin's bundle, and gives it `cap`.
- * The page cannot reach this world. Sightings stay here, in page memory; only saves, unsaves and who is signed in go to the
- * background, which checks and queues them.
+ * The page can't call into this world, but it can dispatch the same response events the hook does, so what a response
+ * says is only as trustworthy as the page. Sightings stay here, in page memory; only saves, unsaves and who is signed in
+ * go to the background, which checks and queues them.
  */
 import type { CaptureRecord, Who } from "../lib/capture";
 

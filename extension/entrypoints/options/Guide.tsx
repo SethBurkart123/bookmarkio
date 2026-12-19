@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { allowUserScripts } from "../../lib/actions";
 import { BROWSERS, chromeVersion, detectBrowser, openExtensionDetails, type BrowserId } from "../../lib/browsers";
 import type { UserScripts } from "../../lib/capture";
-import { Button, cn } from "../../components/ui";
+import { Button, cn, LINK } from "../../components/ui";
 
 /** Where Developer mode sits, for browsers before the per-extension switch. */
 const DEV_MODE_SPOT: Partial<Record<BrowserId, string>> = { edge: "in the left sidebar" };
@@ -99,7 +99,7 @@ function Picker({ id, onPick }: { id: BrowserId; onPick(next: BrowserId): void }
     <div className="flex flex-col gap-2 text-muted-foreground">
       <p>
         Steps for {name}.{" "}
-        <button onClick={() => setOpen(!open)} className="text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground">
+        <button onClick={() => setOpen(!open)} className={LINK}>
           Not {name}?
         </button>
       </p>

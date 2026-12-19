@@ -50,7 +50,7 @@ function Instances({ plugin, status }: { plugin: CatalogPlugin; status: Status }
   const [error, setError] = useState<string>();
   return (
     // ps-15: past the 16px row padding, the 32px mark and the 12px gap, so servers line up with the platform's name.
-    <li className="flex flex-col gap-2 bg-muted px-4 py-3 ps-15">
+    <li className="flex animate-rise flex-col gap-2 bg-muted px-4 py-3 ps-15">
       {(status.capture.plugins[plugin.id]?.instances ?? []).map((origin) => (
         <div key={origin} className="flex items-center gap-2">
           <span className="flex-1 truncate">{new URL(origin).host}</span>

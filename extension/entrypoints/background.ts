@@ -1,4 +1,4 @@
-import { address, api, ApiError, appendHighlight, pair, save, token } from "../lib/api";
+import { address, api, ApiError, appendHighlight, pair, request, save, token } from "../lib/api";
 import {
   captureSettings, catalog, originsOf, RUNTIME, sitesOf, userScriptsState,
   type CaptureRecord, type CatalogPlugin, type Connection, type Request, type Status, type Who,
@@ -18,8 +18,11 @@ export default defineBackground(() => {
     await browser.contextMenus.removeAll();
     browser.contextMenus.create({ id: "save", title: "Save to Bookmarkio", contexts: ["page", "link"] });
     browser.contextMenus.create({ id: "highlight", title: "Save highlight to Bookmarkio", contexts: ["selection"] });
+    // First install opens setup; an update re-registers capture scripts, which the browser clears on update.
     if (reason === "install") await browser.tabs.create({ url: browser.runtime.getURL("/options.html#welcome") });
+    void refresh();
   });
+  browser.runtime.onStartup.addListener(() => void refresh());
 
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
     const saving = info.menuItemId === "highlight" ? save(info.pageUrl!).then((b) => appendHighlight(b.id, info.selectionText!)) : save(info.linkUrl ?? info.pageUrl!);
@@ -77,9 +80,8 @@ export default defineBackground(() => {
     const cached = (await browser.storage.local.get(key))[key] as { hash: string; code: string } | undefined;
     if (cached?.hash === p.hash) return cached.code;
     if (connection !== "ok") return cached?.code;
-    const res = await fetch(`${await address()}/api/capture/scripts/${p.id}`, { headers: { Authorization: `Bearer ${await token()}` } });
-    if (!res.ok) return cached?.code;
-    const code = await res.text();
+    const code = await request(`/api/capture/scripts/${p.id}`).then((r) => r.text(), () => undefined);
+    if (!code) return cached?.code;
     await browser.storage.local.set({ [key]: { hash: p.hash, code } });
     return code;
   }
@@ -159,8 +161,8 @@ export default defineBackground(() => {
   let refreshing: Promise<void> = Promise.resolve();
 
   /**
-   * Reconnects and re-registers: whenever the worker starts (install, update and browser start included), every half
-   * hour, when the address changes, and to pair with a code. One at a time, so two starts never pair twice.
+   * Reconnects and re-registers: on install, update and browser start, every half hour, when the address changes, and
+   * to pair with a code. One at a time, so two never pair twice.
    */
   function refresh(code?: string) {
     const run = refreshing.then(async () => {
@@ -172,8 +174,10 @@ export default defineBackground(() => {
     return run;
   }
 
-  browser.alarms.create("refresh", { periodInMinutes: 30 });
-  browser.alarms.create("flush", { periodInMinutes: 1 });
+  // Creating an alarm that exists restarts its timer, and this runs each time the worker wakes.
+  const alarm = (name: string, periodInMinutes: number) =>
+    void browser.alarms.get(name).then((a) => void (a || browser.alarms.create(name, { periodInMinutes })));
+  alarm("refresh", 30);
   browser.alarms.onAlarm.addListener((alarm) => void (alarm.name === "refresh" ? refresh() : flush()));
 
   browser.storage.onChanged.addListener((changes, area) => {
@@ -214,6 +218,7 @@ export default defineBackground(() => {
     if (record.kind === "identify" && record.who) await browser.storage.local.set({ who: { ...known, [record.plugin]: record.who } });
     const stamped = { ...record, who: record.who ?? known[record.plugin], queuedAt: Date.now() };
     await withQueue((q) => [[...q, stamped], undefined]);
+    alarm("flush", 1); // retries while anything waits, until the queue is empty
     clearTimeout(timer);
     timer = setTimeout(() => void flush(), QUIET_MS);
   }
@@ -241,7 +246,10 @@ export default defineBackground(() => {
           const ready = fresh.filter((r) => !waiting.has(r.id));
           return [fresh, [...ready.filter((r) => r.kind === "identify"), ...ready.filter((r) => r.kind !== "identify")].slice(0, BATCH)];
         });
-        if (!batch.length) return;
+        if (!batch.length) {
+          if (!waiting.size) await browser.alarms.clear("flush");
+          return;
+        }
         let results: { id: string; ok: boolean; retry?: boolean; error?: string }[];
         try {
           results = (await api<{ results: typeof results }>("/api/capture/records", { method: "POST", body: { records: batch.map(({ queuedAt: _, ...r }) => r) } })).results;
@@ -324,6 +332,4 @@ export default defineBackground(() => {
     void answer(m).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   });
-
-  void refresh();
 });

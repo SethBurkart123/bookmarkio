@@ -1,4 +1,4 @@
-import { ArrowRightIcon, CheckIcon, LinkIcon, PauseIcon, SettingsIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, LinkIcon, LoaderCircleIcon, PauseIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
 import { addInstance, turnOn } from "../../lib/actions";
 import { api, appendHighlight, lookup, parseUrl, save, type Bookmark, type Facets } from "../../lib/api";
@@ -120,10 +120,16 @@ export function App() {
       </header>
 
       {problem ? (
-        <div className="flex items-center gap-3 p-4">
-          <p className="flex-1 text-muted-foreground">{problem === "unpaired" ? "Pair this browser with Bookmarkio to start saving." : "Bookmarkio isn't running. Open the app to start saving."}</p>
-          {problem === "unpaired" && <Button onClick={() => openSettings("#welcome")}>Pair</Button>}
-        </div>
+        problem === "unpaired" ? (
+          <div className="flex items-center gap-3 p-4">
+            <p className="flex-1">Pair this browser with Bookmarkio to start saving.</p>
+            <Button onClick={() => openSettings("#welcome")}>Pair</Button>
+          </div>
+        ) : (
+          <p className="flex items-center gap-3 p-4">
+            <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" /> Waiting for Bookmarkio to open
+          </p>
+        )
       ) : !tab || !facets ? (
         <div className="h-[251px]" />
       ) : (
@@ -138,9 +144,9 @@ export function App() {
               <>
                 <TagField tags={tags} saved={stored?.tags} draft={draft} facets={facets} setDraft={setDraft} onKey={onTagKey} remove={(t) => edit(setTags)(tags.filter((x) => x !== t))} />
                 {highlight && (
-                  <blockquote className="relative animate-rise rounded-xl bg-accent py-2 ps-3 pe-8">
+                  <blockquote className="relative animate-rise border-foreground border-s-[3px] ps-3.5 pe-8">
                     <p className="line-clamp-4 whitespace-pre-line">{highlight}</p>
-                    <button type="button" aria-label="Drop highlight" onClick={() => setHighlight("")} className="absolute end-1 top-1 grid size-6 place-items-center rounded-md text-muted-foreground hover:text-foreground">
+                    <button type="button" aria-label="Drop highlight" onClick={() => setHighlight("")} className="absolute end-0 -top-1 grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
                       <XIcon className="size-3.5" />
                     </button>
                   </blockquote>

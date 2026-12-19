@@ -468,6 +468,8 @@ test("a browser pairs automatically from the pinned extension, by code from anyw
 
   expect((await call("/api/capture/pair", { origin: firefox, body: { name: "Firefox" } })).status).toBe(403);
   expect((await call("/api/capture/pair", { origin: firefox, body: { name: "Firefox", code: "000000" } })).status).toBe(403);
+  // A web page can't spend a code's guesses.
+  expect((await call("/api/capture/pair", { origin: "https://evil.example", body: { name: "Page", code: "000000" } })).status).toBe(403);
   const { code } = (await json(await call("/api/capture/code", { body: {} }))).body;
   const paired = await json(await call("/api/capture/pair", { origin: firefox, body: { name: "Firefox", code } }));
   expect(paired.status).toBe(200);
