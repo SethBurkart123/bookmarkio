@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, ExternalLinkIcon, LoaderCircleIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { allowUserScripts } from "../../lib/actions";
 import { BROWSERS, chromeVersion, detectBrowser, openExtensionDetails, type BrowserId } from "../../lib/browsers";
@@ -42,10 +42,11 @@ export function UserScriptsGuide({ state }: { state: UserScripts }) {
           {!allowSwitch && <p>It's {DEV_MODE_SPOT[id] ?? "at the top right"}.</p>}
           <SwitchPicture label={allowSwitch ? "Allow user scripts" : "Developer mode"} />
         </Step>
-        <Step n={3} title="Come back here">
-          <p>This page notices on its own.</p>
-        </Step>
       </ol>
+      <p className="flex items-center gap-3 text-muted-foreground">
+        <span className="grid size-6 place-items-center"><LoaderCircleIcon className="size-4 animate-spin" /></span>
+        Waiting for user scripts
+      </p>
     </div>
   );
 }

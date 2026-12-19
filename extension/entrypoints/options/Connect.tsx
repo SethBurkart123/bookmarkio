@@ -5,23 +5,36 @@ import type { Status } from "../../lib/capture";
 import { ask } from "../../lib/messages";
 import { Button, cn, FIELD } from "../../components/ui";
 
-/** Where this browser saves to, and the one thing to do when it can't: open the app, or enter the pairing code. */
-export function Connect({ status, onConnected }: { status: Status; onConnected(): void }) {
+const where = (server: string) => (isLocal(server) ? "on this computer" : `at ${new URL(server).host}`);
+
+/** What the connection is doing, as a heading. */
+export const connectTitle = ({ connection, server }: Status) =>
+  connection === "ok"
+    ? `Connected to Bookmarkio ${where(server)}`
+    : connection === "unpaired"
+      ? "Enter the pairing code"
+      : isLocal(server) ? "Waiting for Bookmarkio to open" : `Can't reach Bookmarkio ${where(server)}`;
+
+/**
+ * Where this browser saves to, and the one thing to do when it can't: open the app, or enter the pairing code.
+ * Untitled where the page's own heading already says which (setup).
+ */
+export function Connect({ status, onConnected, titled = true }: { status: Status; onConnected(): void; titled?: boolean }) {
   const [editing, setEditing] = useState(false);
   const local = isLocal(status.server);
-  const where = local ? "on this computer" : `at ${new URL(status.server).host}`;
+  const title = titled ? connectTitle(status) : undefined;
 
   return (
     <div className="flex flex-col gap-4">
       {status.connection === "ok" ? (
-        <Line icon={<CheckIcon className="text-success" strokeWidth={3} />} title={`Connected to Bookmarkio ${where}`} />
+        title && <Line icon={<CheckIcon className="text-success" strokeWidth={3} />} title={title} />
       ) : status.connection === "unpaired" ? (
-        <Line title="Enter the pairing code">
+        <Line title={title}>
           In Bookmarkio, open Settings, then Devices, and choose Pair a browser.
           <CodeEntry onPaired={onConnected} />
         </Line>
       ) : (
-        <Line icon={<LoaderCircleIcon className="animate-spin text-muted-foreground" />} title={local ? "Waiting for Bookmarkio to open" : `Can't reach Bookmarkio ${where}`}>
+        <Line icon={<LoaderCircleIcon className="animate-spin text-muted-foreground" />} title={title}>
           {local ? "This connects as soon as the app is running." : "Check that it's running there."}
         </Line>
       )}
@@ -36,12 +49,12 @@ export function Connect({ status, onConnected }: { status: Status; onConnected()
   );
 }
 
-function Line({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
+function Line({ icon, title, children }: { icon?: ReactNode; title?: string; children?: ReactNode }) {
   return (
     <div className="flex gap-3">
       {icon && <span className="grid size-6 shrink-0 place-items-center [&_svg]:size-4">{icon}</span>}
-      <div className="min-w-0 flex-1 text-muted-foreground text-sm">
-        <div className="font-medium text-base text-foreground leading-6">{title}</div>
+      <div className={cn("min-w-0 flex-1 text-muted-foreground", title ? "text-sm" : "leading-6")}>
+        {title && <div className="font-medium text-base text-foreground leading-6">{title}</div>}
         {children}
       </div>
     </div>

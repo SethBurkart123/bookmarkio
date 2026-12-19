@@ -79,7 +79,7 @@
     --accent: --alpha(var(--color-white) / 5%);
     --primary: var(--color-neutral-100);
     --primary-foreground: var(--color-neutral-900);
-    --brand: var(--color-blue-500);
+    --brand: var(--color-blue-400);
     --success-foreground: var(--color-emerald-400);
     --warning-foreground: var(--color-amber-400);
     --destructive-foreground: var(--color-red-400);
@@ -109,12 +109,10 @@
   to { opacity: 1; transform: none; }
 }
 @keyframes pop {
-  0% { transform: scale(0.6); opacity: 0; }
-  60% { transform: scale(1.08); opacity: 1; }
-  100% { transform: scale(1); }
+  from { transform: scale(0.8); opacity: 0; }
 }
 .animate-rise { animation: rise 320ms var(--ease-out) both; }
-.animate-pop { animation: pop 380ms var(--ease-out) both; }
+.animate-pop { animation: pop 200ms var(--ease-out) both; }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-rise, .animate-pop { animation: none; }

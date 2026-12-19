@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import type { Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import type { Account, CaptureRecord, PairedBrowser, Plugin } from "../contracts";
+import type { Account, PairedBrowser, Plugin } from "../contracts";
 import { fileItem } from "../ingest";
 import { fileHandoff } from "../links";
 import { capturePlugins, loadPlugins } from "../plugins";
@@ -64,9 +64,8 @@ export function pairedBrowser(c: Context): PairedBrowser | undefined {
 }
 
 function touch(b: PairedBrowser) {
-  const now = new Date().toISOString();
-  if (b.lastSeenAt && Date.parse(now) - Date.parse(b.lastSeenAt) < 60_000) return;
-  db.query("UPDATE capture_browsers SET doc = ? WHERE id = ?").run(JSON.stringify({ ...b, lastSeenAt: now }), b.id);
+  if (b.lastSeenAt && Date.now() - Date.parse(b.lastSeenAt) < 60_000) return;
+  db.query("UPDATE capture_browsers SET doc = ? WHERE id = ?").run(JSON.stringify({ ...b, lastSeenAt: new Date().toISOString() }), b.id);
 }
 
 function requireBrowser(c: Context) {
@@ -114,7 +113,7 @@ const norm = (handle?: string) => handle?.replace(/^@/, "").toLowerCase();
 type Target = { account: Account } | { wait: string };
 
 /** The account a record files under: the one signed in as who, else a new capture-only one; with no who, the plugin's only account. */
-function accountFor(plugin: Plugin<any>, spec: CaptureSpec<any>, who?: CaptureRecord["who"]): Target {
+function accountFor(plugin: Plugin<any>, spec: CaptureSpec<any>, who?: z.infer<typeof Who>): Target {
   const accounts = store.accounts().filter((a) => a.plugin === plugin.id);
   if (!who) return accounts.length === 1 ? { account: accounts[0]! } : { wait: `waiting to learn which ${plugin.name} account is signed in` };
   const known = accounts.find((a) => norm(a.identity?.handle) === norm(who.handle));
@@ -242,7 +241,7 @@ export function routes(app: Hono, deps: Deps) {
     const plugins = await capturePlugins();
     return c.json({
       plugins: plugins.map(({ plugin, capture, hash }) => ({
-        id: plugin.id, name: plugin.name, hash, runtime: CAPTURE_RUNTIME,
+        id: plugin.id, name: plugin.name, site: plugin.site, hash, runtime: CAPTURE_RUNTIME,
         matches: capture.matches ?? [], globs: capture.globs, instances: capture.instances,
         feeds: capture.feeds, backfill: capture.backfill,
       })),

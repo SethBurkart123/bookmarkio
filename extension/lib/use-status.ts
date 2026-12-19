@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Status } from "./capture";
 import { ask } from "./messages";
 
-/** The background's status, kept fresh while the page is open: on storage changes and every few seconds. */
+/**
+ * The background's status, kept fresh while the page is open: on storage changes and every few seconds. While
+ * Bookmarkio can't be reached, each poll reconnects, so opening the app clears the problem without a reload.
+ */
 export function useStatus(everyMs = 2500) {
   const [status, setStatus] = useState<Status>();
-  const reload = useCallback(() => ask({ type: "status" }).then(setStatus, () => {}), []);
+  const ok = useRef(false);
+  const reload = useCallback(
+    () => ask({ type: ok.current ? "status" : "refresh" }).then((s) => ((ok.current = s.connection === "ok"), setStatus(s)), () => {}),
+    [],
+  );
   useEffect(() => {
-    void ask({ type: "refresh" }).then(setStatus, () => void reload());
+    void reload();
     const timer = setInterval(() => document.visibilityState === "visible" && void reload(), everyMs);
     const changed = () => void reload();
     browser.storage.onChanged.addListener(changed);

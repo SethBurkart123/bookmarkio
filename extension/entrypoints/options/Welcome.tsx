@@ -1,11 +1,11 @@
 import { ArrowLeftIcon, CheckIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { turnOff, turnOn } from "../../lib/actions";
-import { updateCapture, type CatalogPlugin, type Status } from "../../lib/capture";
+import { useEffect, useState, type ReactNode } from "react";
+import { updateCapture, type Status } from "../../lib/capture";
 import { useStatus } from "../../lib/use-status";
-import { Button, cn, Kbd, listOf, Mark, PlatformMark, siteOf, Switch } from "../../components/ui";
-import { Connect } from "./Connect";
+import { Button, Card, cn, Kbd, listOf, Mark } from "../../components/ui";
+import { Connect, connectTitle } from "./Connect";
 import { UserScriptsGuide } from "./Guide";
+import { Platforms } from "./Platforms";
 
 type Step = "connect" | "choose" | "platforms" | "scripts" | "done";
 
@@ -40,8 +40,8 @@ export function Welcome({ onExit }: { onExit(): void }) {
         </div>
 
         {step === "connect" && (
-          <Page title="Connect to Bookmarkio">
-            <Connect status={status} onConnected={reload} />
+          <Page title={connectTitle(status)}>
+            <Connect status={status} onConnected={reload} titled={false} />
             <Footer><Button size="lg" disabled={status.connection !== "ok"} onClick={next}>Continue</Button></Footer>
           </Page>
         )}
@@ -72,7 +72,7 @@ export function Welcome({ onExit }: { onExit(): void }) {
         )}
 
         {step === "scripts" && (
-          <Page title="Allow user scripts" lead="Capture runs as a user script, the way Tampermonkey does. Browsers keep these off until you allow them.">
+          <Page title="Allow user scripts" lead="Capture runs as a user script. Browsers keep user scripts off until you allow them.">
             <UserScriptsGuide state={status.userScripts} />
             <Footer>
               <Button size="lg" variant={status.userScripts === "on" ? "primary" : "ghost"} onClick={async () => {
@@ -85,7 +85,7 @@ export function Welcome({ onExit }: { onExit(): void }) {
           </Page>
         )}
 
-        {step === "done" && <Done status={status} capture={!!capture} onExit={onExit} />}
+        {step === "done" && <Done status={status} capture={!!capture} onScripts={() => setStep("scripts")} onExit={onExit} />}
       </div>
     </div>
   );
@@ -112,7 +112,7 @@ function Choice({ selected, onClick, children }: { selected: boolean; onClick():
       aria-pressed={selected}
       className={cn("flex h-12 items-center gap-3 rounded-xl border bg-card px-4 text-start font-medium transition-[border-color,box-shadow] hover:border-foreground/20", selected && "border-brand ring-3 ring-brand/15 hover:border-brand")}
     >
-      <span className={cn("grid size-4 place-items-center rounded-full border transition-colors", selected && "border-brand bg-brand text-white")}>
+      <span className={cn("grid size-4 place-items-center rounded-full border border-foreground/25 transition-colors", selected && "border-brand bg-brand text-white")}>
         {selected && <CheckIcon className="size-2.5 animate-pop" strokeWidth={4} />}
       </span>
       {children}
@@ -120,59 +120,22 @@ function Choice({ selected, onClick, children }: { selected: boolean; onClick():
   );
 }
 
-/** Every platform the backend can capture, each with its switch. Turning one on asks the browser for its sites in the same click. */
-export function Platforms({ status }: { status: Status }) {
-  if (!status.catalog.length) return <p className="text-muted-foreground">None of your plugins can capture from the browser yet.</p>;
-  return (
-    <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-      {status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
-    </ul>
-  );
-}
-
-export function PlatformRow({ plugin, status }: { plugin: CatalogPlugin; status: Status }) {
-  const on = !!status.capture.plugins[plugin.id]?.on;
-  const [denied, setDenied] = useState(false);
-  const blocked = on && status.missingSites.includes(plugin.id);
-  return (
-    <li className="flex items-center gap-3 px-4 py-3">
-      <PlatformMark plugin={plugin} />
-      <div className="min-w-0 flex-1">
-        <div className="font-medium">{plugin.name}</div>
-        <div className={cn("truncate text-muted-foreground text-sm", (denied || blocked) && "text-warning-foreground")}>
-          {denied ? `${siteOf(plugin)} wasn't allowed` : blocked ? `Allow ${siteOf(plugin)} to start` : listOf(plugin.feeds.map((f) => f.name))}
-        </div>
-      </div>
-      {status.needsUpdate.includes(plugin.id) ? (
-        <span className="text-muted-foreground text-sm">Update the extension</span>
-      ) : (
-        <Switch
-          label={`Back up ${plugin.name}`}
-          checked={on && !blocked}
-          onChange={(next) => {
-            setDenied(false);
-            if (next) void turnOn(plugin, status.capture).then((ok) => setDenied(!ok));
-            else void turnOff(plugin);
-          }}
-        />
-      )}
-    </li>
-  );
-}
-
-function Done({ status, capture, onExit }: { status: Status; capture: boolean; onExit(): void }) {
+function Done({ status, capture, onScripts, onExit }: { status: Status; capture: boolean; onScripts(): void; onExit(): void }) {
   const on = status.catalog.filter((p) => status.capture.plugins[p.id]?.on);
-  const running = capture && status.userScripts === "on" && on.length > 0;
+  const waiting = capture && status.userScripts !== "on";
+  const running = capture && !waiting && on.length > 0;
   const backfill = running ? on.flatMap((p) => (p.backfill ?? []).map((b) => ({ ...b, plugin: p }))) : [];
+  const shortcut = useShortcut();
   return (
     <Page
-      title="You're all set"
-      lead={running ? `Bookmarkio is backing up ${listOf(on.map((p) => p.name))}. Tabs already open start after a reload.` : capture ? "Capture starts once user scripts are allowed." : undefined}
+      title={waiting ? "Saving is ready" : "You're all set"}
+      lead={running ? `Bookmarkio is backing up ${listOf(on.map((p) => p.name))}. Tabs already open start after a reload.` : waiting ? "Capture starts once user scripts are allowed." : undefined}
     >
-      <ul className="divide-y rounded-xl border bg-card text-muted-foreground">
+      {waiting && <Button variant="secondary" className="self-start" onClick={onScripts}>Allow user scripts</Button>}
+      <Card className="text-muted-foreground">
         <li className="px-4 py-3">
           <div className="font-medium text-foreground">Pin Bookmarkio to the toolbar</div>
-          Or press <Kbd>Alt</Kbd> <Kbd>Shift</Kbd> <Kbd>B</Kbd> on any page.
+          {shortcut && <>Or press <span className="inline-flex gap-1">{shortcut.map((k) => <Kbd key={k}>{k}</Kbd>)}</span> on any page.</>}
         </li>
         <li className="px-4 py-3">
           <div className="font-medium text-foreground">Right-click to save</div>
@@ -187,8 +150,20 @@ function Done({ status, capture, onExit }: { status: Status; capture: boolean; o
             <Button variant="secondary" onClick={() => void browser.tabs.create({ url: b.url })}>Open</Button>
           </li>
         ))}
-      </ul>
+      </Card>
       <Footer><Button size="lg" onClick={onExit}>Done</Button></Footer>
     </Page>
   );
+}
+
+/** The toolbar shortcut as the browser has it (the user can change or clear it), split into keys. */
+function useShortcut() {
+  const [keys, setKeys] = useState<string[]>();
+  useEffect(() => {
+    void browser.commands.getAll().then((all) => {
+      const set = all.find((c) => c.name === "_execute_action")?.shortcut;
+      setKeys(set ? set.split(/\+|(?<=[⌥⇧⌘⌃])(?=.)/u).filter(Boolean) : undefined);
+    });
+  }, []);
+  return keys;
 }

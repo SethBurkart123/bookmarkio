@@ -305,10 +305,9 @@ export function serve(deps: Deps, port = PORT) {
     // The extension saves, tags and files bookmarks; it never needs MCP, plugins or accounts.
     const { method, path } = c.req;
     // The pinned extension (its id fixed by the manifest key) reaches the extension's routes by origin; any other browser by token.
-    const pairing = method === "POST" && path === "/api/capture/pair";
-    const extension = origin === EXTENSION_ORIGIN && (browserRoute(method, path) || pairing);
-    const paired = (browserRoute(method, path) && !!pairedBrowser(c)) || pairing;
-    if (origin !== undefined && origin !== `http://${host}` && !extension && !paired) return c.json({ error: "Forbidden origin" }, 403);
+    const route = browserRoute(method, path);
+    const paired = (method === "POST" && path === "/api/capture/pair") || (route && !!pairedBrowser(c));
+    if (origin !== undefined && origin !== `http://${host}` && !(origin === EXTENSION_ORIGIN && route) && !paired) return c.json({ error: "Forbidden origin" }, 403);
     // The token only opens the extension's routes; the rest of the API stays same-origin.
     if (c.req.header("x-bookmarkio-listener") && !paired) return c.json({ error: "Not found" }, 404);
     await next();

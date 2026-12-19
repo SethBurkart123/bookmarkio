@@ -11,6 +11,8 @@ export interface Feed { id: string; name: string; icon?: string }
 export interface CatalogPlugin {
   id: string;
   name: string;
+  /** The platform's home page, which names its logo. */
+  site?: string;
   hash: string;
   runtime: number;
   matches: string[];
@@ -116,16 +118,17 @@ export const sitesOf = (p: CatalogPlugin, settings: CaptureSettings) => [...p.ma
 /** Host permission patterns can't carry a path, so "https://x.com/i/*" asks for "https://x.com/*". */
 export const originsOf = (patterns: string[]) => [...new Set(patterns.map((m) => m.replace(/^([^:]+:\/\/[^/]+)\/.*$/, "$1/*")))];
 
+const esc = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+
 function patternRegExp(pattern: string) {
   const [, scheme = "", host = "", path = ""] = pattern.match(/^(\*|https?):\/\/([^/]*)(\/.*)$/) ?? [];
-  const esc = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
   const schemePart = scheme === "*" ? "https?" : esc(scheme);
   const hostPart = host === "*" ? "[^/]*" : host.startsWith("*.") ? `([^/]*\\.)?${esc(host.slice(2))}` : esc(host);
   const pathPart = path.split("*").map(esc).join(".*");
   return new RegExp(`^${schemePart}://${hostPart}(:\\d+)?${pathPart}$`);
 }
 
-const globRegExp = (glob: string) => new RegExp(`^${glob.split("*").map((s) => s.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\?/g, ".")).join(".*")}$`);
+const globRegExp = (glob: string) => new RegExp(`^${glob.split("*").map((s) => esc(s).replace(/\\\?/g, ".")).join(".*")}$`);
 
 /** Whether a page URL is one this plugin captures on, the way the browser decides where to inject it. */
 export function pluginForUrl(url: string | undefined, plugins: CatalogPlugin[], settings: CaptureSettings) {

@@ -325,17 +325,16 @@ function Browsers() {
     void load();
     void api("GET /api/capture/listen").then(showListen, fail);
   }, []);
-  // While a code is up, the browser that takes it shows up here on its own.
+  // While a code is up, the browser that takes it shows up here on its own, and the code is used up.
   useEffect(() => {
     if (!code) return;
+    const before = list.length;
     const timer = setInterval(() => {
       if (Date.parse(code.expiresAt) < Date.now()) setCode(undefined);
-      void load();
+      void api("GET /api/capture/browsers").then((next) => (setList(next), next.length > before && setCode(undefined)), fail);
     }, 2000);
     return () => clearInterval(timer);
   }, [code]);
-  // The code is used up once a browser has paired with it.
-  useEffect(() => setCode(undefined), [list.length]);
   const saveListen = (value: string | null) => api("PUT /api/capture/listen", { body: { listen: value } }).then(showListen, fail);
   return (
     <Section title="Browser extension" action={<Button size="compact" variant="ghost" leadingIcon={PlugIcon} onClick={() => api("POST /api/capture/code").then(setCode, fail)}>Pair a browser</Button>}>

@@ -4,7 +4,7 @@ import { addInstance, turnOn } from "../../lib/actions";
 import { api, appendHighlight, lookup, parseUrl, save, type Bookmark, type Facets } from "../../lib/api";
 import { pluginForUrl, updateCapture, type CatalogPlugin, type Status } from "../../lib/capture";
 import { useStatus } from "../../lib/use-status";
-import { Button, cn, FIELD, Mark, PlatformMark, say } from "../../components/ui";
+import { Button, cn, FIELD, Mark, PlatformMark, say, SiteMark } from "../../components/ui";
 
 type Tab = Browser.tabs.Tab;
 
@@ -32,7 +32,8 @@ export function App() {
   async function load() {
     const [current] = await browser.tabs.query({ active: true, currentWindow: true });
     setTab(current);
-    const [f, b] = await Promise.all([api<Facets>("/api/facets"), current?.url && /^https?:/.test(current.url) ? lookup(current.url) : undefined]).catch(() => []);
+    const web = /^https?:/.test(current?.url ?? "");
+    const [f, b] = await Promise.all([api<Facets>("/api/facets"), web ? lookup(current!.url!) : undefined]).catch(() => []);
     setFacets(f);
     if (b) {
       setStored(b);
@@ -40,7 +41,7 @@ export function App() {
       setNote(b.note ?? "");
     }
     // Text selected on the page becomes a highlight; pages scripts cannot reach (chrome://, the store) have none.
-    const [selected] = current?.id && /^https?:/.test(current.url ?? "")
+    const [selected] = web && current?.id
       ? await browser.scripting.executeScript({ target: { tabId: current.id }, func: () => getSelection()?.toString() ?? "" }).catch(() => [])
       : [];
     const text = String(selected?.result ?? "").trim();
@@ -49,6 +50,11 @@ export function App() {
       setDirty(true);
     }
   }
+
+  // Bookmarkio started while the popup was open: load what it couldn't before.
+  useEffect(() => {
+    if (status?.connection === "ok" && !facets) void load();
+  }, [status?.connection]);
 
   useEffect(() => {
     void load();
@@ -115,26 +121,24 @@ export function App() {
 
       {problem ? (
         <div className="flex items-center gap-3 p-4">
-          <p className="flex-1 text-muted-foreground">{problem === "unpaired" ? "Pair this browser with Bookmarkio to start saving." : "Bookmarkio isn't running. Open the app, then try again."}</p>
-          <Button variant={problem === "unpaired" ? "primary" : "secondary"} onClick={() => openSettings(problem === "unpaired" ? "#welcome" : "")}>
-            {problem === "unpaired" ? "Pair" : "Settings"}
-          </Button>
+          <p className="flex-1 text-muted-foreground">{problem === "unpaired" ? "Pair this browser with Bookmarkio to start saving." : "Bookmarkio isn't running. Open the app to start saving."}</p>
+          {problem === "unpaired" && <Button onClick={() => openSettings("#welcome")}>Pair</Button>}
         </div>
       ) : !tab || !facets ? (
         <div className="h-[251px]" />
       ) : (
         <>
           <form
-            className="flex flex-col gap-3 p-4"
+            className="flex animate-rise flex-col gap-3 p-4"
             onSubmit={submit}
             onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && void submit(e)}
           >
             <PageCard tab={tab} />
             {saveable ? (
               <>
-                <TagField tags={tags} draft={draft} facets={facets} setDraft={setDraft} onKey={onTagKey} remove={(t) => edit(setTags)(tags.filter((x) => x !== t))} />
+                <TagField tags={tags} saved={stored?.tags} draft={draft} facets={facets} setDraft={setDraft} onKey={onTagKey} remove={(t) => edit(setTags)(tags.filter((x) => x !== t))} />
                 {highlight && (
-                  <blockquote className="relative animate-rise rounded-xl border-brand/50 border-s-2 bg-accent py-2 ps-3 pe-8">
+                  <blockquote className="relative animate-rise rounded-xl bg-accent py-2 ps-3 pe-8">
                     <p className="line-clamp-4 whitespace-pre-line">{highlight}</p>
                     <button type="button" aria-label="Drop highlight" onClick={() => setHighlight("")} className="absolute end-1 top-1 grid size-6 place-items-center rounded-md text-muted-foreground hover:text-foreground">
                       <XIcon className="size-3.5" />
@@ -159,7 +163,7 @@ export function App() {
                 )}
               </>
             ) : (
-              <p className="text-muted-foreground">This page can't be saved. Paste a link instead.</p>
+              <p className="text-muted-foreground">This page can't be saved.</p>
             )}
           </form>
           <PasteLink current={tab.url} />
@@ -175,19 +179,17 @@ function PageCard({ tab }: { tab: Tab }) {
   const host = hostOf(tab.url);
   return (
     <div className="flex min-w-0 items-center gap-3">
-      <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border bg-card font-medium text-muted-foreground">
-        {tab.favIconUrl ? <img src={tab.favIconUrl} alt="" className="size-4" /> : (host ?? "?")[0]?.toUpperCase()}
-      </span>
+      <SiteMark host={host} name={host ?? "?"} favicon={tab.favIconUrl} />
       <div className="min-w-0 flex-1">
         <div className="line-clamp-2 font-medium leading-snug">{tab.title || host}</div>
-        <div className="truncate text-muted-foreground text-xs">{host}</div>
+        <div className="truncate text-muted-foreground">{host}</div>
       </div>
     </div>
   );
 }
 
-function TagField({ tags, draft, facets, setDraft, onKey, remove }: {
-  tags: string[]; draft: string; facets: Facets; setDraft(v: string): void; onKey(e: KeyboardEvent<HTMLInputElement>): void; remove(t: string): void;
+function TagField({ tags, saved = [], draft, facets, setDraft, onKey, remove }: {
+  tags: string[]; saved?: string[]; draft: string; facets: Facets; setDraft(v: string): void; onKey(e: KeyboardEvent<HTMLInputElement>): void; remove(t: string): void;
 }) {
   const colors = new Map(facets.tags.map((t) => [t.name, t.color]));
   return (
@@ -197,7 +199,7 @@ function TagField({ tags, draft, facets, setDraft, onKey, remove }: {
         <span
           key={t}
           style={{ "--tag": colors.get(t) ? `var(--tag-${colors.get(t)})` : "var(--color-neutral-500)" } as CSSProperties}
-          className="inline-flex h-6 max-w-full animate-pop items-center rounded-md bg-[color-mix(in_oklab,var(--tag)_14%,transparent)] ps-2 font-medium text-[color-mix(in_oklab,var(--tag)_62%,black)] dark:text-[color-mix(in_oklab,var(--tag)_55%,white)]"
+          className={cn("inline-flex h-6 max-w-full items-center rounded-md bg-[color-mix(in_oklab,var(--tag)_14%,transparent)] ps-2 font-medium text-[color-mix(in_oklab,var(--tag)_62%,black)] dark:text-[color-mix(in_oklab,var(--tag)_55%,white)]", !saved.includes(t) && "animate-pop")}
         >
           <span className="truncate">{t}</span>
           <button type="button" tabIndex={-1} aria-label={`Remove ${t}`} onClick={() => remove(t)} className="grid size-6 place-items-center opacity-60 hover:opacity-100">
@@ -303,7 +305,7 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
     <footer className="flex flex-col gap-2 border-t bg-muted px-4 py-3">
       {row && (
         <div className="flex items-center gap-3">
-          {shown && <PlatformMark plugin={shown} className="size-6 rounded-md [&_svg]:size-3.5" />}
+          {shown && <PlatformMark plugin={shown} />}
           <span className="min-w-0 flex-1">{row.text}</span>
           {row.action ? (
             <Button size="sm" variant="secondary" onClick={row.action.run}>{row.action.label}</Button>
@@ -315,7 +317,7 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
         </div>
       )}
       {waiting && (
-        <p className="text-muted-foreground text-xs">
+        <p className="text-muted-foreground">
           {status.queued === 1 ? "1 save" : `${status.queued} saves`} waiting to send{status.connection !== "ok" && " when Bookmarkio is reachable"}
         </p>
       )}

@@ -18,23 +18,20 @@ export default defineBackground(() => {
     await browser.contextMenus.removeAll();
     browser.contextMenus.create({ id: "save", title: "Save to Bookmarkio", contexts: ["page", "link"] });
     browser.contextMenus.create({ id: "highlight", title: "Save highlight to Bookmarkio", contexts: ["selection"] });
-    // First install opens setup; an update re-registers capture scripts, which the browser clears on update.
     if (reason === "install") await browser.tabs.create({ url: browser.runtime.getURL("/options.html#welcome") });
-    void refresh();
   });
-  browser.runtime.onStartup.addListener(() => void refresh());
 
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
     const saving = info.menuItemId === "highlight" ? save(info.pageUrl!).then((b) => appendHighlight(b.id, info.selectionText!)) : save(info.linkUrl ?? info.pageUrl!);
     const ok = await saving.then(() => true, () => false);
-    await badge(tab?.id, ok ? "saved" : "error");
+    await badge(tab?.id, ok);
   });
 
-  async function badge(tabId: number | undefined, state: "saved" | "error") {
-    await browser.action.setBadgeBackgroundColor({ tabId, color: state === "saved" ? "#10b981" : "#ef4444" });
-    await browser.action.setBadgeText({ tabId, text: state === "saved" ? "✓" : "!" });
-    await browser.action.setTitle({ tabId, title: state === "saved" ? "Saved to Bookmarkio" : "Bookmarkio is not reachable" });
-    if (state === "saved") setTimeout(() => void browser.action.setBadgeText({ tabId, text: "" }), 4000);
+  async function badge(tabId: number | undefined, ok: boolean) {
+    await browser.action.setBadgeBackgroundColor({ tabId, color: ok ? "#10b981" : "#ef4444" });
+    await browser.action.setBadgeText({ tabId, text: ok ? "✓" : "!" });
+    await browser.action.setTitle({ tabId, title: ok ? "Saved to Bookmarkio" : "Bookmarkio is not reachable" });
+    if (ok) setTimeout(() => void browser.action.setBadgeText({ tabId, text: "" }), 4000);
   }
 
   // ---- pairing and the plugin list ----
@@ -159,11 +156,20 @@ export default defineBackground(() => {
     running = wanted.map((p) => p.id).filter((id) => scripts.some((s) => s.id === `plugin-${id}`));
   }
 
-  /** Reconnects and re-registers: on install, startup, every half hour, when settings change, and to pair with a code. */
-  async function refresh(code?: string) {
-    await connect(code);
-    await register().catch((e) => console.warn("Bookmarkio could not register capture scripts", e));
-    void flush();
+  let refreshing: Promise<void> = Promise.resolve();
+
+  /**
+   * Reconnects and re-registers: whenever the worker starts (install, update and browser start included), every half
+   * hour, when the address changes, and to pair with a code. One at a time, so two starts never pair twice.
+   */
+  function refresh(code?: string) {
+    const run = refreshing.then(async () => {
+      await connect(code);
+      await register().catch((e) => console.warn("Bookmarkio could not register capture scripts", e));
+      void flush();
+    });
+    refreshing = run.catch(() => {});
+    return run;
   }
 
   browser.alarms.create("refresh", { periodInMinutes: 30 });
@@ -172,7 +178,7 @@ export default defineBackground(() => {
 
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    if (changes.server || changes.pairing) void refresh();
+    if (changes.server) void refresh();
     else if (changes.capture) void register();
   });
   browser.permissions.onAdded.addListener(() => void register());
@@ -241,7 +247,7 @@ export default defineBackground(() => {
           results = (await api<{ results: typeof results }>("/api/capture/records", { method: "POST", body: { records: batch.map(({ queuedAt: _, ...r }) => r) } })).results;
         } catch (e) {
           await browser.storage.local.set({ lastError: e instanceof Error ? e.message : String(e) });
-          if (e instanceof ApiError && e.status === 401) void connect();
+          if (e instanceof ApiError && e.status === 401) void refresh();
           return;
         }
         const done = new Set(results.filter((r) => r.ok || !r.retry).map((r) => r.id));

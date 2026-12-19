@@ -1,12 +1,13 @@
 import { LoaderCircleIcon } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { cn } from "../../ui/lib/utils";
 import { logoOf } from "../../ui/logos";
 import type { CatalogPlugin } from "../lib/capture";
 
-export const cn = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
+export { cn };
 
 export const FIELD =
-  "w-full rounded-xl border border-input bg-background px-3 text-sm outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/15";
+  "w-full rounded-xl border border-input bg-background px-3 text-sm outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus-within:border-ring";
 
 const VARIANTS = {
   primary: "bg-primary text-primary-foreground hover:bg-primary/90",
@@ -66,28 +67,41 @@ export function Mark({ className }: { className?: string }) {
 
 const X_LOGO = { color: "currentColor", path: "M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" };
 
+/** The platform's own mark where the app has one. */
+export const markOf = (host: string) => (host === "x.com" || host.endsWith(".x.com") ? X_LOGO : logoOf(host));
+
 /** The host a plugin's first match pattern names. */
 export const siteOf = (plugin: CatalogPlugin) => plugin.matches[0]?.match(/^[^:]+:\/\/(?:\*\.)?([^/]+)/)?.[1];
 
-/** A platform's own mark where we have one, else its favicon, else its initial. */
-export function PlatformMark({ plugin, className }: { plugin: CatalogPlugin; className?: string }) {
-  const host = siteOf(plugin);
-  const logo = plugin.id === "x" ? X_LOGO : host ? logoOf(host) : undefined;
+/** A site's mark in a tile: its own logo where the app has one, else its favicon, else its initial. */
+export function SiteMark({ host, name, favicon }: { host?: string; name: string; favicon?: string }) {
+  const logo = host ? markOf(host) : undefined;
+  const icon = favicon ?? (host && `https://${host}/favicon.ico`);
   return (
-    <span className={cn("relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border bg-card text-sm font-medium text-muted-foreground", className)}>
+    <span className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border bg-card font-medium text-muted-foreground">
       {logo ? (
         <svg viewBox="0 0 24 24" aria-hidden className="size-4" fill={logo.color}>
           <path d={logo.path} />
         </svg>
       ) : (
         <>
-          {plugin.name[0]}
-          {host && <img src={`https://${host}/favicon.ico`} alt="" className="absolute inset-1.5 size-5 rounded-sm bg-card" onError={(e) => e.currentTarget.remove()} />}
+          {name[0]?.toUpperCase()}
+          {icon && <img src={icon} alt="" className="absolute inset-0 m-auto size-4 rounded-sm bg-card" onError={(e) => e.currentTarget.remove()} />}
         </>
       )}
     </span>
   );
 }
+
+/** A platform's tile, by the site it names (Mastodon's is joinmastodon.org) or else the one it runs on. */
+export const PlatformMark = ({ plugin }: { plugin: CatalogPlugin }) => (
+  <SiteMark host={(plugin.site && URL.parse(plugin.site)?.host) || siteOf(plugin)} name={plugin.name} />
+);
+
+/** A list of rows in one bordered card. */
+export const Card = ({ children, className }: { children: ReactNode; className?: string }) => (
+  <ul className={cn("divide-y overflow-hidden rounded-xl border bg-card", className)}>{children}</ul>
+);
 
 export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-b-2 bg-card px-1 font-sans text-muted-foreground text-xs">{children}</kbd>;

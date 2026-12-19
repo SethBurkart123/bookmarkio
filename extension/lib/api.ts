@@ -52,11 +52,8 @@ export async function lookup(url: string) {
 }
 
 /** Asks for the backend's origin when it is not one the manifest already reaches (a remote backend). Must run in a click. */
-export async function reach(server: string) {
-  if (isLocal(server)) return true;
-  const origin = `${new URL(server).origin}/*`;
-  return (await browser.permissions.contains({ origins: [origin] })) || browser.permissions.request({ origins: [origin] });
-}
+export const reach = async (server: string) =>
+  isLocal(server) || browser.permissions.request({ origins: [`${new URL(server).origin}/*`] });
 
 /**
  * Pairs this browser with the backend. Without a code it only works for the store build on the same computer;

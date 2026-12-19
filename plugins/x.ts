@@ -741,7 +741,7 @@ export const capture = defineCapture<Meta>({
   ],
   setup(cap) {
     let me: string | undefined;
-    const log = (m: string) => cap.log(m);
+    const { log } = cap;
     const parsed = (tweets: Raw[]) => tweets.flatMap((t) => { try { return item(t, log, "sync") ?? []; } catch { return []; } });
 
     cap.observe('a[data-testid="AppTabBar_Profile_Link"]', (link) => {

@@ -563,20 +563,6 @@ export type Runtime = { hosted: false } | { hosted: true; authenticated: boolean
 /** A browser paired with this backend for capture and saving; its token is stored only as a hash. */
 export interface PairedBrowser { id: string; name: string; pairedAt: string; lastSeenAt?: string }
 
-/** What the extension sends for one thing a capture plugin saw: only saves, unsaves and who is signed in leave the browser. */
-export interface CaptureRecord {
-  id: string;
-  plugin: string;
-  bundle?: string;
-  at: string;
-  who?: { handle: string; name?: string; avatar?: string };
-  kind: "save" | "unsave" | "identify";
-  feed?: string;
-  item?: Item;
-  handoff?: Handoff;
-  externalId?: string;
-}
-
 export interface Api {
   "GET /api/runtime": { out: Runtime };
   /** A 6-digit code that pairs one browser, for ten minutes. */
