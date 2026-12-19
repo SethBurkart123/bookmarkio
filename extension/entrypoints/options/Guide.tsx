@@ -1,46 +1,40 @@
 import { CheckIcon, CopyIcon, ExternalLinkIcon, LoaderCircleIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { allowUserScripts } from "../../lib/actions";
-import { BROWSERS, chromeVersion, detectBrowser, openExtensionDetails, type BrowserId } from "../../lib/browsers";
+import { BROWSERS, detectBrowser, openExtensionDetails, type BrowserId } from "../../lib/browsers";
 import type { UserScripts } from "../../lib/capture";
 import { Button, cn, LINK } from "../../components/ui";
-
-/** Where Developer mode sits, for browsers before the per-extension switch. */
-const DEV_MODE_SPOT: Partial<Record<BrowserId, string>> = { edge: "in the left sidebar" };
 
 /**
  * The one step only the user can take: letting the browser run user scripts for Bookmarkio. Shows the steps for the
  * browser it detects, with a picker in case it guessed wrong. The background notices the change on its next status check.
  */
-export function UserScriptsGuide({ state }: { state: UserScripts }) {
-  const [id, setId] = useState<BrowserId>(detectBrowser);
+export function UserScriptsGuide({ state, picked }: { state: UserScripts; picked?: [BrowserId, (next: BrowserId) => void] }) {
+  const own = useState<BrowserId>(detectBrowser);
+  // Setup shows the picker under its own heading and passes the choice in.
+  const [id, setId] = picked ?? own;
   if (state === "on")
     return (
       <p className="flex animate-rise items-center gap-2 font-medium text-success-foreground">
         <CheckIcon className="size-4" strokeWidth={3} /> User scripts are on
       </p>
     );
-  if (state === "unsupported") return <p className="text-muted-foreground">This browser is too old for user scripts. Update it to capture as you browse.</p>;
+  if (state === "unsupported") return <p className="text-muted-foreground">This browser is too old to capture as you browse. Update it, and saving pages works meanwhile.</p>;
   if (id === "firefox")
     return <Button size="lg" onClick={() => void allowUserScripts()}>Allow user scripts</Button>;
 
-  const name = BROWSERS[id].name;
-  const version = chromeVersion();
-  // Chrome 138 moved user scripts behind a per-extension switch; before that, Developer mode turned them on.
-  const allowSwitch = (version ?? 138) >= 138;
   return (
     <div className="flex flex-col gap-6">
-      <Picker id={id} onPick={setId} />
+      {!picked && <Picker id={id} onPick={setId} />}
       <ol className="flex flex-col gap-6">
-        <Step n={1} title={allowSwitch ? "Open Bookmarkio's details page" : `Open ${name}'s extensions page`}>
+        <Step n={1} title="Open Bookmarkio's details page">
           <div className="mt-3 flex flex-wrap gap-2">
             <Button onClick={() => void openExtensionDetails(id)}>Open <ExternalLinkIcon /></Button>
             <CopyAddress value={`${BROWSERS[id].scheme}://extensions/?id=${browser.runtime.id}`} />
           </div>
         </Step>
-        <Step n={2} title={allowSwitch ? "Turn on Allow user scripts" : "Turn on Developer mode"}>
-          {!allowSwitch && <p>It's {DEV_MODE_SPOT[id] ?? "at the top right"}.</p>}
-          <SwitchPicture label={allowSwitch ? "Allow user scripts" : "Developer mode"} />
+        <Step n={2} title="Turn on this switch">
+          <SwitchPicture label="Allow user scripts" />
         </Step>
       </ol>
       <p className="flex items-center gap-3 text-muted-foreground">
@@ -54,7 +48,7 @@ export function UserScriptsGuide({ state }: { state: UserScripts }) {
 function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
     <li className="flex gap-3">
-      <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted font-medium text-muted-foreground text-xs tabular-nums">{n}</span>
+      <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted font-medium text-muted-foreground text-sm tabular-nums">{n}</span>
       <div className="min-w-0 flex-1 text-muted-foreground">
         <div className="font-medium text-foreground leading-6">{title}</div>
         {children}
@@ -92,7 +86,7 @@ function CopyAddress({ value }: { value: string }) {
   );
 }
 
-function Picker({ id, onPick }: { id: BrowserId; onPick(next: BrowserId): void }) {
+export function Picker({ id, onPick }: { id: BrowserId; onPick(next: BrowserId): void }) {
   const [open, setOpen] = useState(false);
   const name = BROWSERS[id].name;
   return (

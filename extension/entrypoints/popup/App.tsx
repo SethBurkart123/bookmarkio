@@ -1,10 +1,11 @@
 import { ArrowRightIcon, CheckIcon, LinkIcon, LoaderCircleIcon, PauseIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
-import { addInstance, turnOn } from "../../lib/actions";
-import { api, appendHighlight, lookup, parseUrl, save, type Bookmark, type Facets } from "../../lib/api";
-import { pluginForUrl, updateCapture, type CatalogPlugin, type Status } from "../../lib/capture";
+import { turnOn } from "../../lib/actions";
+import { api, appendHighlight, isLocal, lookup, parseUrl, save, type Bookmark, type Facets } from "../../lib/api";
+import { pluginForUrl, updateCapture, type Status } from "../../lib/capture";
 import { useStatus } from "../../lib/use-status";
-import { Button, cn, FIELD, Mark, PlatformMark, say, SiteMark } from "../../components/ui";
+import { Button, cn, FIELD, Mark, say, SiteMark } from "../../components/ui";
+import { connectTitle } from "../options/Connect";
 
 type Tab = Browser.tabs.Tab;
 
@@ -119,16 +120,18 @@ export function App() {
         </button>
       </header>
 
-      {problem ? (
+      {status && problem ? (
         problem === "unpaired" ? (
           <div className="flex items-center gap-3 p-4">
             <p className="flex-1">Pair this browser with Bookmarkio to start saving.</p>
             <Button onClick={() => openSettings("#welcome")}>Pair</Button>
           </div>
         ) : (
-          <p className="flex items-center gap-3 p-4">
-            <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" /> Waiting for Bookmarkio to open
-          </p>
+          <div className="flex items-center gap-3 p-4">
+            {isLocal(status.server) && <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" />}
+            <p className="flex-1">{connectTitle(status)}</p>
+            {!isLocal(status.server) && <Button variant="secondary" onClick={() => openSettings()}>Settings</Button>}
+          </div>
         )
       ) : !tab || !facets ? (
         <div className="h-[251px]" />
@@ -144,7 +147,7 @@ export function App() {
               <>
                 <TagField tags={tags} saved={stored?.tags} draft={draft} facets={facets} setDraft={setDraft} onKey={onTagKey} remove={(t) => edit(setTags)(tags.filter((x) => x !== t))} />
                 {highlight && (
-                  <blockquote className="relative animate-rise border-foreground border-s-[3px] ps-3.5 pe-8">
+                  <blockquote className="relative animate-rise border-foreground/20 border-s-2 ps-3 pe-8">
                     <p className="line-clamp-4 whitespace-pre-line">{highlight}</p>
                     <button type="button" aria-label="Drop highlight" onClick={() => setHighlight("")} className="absolute end-0 -top-1 grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
                       <XIcon className="size-3.5" />
@@ -154,7 +157,7 @@ export function App() {
                 <textarea
                   placeholder="Note"
                   rows={2}
-                  className={cn(FIELD, "resize-none py-2")}
+                  className={cn(FIELD, "max-h-40 min-h-16 resize-none py-2 [field-sizing:content]")}
                   value={note}
                   onChange={(e) => edit(setNote)(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && void submit(e)}
@@ -285,33 +288,28 @@ function PasteLink({ current }: { current?: string }) {
 /** What capture is doing on this site, with the one action that would change it. */
 function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
   const { capture, catalog } = status;
-  const plugin = pluginForUrl(tab.url, catalog, capture);
-  const instance = useInstanceOffer(tab, catalog, !plugin);
+  const plugin = pluginForUrl(tab.url, catalog);
 
   let row: { text: string; action?: { label: string; run(): void } } | undefined;
   if (plugin && capture.on && capture.plugins[plugin.id]?.on) {
     if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Fix", run: () => openSettings("#scripts") } };
-    else if (status.missingSites.includes(plugin.id)) row = { text: `Allow Bookmarkio on ${plugin.name}`, action: { label: "Allow", run: () => void turnOn(plugin, capture) } };
+    else if (status.missingSites.includes(plugin.id)) row = { text: `Allow Bookmarkio on ${plugin.name}`, action: { label: "Allow", run: () => void turnOn(plugin) } };
     else if (capture.paused) row = { text: "Capture is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
     else if (status.running.includes(plugin.id)) row = { text: `Backing up ${plugin.name}` };
     else row = { text: `Reload to start backing up ${plugin.name}`, action: { label: "Reload", run: () => void browser.tabs.reload(tab.id!) } };
   } else if (plugin) {
     const text = `Back up ${plugin.name} as you browse`;
     row = status.setupDone || capture.on
-      ? { text, action: { label: "Turn on", run: () => void turnOn(plugin, capture).then((ok) => ok && status.userScripts !== "on" && openSettings("#scripts")) } }
+      ? { text, action: { label: "Turn on", run: () => void turnOn(plugin).then((ok) => ok && status.userScripts !== "on" && openSettings("#scripts")) } }
       : { text, action: { label: "Set up", run: () => openSettings("#welcome") } };
-  } else if (instance) {
-    row = { text: `Back up ${instance.plugin.name} on ${hostOf(instance.origin)}`, action: { label: "Add", run: () => void addInstance(instance.plugin, instance.origin) } };
   }
 
   const waiting = capture.on && status.queued > 0;
   if (!row && !waiting) return null;
-  const shown = plugin ?? instance?.plugin;
   return (
     <footer className="flex flex-col gap-2 border-t bg-muted px-4 py-3">
       {row && (
         <div className="flex items-center gap-3">
-          {shown && <PlatformMark plugin={shown} />}
           <span className="min-w-0 flex-1">{row.text}</span>
           {row.action ? (
             <Button size="sm" variant="secondary" onClick={row.action.run}>{row.action.label}</Button>
@@ -329,29 +327,4 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
       )}
     </footer>
   );
-}
-
-/** On a page a self-hosted platform's detect selectors match (a Mastodon server, say), offer to capture there. */
-function useInstanceOffer(tab: Tab, catalog: CatalogPlugin[], look: boolean) {
-  const [offer, setOffer] = useState<{ plugin: CatalogPlugin; origin: string }>();
-  useEffect(() => {
-    const candidates = catalog.filter((p) => p.instances?.detect?.length);
-    if (!look || !tab.id || !tab.url?.startsWith("https:") || !candidates.length) return;
-    void browser.scripting
-      .executeScript({
-        target: { tabId: tab.id },
-        args: [candidates.map((p) => p.instances!.detect!)],
-        func: (lists: { selector: string; attr?: string; startsWith?: string }[][]) =>
-          lists.map((detect) => detect.some((d) => {
-            const el = document.querySelector(d.selector);
-            const value = el && (d.attr ? el.getAttribute(d.attr) ?? "" : el.textContent ?? "");
-            return value !== null && (!d.startsWith || value.startsWith(d.startsWith));
-          })),
-      })
-      .then(([r]) => {
-        const hit = (r?.result as boolean[] | undefined)?.indexOf(true) ?? -1;
-        if (hit >= 0) setOffer({ plugin: candidates[hit]!, origin: new URL(tab.url!).origin });
-      }, () => {});
-  }, [tab.id, tab.url, catalog.length, look]);
-  return offer;
 }

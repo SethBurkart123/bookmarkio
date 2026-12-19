@@ -103,7 +103,7 @@ const Item = z.object({
 const Handoff = z.object({ handoff: z.literal(true), url: Text(8000), title: Text(2000).optional(), savedAt: Text(64).optional() });
 const Who = z.object({ handle: Text(300).min(1), name: Text(300).optional(), avatar: Text(4000).optional() });
 const RecordSchema = z.object({
-  id: Text(100).min(8), plugin: Text(80).regex(/^[a-z0-9-]+$/), bundle: Text(80).optional(), at: Text(64), who: Who.optional(),
+  id: Text(100).min(8), plugin: Text(80).regex(/^[a-z0-9-]+$/), at: Text(64), who: Who.optional(),
   kind: z.enum(["save", "unsave", "identify"]), feed: Text(80).optional(),
   item: Item.optional(), handoff: Handoff.optional(), externalId: Text(500).optional(),
 });
@@ -119,9 +119,8 @@ function accountFor(plugin: Plugin<any>, spec: CaptureSpec<any>, who?: z.infer<t
   const known = accounts.find((a) => norm(a.identity?.handle) === norm(who.handle));
   if (known) return { account: known };
   // An account signed in on this computer but never synced has no identity yet: the first handle seen is its.
-  const unnamed = accounts.filter((a) => !a.identity?.handle && a.capture !== "only");
   const identity = { name: who.name ?? who.handle, handle: who.handle, avatar: who.avatar };
-  if (unnamed.length === 1 && accounts.length === 1) return { account: store.updateAccount(unnamed[0]!.id, { identity }) };
+  if (accounts.length === 1 && !accounts[0]!.identity?.handle) return { account: store.updateAccount(accounts[0]!.id, { identity }) };
   // Turning the platform on in the browser was the opt-in, so a sign-in with no account here gets a capture-only one.
   let id = plugin.id;
   for (let n = 2; store.account(id); n++) id = `${plugin.id}-${n}`;
@@ -241,14 +240,17 @@ export function routes(app: Hono, deps: Deps) {
   /** What to register: each plugin with a capture export, its sites, feeds and the version of its bundle. */
   app.get("/api/capture/scripts", async (c) => {
     requireBrowser(c);
-    const plugins = await capturePlugins();
-    return c.json({
-      plugins: plugins.map(({ plugin, capture, hash }) => ({
-        id: plugin.id, name: plugin.name, site: plugin.site, hash, runtime: CAPTURE_RUNTIME,
-        matches: capture.matches ?? [], globs: capture.globs, instances: capture.instances,
-        feeds: capture.feeds, backfill: capture.backfill,
-      })),
-    });
+    const plugins = [];
+    for (const { plugin, capture, file, hash } of await capturePlugins()) {
+      // The hash is the built code's, so a change to the SDK or a helper the plugin imports reaches browsers too.
+      const code = await buildCapture(file, hash).catch((e) => void console.warn(`${plugin.name} capture did not build:`, e));
+      if (!code) continue;
+      plugins.push({
+        id: plugin.id, name: plugin.name, site: plugin.site, hash: String(Bun.hash(code)), runtime: CAPTURE_RUNTIME,
+        matches: capture.matches, feeds: capture.feeds, backfill: capture.backfill,
+      });
+    }
+    return c.json({ plugins });
   });
 
   app.get("/api/capture/scripts/:id", async (c) => {

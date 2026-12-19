@@ -29,13 +29,15 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
 
         <Card>
           <Row title="Back up what you save as you browse">
+            {capture.on && (
+              <Button size="sm" variant="secondary" onClick={() => void updateCapture((c) => ({ ...c, paused: !c.paused }))}>
+                {capture.paused ? "Resume" : "Pause"}
+              </Button>
+            )}
             <Switch label="Back up what you save as you browse" checked={capture.on} onChange={(on) => void updateCapture((c) => ({ ...c, on }))} />
           </Row>
           {capture.on && (
             <>
-              <Row title="Pause">
-                <Switch label="Pause" checked={capture.paused} onChange={(paused) => void updateCapture((c) => ({ ...c, paused }))} />
-              </Row>
               {status.userScripts !== "on" && (
                 <li id="scripts" className="animate-rise bg-muted p-4">
                   <UserScriptsGuide state={status.userScripts} />

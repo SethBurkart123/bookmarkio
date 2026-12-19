@@ -4,28 +4,24 @@
  * says is only as trustworthy as the page. Sightings stay here, in page memory; only saves, unsaves and who is signed in
  * go to the background, which checks and queues them.
  */
+import type { ResponseRule } from "../../src/capture/types";
 import type { CaptureRecord, Who } from "../lib/capture";
 
 declare const __bookmarkioPlugin: string;
-declare const __bookmarkioBundle: string;
 
 type Item = NonNullable<CaptureRecord["item"]>;
-type Spec = {
-  responses: { id: string; path: string; host?: string; method?: string[]; requestBody?: true }[];
-  setup(cap: unknown): void;
-};
+type Spec = { responses: ResponseRule[]; setup(cap: unknown): void };
 
 export default defineUnlistedScript(() => {
   const plugin = __bookmarkioPlugin;
-  const bundle = __bookmarkioBundle;
   const runtime = (globalThis as { chrome?: typeof browser }).chrome?.runtime ?? (globalThis as { browser?: typeof browser }).browser?.runtime;
   const debug = (m: string) => console.debug(`[Bookmarkio ${plugin}] ${m}`);
 
-  // randomUUID needs a secure context; a plain-http self-hosted instance has none.
+  // randomUUID needs a secure context, and a plugin may match plain-http pages ("*://…").
   const uuid = () => crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-  function send(record: Omit<CaptureRecord, "id" | "plugin" | "bundle" | "at" | "who">) {
-    const full: CaptureRecord = { ...record, id: uuid(), plugin, bundle, at: stamp(), who };
+  function send(record: Omit<CaptureRecord, "id" | "plugin" | "at" | "who">) {
+    const full: CaptureRecord = { ...record, id: uuid(), plugin, at: stamp(), who };
     try {
       void runtime?.sendMessage({ type: "record", record: full })?.catch?.((e: unknown) => debug(`not sent: ${e}`));
     } catch (e) {

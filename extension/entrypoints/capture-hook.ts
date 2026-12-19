@@ -4,6 +4,8 @@
  * plugin's extractor in its own user-script world. Nothing here can reach the extension or the network, and the page's own
  * requests come back untouched: the hook never awaits before returning and every path is wrapped in try/catch.
  */
+import type { ResponseRule } from "../../src/capture/types";
+
 export default defineUnlistedScript(() => {
   const MAX_BODY = 8 * 1024 * 1024;
   type Rule = { plugin: string; id: string; path: RegExp; host?: RegExp; methods: Set<string>; requestBody: boolean };
@@ -13,10 +15,7 @@ export default defineUnlistedScript(() => {
   // Each plugin's runtime announces its rules; the hook answers "bookmarkio:hook" so a runtime that ran first announces again.
   document.addEventListener("bookmarkio:announce", (e) => {
     try {
-      const { plugin, responses } = JSON.parse(String((e as CustomEvent).detail)) as {
-        plugin: string;
-        responses: { id: string; path: string; host?: string; method?: string[]; requestBody?: boolean }[];
-      };
+      const { plugin, responses } = JSON.parse(String((e as CustomEvent).detail)) as { plugin: string; responses: ResponseRule[] };
       if (plugins.has(plugin)) return;
       plugins.add(plugin);
       for (const r of responses)

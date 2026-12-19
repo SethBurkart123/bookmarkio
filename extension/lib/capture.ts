@@ -1,11 +1,10 @@
+import type { Feed } from "../../src/contracts";
 import { chromeVersion } from "./browsers";
 
 /** Capture state shared by the background, the popup and the settings page. All of it lives in storage.local. */
 
 /** The capture API version this build's runtime implements; a bundle built for a newer one waits for an extension update. */
-export const RUNTIME = 1;
-
-export interface Feed { id: string; name: string; icon?: string }
+export { CAPTURE_RUNTIME as RUNTIME } from "../../src/capture/types";
 
 /** One plugin the backend can capture, as GET /api/capture/scripts lists it. */
 export interface CatalogPlugin {
@@ -16,8 +15,6 @@ export interface CatalogPlugin {
   hash: string;
   runtime: number;
   matches: string[];
-  globs?: string[];
-  instances?: { detect?: { selector: string; attr?: string; startsWith?: string }[] };
   feeds: Feed[];
   backfill?: { feed: string; url: string; hint?: string }[];
 }
@@ -27,7 +24,7 @@ export interface CaptureSettings {
   on: boolean;
   /** Stops sending without unregistering anything. */
   paused: boolean;
-  plugins: Record<string, { on: boolean; instances?: string[] }>;
+  plugins: Record<string, { on: boolean }>;
 }
 
 export interface Who { handle: string; name?: string; avatar?: string }
@@ -35,7 +32,6 @@ export interface Who { handle: string; name?: string; avatar?: string }
 export interface CaptureRecord {
   id: string;
   plugin: string;
-  bundle?: string;
   at: string;
   who?: Who;
   kind: "save" | "unsave" | "identify";
@@ -94,8 +90,8 @@ export async function catalog(): Promise<CatalogPlugin[]> {
 }
 
 /**
- * Whether user scripts can run. Chrome 138+ needs the extension's "Allow user scripts" switch, older Chrome needs Developer mode;
- * either way the namespace throws until then. Firefox grants it as an optional permission.
+ * Whether user scripts can run. Chrome 138+ needs the extension's "Allow user scripts" switch, and the namespace throws
+ * until then; capture needs 138's per-plugin worlds, so older Chromium is only the saver. Firefox grants it as an optional permission.
  */
 export async function userScriptsState(): Promise<UserScripts> {
   if (import.meta.env.FIREFOX) {
@@ -103,17 +99,15 @@ export async function userScriptsState(): Promise<UserScripts> {
     if (!granted) return "off";
   }
   try {
-    // Chrome hides the namespace until the switch is on, so a missing one is "off" there too; only very old Chrome lacks it.
-    if (!browser.userScripts) return (chromeVersion() ?? 120) < 120 ? "unsupported" : "off";
+    if (!import.meta.env.FIREFOX && (chromeVersion() ?? 138) < 138) return "unsupported";
+    // Chrome hides the namespace until the switch is on.
+    if (!browser.userScripts) return "off";
     await browser.userScripts.getScripts();
     return "on";
   } catch {
     return "off";
   }
 }
-
-/** The sites a plugin runs on: its own match patterns and every self-hosted instance the user added. */
-export const sitesOf = (p: CatalogPlugin, settings: CaptureSettings) => [...p.matches, ...(settings.plugins[p.id]?.instances ?? []).map((origin) => `${origin}/*`)];
 
 /** Host permission patterns can't carry a path, so "https://x.com/i/*" asks for "https://x.com/*". */
 export const originsOf = (patterns: string[]) => [...new Set(patterns.map((m) => m.replace(/^([^:]+:\/\/[^/]+)\/.*$/, "$1/*")))];
@@ -128,10 +122,6 @@ function patternRegExp(pattern: string) {
   return new RegExp(`^${schemePart}://${hostPart}(:\\d+)?${pathPart}$`);
 }
 
-const globRegExp = (glob: string) => new RegExp(`^${glob.split("*").map((s) => esc(s).replace(/\\\?/g, ".")).join(".*")}$`);
-
-/** Whether a page URL is one this plugin captures on, the way the browser decides where to inject it. */
-export function pluginForUrl(url: string | undefined, plugins: CatalogPlugin[], settings: CaptureSettings) {
-  if (!url || !/^https?:/.test(url)) return;
-  return plugins.find((p) => sitesOf(p, settings).some((m) => patternRegExp(m).test(url)) && (!p.globs?.length || p.globs.some((g) => globRegExp(g).test(url))));
-}
+/** The plugin that captures on a page URL, the way the browser decides where to inject it. */
+export const pluginForUrl = (url: string | undefined, plugins: CatalogPlugin[]) =>
+  url && /^https?:/.test(url) ? plugins.find((p) => p.matches.some((m) => patternRegExp(m).test(url))) : undefined;

@@ -100,7 +100,7 @@ export const Card = ({ children, className }: { children: ReactNode; className?:
 );
 
 export function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-b-2 bg-card px-1 font-sans text-muted-foreground text-xs">{children}</kbd>;
+  return <kbd className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-b-2 bg-card px-1.5 font-sans text-muted-foreground text-sm">{children}</kbd>;
 }
 
 /** "Bookmarks, Likes and Reposts". */

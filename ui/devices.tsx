@@ -319,7 +319,7 @@ function Browsers() {
   const [code, setCode] = useState<{ code: string; expiresAt: string }>();
   const [listen, setListen] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
-  const load = () => api("GET /api/capture/browsers").then(setList, fail);
+  const load = () => api("GET /api/capture/browsers").then((next) => (setList(next), next), fail);
   const showListen = (r: { listen: string | null }) => (setListen(r.listen), setDraft(r.listen ?? ""));
   useEffect(() => {
     void load();
@@ -331,7 +331,7 @@ function Browsers() {
     const before = list.length;
     const timer = setInterval(() => {
       if (Date.parse(code.expiresAt) < Date.now()) setCode(undefined);
-      void api("GET /api/capture/browsers").then((next) => (setList(next), next.length > before && setCode(undefined)), fail);
+      void load().then((next) => next && next.length > before && setCode(undefined));
     }, 2000);
     return () => clearInterval(timer);
   }, [code]);

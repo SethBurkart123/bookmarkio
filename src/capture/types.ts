@@ -47,11 +47,7 @@ export interface CaptureApi<Meta = Record<string, unknown>> {
 
 export interface CaptureSpec<Meta = Record<string, unknown>> {
   /** Chrome match patterns: "https://x.com/*", "https://*.reddit.com/*", or "*://*\/*" for any site. */
-  matches?: string[];
-  /** Globs on top of matches, for what match patterns can't say, e.g. "https://*.google.*\/maps/*". */
-  globs?: string[];
-  /** Self-hosted platforms: also run on each origin the user adds. */
-  instances?: { detect?: { selector: string; attr?: string; startsWith?: string }[] };
+  matches: string[];
   /** Feeds a save can go into. */
   feeds: Feed[];
   /** The responses the hook hands to this extractor, tested before any body is read. */
@@ -73,8 +69,8 @@ export function validateCapture(spec: unknown, plugin: string): asserts spec is 
   const fail = (why: string) => { throw new Error(`${plugin} capture: ${why}`); };
   if (!s || typeof s !== "object") fail("not an object");
   if (typeof s.setup !== "function") fail("setup must be a function");
-  if (!s.matches?.length && !s.instances) fail("needs matches or instances");
-  for (const m of s.matches ?? []) if (typeof m !== "string" || !/^(\*|https?):\/\/[^/]+\/.*$/.test(m)) fail(`bad match pattern ${m}`);
+  if (!Array.isArray(s.matches) || !s.matches.length) fail("needs matches");
+  for (const m of s.matches) if (typeof m !== "string" || !/^(\*|https?):\/\/[^/]+\/.*$/.test(m)) fail(`bad match pattern ${m}`);
   if (!Array.isArray(s.feeds) || !s.feeds.length || !s.feeds.every((f) => typeof f?.id === "string" && typeof f.name === "string")) fail("feeds must name at least one feed");
   if (!Array.isArray(s.responses)) fail("responses must be a list");
   for (const r of s.responses) {

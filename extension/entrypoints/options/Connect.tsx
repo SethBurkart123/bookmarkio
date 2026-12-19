@@ -15,6 +15,8 @@ export const connectTitle = ({ connection, server }: Status) =>
       ? "Enter the pairing code"
       : isLocal(server) ? "Waiting for Bookmarkio to open" : `Can't reach Bookmarkio ${where(server)}`;
 
+export const PAIR_HINT = "In Bookmarkio, open Settings, then Devices, and choose Pair a browser.";
+
 /**
  * Where this browser saves to, and the one thing to do when it can't: open the app, or enter the pairing code.
  * Untitled where the page's own heading already says which (setup).
@@ -23,6 +25,8 @@ export function Connect({ status, onConnected, titled = true }: { status: Status
   const [editing, setEditing] = useState(false);
   const local = isLocal(status.server);
   const title = titled ? connectTitle(status) : undefined;
+  // Below a line with an icon, the link lines up with that line's text: past the 24px icon and the 12px gap.
+  const indent = status.connection === "down" || (status.connection === "ok" && !!title);
 
   return (
     <div className="flex flex-col gap-4">
@@ -30,7 +34,7 @@ export function Connect({ status, onConnected, titled = true }: { status: Status
         title && <Line icon={<CheckIcon className="text-success" strokeWidth={3} />} title={title} />
       ) : status.connection === "unpaired" ? (
         <Line title={title}>
-          In Bookmarkio, open Settings, then Devices, and choose Pair a browser.
+          {titled && PAIR_HINT}
           <CodeEntry onPaired={onConnected} />
         </Line>
       ) : (
@@ -38,13 +42,15 @@ export function Connect({ status, onConnected, titled = true }: { status: Status
           {local ? "This connects as soon as the app is running." : "Check that it's running there."}
         </Line>
       )}
-      {editing ? (
-        <Address server={status.server} onDone={() => setEditing(false)} />
-      ) : (
-        <button onClick={() => setEditing(true)} className={cn(LINK, "self-start text-sm")}>
-          {local ? "Bookmarkio is on another computer?" : "Change address"}
-        </button>
-      )}
+      <div className={cn(indent && "ps-9")}>
+        {editing ? (
+          <Address server={status.server} onDone={() => setEditing(false)} />
+        ) : (
+          <button onClick={() => setEditing(true)} className={cn(LINK, "text-sm")}>
+            {local ? "Bookmarkio is on another computer?" : "Change address"}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

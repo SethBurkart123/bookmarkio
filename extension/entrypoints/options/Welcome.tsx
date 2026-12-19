@@ -3,8 +3,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import { updateCapture, type Status } from "../../lib/capture";
 import { useStatus } from "../../lib/use-status";
 import { Button, Card, cn, Kbd, listOf, Mark } from "../../components/ui";
-import { Connect, connectTitle } from "./Connect";
-import { UserScriptsGuide } from "./Guide";
+import { detectBrowser, type BrowserId } from "../../lib/browsers";
+import { Connect, connectTitle, PAIR_HINT } from "./Connect";
+import { Picker, UserScriptsGuide } from "./Guide";
 import { Platforms } from "./Platforms";
 
 type Step = "connect" | "choose" | "platforms" | "scripts" | "done";
@@ -14,9 +15,12 @@ export function Welcome({ onExit }: { onExit(): void }) {
   const [status, reload] = useStatus(1000);
   const [step, setStep] = useState<Step>("connect");
   const [capture, setCapture] = useState<boolean>();
+  const picked = useState<BrowserId>(detectBrowser);
   if (!status) return null;
 
-  const steps: Step[] = capture === false ? ["connect", "choose", "done"] : ["connect", "choose", "platforms", "scripts", "done"];
+  // With no plugin that can capture, setup is only connecting.
+  const capturable = status.catalog.length > 0;
+  const steps: Step[] = !capturable ? ["connect", "done"] : capture === false ? ["connect", "choose", "done"] : ["connect", "choose", "platforms", "scripts", "done"];
   const index = steps.indexOf(step);
   const next = () => setStep(steps[index + 1]!);
   const names = status.catalog.length > 3
@@ -42,14 +46,21 @@ export function Welcome({ onExit }: { onExit(): void }) {
         </div>
 
         {step === "connect" && (
-          <Page title={connectTitle(status)}>
+          <Page title={connectTitle(status)} lead={status.connection === "unpaired" ? PAIR_HINT : undefined}>
             <Connect status={status} onConnected={reload} titled={false} />
-            <Footer><Button size="lg" disabled={status.connection !== "ok"} onClick={next}>Continue</Button></Footer>
+            <Footer>
+              <Button size="lg" disabled={status.connection !== "ok"} onClick={async () => {
+                if (!capturable) await browser.storage.local.set({ setupDone: true });
+                next();
+              }}>
+                Continue
+              </Button>
+            </Footer>
           </Page>
         )}
 
         {step === "choose" && (
-          <Page title="Back up what you save as you browse?" lead={`What you save on ${names || "supported sites"} goes to Bookmarkio as you save it. Nothing else leaves your browser.`}>
+          <Page title="Back up what you save as you browse?" lead={`What you save on ${names} goes to Bookmarkio as you save it. Nothing else leaves your browser.`}>
             <div className="grid gap-3">
               <Choice selected={capture === true} onClick={() => setCapture(true)}>Yes, back up what I save</Choice>
               <Choice selected={capture === false} onClick={() => setCapture(false)}>No, only save pages and links</Choice>
@@ -74,8 +85,8 @@ export function Welcome({ onExit }: { onExit(): void }) {
         )}
 
         {step === "scripts" && (
-          <Page title="Allow user scripts">
-            <UserScriptsGuide state={status.userScripts} />
+          <Page title="Allow user scripts" lead={status.userScripts === "off" && picked[0] !== "firefox" && <Picker id={picked[0]} onPick={picked[1]} />}>
+            <UserScriptsGuide state={status.userScripts} picked={picked} />
             <Footer>
               <Button size="lg" variant={status.userScripts === "on" ? "primary" : "ghost"} className={cn(status.userScripts !== "on" && "-me-4")} onClick={async () => {
                 await browser.storage.local.set({ setupDone: true });
@@ -87,18 +98,18 @@ export function Welcome({ onExit }: { onExit(): void }) {
           </Page>
         )}
 
-        {step === "done" && <Done status={status} capture={!!capture} onScripts={() => setStep("scripts")} onExit={onExit} />}
+        {step === "done" && <Done status={status} capture={capturable && !!capture} onScripts={() => setStep("scripts")} onExit={onExit} />}
       </div>
     </div>
   );
 }
 
-function Page({ title, lead, children }: { title: string; lead?: string; children: ReactNode }) {
+function Page({ title, lead, children }: { title: string; lead?: ReactNode; children: ReactNode }) {
   return (
     <section key={title} className="flex animate-rise flex-col gap-6">
       <header className="flex flex-col gap-2">
         <h1 className="font-semibold text-xl">{title}</h1>
-        {lead && <p className="text-muted-foreground">{lead}</p>}
+        {lead && <div className="text-muted-foreground">{lead}</div>}
       </header>
       {children}
     </section>

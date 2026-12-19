@@ -1,6 +1,6 @@
 import { address, api, ApiError, appendHighlight, pair, request, save, token } from "../lib/api";
 import {
-  captureSettings, catalog, originsOf, RUNTIME, sitesOf, userScriptsState,
+  captureSettings, catalog, originsOf, RUNTIME, userScriptsState,
   type CaptureRecord, type CatalogPlugin, type Connection, type Request, type Status, type Who,
 } from "../lib/capture";
 import { BROWSERS, detectBrowser } from "../lib/browsers";
@@ -108,7 +108,7 @@ export default defineBackground(() => {
       for (const p of plugins) {
         if (!settings.plugins[p.id]?.on) continue;
         if (p.runtime > RUNTIME) outdated.push(p.id);
-        else if (!(await browser.permissions.contains({ origins: originsOf(sitesOf(p, settings)) }))) missing.push(p.id);
+        else if (!(await browser.permissions.contains({ origins: originsOf(p.matches) }))) missing.push(p.id);
         else wanted.push(p);
       }
     missingSites = missing;
@@ -118,19 +118,14 @@ export default defineBackground(() => {
     for (const p of wanted) {
       const code = await bundleFor(p).catch(() => undefined);
       if (!code) continue;
-      try {
-        await browser.userScripts.configureWorld({ worldId: p.id, messaging: true });
-      } catch {
-        await browser.userScripts.configureWorld({ messaging: true }); // no per-world settings (Chrome before 133)
-      }
+      await browser.userScripts.configureWorld({ worldId: p.id, messaging: true });
       scripts.push({
         id: `plugin-${p.id}`,
-        matches: sitesOf(p, settings),
-        includeGlobs: p.globs,
+        matches: p.matches,
         runAt: "document_start",
         world: "USER_SCRIPT",
         worldId: p.id,
-        js: [{ code: `var __bookmarkioPlugin = ${JSON.stringify(p.id)}, __bookmarkioBundle = ${JSON.stringify(p.hash)};` }, { file: "capture-runtime.js" }, { code }],
+        js: [{ code: `var __bookmarkioPlugin = ${JSON.stringify(p.id)};` }, { file: "capture-runtime.js" }, { code }],
       });
     }
     if (scripts.length)
@@ -143,16 +138,12 @@ export default defineBackground(() => {
       });
 
     // The bundle hashes, not the code, say whether a plugin changed: two builds can have the same length.
-    const signature = JSON.stringify([scripts.map((s) => [s.id, s.matches, s.includeGlobs]), wanted.map((p) => [p.id, p.hash])]);
+    const signature = JSON.stringify([scripts.map((s) => [s.id, s.matches]), wanted.map((p) => [p.id, p.hash])]);
     const existing = await browser.userScripts.getScripts();
     const { registered } = await browser.storage.session.get("registered").catch(() => ({ registered: undefined }));
     if (registered !== signature || existing.length !== scripts.length) {
       if (existing.length) await browser.userScripts.unregister();
-      if (scripts.length)
-        await browser.userScripts.register(scripts).catch(() =>
-          // Without worldId support every plugin shares the one user-script world; the hook still names each plugin.
-          browser.userScripts.register(scripts.map(({ worldId: _, ...s }) => s)),
-        );
+      if (scripts.length) await browser.userScripts.register(scripts);
       await browser.storage.session.set({ registered: signature }).catch(() => {});
     }
     running = wanted.map((p) => p.id).filter((id) => scripts.some((s) => s.id === `plugin-${id}`));
@@ -214,9 +205,10 @@ export default defineBackground(() => {
     const settings = await captureSettings();
     if (!settings.on || settings.paused || !settings.plugins[record.plugin]?.on) return;
     if (JSON.stringify(record).length > MAX_RECORD) return;
-    const { who: known = {} } = (await browser.storage.local.get("who")) as { who?: Record<string, Who> };
-    if (record.kind === "identify" && record.who) await browser.storage.local.set({ who: { ...known, [record.plugin]: record.who } });
-    const stamped = { ...record, who: record.who ?? known[record.plugin], queuedAt: Date.now() };
+    // Per plugin, so two plugins identifying at once can't overwrite each other.
+    const key = `who:${record.plugin}`;
+    if (record.kind === "identify" && record.who) await browser.storage.local.set({ [key]: record.who });
+    const stamped = { ...record, who: record.who ?? ((await browser.storage.local.get(key))[key] as Who | undefined), queuedAt: Date.now() };
     await withQueue((q) => [[...q, stamped], undefined]);
     alarm("flush", 1); // retries while anything waits, until the queue is empty
     clearTimeout(timer);
