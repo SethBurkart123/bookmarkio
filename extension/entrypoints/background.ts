@@ -72,15 +72,17 @@ export default defineBackground(() => {
   let missingSites: string[] = [];
   let needsUpdate: string[] = [];
 
-  /** The plugin's browser bundle, from the cache while its hash still matches. */
-  async function bundleFor(p: CatalogPlugin): Promise<string | undefined> {
+  type Bundle = { hash: string; code: string };
+
+  /** The plugin's browser bundle: the cached one while its hash matches, or when the new one can't be fetched. */
+  async function bundleFor(p: CatalogPlugin): Promise<Bundle | undefined> {
     const key = `bundle:${p.id}`;
-    const cached = (await browser.storage.local.get(key))[key] as { hash: string; code: string } | undefined;
-    if (cached?.hash === p.hash) return cached.code;
+    const cached = (await browser.storage.local.get(key))[key] as Bundle | undefined;
+    if (cached?.hash === p.hash) return cached;
     const code = await request(`/api/capture/scripts/${p.id}`).then((r) => r.text(), () => undefined);
-    if (!code) return cached?.code;
+    if (!code) return cached;
     await browser.storage.local.set({ [key]: { hash: p.hash, code } });
-    return code;
+    return { hash: p.hash, code };
   }
 
   let registering: Promise<void> = Promise.resolve();
@@ -112,9 +114,11 @@ export default defineBackground(() => {
     needsUpdate = outdated;
 
     const scripts: Browser.userScripts.RegisteredUserScript[] = [];
+    const hashes: string[][] = [];
     for (const p of wanted) {
-      const code = await bundleFor(p).catch(() => undefined);
-      if (!code) continue;
+      const bundle = await bundleFor(p).catch(() => undefined);
+      if (!bundle) continue;
+      hashes.push([p.id, bundle.hash]);
       await browser.userScripts.configureWorld({ worldId: p.id, messaging: true });
       scripts.push({
         id: `plugin-${p.id}`,
@@ -122,7 +126,7 @@ export default defineBackground(() => {
         runAt: "document_start",
         world: "USER_SCRIPT",
         worldId: p.id,
-        js: [{ code: `var __bookmarkioPlugin = ${JSON.stringify(p.id)};` }, { file: "capture-runtime.js" }, { code }],
+        js: [{ code: `var __bookmarkioPlugin = ${JSON.stringify(p.id)};` }, { file: "capture-runtime.js" }, { code: bundle.code }],
       });
     }
     if (scripts.length)
@@ -134,8 +138,8 @@ export default defineBackground(() => {
         js: [{ file: "capture-hook.js" }],
       });
 
-    // The bundle hashes, not the code, say whether a plugin changed: two builds can have the same length.
-    const signature = JSON.stringify([scripts.map((s) => [s.id, s.matches]), wanted.map((p) => [p.id, p.hash])]);
+    // The hashes of the bundles registered, so an old one kept after a failed fetch is replaced once the new one arrives.
+    const signature = JSON.stringify([scripts.map((s) => [s.id, s.matches]), hashes]);
     const existing = await browser.userScripts.getScripts();
     const { registered } = await browser.storage.session.get("registered").catch(() => ({ registered: undefined }));
     if (registered !== signature || existing.length !== scripts.length) {

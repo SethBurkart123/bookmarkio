@@ -6,7 +6,7 @@ import { Button, Card, cn, Kbd, listOf, Mark } from "../../components/ui";
 import { detectBrowser, type BrowserId } from "../../lib/browsers";
 import { Connect, connectTitle, PAIR_HINT } from "./Connect";
 import { Picker, UserScriptsGuide } from "./Guide";
-import { Platforms } from "./Platforms";
+import { PlatformRow } from "./Platforms";
 
 type Step = "connect" | "choose" | "platforms" | "scripts" | "done";
 
@@ -79,14 +79,14 @@ export function Welcome({ onExit }: { onExit(): void }) {
 
         {step === "platforms" && (
           <Page title="Which sites?" lead="Your browser asks once for each site.">
-            <Platforms status={status} />
+            <Card>{status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}</Card>
             <Footer><Button size="lg" disabled={!Object.values(status.capture.plugins).some((p) => p.on)} onClick={next}>Continue</Button></Footer>
           </Page>
         )}
 
         {step === "scripts" && (
-          <Page title="Allow user scripts" lead={status.userScripts === "off" && picked[0] !== "firefox" && <Picker id={picked[0]} onPick={picked[1]} />}>
-            <UserScriptsGuide state={status.userScripts} picked={picked} />
+          <Page title="Allow user scripts to start backing up" lead={status.userScripts === "off" && picked[0] !== "firefox" && <Picker id={picked[0]} onPick={picked[1]} />}>
+            <UserScriptsGuide state={status.userScripts} browser={picked[0]} />
             <Footer>
               <Button size="lg" variant={status.userScripts === "on" ? "primary" : "ghost"} className={cn(status.userScripts !== "on" && "-me-4")} onClick={async () => {
                 await browser.storage.local.set({ setupDone: true });

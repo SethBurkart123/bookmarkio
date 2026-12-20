@@ -262,8 +262,8 @@ function PasteLink({ current }: { current?: string }) {
 
   return (
     <form onSubmit={submit} className="border-t p-4">
-      {/* The 6px button sits 6px inside the 12px field. */}
-      <label className={cn(FIELD, "flex h-9 items-center gap-2 pe-1.5")}>
+      {/* The 8px-radius button sits 4px inside the 12px field. */}
+      <label className={cn(FIELD, "flex h-9 items-center gap-2 pe-1")}>
         {state === "saved" ? <CheckIcon className="size-4 shrink-0 animate-pop text-success" strokeWidth={3} /> : <LinkIcon className="size-4 shrink-0 text-muted-foreground" />}
         <input
           ref={input}
@@ -282,7 +282,7 @@ function PasteLink({ current }: { current?: string }) {
           className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
         />
         {valid && (
-          <Button type="submit" size="sm" busy={state === "busy"} aria-label="Save link" className="h-6 animate-pop rounded-md px-1.5">
+          <Button type="submit" size="sm" busy={state === "busy"} aria-label="Save link" className="size-7 animate-pop px-0">
             {state !== "busy" && <ArrowRightIcon />}
           </Button>
         )}
@@ -299,15 +299,16 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
 
   let row: { text: string; action?: { label: string; run(): void } } | undefined;
   if (plugin && capture.on && capture.plugins[plugin.id]?.on) {
-    if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Fix", run: () => openSettings("#scripts") } };
+    if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Allow", run: () => openSettings("#scripts") } };
     else if (status.missingSites.includes(plugin.id)) row = { text: `Allow Bookmarkio on ${plugin.name}`, action: { label: "Allow", run: () => void turnOn(plugin) } };
     else if (capture.paused) row = { text: "Backing up is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
     else if (status.running.includes(plugin.id)) row = { text: `Backing up ${plugin.name}` };
     else if (status.needsUpdate.includes(plugin.id)) row = { text: `Update the extension to back up ${plugin.name}` };
     else row = { text: `Reload to start backing up ${plugin.name}`, action: { label: "Reload", run: () => void browser.tabs.reload(tab.id!) } };
-  } else if (plugin) {
+  } else if (plugin && (capture.on || !status.setupDone)) {
+    // Someone who chose only the saver isn't asked again; the switch in settings is there if they change their mind.
     const text = `Back up ${plugin.name} as you browse`;
-    row = status.setupDone || capture.on
+    row = capture.on
       ? { text, action: { label: "Turn on", run: () => void turnOn(plugin).then((ok) => ok && status.userScripts !== "on" && openSettings("#scripts")) } }
       : { text, action: { label: "Set up", run: () => openSettings("#welcome") } };
   }

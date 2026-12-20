@@ -382,6 +382,22 @@ function extractTimeline(data: Raw | undefined, feedId: string) {
   return data?.user?.result?.timeline?.timeline ?? data?.bookmark_timeline_v2?.timeline;
 }
 
+/** A timeline entry that is one of the list's own tweets: not a cursor, an ad or a module. */
+const listed = (node: Raw | undefined): node is Raw =>
+  !!node && !node.promotedMetadata && !node.promoted_metadata && (node.itemType ?? node.__typename) === "TimelineTweet";
+
+/** The tweets a Bookmarks or Likes timeline lists, skipped the way sync skips them. */
+const listedTweets = (timeline: Raw | undefined): Raw[] =>
+  (timeline?.instructions ?? []).flatMap((i: Raw) => i.entries ?? []).flatMap((e: Raw) => {
+    const node = e.content?.itemContent ?? e.content?.content;
+    if (!listed(node)) return [];
+    try {
+      return unwrap(node.tweet_results?.result) ?? [];
+    } catch {
+      return [];
+    }
+  });
+
 const FEED_OPS: Record<string, string[]> = {
   bookmarks: ["Bookmarks", "BookmarkTimeline"],
   likes: ["Likes", "likesQuery"],
@@ -735,8 +751,8 @@ export const capture = defineCapture<Meta>({
   // The first rule a response matches wins, so the catch-all for sightings comes last.
   responses: [
     { id: "mutation", host: GRAPHQL_HOST, path: `/graphql/[^/]+/(${Object.keys(MUTATIONS).join("|")})$`, method: ["POST"], requestBody: true },
-    { id: "bookmarks", host: GRAPHQL_HOST, path: "/graphql/[^/]+/(Bookmarks|BookmarkTimeline)$" },
-    { id: "likes", host: GRAPHQL_HOST, path: "/graphql/[^/]+/(Likes|likesQuery)$" },
+    { id: "bookmarks", host: GRAPHQL_HOST, path: `/graphql/[^/]+/(${FEED_OPS.bookmarks!.join("|")})$` },
+    { id: "likes", host: GRAPHQL_HOST, path: `/graphql/[^/]+/(${FEED_OPS.likes!.join("|")})$` },
     { id: "graphql", host: GRAPHQL_HOST, path: "/graphql/[^/]+/\\w+$" },
   ],
   setup(cap) {
@@ -766,13 +782,13 @@ export const capture = defineCapture<Meta>({
 
     cap.onResponse("bookmarks", (res) => {
       if (res.status !== 200) return;
-      for (const saved of parsed(tweetsIn(extractTimeline((res.json() as Raw)?.data, "bookmarks")))) cap.save("bookmarks", saved);
+      for (const saved of parsed(listedTweets(extractTimeline((res.json() as Raw)?.data, "bookmarks")))) cap.save("bookmarks", saved);
     });
 
     // Only your own Likes tab lists your likes; anyone else's is a sighting.
     cap.onResponse("likes", (res) => {
       if (res.status !== 200) return;
-      const items = parsed(tweetsIn(extractTimeline((res.json() as Raw)?.data, "likes")));
+      const items = parsed(listedTweets(extractTimeline((res.json() as Raw)?.data, "likes")));
       const own = me && location.pathname.toLowerCase() === `/${me}/likes`;
       for (const it of items) own ? cap.save("likes", it) : cap.seen(it);
     });
@@ -993,7 +1009,7 @@ export default definePlugin<Meta>({
             entries++;
             const node = c?.itemContent ?? c?.content;
             const itemType = node?.itemType ?? node?.__typename;
-            if (!node || node.promotedMetadata || node.promoted_metadata || itemType !== "TimelineTweet") {
+            if (!listed(node)) {
               log("Skipped X timeline entry: " + (itemType ?? c?.entryType ?? c?.__typename));
               continue;
             }

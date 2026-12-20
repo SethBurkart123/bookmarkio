@@ -242,7 +242,7 @@ export function routes(app: Hono, deps: Deps) {
     requireBrowser(c);
     const plugins = [];
     for (const { plugin, capture, file, hash } of await capturePlugins()) {
-      // The hash is the built code's, so a change to the SDK or a helper the plugin imports reaches browsers too.
+      // The hash is the built code's, so after a backend update a change to the SDK or a helper the plugin imports reaches browsers too.
       const code = await buildCapture(file, hash).catch((e) => void console.warn(`${plugin.name} capture did not build:`, e));
       if (!code) continue;
       plugins.push({

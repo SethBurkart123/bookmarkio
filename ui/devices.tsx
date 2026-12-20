@@ -340,7 +340,7 @@ function Browsers() {
     <Section title="Browser extension" action={<Button size="compact" variant="ghost" leadingIcon={PlugIcon} onClick={() => api("POST /api/capture/code").then(setCode, fail)}>Pair a browser</Button>}>
       {code && (
         <div className="flex items-center gap-4 px-4 py-3">
-          <span className="font-semibold text-2xl tabular-nums tracking-[0.25em]">{code.code.slice(0, 3)} {code.code.slice(3)}</span>
+          <span className="font-semibold text-xl tabular-nums tracking-[0.25em]">{code.code.slice(0, 3)} {code.code.slice(3)}</span>
           <span className="text-muted-foreground text-sm">Enter this in the extension's setup. It works once, for ten minutes.</span>
         </div>
       )}

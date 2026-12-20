@@ -13,7 +13,7 @@ export const Mark = ({ className }: { className?: string }) => <BrandMark classN
 export const LINK = "text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground";
 
 export const FIELD =
-  "w-full rounded-xl border border-input bg-background px-3 text-sm outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus-within:border-ring";
+  "w-full rounded-xl border border-input bg-background px-3 text-sm outline-none transition-[border-color,box-shadow] placeholder:text-muted-foreground focus-within:border-foreground/25";
 
 const VARIANTS = {
   primary: "bg-primary text-primary-foreground hover:bg-primary/90",

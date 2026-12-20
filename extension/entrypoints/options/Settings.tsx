@@ -41,7 +41,7 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
                     <div className="font-medium">Allow user scripts to start backing up</div>
                     {picked[0] !== "firefox" && <Picker id={picked[0]} onPick={picked[1]} />}
                   </div>
-                  <UserScriptsGuide state={status.userScripts} picked={picked} />
+                  <UserScriptsGuide state={status.userScripts} browser={picked[0]} />
                 </li>
               )}
               {status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
@@ -72,9 +72,9 @@ function Activity({ status }: { status: Status }) {
   return (
     <li className="flex items-center gap-4 px-4 py-3 text-muted-foreground text-sm">
       <span className="flex-1">
-        {paused && "Paused. "}
-        {sent}
-        {status.queued > 0 && `. ${status.queued.toLocaleString()} waiting to send${status.connection !== "ok" ? " until Bookmarkio is reachable" : ""}`}
+        {paused && "Paused, "}
+        {paused ? sent.charAt(0).toLowerCase() + sent.slice(1) : sent}
+        {status.queued > 0 && `, ${status.queued.toLocaleString()} waiting to send${status.connection !== "ok" ? " until Bookmarkio is reachable" : ""}`}
         {status.lastError && <span className="block text-warning-foreground">{status.lastError}</span>}
       </span>
       {paused ? (

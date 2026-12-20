@@ -1,14 +1,9 @@
 import { useState } from "react";
 import { turnOff, turnOn } from "../../lib/actions";
 import type { CatalogPlugin, Status } from "../../lib/capture";
-import { Card, cn, listOf, PlatformMark, siteOf, Switch } from "../../components/ui";
+import { cn, listOf, PlatformMark, siteOf, Switch } from "../../components/ui";
 
-/** Every platform the backend can capture, each with its switch. Turning one on asks the browser for its sites in the same click. */
-export function Platforms({ status }: { status: Status }) {
-  if (!status.catalog.length) return <p className="text-muted-foreground">None of your plugins can capture from the browser yet.</p>;
-  return <Card>{status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}</Card>;
-}
-
+/** A platform the backend can back up, with its switch. Turning it on asks the browser for its sites in the same click. */
 export function PlatformRow({ plugin, status }: { plugin: CatalogPlugin; status: Status }) {
   const on = !!status.capture.plugins[plugin.id]?.on;
   const [denied, setDenied] = useState(false);

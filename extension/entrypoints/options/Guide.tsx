@@ -1,18 +1,15 @@
 import { CheckIcon, CopyIcon, ExternalLinkIcon, LoaderCircleIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { allowUserScripts } from "../../lib/actions";
-import { BROWSERS, detectBrowser, openExtensionDetails, type BrowserId } from "../../lib/browsers";
+import { BROWSERS, openExtensionDetails, type BrowserId } from "../../lib/browsers";
 import type { UserScripts } from "../../lib/capture";
 import { Button, cn, LINK } from "../../components/ui";
 
 /**
  * The one step only the user can take: letting the browser run user scripts for Bookmarkio. Shows the steps for the
- * browser it detects, with a picker in case it guessed wrong. The background notices the change on its next status check.
+ * browser picked above it (detected first, with the Picker in case that guessed wrong). The background notices the change on its next status check.
  */
-export function UserScriptsGuide({ state, picked }: { state: UserScripts; picked?: [BrowserId, (next: BrowserId) => void] }) {
-  const own = useState<BrowserId>(detectBrowser);
-  // Setup shows the picker under its own heading and passes the choice in.
-  const [id, setId] = picked ?? own;
+export function UserScriptsGuide({ state, browser: id }: { state: UserScripts; browser: BrowserId }) {
   if (state === "on")
     return (
       <p className="flex animate-rise items-center gap-2 font-medium text-success-foreground">
@@ -25,7 +22,6 @@ export function UserScriptsGuide({ state, picked }: { state: UserScripts; picked
 
   return (
     <div className="flex flex-col gap-6">
-      {!picked && <Picker id={id} onPick={setId} />}
       <ol className="flex flex-col gap-6">
         <Step n={1} title="Open Bookmarkio's details page">
           <div className="mt-3 flex flex-wrap gap-2">
