@@ -58,6 +58,7 @@ export interface Account {
   feeds?: Feed[]; // the saved lists its plugin reported at the last run
   feedsOff?: string[]; // ids of feeds the user turned off; kept even while a feed is missing
   feedsDone?: string[]; // ids of feeds walked to their end at least once; only those stop early on known items
+  resumeAfter?: Record<string, string>; // last new item in each interrupted incremental feed
   uid?: string; // set at creation, so a run can tell its account from a new one given the same id
   /** On: after each sync the runner completes its partial bookmarks through the plugin's fetch, a few per run. */
   full?: boolean;
