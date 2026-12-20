@@ -33,11 +33,10 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
           <Card>
             <li className="flex flex-col gap-1 p-4">
               <span className="font-medium">Back up what you save as you browse</span>
-              <span className="text-muted-foreground">{CAPTURE_LEAD}</span>
+              <span className="text-muted-foreground">
+                {status.userScripts === "unsupported" ? "This browser is too old for it. Saving pages still works." : CAPTURE_LEAD}
+              </span>
             </li>
-            {status.userScripts === "unsupported" && (
-              <li className="p-4 text-muted-foreground">This browser is too old to back up as you browse. Saving pages still works.</li>
-            )}
             {status.userScripts !== "unsupported" && status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
             {anyOn && status.userScripts === "off" && (
               <li id="scripts" className="flex animate-rise flex-col gap-6 bg-muted p-4">
