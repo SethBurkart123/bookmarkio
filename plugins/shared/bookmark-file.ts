@@ -79,7 +79,7 @@ function* parsePinboard(json: unknown): Generator<Handoff> {
 
 /** Instapaper's CSV export: URL, Title, Selection, Folder, Timestamp (seconds). */
 function* parseInstapaper(csv: string): Generator<Handoff> {
-  for (const r of csvRecords(csv, ["URL", "Title", "Folder", "Timestamp"])) {
+  for (const r of csvRecords(csv, ["URL", "Title"])) {
     if (!web(r.URL!)) continue;
     yield { handoff: true, url: r.URL!, title: r.Title || undefined, note: r.Selection || undefined, folder: [r.Folder!].filter(Boolean), savedAt: iso(Number(r.Timestamp) * 1000) };
   }

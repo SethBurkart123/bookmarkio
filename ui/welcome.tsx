@@ -49,7 +49,7 @@ const SLIDE = {
  * First run: a hello, bringing in bookmarks from browsers and other managers, the keys, done.
  * Enter continues, Esc goes back, ↑ ↓ or J K move between choices. Steps take the keys they need first.
  */
-export function Welcome({ onDone }: { onDone(): void }) {
+export function Welcome({ onLeave, onDone }: { onLeave(): void; onDone(): void }) {
   const [[at, dir], setAt] = useState([0, 1]);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [browsers, setBrowsers] = useState<Plugin[]>([]);
@@ -57,7 +57,8 @@ export function Welcome({ onDone }: { onDone(): void }) {
   const page = useRef<HTMLDivElement>(null);
   const step = STEPS[at]!;
   const go = (to: number) => setAt([to, to > at ? 1 : -1]);
-  const next = () => (at < STEPS.length - 1 ? go(at + 1) : (welcomed(), setLeaving(true)));
+  const leave = () => (welcomed(), setLeaving(true), onLeave());
+  const next = () => (at < STEPS.length - 1 ? go(at + 1) : leave());
   const brought = Object.values(results).some((r) => r.added || r.existing);
 
   // Fetched during the hello, so the import list is whole when it slides in.
@@ -68,7 +69,7 @@ export function Welcome({ onDone }: { onDone(): void }) {
       if (e.defaultPrevented || (e.repeat && (e.key === "Enter" || e.key === "Escape")) || e.metaKey || e.ctrlKey || e.altKey) return;
       const down = e.key === "ArrowDown" || e.key === "j";
       // Esc on the first step leaves, for someone who opened it again from the command menu.
-      if (e.key === "Escape") at > 0 ? go(at - 1) : (welcomed(), setLeaving(true));
+      if (e.key === "Escape") at > 0 ? go(at - 1) : leave();
       else if (down || e.key === "ArrowUp" || e.key === "k") {
         const items = [...page.current!.querySelectorAll<HTMLElement>("button:not(:disabled)")];
         const i = items.indexOf(document.activeElement as HTMLElement);
@@ -81,8 +82,8 @@ export function Welcome({ onDone }: { onDone(): void }) {
     return () => removeEventListener("keydown", onKey);
   }, [at]);
 
-  const primary = (label: string, quiet?: boolean) => (
-    <Button data-primary variant={quiet ? "ghost" : "primary"} className={cn(quiet && "-me-3")} shortcut="↵" onClick={next}>
+  const primary = (label: string, ghost?: boolean) => (
+    <Button data-primary variant={ghost ? "ghost" : "primary"} className={cn(ghost && "-me-3")} shortcut="↵" onClick={next}>
       {label}
     </Button>
   );
@@ -96,7 +97,7 @@ export function Welcome({ onDone }: { onDone(): void }) {
         animate={leaving ? { opacity: 0, scale: 0.98 } : { opacity: 1, y: 0 }}
         transition={spring.slow}
         onAnimationComplete={() => leaving && onDone()}
-        className="flex min-h-svh justify-center bg-sidebar px-6 pt-16 pb-8"
+        className={cn("fixed inset-0 z-50 flex justify-center overflow-y-auto bg-sidebar px-6 pt-16 pb-8", leaving && "pointer-events-none")}
       >
         <div className="flex w-full max-w-[480px] flex-col gap-8">
           <div className="flex h-8 items-center justify-between">
@@ -129,8 +130,10 @@ export function Welcome({ onDone }: { onDone(): void }) {
                 {step === "import" && (
                   <>
                     <Title title="Bring in your bookmarks" lead="Your originals stay as they are." />
-                    <Import browsers={browsers} results={results} onResult={(id, r) => setResults((all) => ({ ...all, [id]: { ...all[id], ...r } }))} />
-                    <Footer>{brought ? primary("Continue") : primary("Skip", true)}</Footer>
+                    <Import browsers={browsers} results={results} onResult={(id, r) => setResults((all) => ({ ...all, [id]: { ...all[id], ...r } }))}>
+                      {brought ? primary("Continue") : primary("Skip", true)}
+                    </Import>
+                    
                   </>
                 )}
                 {step === "keys" && (
@@ -163,7 +166,7 @@ function Title({ title, lead }: { title: string; lead?: ReactNode }) {
   );
 }
 
-const Footer = ({ children }: { children: ReactNode }) => <div className="flex justify-end">{children}</div>;
+const Footer = ({ children }: { children: ReactNode }) => <div className="flex items-center justify-end gap-4">{children}</div>;
 
 type Source = { id: string; name: string; site?: string; plugin?: string; accept: string; hint: string };
 
@@ -179,7 +182,8 @@ const FILES: Source[] = [
 const ROW = "flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-start outline-none hover:bg-hover focus-visible:bg-hover";
 
 /** The browsers on this computer, read in place, then other managers' export files. */
-function Import({ browsers, results, onResult }: { browsers: Plugin[]; results: Record<string, Result>; onResult(id: string, r: Result): void }) {
+/** `children`: the step's button, which shares its row with the hint. */
+function Import({ browsers, results, onResult, children }: { browsers: Plugin[]; results: Record<string, Result>; onResult(id: string, r: Result): void; children: ReactNode }) {
   const [active, setActive] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
   const picking = useRef<Source>(undefined);
@@ -233,7 +237,7 @@ function Import({ browsers, results, onResult }: { browsers: Plugin[]; results: 
   );
 
   return (
-    <div className="flex flex-col gap-2">
+    <>
       <input ref={input} type="file" hidden onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = ""; // so choosing the same file again still fires
@@ -244,15 +248,18 @@ function Import({ browsers, results, onResult }: { browsers: Plugin[]; results: 
         {browsers.map((b) => row(b.id, <PlatformIcon plugin={b} className="bg-transparent" />, b.name, () => read(b.id)))}
         {FILES.map((s) => row(s.id, s.site ? <PlatformIcon plugin={s} className="bg-transparent" /> : <FileIcon className="size-4 text-muted-foreground" />, s.name, () => choose(s), s))}
       </div>
-      {/* For the row under the pointer or focus: why it failed, else where to find its file. The line keeps its height so nothing moves. */}
-      <div className="h-5 text-muted-foreground text-sm" aria-hidden>
-        {line && (
-          <motion.p key={line} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={spring.moderate} title={line} className={cn("truncate", results[active!]?.error && "text-destructive-foreground")}>
-            {line}
-          </motion.p>
-        )}
-      </div>
-    </div>
+      <Footer>
+        {/* For the row under the pointer or focus: why it failed, else where to find its file. */}
+        <div className="min-w-0 flex-1 text-muted-foreground text-sm" aria-hidden>
+          {line && (
+            <motion.p key={line} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={spring.moderate} title={line} className={cn("truncate", results[active!]?.error && "text-destructive-foreground")}>
+              {line}
+            </motion.p>
+          )}
+        </div>
+        {children}
+      </Footer>
+    </>
   );
 }
 
@@ -265,7 +272,7 @@ function Outcome({ result }: { result?: Result }) {
   return (
     <motion.span initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={spring.slow} className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-sm tabular-nums">
       {result.added || !result.existing ? <><Count n={result.added ?? 0} /> added</> : "Already saved"}
-      {result.busy ? <Spinner className="size-4" /> : <CheckIcon className="size-3.5 text-foreground" />}
+      {result.busy ? <Spinner className="size-4" /> : <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6 }}><CheckIcon className="size-3.5 text-foreground" /></motion.span>}
     </motion.span>
   );
 }
@@ -322,7 +329,7 @@ function Keys() {
           if (e.key === "Escape" && open === "search") type("");
         } else if (open === "palette" && (e.key === "ArrowDown" || e.key === "ArrowUp")) setCommand((i) => clamp(i + MOVES[e.key]!, commands.length));
         else if (!bare) return; // the browser's and the app window's own shortcuts still work
-        else if (e.key === "Backspace" || (e.key.length === 1 && bare)) {
+        else if (e.key === "Backspace" || e.key.length === 1) {
           const edit = (q: string) => (e.key === "Backspace" ? q.slice(0, -1) : q + e.key);
           if (open === "search") type(edit(query));
           else (setFind(edit), setCommand(0));
@@ -385,29 +392,22 @@ function Keys() {
         </ul>
         <AnimatePresence>
           {open === "palette" && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring.moderate} className="absolute inset-0 grid place-items-center bg-card px-6">
-              <motion.div
-                initial={{ scale: 0.97 }}
-                animate={{ scale: 1 }}
-                exit={{ scale: 0.97 }}
-                transition={spring.moderate}
-                className="w-full overflow-hidden rounded-xl border bg-popover text-sm shadow-lg"
-              >
-                <div className={cn("flex h-11 items-center gap-2 border-b px-4", !find && "text-muted-foreground")}>
-                  <SearchIcon className="size-4" />
-                  {find || "Type a command"}
-                </div>
-                <div className="relative isolate h-[116px] p-1">
-                  {commands.length > 0 && <Highlight index={command} height={36} />}
-                  {commands.map((a) => (
-                    <div key={a.id} className="flex h-9 items-center justify-between px-3">
-                      {a.label}
-                      <KeyCaps keys={caps(a.id)} />
-                    </div>
-                  ))}
-                  {!commands.length && <p className="px-3 py-2 text-muted-foreground">No matches</p>}
-                </div>
-              </motion.div>
+            // The menu takes the library's place, its input where the search row was, as the app's menu covers what's under it.
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring.moderate} className="absolute inset-0 bg-card text-sm">
+              <div className={cn("flex h-11 items-center gap-2 border-b px-4", !find && "text-muted-foreground")}>
+                <SearchIcon className="size-4" />
+                {find || "Type a command"}
+              </div>
+              <div className="relative isolate p-1">
+                {commands.length > 0 && <Highlight index={command} height={36} />}
+                {commands.map((a) => (
+                  <div key={a.id} className="flex h-9 items-center justify-between px-3">
+                    {a.label}
+                    <KeyCaps keys={caps(a.id)} />
+                  </div>
+                ))}
+                {!commands.length && <p className="px-3 py-2 text-muted-foreground">No matches</p>}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
@@ -417,7 +417,8 @@ function Keys() {
           const done = tried.includes(id);
           return (
             <li key={id} className={cn("col-span-2 grid grid-cols-subgrid items-center transition-colors", done ? "text-foreground" : "text-muted-foreground")}>
-              <KeyCaps keys={keys} className="justify-self-end" />
+              {/* Either of J K, not both at once: spaced apart from a combo's caps. */}
+              <KeyCaps keys={keys} className={cn("justify-self-end", id === "move" && "gap-1.5")} />
               <span className="flex items-center gap-2">
                 {label}
                 <AnimatePresence>{done && <motion.span initial={{ opacity: 0, scale: 0.5 }} animate={{ opacity: 1, scale: 1 }} transition={spring.slow}><CheckIcon className="size-3.5" /></motion.span>}</AnimatePresence>

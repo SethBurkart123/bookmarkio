@@ -263,28 +263,25 @@ function App() {
 
 /** The welcome on first run, or when the command menu asks for it; the app otherwise. */
 function Root() {
-  const [welcome, setWelcome] = useState<boolean>();
+  const [welcome, setWelcome] = useState<"open" | "leaving" | "closed">();
   useEffect(() => {
-    void firstRun().then(setWelcome);
-    const open = () => setWelcome(true);
+    void firstRun().then((fresh) => setWelcome(fresh ? "open" : "closed"));
+    const open = () => setWelcome("open");
     addEventListener("bookmarkest:welcome", open);
     return () => removeEventListener("bookmarkest:welcome", open);
   }, []);
-  if (welcome === undefined) return null;
-  return welcome ? (
-    <Welcome
-      onDone={() => {
-        setWelcome(false);
-        // The app comes in the way the welcome went out.
-        const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-        document.getElementById("root")!.animate({ opacity: [0, 1], ...(!still && { transform: ["translateY(8px)", "none"] }) }, { duration: 240, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
-      }}
-    />
-  ) : (
-    <SidebarProvider width="15rem" shortcut={null}>
-      <App />
-      <Held />
-    </SidebarProvider>
+  if (!welcome) return null;
+  return (
+    <>
+      {/* Mounted as the welcome starts to leave, so the app loads under it rather than after it. */}
+      {welcome !== "open" && (
+        <SidebarProvider width="15rem" shortcut={null}>
+          <App />
+          <Held />
+        </SidebarProvider>
+      )}
+      {welcome !== "closed" && <Welcome onLeave={() => setWelcome("leaving")} onDone={() => setWelcome("closed")} />}
+    </>
   );
 }
 
