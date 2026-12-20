@@ -86,7 +86,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     };
     const ctx = { account, log, settings: settingsOf(plugin) };
     if (!plugin.loginUrl) await walk({ ...ctx, get page(): SyncContext["page"] { throw new Error("Local sync has no signed-in page"); } });
-    else await deps.access.withPage(account.profile, (page) => walk({ ...ctx, page }), { captureOnError: account.id });
+    else await deps.access.withPage(account.profile, (page) => walk({ ...ctx, page }), { captureOnError: account.id, visible: account.showBrowser });
   }
 
   async function syncNow(accountId: string, completeScan?: { feed?: string }) {

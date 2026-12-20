@@ -23,7 +23,7 @@ import { mcp } from "./mcp";
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
 
 const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
-const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional(), label: z.string().max(80).optional() });
+const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional(), showBrowser: z.boolean().optional(), label: z.string().max(80).optional() });
 const Location = z.object({ location: z.string() });
 export const Selection = { engines: z.array(z.string()).optional(), weights: z.record(z.string(), z.number().min(0).max(10)).optional(), reranker: z.string().nullable().optional() };
 export const SettingValues = z.record(z.string(), z.union([z.boolean(), z.number(), z.string()]));

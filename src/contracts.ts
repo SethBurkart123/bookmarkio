@@ -62,6 +62,7 @@ export interface Account {
   uid?: string; // set at creation, so a run can tell its account from a new one given the same id
   /** On: after each sync the runner completes its partial bookmarks through the plugin's fetch, a few per run. */
   full?: boolean;
+  showBrowser?: boolean;
   /** Only while syncing, about once a second: the feed being walked, items checked in it, new items so far, and the completion pass once it runs. */
   progress?: { feed?: string; seen?: number; fresh: number; full?: { done: number; left: number } };
   identity?: Identity; // who the profile is signed in as, from the plugin's whoami at the last sync
@@ -142,7 +143,7 @@ export interface Feed {
 }
 
 export interface SyncContext {
-  page: BrowserPage; // headless, on the account's signed-in profile
+  page: BrowserPage; // on the account's signed-in profile
   account: Account;
   log(message: string): void;
   settings: Settings; // the plugin's own, from its `settings` declaration
@@ -386,8 +387,8 @@ export interface FailureCapture extends Capture {
 export interface Access {
   /** Opens a visible browser on the profile; resolves when the user closes it. */
   signIn(profile: string, url: string): Promise<void>;
-  /** Runs fn headlessly. An undefined profile opens a disposable signed-out browser. A separate tab can join an active headless session on the same profile. */
-  withPage<T>(profile: string | undefined, fn: (page: BrowserPage) => Promise<T>, opts?: { separateTab?: boolean; captureOnError?: string }): Promise<T>;
+  /** Runs fn headlessly by default. An undefined profile opens a disposable signed-out browser. A separate tab can join an active headless session on the same profile. */
+  withPage<T>(profile: string | undefined, fn: (page: BrowserPage) => Promise<T>, opts?: { separateTab?: boolean; captureOnError?: string; visible?: boolean }): Promise<T>;
   capture(profile: string | undefined, url: string | undefined, opts?: CaptureOptions): Promise<Capture>;
   /** The last automatic failure snapshot for key (account id), if present and unexpired. */
   lastFailure?(key: string): Promise<FailureCapture | undefined>;
@@ -599,7 +600,7 @@ export interface Api {
   "DELETE /api/accounts/:id": {};
   /** Each key is optional. media null clears the override; enabled true also starts a sync. */
   /** label "" removes it. */
-  "PATCH /api/accounts/:id": { in: { media?: MediaPolicy | null; enabled?: boolean; feedsOff?: string[]; full?: boolean; label?: string }; out: Account };
+  "PATCH /api/accounts/:id": { in: { media?: MediaPolicy | null; enabled?: boolean; feedsOff?: string[]; full?: boolean; showBrowser?: boolean; label?: string }; out: Account };
   /** These three return at once; progress arrives as events. */
   "POST /api/accounts/:id/signin": {};
   "POST /api/accounts/:id/sync": { query: { mode?: "complete"; feed?: string } };
