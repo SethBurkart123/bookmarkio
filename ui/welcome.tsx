@@ -48,16 +48,17 @@ const SLIDE = {
 /**
  * First run: a hello, bringing in bookmarks from browsers and other managers, the keys, done.
  * Enter continues, Esc goes back, ↑ ↓ or J K move between choices. Steps take the keys they need first.
+ * `onSettle`: a step has slid in, and whether it's the last, where the app loads underneath. `fading`: leaving, over the app.
  */
-/** `onSettle`: a step has slid in, and whether it's the last, where the app loads underneath. `fading`: leaving, over the app. */
 export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean; onSettle(last: boolean): void; onLeave(): void; onDone(): void }) {
   const [[at, dir], setAt] = useState([0, 1]);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [browsers, setBrowsers] = useState<Plugin[]>([]);
   const page = useRef<HTMLDivElement>(null);
+  const moving = useRef(false); // between steps, the old step's buttons are still on screen
   const step = STEPS[at]!;
   // Leaving the last step takes the app away at once, before its keys can answer the steps' keys.
-  const go = (to: number) => (step === "done" && onSettle(false), setAt([to, to > at ? 1 : -1]));
+  const go = (to: number) => (step === "done" && onSettle(false), (moving.current = true), setAt([to, to > at ? 1 : -1]));
   const leave = () => (welcomed(), onLeave());
   const next = () => (at < STEPS.length - 1 ? go(at + 1) : leave());
   const brought = Object.values(results).some((r) => r.added || r.existing);
@@ -75,6 +76,7 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
     const onKey = (e: KeyboardEvent) => {
       if (fading) return;
       if (last && e.key !== "Tab") e.stopImmediatePropagation();
+      if (moving.current && e.key === "Enter") return e.preventDefault(); // it would press the step that's leaving
       if (last && help && matchesBinding(e, help)) return (e.preventDefault(), navigate({ settings: "keyboard" }), leave());
       if (e.defaultPrevented || (e.repeat && (e.key === "Enter" || e.key === "Escape")) || e.metaKey || e.ctrlKey || e.altKey) return;
       const down = e.key === "ArrowDown" || e.key === "j";
@@ -137,7 +139,7 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
                 animate="center"
                 exit="exit"
                 transition={spring.slow}
-                onAnimationComplete={(to) => to === "center" && onSettle(step === "done")}
+                onAnimationComplete={(to) => to === "center" && ((moving.current = false), onSettle(step === "done"))}
                 className="flex flex-col gap-6"
               >
                 {step === "hello" && (
@@ -355,7 +357,8 @@ function Keys() {
           if (open === "search") type(edit(query));
           else (setFind(edit), setCommand(0));
         }
-      } else if (move) {
+      } else if (e.key === "Escape" && query) type(""); // as in the app, Esc clears a search before anything else
+      else if (move) {
         setAt((i) => clamp(i + move, shown.length));
         did = "move";
       } else if (matchesBinding(e, combo("archive")) && shown[at]) {
@@ -453,7 +456,6 @@ function Keys() {
   );
 }
 
-/** `onKeys`: the shortcuts key opens the app on its keyboard settings, so the line it is named in does what it says. */
 /** `added`: what the import rows have brought in so far; a browser may still be reading, so the total follows it. `help`: the shortcuts key, which Welcome answers. */
 function Done({ added, help, children }: { added: number; help: string; children: ReactNode }) {
   const mac = useIsMac();
