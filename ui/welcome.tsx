@@ -1,4 +1,4 @@
-import { AnimatePresence, animate, motion, MotionConfig } from "motion/react";
+import { AnimatePresence, animate, motion, MotionConfig, type Transition } from "motion/react";
 import { ArrowLeftIcon, CheckIcon, FileIcon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, totals } from "./api.ts";
@@ -203,7 +203,7 @@ const FILES: Source[] = [
   { id: "file", name: "Bookmarks file", accept: ".html,.htm,.json", hint: "Choose an HTML export from any browser." },
 ];
 
-const ROW = "flex min-h-12 w-full items-center gap-3 px-4 py-2 text-start outline-none hover:bg-hover focus-visible:bg-hover";
+const ROW = "flex min-h-12 w-full items-center gap-3 px-4 py-2 text-start outline-none hover:bg-hover focus-visible:bg-accent";
 
 /** The browsers on this computer, read in place, then other managers' export files. `children`: the step's button, beside the hint. */
 function Import({ browsers, results, onResult, children }: { browsers: Plugin[]; results: Record<string, Result>; onResult(id: string, r: Result): void; children: ReactNode }) {
@@ -395,7 +395,7 @@ function Keys() {
           </span>
         </div>
         <ul className="relative isolate flex h-42 flex-col p-1">
-          {shown.length > 0 && <Highlight index={at} height={40} />}
+          {shown.length > 0 && <Highlight index={at} height={40} transition={spring.slow} />}
           <AnimatePresence initial={false}>
             {shown.map((s, i) => (
               <motion.li
@@ -481,7 +481,7 @@ function Done({ added, help, children }: { added: number; help: string; children
   );
 }
 
-/** The selection in a list of rows `height` tall inside 4px of padding: one shape that slides from row to row. */
-const Highlight = ({ index, height }: { index: number; height: number }) => (
-  <motion.span initial={false} animate={{ y: index * height }} transition={spring.moderate} style={{ height }} className="absolute inset-x-1 top-1 -z-10 rounded-lg bg-accent" />
+/** The selection in a list of rows `height` tall inside 4px of padding: one shape that slides from row to row. `transition`: the rows' own, where they collapse. */
+const Highlight = ({ index, height, transition = spring.moderate }: { index: number; height: number; transition?: Transition }) => (
+  <motion.span initial={false} animate={{ y: index * height }} transition={transition} style={{ height }} className="absolute inset-x-1 top-1 -z-10 rounded-lg bg-accent" />
 );
