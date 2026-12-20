@@ -25,7 +25,7 @@ type Props = {
 
 const VIEWS = [["feed", "feed", LayoutListIcon], ["table", "table", Table2Icon], ["grid", "grid", LayoutGridIcon]] as const;
 // Actions on the posts at hand and on the window: a row appears only while something answers its key.
-const DOES: [ActionId, CommandMenuItemData["icon"]][] = [
+export const DOES: [ActionId, CommandMenuItemData["icon"]][] = [
   ["archive", ArchiveIcon], ["delete", Trash2Icon], ["tag", TagIcon], ["note", NotebookPenIcon],
   ["copy", LinkIcon], ["open", ArrowUpRightIcon], ["reload", RefreshCwIcon], ["view", LayoutListIcon], ["sidebar", PanelLeftIcon],
 ];

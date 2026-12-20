@@ -638,7 +638,8 @@ type RowProps = {
 // Quiet at rest, as bright as the text on the row's hover or focus, brightest on its own hover.
 const ACTION = "rounded-full text-muted-foreground/64 group-hover/row:text-muted-foreground group-focus-within/row:text-muted-foreground hover:text-foreground!";
 
-const Row = memo(function Row({ b, position, selected, picked, marks, platform, observer, onClick, onPick, onTags, onTag }: RowProps) {
+/** One post in the feed. The welcome shows its sample posts with it too. */
+export const Row = memo(function Row({ b, position, selected, picked, marks, platform, observer, onClick, onPick, onTags, onTag }: RowProps) {
   return (
     <article
       ref={(el) => {

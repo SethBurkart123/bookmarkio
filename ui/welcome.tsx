@@ -1,16 +1,22 @@
-import { AnimatePresence, animate, motion, MotionConfig, type Transition } from "motion/react";
+import { AnimatePresence, animate, motion, MotionConfig } from "motion/react";
 import { ArrowLeftIcon, CheckIcon, FileIcon, SearchIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, totals } from "./api.ts";
 import { BrandMark } from "./brand.tsx";
-import type { Plugin } from "./feed.tsx";
+import type { RenderedBookmark } from "../src/contracts.ts";
+import { Row, type Plugin } from "./feed.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { uploadBookmarks } from "./integrations.tsx";
+import { SwitchRow } from "./controls.tsx";
+import { DOES } from "./palette.tsx";
+import { PluginView } from "./plugin-view.tsx";
 import { runtime } from "./runtime.ts";
+import { SEARCH_FIELD } from "./topbar.tsx";
 import { navigate } from "./url.ts";
 import { ACTIONS, combo, matchesBinding, type ActionId } from "./shortcuts.ts";
 import { Button } from "@/components/fluid/button";
-import { formatShortcut, useIsMac } from "@/components/fluid/command-menu";
+import { Checkbox } from "@/components/fluid/checkbox";
+import { CommandMenu, CommandMenuDialog, CommandMenuEmpty, CommandMenuFooter, CommandMenuInput, CommandMenuList, formatShortcut, useIsMac, type CommandMenuItemData } from "@/components/fluid/command-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { KeyCaps } from "@/lib/key-cap";
 import { spring } from "@/lib/springs";
@@ -54,6 +60,11 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
   const [[at, dir], setAt] = useState([0, 1]);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [browsers, setBrowsers] = useState<Plugin[]>([]);
+  const [samples, setSamples] = useState<RenderedBookmark[]>([]);
+  // The import's choices outlive its step, as its reads do.
+  const [picked, setPicked] = useState<string[]>([]);
+  const [keep, setKeep] = useState(true); // browser accounts stay on the sync schedule unless this goes off
+  const keeping = useRef(keep); // for a read that ends after the switch moved
   const page = useRef<HTMLDivElement>(null);
   const moving = useRef(false); // between steps, the old step's buttons are still on screen
   const step = STEPS[at]!;
@@ -61,41 +72,45 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
   const go = (to: number) => (step === "done" && onSettle(false), (moving.current = true), setAt([to, to > at ? 1 : -1]));
   const leave = () => (welcomed(), onLeave());
   const next = () => (at < STEPS.length - 1 ? go(at + 1) : leave());
-  const brought = Object.values(results).some((r) => r.added || r.existing);
+  const brought = Object.values(results).some((r) => r.busy || r.added || r.existing);
   const added = Object.values(results).reduce((n, r) => n + (r.added ?? 0), 0);
   // The shortcuts key: none on a touch screen, and hosted has no keyboard settings to open.
   const help = keyboard && !runtime.hosted ? combo("keys") : "";
 
   // Fetched during the hello, so the import list is whole when it slides in.
-  useEffect(() => void api("GET /api/plugins").then((all) => setBrowsers(all.filter((p) => p.browser && p.available !== false)), () => {}), []);
+  useEffect(() => {
+    void api("GET /api/plugins").then((all) => setBrowsers(all.filter((p) => p.browser && p.available !== false)), () => {});
+    void api("GET /api/samples").then(setSamples, () => {});
+  }, []);
 
   // On the last step the app is loading underneath, and its own listeners on the window ignore what's handled:
   // there this listener goes first, in the capture phase, and no key goes past it. A button's Enter still clicks.
   const last = step === "done";
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (fading) return;
+      if (fading || inMenu(e.target)) return;
       if (last && e.key !== "Tab") e.stopImmediatePropagation();
       if (moving.current && e.key === "Enter") return e.preventDefault(); // it would press the step that's leaving
       if (last && help && matchesBinding(e, help)) return (e.preventDefault(), navigate({ settings: "keyboard" }), leave());
-      if (e.defaultPrevented || (e.repeat && (e.key === "Enter" || e.key === "Escape")) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || typing(e.target) || (e.repeat && (e.key === "Enter" || e.key === "Escape")) || e.metaKey || e.ctrlKey || e.altKey) return;
       const down = e.key === "ArrowDown" || e.key === "j";
       // Esc on the first step leaves, for someone who opened it again from the command menu.
       if (e.key === "Escape") at > 0 ? go(at - 1) : leave();
       else if (down || e.key === "ArrowUp" || e.key === "k") {
-        const items = [...page.current!.querySelectorAll<HTMLElement>("button:not(:disabled)")];
+        const items = [...page.current!.querySelectorAll<HTMLElement>("button:not(:disabled), [role=switch]")];
         const i = items.indexOf(document.activeElement as HTMLElement);
         items[i < 0 ? (down ? 0 : items.length - 1) : (i + (down ? 1 : items.length - 1)) % items.length]?.focus();
-      } else if (e.key === "Enter" && !(e.target as Element).closest("button")) page.current!.querySelector<HTMLElement>("[data-primary]")?.click();
+      // A choice takes Space, and Enter too until something is picked; from then Enter goes on, as a form sends.
+      } else if (e.key === "Enter" && (!(e.target as Element).closest("button") || ((e.target as Element).closest("[role=checkbox]") && picked.length))) page.current!.querySelector<HTMLElement>("[data-primary]")?.click();
       else return;
       e.preventDefault();
     };
     addEventListener("keydown", onKey, last);
     return () => removeEventListener("keydown", onKey, last);
-  }, [at, fading]);
+  }, [at, fading, picked.length]);
 
-  const primary = (label: string, ghost?: boolean) => (
-    <Button key={label} data-primary variant={ghost ? "ghost" : "primary"} className={cn(ghost && "-me-3")} shortcut="↵" onClick={next}>
+  const primary = (label: string, ghost?: boolean, onClick = next) => (
+    <Button key={label} data-primary variant={ghost ? "ghost" : "primary"} className={cn(ghost && "-me-3")} shortcut="↵" onClick={onClick}>
       {label}
     </Button>
   );
@@ -104,6 +119,7 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
     <MotionConfig reducedMotion="user">
       <motion.main
         role="dialog"
+        data-welcome
         aria-modal
         aria-label="Welcome"
         initial={{ opacity: 0, y: 8 }}
@@ -114,7 +130,8 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
       >
         {/* In the desktop window the top strip is the title bar. */}
         <div data-drag-region className="fixed inset-x-0 top-0 h-10" />
-        <div className="flex w-full max-w-[480px] flex-col gap-8">
+        <Ambient samples={samples} at={at} />
+        <div className="relative flex w-full max-w-[480px] flex-col gap-8">
           <div className="flex h-8 items-center justify-between">
             {at > 0 ? (
               <Button variant="ghost" size="icon-compact" className="-ms-2 text-muted-foreground" aria-label="Back" aria-keyshortcuts="Escape" onClick={() => go(at - 1)}>
@@ -154,16 +171,25 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
                 )}
                 {step === "import" && (
                   <>
-                    <Title title="Bring in your bookmarks" lead="Your originals stay as they are." />
-                    <Import browsers={browsers} results={results} onResult={(id, r) => setResults((all) => ({ ...all, [id]: { ...all[id], ...r } }))}>
-                      {brought ? primary("Continue") : primary("Skip", true)}
+                    <Title title="Bring in your bookmarks" lead="Pick browsers, or a file from another app. Nothing in them changes." />
+                    <Import
+                      browsers={browsers}
+                      results={results}
+                      onResult={(id, r) => setResults((all) => ({ ...all, [id]: { ...all[id], ...r } }))}
+                      picked={picked}
+                      onPick={(id) => setPicked((all) => (all.includes(id) ? all.filter((x) => x !== id) : [...all, id]))}
+                      keep={keep}
+                      keeping={keeping}
+                      onKeep={(on) => ((keeping.current = on), setKeep(on))}
+                    >
+                      {(start) => (start ? primary("Import", false, start) : brought ? primary("Continue") : primary("Skip", true))}
                     </Import>
                   </>
                 )}
                 {step === "keys" && (
                   <>
                     <Title title="Made for the keyboard" lead="Try each key here." />
-                    <Keys />
+                    <Keys samples={samples} />
                     <Footer>{primary("Continue")}</Footer>
                   </>
                 )}
@@ -175,6 +201,30 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
       </motion.main>
     </MotionConfig>
   );
+}
+
+/**
+ * Sample posts down both edges, behind the step, fading out toward it: the plugins' own cards, as a library shows them.
+ * The two sides drift apart a little with each step. Too wide for a narrow window, so it's left out there.
+ */
+function Ambient({ samples, at }: { samples: RenderedBookmark[]; at: number }) {
+  return [0, 1].map((side) => (
+    <div
+      key={side}
+      inert
+      className={cn("fixed inset-y-0 hidden w-96 overflow-hidden opacity-50 mask-y-from-60% min-[1440px]:block dark:opacity-40", side ? "end-0 mask-l-from-20%" : "start-0 mask-r-from-20%")}
+    >
+      <motion.div animate={{ y: (side ? 96 : 32) + (side ? 1 : -1) * at * 24 }} transition={spring.slow} className="flex flex-col gap-4 p-6">
+        {samples
+          .filter((_, i) => i % 2 === side)
+          .map((b, i) => (
+            <motion.div key={b.id} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring.slow, delay: 0.2 + i * 0.08 }} className="rounded-2xl border bg-card p-4">
+              <PluginView bookmark={b} mode="card" />
+            </motion.div>
+          ))}
+      </motion.div>
+    </div>
+  ));
 }
 
 // Stable, so it runs when the heading mounts and not on every render.
@@ -203,11 +253,28 @@ const FILES: Source[] = [
   { id: "file", name: "Bookmarks file", accept: ".html,.htm,.json", hint: "Choose an HTML export from any browser." },
 ];
 
-const ROW = "flex min-h-12 w-full items-center gap-3 px-4 py-2 text-start outline-none hover:bg-hover focus-visible:bg-accent";
+// Bordered in light, where white on the page needs an edge; filled only in dark. A picked card's edge darkens.
+const CARD = "flex h-14 min-w-0 items-center gap-3 rounded-xl border bg-card px-4 text-start outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring aria-checked:border-foreground/20 dark:border-transparent dark:aria-checked:border-foreground/20";
 
-/** The browsers on this computer, read in place, then other managers' export files. `children`: the step's button, beside the hint. */
-function Import({ browsers, results, onResult, children }: { browsers: Plugin[]; results: Record<string, Result>; onResult(id: string, r: Result): void; children: ReactNode }) {
+/**
+ * The browsers on this computer, picked and then read in place, and other managers' export files, each chosen and read at once.
+ * `keep`: the switch for the browsers' sync schedule, which `keeping` holds for reads still running.
+ * `children`: the step's button beside the hint, given `start` while picked browsers wait to be read.
+ */
+function Import({ browsers, results, onResult, picked, onPick, keep, keeping, onKeep, children }: {
+  browsers: Plugin[];
+  results: Record<string, Result>;
+  onResult(id: string, r: Result): void;
+  picked: string[];
+  onPick(id: string): void;
+  keep: boolean;
+  keeping: RefObject<boolean>;
+  onKeep(on: boolean): void;
+  children(start?: () => void): ReactNode;
+}) {
   const [active, setActive] = useState<string>();
+  const waiting = picked.filter((id) => !results[id]);
+  const schedule = (id: string, enabled: boolean) => api("PATCH /api/accounts/:id", { id, body: { enabled } });
   const input = useRef<HTMLInputElement>(null);
   const picking = useRef<Source>(undefined);
 
@@ -225,7 +292,8 @@ function Import({ browsers, results, onResult, children }: { browsers: Plugin[];
         const a = (await api("GET /api/accounts")).find((x) => x.id === id);
         const over = a?.status !== "syncing";
         onResult(id, { busy: !over, added: (a?.count ?? 0) - (was?.count ?? 0), error: a?.lastError?.split("\n")[0] });
-        if (over) return;
+        // Off only once the read is over: turning an account off stops its sync.
+        if (over) return void (keeping.current || schedule(id, false).catch(() => {})); // what was read stays read either way
         await new Promise((r) => setTimeout(r, 800));
       }
     } catch (e) {
@@ -250,14 +318,30 @@ function Import({ browsers, results, onResult, children }: { browsers: Plugin[];
   const done = active && (results[active]?.added || results[active]?.existing);
   const line = active && (results[active]?.error ?? (done ? undefined : FILES.find((s) => s.id === active)?.hint));
 
-  const row = (id: string, icon: ReactNode, name: string, onClick: () => void, source?: Source) => (
+  const card = (id: string, icon: ReactNode, name: string, onClick: () => void, extra: { hint?: string; checked?: boolean } = {}) => (
     // Busy stays focusable, so Enter and J K carry on from it.
-    <button key={id} type="button" className={ROW} aria-disabled={results[id]?.busy} aria-description={results[id]?.error ?? source?.hint} onClick={() => results[id]?.busy || onClick()} onFocus={() => setActive(id)} onBlur={() => setActive(undefined)} onPointerEnter={() => setActive(id)}>
-      <span className="grid size-8 shrink-0 place-items-center rounded-lg border">{icon}</span>
+    <button
+      key={id}
+      type="button"
+      role={extra.checked === undefined ? undefined : "checkbox"}
+      aria-checked={extra.checked}
+      aria-disabled={results[id]?.busy}
+      aria-description={results[id]?.error ?? extra.hint}
+      className={CARD}
+      onClick={() => results[id]?.busy || onClick()}
+      onFocus={() => setActive(id)}
+      onBlur={() => setActive(undefined)}
+      onPointerEnter={() => setActive(id)}
+    >
+      {icon}
       <span className="min-w-0 flex-1 truncate font-medium text-sm">{name}</span>
-      <Outcome result={results[id]} />
+      {/* The box is the card's own state drawn; the card is what takes the press. */}
+      {results[id] ? <Outcome result={results[id]} /> : extra.checked !== undefined && <Checkbox checked={extra.checked} tabIndex={-1} aria-hidden className="pointer-events-none border-foreground/25 data-checked:border-foreground/25" />}
     </button>
   );
+  const toggle = (id: string) => (results[id] ? results[id]!.error && read(id) : onPick(id)); // a read that failed runs again
+  // Turned either way, it moves the browsers already read too; one still reading takes it when it's done.
+  const sync = () => (onKeep(!keep), browsers.forEach((b) => results[b.id] && !results[b.id]!.busy && void schedule(b.id, !keep).catch(() => {})));
 
   return (
     <>
@@ -267,9 +351,33 @@ function Import({ browsers, results, onResult, children }: { browsers: Plugin[];
           if (file) upload(file);
         }}
       />
-      <div className="divide-y overflow-hidden rounded-xl border bg-card" onPointerLeave={() => setActive(undefined)}>
-        {browsers.map((b) => row(b.id, <PlatformIcon plugin={b} className="bg-transparent" />, b.name, () => read(b.id)))}
-        {FILES.map((s) => row(s.id, s.site ? <PlatformIcon plugin={s} className="bg-transparent" /> : <FileIcon className="size-4 text-muted-foreground" />, s.name, () => choose(s), s))}
+      <div className="flex flex-col gap-6" onPointerLeave={() => setActive(undefined)}>
+        {browsers.length > 0 && (
+          <div className="flex flex-col gap-2">
+            {/* Past four rows it scrolls, the cut faded so it reads as more. */}
+            <div className={cn("grid grid-cols-2 gap-2", browsers.length > 8 && "max-h-62 overflow-y-auto mask-b-from-85%")}>
+              {browsers.map((b) => card(b.id, <PlatformIcon plugin={b} className="bg-transparent" />, b.name, () => toggle(b.id), { checked: picked.includes(b.id) }))}
+            </div>
+            <div className="overflow-hidden rounded-xl border bg-card dark:border-transparent">
+              <SwitchRow
+                label={
+                  <span className="flex flex-col gap-0.5 py-1">
+                    <span className="font-medium">Keep bookmarks in sync</span>
+                    <span className="text-muted-foreground">Pick up new bookmarks from these browsers as you save them.</span>
+                  </span>
+                }
+                checked={keep}
+                onToggle={sync}
+              />
+            </div>
+          </div>
+        )}
+        <div className="flex flex-col gap-2">
+          <h2 className="text-muted-foreground text-sm">From another app</h2>
+          <div className="grid grid-cols-2 gap-2">
+            {FILES.map((s) => card(s.id, s.site ? <PlatformIcon plugin={s} className="bg-transparent" /> : <FileIcon className="size-4 text-muted-foreground" />, s.name, () => choose(s), { hint: s.hint }))}
+          </div>
+        </div>
       </div>
       <Footer>
         {/* For the row under the pointer or focus: why it failed, else where to find its file. */}
@@ -280,7 +388,7 @@ function Import({ browsers, results, onResult, children }: { browsers: Plugin[];
             </motion.p>
           )}
         </div>
-        {children}
+        {children(waiting.length ? () => waiting.forEach((id) => void read(id)) : undefined)}
       </Footer>
     </>
   );
@@ -310,71 +418,54 @@ function Count({ n }: { n: number }) {
   return <>{shown.toLocaleString()}</>;
 }
 
-// Saves of the kind people keep, to try the keys on.
-const SAVES = [
-  { host: "youtube.com", title: "Hand-wiring a 40% keyboard", when: "18m" },
-  { host: "x.com", title: "Dark mode shipped. Took two weeks of arguing.", when: "2h" },
-  { host: "github.com", title: "tailwindlabs/tailwindcss", when: "Mar 4" },
-  { host: "en.wikipedia.org", title: "Fitts's law", when: "Feb 27" },
-];
-const COMMANDS: ActionId[] = ["add-link", "view", "settings"];
+const COMMANDS = DOES.map(([id, icon]) => ({ id, icon, label: ACTIONS.find((a) => a.id === id)!.label }));
 type Tried = "move" | "archive" | "search" | "palette";
 const MOVES: Record<string, number> = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 };
 const clamp = (i: number, length: number) => Math.max(0, Math.min(length - 1, i));
+const unseen = new ResizeObserver(() => {}); // the feed measures its rows to lay them out; these sit in a plain list
+const none = () => {};
+const unmarked = {};
+const typing = (t: EventTarget | null) => !!(t as Element).closest?.("input, textarea, [contenteditable=true]");
+// The command menu is a dialog of its own; its keys are its own.
+const inMenu = (t: EventTarget | null) => !!(t as Element).closest?.("[role=dialog]:not([data-welcome])");
 
-/** A small library that answers the app's own keys, as they are bound now. */
-function Keys() {
+/** The library's own rows, search field and command menu, on sample posts, answering the app's keys as they are bound now. */
+function Keys({ samples }: { samples: RenderedBookmark[] }) {
   const mac = useIsMac();
-  const [saves, setSaves] = useState(SAVES);
+  const [gone, setGone] = useState<string[]>([]);
   const [at, setAt] = useState(0);
-  const [open, setOpen] = useState<"search" | "palette">();
-  const [command, setCommand] = useState(0);
   const [query, setQuery] = useState("");
-  const [find, setFind] = useState("");
   const [tried, setTried] = useState<Tried[]>([]);
-  const shown = saves.filter((s) => s.title.toLowerCase().includes(query.toLowerCase()));
-  const commands = COMMANDS.map((id) => ACTIONS.find((a) => a.id === id)!).filter((a) => a.label.toLowerCase().includes(find.toLowerCase()));
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const q = query.toLowerCase();
+  const shown = samples.filter((b) => !gone.includes(b.id) && [b.title, b.text, b.author].some((t) => t?.toLowerCase().includes(q)));
   const caps = (id: ActionId) => formatShortcut(combo(id), mac);
-  const type = (q: string) => (setQuery(q), setAt(0));
+  const tick = (did: Tried) => setTried((t) => (t.includes(did) ? t : [...t, did]));
+  // The last one going brings them all back, so there is always something to try.
+  const archive = () => shown[at] && (setGone((all) => (all.length < samples.length - 1 ? [...all, shown[at]!.id] : [])), setAt((i) => clamp(i, shown.length - 1)), tick("archive"));
+
+  // The selected row stays in view, as in the feed.
+  useEffect(() => void list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", behavior: "smooth" }), [at, shown.length]); // void: Chrome's returns a promise
 
   // Taken first, in the capture phase, so J K and Esc work the library and not the steps.
-  // While search or the menu is open, every key but Tab stays inside it, as it would in the app.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const bare = !e.metaKey && !e.ctrlKey && !e.altKey;
-      const move = bare ? MOVES[e.key] : undefined;
-      let did: Tried | undefined;
-      if (e.key === "Tab") return;
-      if (open) {
-        if (e.key === "Escape" || e.key === "Enter" || (open === "palette" && matchesBinding(e, combo("palette")))) {
-          setOpen(undefined);
-          setFind("");
-          if (e.key === "Escape" && open === "search") type("");
-        } else if (open === "palette" && (e.key === "ArrowDown" || e.key === "ArrowUp")) setCommand((i) => clamp(i + MOVES[e.key]!, commands.length));
-        else if (!bare) return; // the browser's and the app window's own shortcuts still work
-        else if (e.key === "Backspace" || e.key.length === 1) {
-          const edit = (q: string) => (e.key === "Backspace" ? q.slice(0, -1) : q + e.key);
-          if (open === "search") type(edit(query));
-          else (setFind(edit), setCommand(0));
-        }
-      } else if (e.key === "Escape" && query) type(""); // as in the app, Esc clears a search before anything else
-      else if (move) {
-        setAt((i) => clamp(i + move, shown.length));
-        did = "move";
-      } else if (matchesBinding(e, combo("archive")) && shown[at]) {
-        // The last one going brings them all back, so there is always something to try.
-        setSaves((all) => (all.length > 1 ? all.filter((s) => s !== shown[at]) : SAVES));
-        setAt((i) => clamp(i, shown.length - 1));
-        did = "archive";
-      } else if (matchesBinding(e, combo("search"))) (setOpen("search"), (did = "search"));
-      else if (matchesBinding(e, combo("palette"))) (setOpen("palette"), setCommand(0), (did = "palette"));
+      if (typing(e.target) || inMenu(e.target)) return;
+      const move = !e.metaKey && !e.ctrlKey && !e.altKey ? MOVES[e.key] : undefined;
+      if (e.key === "Escape" && query) setQuery(""); // as in the app, Esc clears a search before anything else
+      else if (move) (setAt((i) => clamp(i + move, shown.length)), tick("move"));
+      else if (matchesBinding(e, combo("archive"))) archive();
+      else if (matchesBinding(e, combo("search"))) (search.current!.focus(), tick("search"));
       else return;
       e.preventDefault();
-      if (did) setTried((t) => (t.includes(did) ? t : [...t, did]));
     };
     addEventListener("keydown", onKey, true);
     return () => removeEventListener("keydown", onKey, true);
-  }, [open, shown, at, query, commands.length]);
+  }, [shown, at, query]);
+
+  const items = COMMANDS.map(({ id, icon, label }): CommandMenuItemData => ({ value: id, label, icon, shortcut: combo(id), onSelect: id === "archive" ? archive : undefined }));
 
   // An action unbound in Settings has nothing to try.
   const TRY = ([
@@ -386,56 +477,47 @@ function Keys() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="relative overflow-hidden rounded-xl border bg-card" aria-hidden>
-        <div className={cn("flex h-11 items-center gap-2 border-b px-4 text-sm", query || open === "search" ? "text-foreground" : "text-muted-foreground")}>
-          <SearchIcon className="size-4" />
-          <span className="flex flex-1 items-center">
-            {query || (open !== "search" && "Search")}
-            {open === "search" && <motion.span className="ms-px h-4 w-px bg-foreground" animate={{ opacity: [1, 1, 0, 0] }} transition={{ duration: 1.06, times: [0, 0.5, 0.5, 1], repeat: Infinity, ease: "linear" }} />}
-          </span>
+      {/* The menu covers the library inside this box, as the app's covers the feed. */}
+      <div ref={setBox} className="relative overflow-hidden rounded-xl border bg-background">
+        <div className="border-b p-2">
+          <label className={SEARCH_FIELD}>
+            <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
+            <input
+              ref={search}
+              value={query}
+              placeholder="Search"
+              aria-label="Search the samples"
+              className="h-full min-w-16 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+              onChange={(e) => (setQuery(e.target.value), setAt(0))}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && query) setQuery("");
+                else if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
+                else return;
+                e.preventDefault();
+              }}
+            />
+            <KeyCaps keys={caps("search")} className="group-focus-within/field:hidden" />
+          </label>
         </div>
-        <ul className="relative isolate flex h-42 flex-col p-1">
-          {shown.length > 0 && <Highlight index={at} height={40} transition={spring.slow} />}
+        {/* Rows to look at: the keys drive them, so their own buttons stay out of the Tab order. */}
+        <div ref={list} inert className="relative h-80 overflow-y-auto overscroll-contain mask-b-from-85%">
           <AnimatePresence initial={false}>
-            {shown.map((s, i) => (
-              <motion.li
-                key={s.title}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1, height: 40 }}
-                exit={{ opacity: 0, height: 0, x: 24 }}
-                transition={spring.slow}
-                className="flex shrink-0 items-center gap-3 overflow-hidden px-3 text-sm"
-              >
-                <PlatformIcon plugin={{ id: s.host, name: s.host.split(".").at(-2)!, site: `https://${s.host}/` }} />
-                <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                <span className="text-muted-foreground tabular-nums">{s.when}</span>
-              </motion.li>
+            {shown.map((b, i) => (
+              <motion.div key={b.id} exit={{ opacity: 0, height: 0 }} transition={spring.slow} className="overflow-hidden">
+                <Row b={b} position={i + 1} selected={i === at} picked={false} marks={unmarked} observer={unseen} onClick={none} onPick={none} onTags={none} onTag={none} />
+              </motion.div>
             ))}
           </AnimatePresence>
-          {!shown.length && <li className="px-3 py-2.5 text-muted-foreground text-sm">No matches</li>}
-        </ul>
-        {open === "palette" && (
-          // The menu takes the library's place, its input where the search row was, as the app's menu covers what's under it.
-          // Opaque from the first frame, so the two lists never show through each other; only what's on it fades in.
-          <div className="absolute inset-0 bg-card text-sm">
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={spring.moderate}>
-              <div className={cn("flex h-11 items-center gap-2 border-b px-4", !find && "text-muted-foreground")}>
-                <SearchIcon className="size-4" />
-                {find || "Type a command"}
-              </div>
-              <div className="relative isolate p-1">
-                {commands.length > 0 && <Highlight index={command} height={36} />}
-                {commands.map((a) => (
-                  <div key={a.id} className="flex h-9 items-center justify-between px-3">
-                    {a.label}
-                    <KeyCaps keys={caps(a.id)} />
-                  </div>
-                ))}
-                {!commands.length && <p className="px-3 py-2 text-muted-foreground">No matches</p>}
-              </div>
-            </motion.div>
-          </div>
-        )}
+          {!shown.length && <p className="p-4 text-muted-foreground text-sm">No matches</p>}
+        </div>
+        <CommandMenuDialog shortcut={combo("palette") || null} container={box} onOpenChange={(open) => open && tick("palette")} className="top-0 h-full max-h-full w-full max-w-none rounded-[inherit] border-0 shadow-none">
+          <CommandMenu items={items}>
+            <CommandMenuInput />
+            <CommandMenuList />
+            <CommandMenuEmpty>No results</CommandMenuEmpty>
+            <CommandMenuFooter />
+          </CommandMenu>
+        </CommandMenuDialog>
       </div>
       <ul className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-x-3 gap-y-2 text-sm">
         {TRY.map(([id, keys, label]) => {
@@ -480,8 +562,3 @@ function Done({ added, help, children }: { added: number; help: string; children
     </>
   );
 }
-
-/** The selection in a list of rows `height` tall inside 4px of padding: one shape that slides from row to row. `transition`: the rows' own, where they collapse. */
-const Highlight = ({ index, height, transition = spring.moderate }: { index: number; height: number; transition?: Transition }) => (
-  <motion.span initial={false} animate={{ y: index * height }} transition={transition} style={{ height }} className="absolute inset-x-1 top-1 -z-10 rounded-lg bg-accent" />
-);

@@ -565,6 +565,7 @@ export interface PairedBrowser { id: string; name: string; pairedAt: string; las
 
 export interface Api {
   "GET /api/runtime": { out: Runtime };
+  "GET /api/samples": { out: RenderedBookmark[] };
   /** A 6-digit code that pairs one browser, for ten minutes. */
   "POST /api/capture/code": { out: { code: string; expiresAt: string } };
   "GET /api/capture/browsers": { out: PairedBrowser[] };
@@ -610,7 +611,7 @@ export interface Api {
   "POST /api/accounts": { in: { plugin: string; profile?: string }; out: Account };
   /** Removes the account with its profile, bookmarks and media. */
   "DELETE /api/accounts/:id": {};
-  /** Each key is optional. media null clears the override; enabled true also starts a sync. */
+  /** Each key is optional. media null clears the override; enabled false also stops a running sync. */
   /** label "" removes it. */
   "PATCH /api/accounts/:id": { in: { media?: MediaPolicy | null; enabled?: boolean; feedsOff?: string[]; full?: boolean; label?: string }; out: Account };
   /** These three return at once; progress arrives as events. */

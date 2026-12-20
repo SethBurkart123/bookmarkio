@@ -11,6 +11,7 @@ if (!build.success) throw new AggregateError(build.logs, "Could not build Bookma
 const plugins = [...new Bun.Glob("*.ts").scanSync("plugins")].filter((p) => p !== "fuzzy.ts").sort();
 const entry = [
   'import { normalizeView } from "./src/contracts";',
+  'export { SAMPLES as samples } from "./src/samples";',
   ...plugins.map((path, i) => `import p${i} from "./plugins/${path}";`),
   `const plugins = [${plugins.map((_, i) => "p" + i)}];`,
   'export const catalog = plugins.map(({ id, name, loginUrl, site }) => ({ id, name, loginUrl, site, canFetch: false, canSync: false }));',
