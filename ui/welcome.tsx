@@ -286,8 +286,11 @@ function Import({ browsers, results, onResult, picked, onPick, keep, keeping, on
       if (!was) await api("POST /api/accounts", { body: { plugin: id } });
       // A failed read runs again, as Resume in Settings does; a sync already running is watched.
       else if (was.status !== "syncing" && (was.lastError || was.status === "paused")) await api("POST /api/accounts/:id/resume", { id });
-      // A working one isn't read again, and keeps what this visit added.
-      else if (was.status !== "syncing") return onResult(id, { busy: false, existing: was.count });
+      // A working one isn't read again, and keeps what this visit added; it still takes the switch.
+      else if (was.status !== "syncing") {
+        if (was.enabled !== keeping.current) void schedule(id, keeping.current).catch(() => {});
+        return onResult(id, { busy: false, existing: was.count });
+      }
       for (;;) {
         const a = (await api("GET /api/accounts")).find((x) => x.id === id);
         const over = a?.status !== "syncing";
