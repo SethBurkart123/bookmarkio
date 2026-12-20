@@ -782,9 +782,18 @@ export const capture = defineCapture<Meta>({
       if (!text.includes("Result.Ok")) return;
       const viewer = viewerFromText(text);
       if (viewer) identify(viewer);
-      if (location.pathname !== "/i/bookmarks") return;
-      for (const payload of parseTsrPayloadsFromText(text))
-        for (const saved of parsed(listedTweets(extractTimeline(payload.data, "bookmarks")))) cap.save("bookmarks", saved);
+      const page = location.pathname.toLowerCase();
+      const feed = page === "/i/bookmarks" ? "bookmarks" : page.endsWith("/likes") ? "likes" : undefined;
+      if (!feed) return;
+      const items = parseTsrPayloadsFromText(text).flatMap((payload) => parsed(listedTweets(extractTimeline(payload.data, feed))));
+      if (!items.length) return;
+      // A Likes page is yours only on your own profile; the page is the only owner a server-rendered list names.
+      const file = () => {
+        const own = feed === "bookmarks" || page === `/${me}/likes`;
+        for (const it of items) own ? cap.save(feed, it) : cap.seen(it);
+      };
+      if (feed === "bookmarks" || me) file();
+      else waiting.push(file);
     });
 
     cap.onResponse("mutation", (res) => {
