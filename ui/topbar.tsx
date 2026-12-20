@@ -27,9 +27,6 @@ import { Tooltip, TooltipGroup } from "@/components/fluid/tooltip";
 import { KeyCaps } from "@/lib/key-cap";
 
 export type View = "feed" | "table" | "grid";
-
-/** The search field's box, for the welcome's search to look the same. */
-export const SEARCH_FIELD = "group/field flex h-8 min-w-0 cursor-text items-center gap-2 rounded-lg border border-transparent bg-muted ps-2.5 pe-1.5 text-sm transition-colors focus-within:border-input focus-within:bg-background";
 type Entry = { key: string; icon: ReactNode; label: string; note?: string; end?: ReactNode; run(): void };
 type Group = { value: "Filters" | "Pages" | "Posts"; items: Entry[] };
 type Results = { query: string; count: number; loading: boolean };
@@ -199,7 +196,9 @@ export function TopBar({ facets, plugins, filters: picked, onFilters, bar, view,
           itemToStringValue={(e) => (e as Entry).label}
           onItemHighlighted={(e) => (highlighted.current = e as Entry | undefined)}
         >
-          <label className={SEARCH_FIELD}>
+          <label
+            className="group/field flex h-8 min-w-0 cursor-text items-center gap-2 rounded-lg border border-transparent bg-muted ps-2.5 pe-1.5 text-sm transition-colors focus-within:border-input focus-within:bg-background"
+          >
             <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
             <AutocompletePrimitive.Input
               ref={input}

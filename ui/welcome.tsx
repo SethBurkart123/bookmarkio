@@ -1,22 +1,21 @@
 import { AnimatePresence, animate, motion, MotionConfig } from "motion/react";
-import { ArrowLeftIcon, CheckIcon, FileIcon, SearchIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ArrowLeftIcon, CheckIcon, FileIcon, FileTextIcon, FolderIcon, LinkIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, totals } from "./api.ts";
 import { BrandMark } from "./brand.tsx";
 import type { RenderedBookmark } from "../src/contracts.ts";
-import { Row, type Plugin } from "./feed.tsx";
+import type { Plugin } from "./feed.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { uploadBookmarks } from "./integrations.tsx";
 import { SwitchRow } from "./controls.tsx";
 import { DOES } from "./palette.tsx";
 import { PluginView } from "./plugin-view.tsx";
 import { runtime } from "./runtime.ts";
-import { SEARCH_FIELD } from "./topbar.tsx";
 import { navigate } from "./url.ts";
 import { ACTIONS, combo, matchesBinding, type ActionId } from "./shortcuts.ts";
 import { Button } from "@/components/fluid/button";
 import { Checkbox } from "@/components/fluid/checkbox";
-import { CommandMenu, CommandMenuDialog, CommandMenuEmpty, CommandMenuFooter, CommandMenuInput, CommandMenuList, formatShortcut, useIsMac, type CommandMenuItemData } from "@/components/fluid/command-menu";
+import { CommandMenu, CommandMenuEmpty, CommandMenuFooter, CommandMenuInput, CommandMenuList, formatShortcut, useIsMac, type CommandMenuItemData } from "@/components/fluid/command-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { KeyCaps } from "@/lib/key-cap";
 import { spring } from "@/lib/springs";
@@ -88,7 +87,7 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
   const last = step === "done";
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (fading || inMenu(e.target)) return;
+      if (fading) return;
       if (last && e.key !== "Tab") e.stopImmediatePropagation();
       if (moving.current && e.key === "Enter") return e.preventDefault(); // it would press the step that's leaving
       if (last && help && matchesBinding(e, help)) return (e.preventDefault(), navigate({ settings: "keyboard" }), leave());
@@ -130,7 +129,7 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
       >
         {/* In the desktop window the top strip is the title bar. */}
         <div data-drag-region className="fixed inset-x-0 top-0 h-10" />
-        <Ambient samples={samples} at={at} />
+        <Ambient samples={samples} />
         <div className="relative flex w-full max-w-[480px] flex-col gap-8">
           <div className="flex h-8 items-center justify-between">
             {at > 0 ? (
@@ -188,9 +187,8 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
                 )}
                 {step === "keys" && (
                   <>
-                    <Title title="Made for the keyboard" lead="Try each key here." />
-                    <Keys samples={samples} />
-                    <Footer>{primary("Continue")}</Footer>
+                    <Title title="Made for the keyboard" lead="Every action has a key, and the command menu lists them all." />
+                    <Keys>{primary("Continue")}</Keys>
                   </>
                 )}
                 {step === "done" && <Done added={added} help={help}>{primary("Open Bookmarkio")}</Done>}
@@ -203,25 +201,38 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
   );
 }
 
+// Each side's own order of the samples, so the two never run in step.
+const shuffled = <T,>(list: T[]) => list.map((x) => [Math.random(), x] as const).sort(([a], [b]) => a - b).map(([, x]) => x);
+
 /**
  * Sample posts down both edges, behind the step, fading out toward it: the plugins' own cards, as a library shows them.
- * The two sides drift apart a little with each step. Too wide for a narrow window, so it's left out there.
+ * They scroll without end, slowly, the left up and the right down. Too wide for a narrow window, so it's left out there.
  */
-function Ambient({ samples, at }: { samples: RenderedBookmark[]; at: number }) {
-  return [0, 1].map((side) => (
+function Ambient({ samples }: { samples: RenderedBookmark[] }) {
+  const sides = useMemo(() => [shuffled(samples), shuffled(samples)], [samples]);
+  if (!samples.length) return null;
+  return sides.map((order, side) => (
     <div
       key={side}
       inert
-      className={cn("fixed inset-y-0 hidden w-96 overflow-hidden opacity-50 mask-y-from-60% min-[1440px]:block dark:opacity-40", side ? "end-0 mask-l-from-20%" : "start-0 mask-r-from-20%")}
+      className={cn("fixed inset-y-0 hidden w-96 overflow-hidden opacity-40 mask-y-from-60% min-[1440px]:block dark:opacity-35 dark:[&_img]:opacity-70", side ? "end-0 mask-l-from-50%" : "start-0 mask-r-from-50%")}
     >
-      <motion.div animate={{ y: (side ? 96 : 32) + (side ? 1 : -1) * at * 24 }} transition={spring.slow} className="flex flex-col gap-4 p-6">
-        {samples
-          .filter((_, i) => i % 2 === side)
-          .map((b, i) => (
-            <motion.div key={b.id} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring.slow, delay: 0.2 + i * 0.08 }} className="rounded-2xl border bg-card p-4">
-              <PluginView bookmark={b} mode="card" />
-            </motion.div>
-          ))}
+      {/* Two copies one after the other; moving by one copy's height lands where it started. */}
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, y: side ? ["-50%", "0%"] : ["0%", "-50%"] }}
+        transition={{ opacity: { duration: 1.2 }, y: { duration: samples.length * 18, ease: "linear", repeat: Infinity } }}
+        className="px-6"
+      >
+        {[0, 1].map((copy) => (
+          <div key={copy} className="flex flex-col gap-4 pb-4">
+            {order.map((b) => (
+              <div key={b.id} className="rounded-2xl border bg-card p-4">
+                <PluginView bookmark={b} mode="card" />
+              </div>
+            ))}
+          </div>
+        ))}
       </motion.div>
     </div>
   ));
@@ -421,123 +432,70 @@ function Count({ n }: { n: number }) {
   return <>{shown.toLocaleString()}</>;
 }
 
-const COMMANDS = DOES.map(([id, icon]) => ({ id, icon, label: ACTIONS.find((a) => a.id === id)!.label }));
-type Tried = "move" | "archive" | "search" | "palette";
-const MOVES: Record<string, number> = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 };
-const clamp = (i: number, length: number) => Math.max(0, Math.min(length - 1, i));
-const unseen = new ResizeObserver(() => {}); // the feed measures its rows to lay them out; these sit in a plain list
-const none = () => {};
-const unmarked = {};
+// The command menu's rows for adding and for acting on a post, as the app's menu lists them, with their keys.
+const ADDS: [ActionId, CommandMenuItemData["icon"]][] = [["add-link", LinkIcon], ["add-page", FileTextIcon], ["add-folder", FolderIcon]];
 const typing = (t: EventTarget | null) => !!(t as Element).closest?.("input, textarea, [contenteditable=true]");
-// The command menu is a dialog of its own; its keys are its own.
-const inMenu = (t: EventTarget | null) => !!(t as Element).closest?.("[role=dialog]:not([data-welcome])");
 
-/** The library's own rows, search field and command menu, on sample posts, answering the app's keys as they are bound now. */
-function Keys({ samples }: { samples: RenderedBookmark[] }) {
-  const mac = useIsMac();
-  const [gone, setGone] = useState<string[]>([]);
-  const [at, setAt] = useState(0);
+/**
+ * The command menu's own field and rows, as a bar that opens into the menu with the app's key for it, the way it would over the library.
+ * Every row carries its key as bound now, so the step shows them all.
+ */
+function Keys({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [tried, setTried] = useState<Tried[]>([]);
-  const [box, setBox] = useState<HTMLDivElement | null>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const search = useRef<HTMLInputElement>(null);
-  const q = query.toLowerCase();
-  const shown = samples.filter((b) => !gone.includes(b.id) && [b.title, b.text, b.author].some((t) => t?.toLowerCase().includes(q)));
-  const caps = (id: ActionId) => formatShortcut(combo(id), mac);
-  const tick = (did: Tried) => setTried((t) => (t.includes(did) ? t : [...t, did]));
-  // The last one going brings them all back, so there is always something to try.
-  const archive = () => shown[at] && (setGone((all) => (all.length < samples.length - 1 ? [...all, shown[at]!.id] : [])), setAt((i) => clamp(i, shown.length - 1)), tick("archive"));
+  const input = useRef<HTMLInputElement>(null);
+  const caps = formatShortcut(combo("palette"), useIsMac());
+  // Focus goes back to the step's heading, inside the welcome, and the field's blur closes the menu.
+  const close = () => input.current?.closest("section")?.querySelector("h1")?.focus();
+  const items = useMemo(
+    () => [...ADDS.map((a) => [a, "Add"] as const), ...DOES.map((a) => [a, "Do"] as const)].map(([[id, icon], group]): CommandMenuItemData => ({ value: id, group, label: ACTIONS.find((a) => a.id === id)!.label, icon, shortcut: combo(id) })),
+    [],
+  );
 
-  // The selected row stays in view, as in the feed.
-  useEffect(() => void list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", behavior: "smooth" }), [at, shown.length]); // void: Chrome's returns a promise
-
-  // Taken first, in the capture phase, so J K and Esc work the library and not the steps.
+  // The app's key for the menu opens and closes it from anywhere on the step.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (typing(e.target) || inMenu(e.target)) return;
-      const move = !e.metaKey && !e.ctrlKey && !e.altKey ? MOVES[e.key] : undefined;
-      if (e.key === "Escape" && query) setQuery(""); // as in the app, Esc clears a search before anything else
-      else if (move) (setAt((i) => clamp(i + move, shown.length)), tick("move"));
-      else if (matchesBinding(e, combo("archive"))) archive();
-      else if (matchesBinding(e, combo("search"))) (search.current!.focus(), tick("search"));
-      else return;
+      if (e.repeat || !matchesBinding(e, combo("palette"))) return;
       e.preventDefault();
+      open ? close() : input.current?.focus();
     };
-    addEventListener("keydown", onKey, true);
-    return () => removeEventListener("keydown", onKey, true);
-  }, [shown, at, query]);
-
-  const items = COMMANDS.map(({ id, icon, label }): CommandMenuItemData => ({ value: id, label, icon, shortcut: combo(id), onSelect: id === "archive" ? archive : undefined }));
-
-  // An action unbound in Settings has nothing to try.
-  const TRY = ([
-    ["move", ["J", "K"], "Move"],
-    ["archive", caps("archive"), "Archive"],
-    ["search", caps("search"), "Search"],
-    ["palette", caps("palette"), "Commands"],
-  ] satisfies [Tried, string[], string][]).filter(([, keys]) => keys.length);
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [open]);
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* The menu covers the library inside this box, as the app's covers the feed. */}
-      <div ref={setBox} className="relative overflow-hidden rounded-xl border bg-background">
-        <div className="border-b p-2">
-          <label className={SEARCH_FIELD}>
-            <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
-            <input
-              ref={search}
-              value={query}
-              placeholder="Search"
-              aria-label="Search the samples"
-              className="h-full min-w-16 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
-              onChange={(e) => (setQuery(e.target.value), setAt(0))}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && query) setQuery("");
-                else if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
-                else return;
-                e.preventDefault();
-              }}
-            />
-            <KeyCaps keys={caps("search")} className="group-focus-within/field:hidden" />
-          </label>
-        </div>
-        {/* Rows to look at: the keys drive them, so their own buttons stay out of the Tab order. */}
-        <div ref={list} inert className="relative h-80 overflow-y-auto overscroll-contain mask-b-from-85%">
-          <AnimatePresence initial={false}>
-            {shown.map((b, i) => (
-              <motion.div key={b.id} exit={{ opacity: 0, height: 0 }} transition={spring.slow} className="overflow-hidden">
-                <Row b={b} position={i + 1} selected={i === at} picked={false} marks={unmarked} observer={unseen} onClick={none} onPick={none} onTags={none} onTag={none} />
+    <>
+      {/* The bar keeps its place in the step; open, the menu grows down over what's below it. */}
+      <div className="relative h-12">
+        <div className={cn("absolute inset-x-0 top-0 z-10 flex max-h-[min(420px,60dvh)] flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground", open && "shadow-lg/10 dark:shadow-black/40")}>
+          <CommandMenu items={items} query={query} onQueryChange={setQuery} onSelect={close} className="flex min-h-0 flex-1 flex-col">
+            <div className="relative">
+              <CommandMenuInput
+                ref={input}
+                aria-expanded={open}
+                onFocus={() => setOpen(true)}
+                // The list keeps focus in the field when a row is clicked, so a blur is leaving the menu.
+                onBlur={() => (setOpen(false), setQuery(""))}
+                // The first Esc clears what's typed, as the menu does; the next closes it.
+                onKeyDown={(e) => e.key === "Escape" && !e.currentTarget.value && (e.preventDefault(), close())}
+              />
+              {!open && caps.length > 0 && <KeyCaps keys={caps} className="pointer-events-none absolute end-4 top-1/2 -translate-y-1/2" />}
+            </div>
+            {open && (
+              <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={spring.moderate} className="flex min-h-0 flex-1 flex-col">
+                <CommandMenuList />
+                <CommandMenuEmpty>No results</CommandMenuEmpty>
+                <CommandMenuFooter />
               </motion.div>
-            ))}
-          </AnimatePresence>
-          {!shown.length && <p className="p-4 text-muted-foreground text-sm">No matches</p>}
-        </div>
-        <CommandMenuDialog shortcut={combo("palette") || null} container={box} onOpenChange={(open) => open && tick("palette")} className="top-0 h-full max-h-full w-full max-w-none rounded-[inherit] border-0 shadow-none">
-          <CommandMenu items={items}>
-            <CommandMenuInput />
-            <CommandMenuList />
-            <CommandMenuEmpty>No results</CommandMenuEmpty>
-            <CommandMenuFooter />
+            )}
           </CommandMenu>
-        </CommandMenuDialog>
+        </div>
       </div>
-      <ul className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-x-3 gap-y-2 text-sm">
-        {TRY.map(([id, keys, label]) => {
-          const done = tried.includes(id);
-          return (
-            <li key={id} className={cn("col-span-2 grid grid-cols-subgrid items-center transition-colors", done ? "text-foreground" : "text-muted-foreground")}>
-              {/* Either of J K, not both at once: spaced apart from a combo's caps. */}
-              <KeyCaps keys={keys} className={cn("justify-self-end", id === "move" && "gap-1.5")} />
-              <span className="flex items-center gap-2">
-                {label}
-                <AnimatePresence>{done && <motion.span initial={{ opacity: 0, scale: 0.5 }} animate={{ opacity: 1, scale: 1 }} transition={spring.slow}><CheckIcon className="size-3.5" /></motion.span>}</AnimatePresence>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+      {/* Under the open menu, Enter is the menu's. */}
+      <div className={cn("transition-opacity", open && "pointer-events-none opacity-0")}>
+        <Footer>{children}</Footer>
+      </div>
+    </>
   );
 }
 
