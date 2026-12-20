@@ -1,6 +1,7 @@
-import Electrobun, { ApplicationMenu, BrowserWindow, Screen, Utils } from "electrobun/main";
+import Electrobun, { ApplicationMenu, BrowserWindow, Screen, Updater, Utils } from "electrobun/main";
 import { dlopen } from "bun:ffi";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,6 +10,74 @@ import { setupWindow } from "./appkit";
 
 const origin = `http://127.0.0.1:${PORT}`;
 const log = join(HOME, "server.log");
+
+// Loopback bridge so the Bookmarkio server & Settings UI can inspect and trigger Electrobun's differential updater.
+const updaterToken = randomBytes(24).toString("base64url");
+let appVersion = "0.1.0";
+let updaterChecking = false;
+let updaterError: string | null = null;
+void Updater.localInfo.version().then((v) => { if (v) appVersion = v; }).catch(() => {});
+
+function appUpdaterStatus() {
+  const info = Updater.updateInfo();
+  return {
+    available: info.updateAvailable,
+    version: info.version || undefined,
+    currentVersion: appVersion,
+    ready: info.updateReady,
+    downloading: updaterChecking,
+    error: updaterError ?? (info.error || undefined),
+  };
+}
+
+async function runAppUpdateCheck(autoDownload: boolean) {
+  updaterChecking = true;
+  updaterError = null;
+  try {
+    const info = await Updater.checkForUpdate();
+    if (info.error) updaterError = info.error;
+    if (info.updateAvailable && !info.updateReady && autoDownload) {
+      void Updater.downloadUpdate().catch((e) => {
+        updaterError = e instanceof Error ? e.message : String(e);
+      });
+    }
+  } catch (e) {
+    updaterError = e instanceof Error ? e.message : String(e);
+  } finally {
+    updaterChecking = false;
+  }
+  return appUpdaterStatus();
+}
+
+const updaterBridge = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  async fetch(req) {
+    if (req.headers.get("authorization") !== `Bearer ${updaterToken}`) {
+      return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const url = new URL(req.url);
+    if (req.method === "GET" && url.pathname === "/status") {
+      return Response.json(appUpdaterStatus());
+    }
+    if (req.method === "POST" && url.pathname === "/check") {
+      const body = await req.json().catch(() => ({})) as { autoDownload?: boolean };
+      return Response.json(await runAppUpdateCheck(body.autoDownload !== false));
+    }
+    if (req.method === "POST" && url.pathname === "/install") {
+      try {
+        const info = Updater.updateInfo();
+        if (!info.updateAvailable) return Response.json({ ok: false, error: "No update available" }, { status: 409 });
+        if (!info.updateReady) await Updater.downloadUpdate();
+        setTimeout(() => { void Updater.applyUpdate(); }, 100);
+        return Response.json({ ok: true, restarting: true });
+      } catch (e) {
+        return Response.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+      }
+    }
+    return Response.json({ error: "Not found" }, { status: 404 });
+  },
+});
 
 async function healthy() {
   try {
@@ -24,7 +93,18 @@ function startServer() {
   const out = openSync(log, "a");
   // An app opened from Finder gets launchd's bare PATH, without where yt-dlp and Homebrew tools live.
   const PATH = [process.env.PATH, join(homedir(), ".local/bin"), "/opt/homebrew/bin"].join(":");
-  return spawn(process.execPath, ["src/main.ts"], { cwd: join(import.meta.dir, "../server"), env: { ...process.env, PATH, NODE_ENV: "production" }, stdio: ["ignore", out, out] });
+  return spawn(process.execPath, ["src/main.ts"], {
+    cwd: join(import.meta.dir, "../server"),
+    env: {
+      ...process.env,
+      PATH,
+      NODE_ENV: "production",
+      BOOKMARKIO_APP_VERSION: appVersion,
+      BOOKMARKIO_DESKTOP_UPDATER_URL: updaterBridge.url.origin,
+      BOOKMARKIO_DESKTOP_UPDATER_TOKEN: updaterToken,
+    },
+    stdio: ["ignore", out, out],
+  });
 }
 
 async function started() {
@@ -76,11 +156,25 @@ Electrobun.events.on("reopen", () => {
 
 // Quitting waits for the server to close its browsers and exit.
 Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
+  updaterBridge.stop(true);
   if (!server || server.exitCode !== null || server.signalCode !== null) return;
   e.response = { allow: false };
   server.once("exit", () => Utils.quit());
   server.kill();
 });
+
+// Quiet background app update check: respects the user's autoUpdateApp preference in Settings.
+async function backgroundAppUpdate() {
+  try {
+    const res = await fetch(`${origin}/api/updates`, { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return;
+    const data = await res.json() as { settings?: { autoUpdateApp?: boolean } };
+    if (data.settings?.autoUpdateApp === false) return;
+    await runAppUpdateCheck(true);
+  } catch { /* ignore when offline or server not ready */ }
+}
+setTimeout(() => { void backgroundAppUpdate(); }, 30_000).unref();
+setInterval(() => { void backgroundAppUpdate(); }, 6 * 60 * 60_000).unref();
 
 // The same native calls Electrobun's own (unsandboxed-only) drag-region preload makes.
 const { symbols: native } = dlopen(join(dirname(process.execPath), "libNativeWrapper.dylib"), {

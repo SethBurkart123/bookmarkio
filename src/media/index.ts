@@ -5,6 +5,7 @@ import { DEFAULT_MEDIA_POLICY, type Attachment, type Bookmark, type Media } from
 import { fetchPublic } from "../outbound";
 import { paths } from "../paths";
 import { store } from "../store";
+import { resolveYtdlp, YTDLP_SAFE_FLAGS } from "../updates/ytdlp";
 
 const SWITCH = { image: "images", video: "videos", audio: "other", other: "other" } as const;
 
@@ -81,11 +82,12 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
   }
 }
 
-/** A watch page or streaming manifest: let yt-dlp find the file, if it is installed. At most 720p, H.264 mp4 first, which every WebView plays. */
+/** A watch page or streaming manifest: let bundled/OTA yt-dlp find the file. At most 720p, H.264 mp4 first, which every WebView plays. */
 async function ytdlp(url: string, dir: string, name: string, maxBytes: number): Promise<string> {
-  if (!Bun.which("yt-dlp")) throw new Error("video download requires yt-dlp");
+  const { path: bin } = resolveYtdlp();
+  if (!bin) throw new Error("video download requires yt-dlp");
   const proc = Bun.spawn(
-    ["yt-dlp", "--no-playlist", "--max-filesize", String(maxBytes), "-S", "res:720,vcodec:h264,ext:mp4:m4a", "--print", "after_move:filename", "-o", `${name}.%(ext)s`, "-P", dir, "--", url],
+    [bin, ...YTDLP_SAFE_FLAGS, "--no-playlist", "--max-filesize", String(maxBytes), "-S", "res:720,vcodec:h264,ext:mp4:m4a", "--print", "after_move:filename", "-o", `${name}.%(ext)s`, "-P", dir, "--", url],
     { stdout: "pipe", stderr: "pipe" },
   );
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);

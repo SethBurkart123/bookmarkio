@@ -307,6 +307,9 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
       )}
 
       <Section title="Sync">
+        {plugin.loginUrl && (
+          <SwitchRow label="Show browser during previews and sync" checked={!!a.showBrowser} onToggle={() => update(id, { showBrowser: !a.showBrowser })} />
+        )}
         <SettingRow label="Auto-sync">
           <Tooltip content="Check for new posts about once a day. Turn off to sync manually. Saved posts remain available.">
             <Switch size="compact" className="p-0 [&>span:last-child]:sr-only" label={`Auto-sync ${nameOf(a)}`} checked={a.enabled} onToggle={() => update(id, { enabled: !a.enabled })} />

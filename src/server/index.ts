@@ -12,19 +12,21 @@ import { enrichFirst } from "../enrich";
 import { ADDED, fileHandoff, merge, readHandoff, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload, removeOrphanMedia } from "../media";
 import { PORT, paths } from "../paths";
-import { loadPlugin, loadPlugins, saveSettings, settingsOf, watchPlugins } from "../plugins";
+import { clearPluginCache, loadPlugin, loadPlugins, saveSettings, settingsOf, watchPlugins } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
 import { encode as encodeReference, pages, routes } from "../pages";
 import { deviceSyncRoutes } from "../device-sync/routes";
 import { routes as connectionRoutes } from "../connections";
 import { db, emit, store, subscribe } from "../store";
+import { createUpdater, type Updater } from "../updates";
+import { updateRoutes } from "../updates/routes";
 import { mcp } from "./mcp";
 import { browserRoute, EXTENSION_ORIGIN, listen as listenForBrowsers, pairedBrowser, routes as captureRoutes } from "../capture";
 
-export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync };
+export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync; updater?: Updater };
 
 const Policy = z.object({ enabled: z.boolean(), images: z.boolean(), videos: z.boolean(), other: z.boolean(), maxMb: z.number().min(0) });
-const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional(), label: z.string().max(80).optional() });
+const AccountPatch = z.object({ media: Policy.nullable().optional(), enabled: z.boolean().optional(), feedsOff: z.array(z.string()).optional(), full: z.boolean().optional(), showBrowser: z.boolean().optional(), label: z.string().max(80).optional() });
 const Location = z.object({ location: z.string() });
 export const Selection = { engines: z.array(z.string()).optional(), weights: z.record(z.string(), z.number().min(0).max(10)).optional(), reranker: z.string().nullable().optional() };
 export const SettingValues = z.record(z.string(), z.union([z.boolean(), z.number(), z.string()]));
@@ -752,6 +754,13 @@ export function serve(deps: Deps, port = PORT) {
   routes(app);
   connectionRoutes(app);
   captureRoutes(app, deps);
+  const updater = deps.updater ?? createUpdater({
+    onPluginsUpdated: () => {
+      clearPluginCache();
+      emit({ type: "plugins" });
+    },
+  });
+  updateRoutes(app, updater);
   const stopDevices = deviceSyncRoutes(app, deps.index);
 
   app.post("/mcp", (c) => mcp(deps, c.req.raw));
@@ -772,5 +781,5 @@ export function serve(deps: Deps, port = PORT) {
   const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: process.env.NODE_ENV !== "production" && { hmr: false }, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
   const stopWatching = watchPlugins();
   const stopListener = listenForBrowsers(app, () => server.port ?? port);
-  return { url: `http://127.0.0.1:${server.port}`, stop: () => { stopDevices(); stopWatching(); stopListener(); return server.stop(true); } };
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => { updater.stop(); stopDevices(); stopWatching(); stopListener(); return server.stop(true); } };
 }

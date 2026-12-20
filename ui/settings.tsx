@@ -1,4 +1,4 @@
-import { BotIcon, ChevronLeftIcon, HardDriveIcon, KeyboardIcon, MonitorSmartphoneIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { BotIcon, ChevronLeftIcon, DownloadIcon, HardDriveIcon, KeyboardIcon, MonitorSmartphoneIcon, PlusIcon, SearchIcon } from "lucide-react";
 import { flushSync } from "react-dom";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Account, Api, AppEvent } from "../src/contracts.ts";
@@ -16,6 +16,7 @@ import { EngineIcon, EnginePane, engineCue, SearchPane, useSearch } from "./sear
 import { AddPlatform } from "./store.tsx";
 import { runtime } from "./runtime.ts";
 import { Storage } from "./storage.tsx";
+import { Updates } from "./updates.tsx";
 import { Button } from "@/components/fluid/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/fluid/dialog";
 import { Switch } from "@/components/fluid/switch";
@@ -164,6 +165,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   const groups: [string, Entry[]][] = [
     ["App", [
       { value: "storage", icon: <HardDriveIcon />, label: "Storage" },
+      { value: "updates", icon: <DownloadIcon />, label: "Updates" },
       { value: "connections", icon: <BotIcon />, label: "AI connections" },
       { value: "devices", icon: <MonitorSmartphoneIcon />, label: "Devices" },
       { value: "keyboard", icon: <KeyboardIcon />, label: "Keyboard" },
@@ -220,6 +222,7 @@ function Panes({ accounts, plugins, apply, section }: Props) {
         {pane("devices", <Devices plugins={plugins} />)}
         {pane("keyboard", <Keyboard />)}
         {pane("storage", <Storage accounts={accounts} plugins={plugins} />)}
+        {pane("updates", <Updates />)}
       </div>
     </div>
   );

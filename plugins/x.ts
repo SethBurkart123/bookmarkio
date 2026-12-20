@@ -1,6 +1,9 @@
 import type { Page, Response } from "playwright-core";
 import {
+  articleContent,
   blocks,
+  html,
+  renderArticle,
   definePlugin,
   formatCount,
   formatDateTime,
@@ -40,6 +43,7 @@ type Post = {
   counts: { replies?: number; reposts?: number; likes?: number; bookmarks?: number; views?: number };
   media: Media[]; entities: Entity[]; language?: string; replyingTo?: string;
   card?: { title?: string; description?: string; image?: string; url?: string };
+  article?: { title: string; preview?: string; cover?: number; body?: string };
   poll?: Poll;
 };
 export type Meta = Omit<Post, "id" | "url" | "createdAt" | "replies"> & {
@@ -66,7 +70,14 @@ function author(tweet: Raw): Author {
   };
 }
 
+const articleOf = (tweet?: Raw) => tweet?.article?.article_results?.result;
+
 function richText(tweet: Raw) {
+  const article = articleOf(tweet);
+  if (article?.title) {
+    const text = [article.title.trim(), article.plain_text || article.preview_text].filter(Boolean).join("\n\n");
+    return { text, entities: [] };
+  }
   const note = tweet.note_tweet?.note_tweet_results?.result;
   const source = note?.text ?? tweet.legacy?.full_text ?? tweet.details?.full_text;
   if (typeof source !== "string") throw new Error("X tweet is missing its text");
@@ -161,6 +172,42 @@ function linkCard(tweet: Raw): Post["card"] {
   };
 }
 
+// X renders rich blocks between several runs of prose. Keep their order, not the editor's controls or styles.
+async function readArticle(page: Page, url: string) {
+  const body = page.locator('[data-article-part="body"]').first();
+  const source = await body.evaluate(root => {
+    const copy = root.cloneNode(true) as HTMLElement;
+    for (const el of copy.querySelectorAll("script, style, button, svg, .katex:has(math) .katex-html, annotation")) el.remove();
+    for (const frame of copy.querySelectorAll('[data-slot="embedded-tweet-frame"]')) {
+      const link = frame.querySelector<HTMLAnchorElement>('a[href*="/status/"]');
+      if (!link) continue;
+      const name = frame.querySelector("[dir]")?.textContent;
+      const handle = frame.querySelector('a[href] span[dir]')?.textContent;
+      const text = frame.querySelector("[lang]");
+      const post = document.createElement("aside");
+      link.textContent = name ? [name, handle?.startsWith("@") && handle].filter(Boolean).join(" ") : "View post on X";
+      post.append(link);
+      if (text) post.append(text);
+      for (const media of frame.querySelectorAll('img[src*="/media/"], video')) post.append(media);
+      frame.replaceWith(post);
+    }
+    for (const code of copy.querySelectorAll(".x-article-code")) {
+      const pre = code.querySelector("pre");
+      if (pre) code.replaceWith(pre);
+    }
+    for (const el of copy.querySelectorAll("[data-article-body-html], .x-article-body")) el.replaceWith(...el.childNodes);
+    for (const link of copy.querySelectorAll("a:has(img)")) {
+      if (link.textContent?.trim() && !link.closest("aside")) {
+        const preview = document.createElement("aside");
+        link.replaceWith(preview);
+        preview.append(link);
+      }
+    }
+    return copy.innerHTML;
+  }, undefined, { timeout: 3000 });
+  return articleContent(source, url, { html: true });
+}
+
 function post(tweet: Raw, attachments: Attachment[]): Post {
   const user = author(tweet);
   const l = tweet.legacy ?? {};
@@ -205,6 +252,11 @@ function post(tweet: Raw, attachments: Attachment[]): Post {
       duration: durationMs != null ? durationMs / 1000 : undefined,
     });
   }
+  const article = articleOf(tweet);
+  const image = article?.cover_media_results?.result?.media_info ?? article?.cover_media?.media_info;
+  const coverUrl = web(image?.original_img_url);
+  const cover = coverUrl ? attachments.length : undefined;
+  if (coverUrl) attachments.push({ type: "image", url: coverUrl, width: image.original_img_width, height: image.original_img_height });
   const rawCreated = l.created_at ?? d.created_at_ms;
   const replyingTo =
     l.in_reply_to_screen_name
@@ -217,6 +269,11 @@ function post(tweet: Raw, attachments: Attachment[]): Post {
     author: user,
     createdAt: rawCreated != null ? new Date(rawCreated).toISOString() : "",
     ...richText(tweet),
+    article: article?.title ? {
+      title: article.title.trim(),
+      preview: article.preview_text,
+      cover,
+    } : undefined,
     media,
     language: l.lang,
     replyingTo,
@@ -280,10 +337,12 @@ function item(wrapper: Raw | undefined, log: (message: string) => void, source: 
   const { id, url, createdAt, ...body } = withQuote(tweet, attachments, log);
   const inThread = !!tweet.legacy?.self_thread?.id_str || selfReply(tweet);
   const meta: Meta = { ...body, inThread: inThread || undefined, repostedBy: repost ? author(wrapper) : undefined };
+  const article = articleOf(tweet);
   const saved: Item<Meta> = {
     externalId: id,
     url,
     createdAt,
+    title: body.article?.title,
     author: byline(body.author),
     creator: toViewAuthor(body.author),
     attachments,
@@ -292,7 +351,7 @@ function item(wrapper: Raw | undefined, log: (message: string) => void, source: 
   };
   if (source === "sync") {
     const truncated = (tweet.legacy?.truncated || tweet.note_tweet) && !tweet.note_tweet?.note_tweet_results?.result?.text;
-    if (inThread || replyToStatusId(tweet) || body.replyingTo || truncated) saved.partial = true;
+    if ((article?.title && !article.plain_text) || inThread || replyToStatusId(tweet) || body.replyingTo || truncated) saved.partial = true;
   }
   return saved;
 }
@@ -308,31 +367,14 @@ function checkLogin(page: Page) {
     throw new NeedsAuth("Sign in to X to read saved posts");
 }
 
-// X's newer Relay web client (x-web) streams initial GraphQL responses into inline <script> tags as Result.Ok payloads,
-// then removes those <script> elements during hydration — so we parse them from the raw HTTP document HTML.
+// Relay removes these streamed results during hydration. Older clients label success "Result.Ok".
 function parseTsrPayloadsFromText(text: string): Raw[] {
   const payloads: Raw[] = [];
-  if (!text.includes("Result.Ok") || !text.includes('value:"')) return payloads;
-  let pos = 0;
-  while ((pos = text.indexOf('value:"', pos)) !== -1) {
-    // Only decode value:"..." fields that belong to a Result.Ok chunk nearby.
-    const ctx = text.slice(Math.max(0, pos - 40), pos);
-    if (!ctx.includes("Result.Ok")) {
-      pos += 7;
-      continue;
-    }
-    const start = pos + 6;
-    let i = start + 1;
-    while (i < text.length) {
-      if (text[i] === "\\") { i += 2; continue; }
-      if (text[i] === '"') break;
-      i++;
-    }
-    pos = i + 1;
-    if (i >= text.length) break;
+  for (const [, value] of text.matchAll(/kind:(?:0|"Result\.Ok"),value:("(?:[^"\\]|\\.)*")/g)) {
     try {
-      const inner = JSON.parse(text.slice(start, i + 1));
-      if (typeof inner === "string" && inner.startsWith("{")) payloads.push(JSON.parse(inner));
+      // The outer JavaScript string can use hexadecimal escapes, unlike JSON.
+      const inner = JSON.parse(value!.replace(/\\\\|\\x/g, escape => escape === "\\x" ? "\\u00" : escape));
+      if (inner.startsWith("{")) payloads.push(JSON.parse(inner));
     } catch {}
   }
   return payloads;
@@ -404,7 +446,7 @@ const FEED_OPS: Record<string, string[]> = {
   reposts: ["UserRepostsTimeline"],
 };
 
-type DetailSource = { status(): number; json(): Promise<Raw>; response?: Response };
+type DetailSource = { article?: Raw; status(): number; json(): Promise<Raw>; response?: Response };
 
 async function openDetail(page: Page, url: string, id: string): Promise<DetailSource> {
   const operations = new Set<string>();
@@ -434,7 +476,12 @@ async function openDetail(page: Page, url: string, id: string): Promise<DetailSo
       const payloads = parseTsrPayloadsFromText(html);
       const ssr = payloads.find((p) => p.data?.threaded_conversation_with_injections_v2)
         ?? payloads.find((p) => p.data?.tweet_result_by_rest_id);
-      if (ssr) return { status: () => 200, json: async () => ssr };
+      if (ssr) {
+        // X streams the full article separately from the conversation's preview.
+        const article = payloads.map(p => p.data?.tweet_result_by_rest_id)
+          .find(t => t?.rest_id === id && articleOf(t.result)?.plain_text)?.result.article;
+        return { status: () => 200, json: async () => ssr, article };
+      }
     }
     const response = await httpPromise;
     return { status: () => response.status(), json: () => response.json(), response };
@@ -647,12 +694,26 @@ function linkCardBlock(card: NonNullable<Post["card"]>, view: ViewMode): Block |
   };
 }
 
-function contentBlocks(p: Part, b: Bookmark<Meta>, view: ViewMode): Block[] {
+function contentBlocks(p: Part, b: Bookmark<Meta>, view: ViewMode, header?: Block): Block[] {
+  if (p.article) {
+    const { title, preview, cover, body } = p.article;
+    const image = cover == null ? undefined : b.attachments[cover];
+    const src = image && mediaSrc(image);
+    if (view === "card" || p.id !== b.externalId)
+      return blocks(header, { kind: "link-card", title, image: src, description: preview, domain: "Article", url: p.id === b.externalId ? "" : p.url });
+    return blocks(
+      { kind: "custom", html: html`<div class="x-headline">${src && html`<img src="${src}" alt="">`}<h1 dir="auto">${title}</h1></div>` },
+      header,
+      body ? { kind: "custom", html: renderArticle(body, b.attachments) }
+        : { kind: "text", content: p.text.slice(title.length).trim() },
+    );
+  }
   // Some cards only know their t.co link; X builds the card from the post's last link.
   const last = p.entities.findLast((e) => e.kind === "link" && !MEDIA_LINK.test(e.url))?.url;
   const card = p.card && { ...p.card, url: p.card.url?.startsWith("https://t.co/") ? (last ?? p.card.url) : p.card.url };
   const runs = textRuns(p, card?.url, p.quoted?.id);
   return blocks(
+    header,
     runs && { kind: "text", content: runs, lang: p.language },
     mediaBlock(p, b, view),
     !p.media.length && card && linkCardBlock(card, view),
@@ -660,7 +721,7 @@ function contentBlocks(p: Part, b: Bookmark<Meta>, view: ViewMode): Block[] {
     p.quoted && {
       kind: "quote",
       view: {
-        blocks: blocks(headerBlock(p.quoted, view, true), ...contentBlocks(p.quoted, b, view)),
+        blocks: contentBlocks(p.quoted, b, view, headerBlock(p.quoted, view, true)),
       },
     },
   );
@@ -850,6 +911,19 @@ export default definePlugin<Meta>({
   id: "x",
   name: "X",
   loginUrl: "https://x.com/home",
+  css: `
+.x-headline img { aspect-ratio: 5 / 2; margin-bottom: 1.5rem; }
+.x-headline h1 { font-size: 1.75rem; line-height: 1.16; font-weight: 750; letter-spacing: -.025em; text-wrap: balance; }
+.reader-body { max-width: none; font-size: 1rem; line-height: 1.6; margin-top: 1rem; }
+.reader-body p { white-space: pre-wrap; }
+.reader-body :is(h2,h3) + p { margin-top: .5em; }
+.reader-body figure { margin-block: 1.5em; }
+.reader-body figcaption { margin-top: .5em; text-align: center; font-size: .875em; color: var(--muted-foreground); }
+.reader-body aside { border: 1px solid var(--border); border-radius: 1rem; padding: .875rem; }
+.reader-body aside > a:first-child { color: inherit; font-weight: 650; text-decoration: none; }
+.reader-body aside > * + * { margin-top: .5em; }
+.reader-body math { max-width: 100%; overflow-x: auto; }
+`,
   full: ["Whole threads", "The post being replied to", "Quoted posts", "Full text of long posts"],
   // The page's bootstrap state (classic __INITIAL_STATE__ or Relay TSR stream) names the signed-in user.
   async whoami({ page }) {
@@ -881,8 +955,16 @@ export default definePlugin<Meta>({
       if (detail.unavailable) return;
       throw new Error(`X TweetDetail expected focal post or tombstone, got ${tweets.size} other posts`);
     }
+    if (initial.article) focal.article = initial.article;
     const saved = item(focal, log, "fetch");
     if (!saved) return;
+    if (saved.meta?.article) {
+      const rich = await readArticle(page, link.url).catch(error => log("X article body: " + error));
+      if (rich?.content) {
+        saved.meta.article.body = rich.content;
+        saved.attachments!.push(...(rich.attachments ?? []));
+      } else saved.partial = true;
+    }
     const replyCursor = detail.replyCursor;
     let posts = chain(focal, tweets);
     const mixed = ancestors.some(t => authorId(t) !== authorId(focal)) || (!!replyToUserId(focal) && !selfReply(focal));
@@ -1159,17 +1241,16 @@ export default definePlugin<Meta>({
     if (detail && (parents.length > 0 || threadPosts)) {
       const chainViews: View[] = [
         ...parents.map((q) => ({
-          blocks: blocks(headerBlock(q, "card", false), ...contentBlocks(q, b, view)),
+          blocks: contentBlocks(q, b, view, headerBlock(q, "card", false)),
         })),
         ...(threadPosts
           ? threadPosts.map((t) => ({
               blocks: blocks(
-                headerBlock(t, view, false),
-                ...contentBlocks(t, b, view),
+                ...contentBlocks(t, b, view, headerBlock(t, view, false)),
                 ...(t === p ? ownFooter : []),
               ),
             }))
-          : [{ blocks: blocks(headerBlock(p, view, false), ...contentBlocks(p, b, view), ...ownFooter) }]),
+          : [{ blocks: blocks(...contentBlocks(p, b, view, headerBlock(p, view, false)), ...ownFooter) }]),
       ];
       const activeIndex = parents.length + (threadPosts ? threadPosts.indexOf(p) : 0);
       return {
@@ -1186,8 +1267,7 @@ export default definePlugin<Meta>({
     return {
       blocks: blocks(
         ...contextBlocks,
-        headerBlock(p, view, false, threadCue),
-        ...contentBlocks(p, b, view),
+        ...contentBlocks(p, b, view, headerBlock(p, view, false, threadCue)),
         ...ownFooter,
         repliesBlock,
         moreRepliesBlock,

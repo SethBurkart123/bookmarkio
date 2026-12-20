@@ -90,7 +90,7 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
     };
     const ctx = { account, log, settings: settingsOf(plugin) };
     if (!plugin.loginUrl) await walk({ ...ctx, get page(): SyncContext["page"] { throw new Error("Local sync has no signed-in page"); } });
-    else await deps.access.withPage(account.profile, (page) => walk({ ...ctx, page }), { captureOnError: account.id });
+    else await deps.access.withPage(account.profile, (page) => walk({ ...ctx, page }), { captureOnError: account.id, visible: account.showBrowser });
   }
 
   async function syncNow(accountId: string, completeScan?: { feed?: string }) {
@@ -116,13 +116,17 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
       const found = (patch: { feeds?: Feed[]; identity?: Identity }) => void update(patch);
       // Stopping on known items is only safe in a feed walked to its end before: an interrupted first walk resumes past them.
       const walked = (feed: Feed) => {
-        const done = ours().feedsDone ?? [];
-        if (!done.includes(feed.id)) update({ feedsDone: [...done, feed.id] });
+        const { feedsDone = [], resumeAfter } = ours();
+        if (!feedsDone.includes(feed.id)) update({ feedsDone: [...feedsDone, feed.id] });
+        if (resumeAfter?.[feed.id]) {
+          delete resumeAfter[feed.id];
+          update({ resumeAfter: Object.keys(resumeAfter).length ? resumeAfter : undefined });
+        }
       };
       let claimants: ReturnType<typeof loadPlugins> | undefined;
       await pull(account, log, found, (feed, claimsLinks) => {
         // Read per feed, so switching one off mid-run applies to the feeds not started yet.
-        const { feedsOff, feedsDone = [] } = ours();
+        const { feedsOff, feedsDone = [], resumeAfter } = ours();
         if (completeScan?.feed && completeScan.feed !== feed.id) return;
         let seen = 0;
         report({ feed: feed.name, seen, fresh });
@@ -131,9 +135,9 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
           return;
         }
         log(`feed ${feed.name}`);
-        // Unmarked until this walk ends: an interrupted run's saved items must not stop the next run before older unsaved ones.
-        const wasDone = feedsDone.includes(feed.id);
-        if (wasDone) update({ feedsDone: feedsDone.filter((id) => id !== feed.id) });
+        const incremental = !completeScan && !feed.unordered && feedsDone.includes(feed.id);
+        // A retry must pass the previous run's new items before counting known ones.
+        let resume = resumeAfter?.[feed.id];
         let known = 0;
         return async (item) => {
           // Deleting an account in a shared profile does not wait for its run, so the run stops itself.
@@ -144,14 +148,16 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
             if (added) { fresh++; index(bookmark.id, log); }
             return false;
           }
+          if (resume === item.externalId) resume = undefined;
           const filed = await fileItem(account, feed.name, item, { claimsLinks, savedAt: new Date(startMs - fresh).toISOString() });
           if (filed.status === "deleted") return false;
           if (filed.status === "known") {
-            if (completeScan || feed.unordered || !wasDone || ++known < KNOWN_IN_A_ROW) return false;
+            if (!incremental || resume || ++known < KNOWN_IN_A_ROW) return false;
             log(`${feed.name}: stopped after ${KNOWN_IN_A_ROW} known in a row`);
             return true;
           }
           known = 0;
+          if (incremental && !resume) update({ resumeAfter: { ...resumeAfter, [feed.id]: item.externalId } });
           if (filed.status === "new") fresh++;
           // A merge can fill a captured stub with media; media already on disk is skipped.
           saveMedia(filed.bookmark.id, log);

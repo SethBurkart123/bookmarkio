@@ -349,7 +349,7 @@ export function createAccess(): Access {
   const runWithPage = async <T>(
     profile: string | undefined,
     fn: (page: Page) => Promise<T>,
-    { separateTab, captureOnError }: { separateTab?: boolean; captureOnError?: string } = {},
+    { separateTab, captureOnError, visible }: Parameters<Access["withPage"]>[2] = {},
   ): Promise<T> => {
     const run = (page: Page) => (captureOnError ? runWithFailureCapture(page, captureOnError, fn) : fn(page));
     if (profile === undefined) {
@@ -363,8 +363,8 @@ export function createAccess(): Access {
         await browser.then((b) => b.close()).catch(() => {});
       }
     }
-    const running = separateTab && active.get(profile);
-    if (!running) return session(profile, true, async (context) => run(await firstPage(context)));
+    const running = separateTab && !visible && active.get(profile);
+    if (!running) return session(profile, !visible, async (context) => run(await firstPage(context)));
     const tabRun = running.context.then(async (context) => {
       const page = await context.newPage();
       try { return await run(page); }
