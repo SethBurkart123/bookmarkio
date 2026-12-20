@@ -29,7 +29,7 @@ export function UserScriptsGuide({ state, browser: id }: { state: UserScripts; b
             <CopyAddress value={`${BROWSERS[id].scheme}://extensions/?id=${browser.runtime.id}`} />
           </div>
         </Step>
-        <Step n={2} title="Turn on this switch">
+        <Step n={2} title="On that page, turn on Allow user scripts">
           <SwitchPicture label="Allow user scripts" />
         </Step>
       </ol>
@@ -53,16 +53,19 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   );
 }
 
-/** The switch they're looking for, flipping on once, so it's easy to spot on the real page. */
+/**
+ * A picture of the switch they're looking for, flipping on once, so it's easy to spot on the real page. Dashed and grey,
+ * so it reads as a picture and not as a switch that does the step.
+ */
 function SwitchPicture({ label }: { label: string }) {
   return (
-    <div aria-hidden className="mt-3 flex max-w-xs items-center gap-3 rounded-xl border bg-card px-4 py-3">
-      <span className="flex-1 text-foreground">{label}</span>
+    <div aria-hidden className="pointer-events-none mt-3 flex max-w-xs items-center gap-3 rounded-xl border border-dashed px-4 py-3">
+      <span className="flex-1">{label}</span>
       <span className="inline-flex h-5 w-9 items-center rounded-full bg-foreground/15 p-0.5 [animation:switch-bg_500ms_800ms_ease-out_both]">
         <span className="size-4 rounded-full bg-white shadow-sm [animation:switch-knob_500ms_800ms_var(--ease-out)_both]" />
       </span>
       <style>{`
-        @keyframes switch-bg { to { background: var(--brand) } }
+        @keyframes switch-bg { to { background: var(--muted-foreground) } }
         @keyframes switch-knob { to { transform: translateX(16px) } }
       `}</style>
     </div>

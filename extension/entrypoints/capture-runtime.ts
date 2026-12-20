@@ -9,9 +9,11 @@ import type { Item } from "../../src/contracts";
 import type { CaptureRecord, Who } from "../lib/capture";
 
 declare const __bookmarkioPlugin: string;
+declare const __bookmarkioKey: string;
 
 export default defineUnlistedScript(() => {
   const plugin = __bookmarkioPlugin;
+  const key = __bookmarkioKey;
   const runtime = (globalThis as { chrome?: typeof browser }).chrome?.runtime ?? (globalThis as { browser?: typeof browser }).browser?.runtime;
   const debug = (m: string) => console.debug(`[Bookmarkio ${plugin}] ${m}`);
 
@@ -20,7 +22,7 @@ export default defineUnlistedScript(() => {
 
   function post(record: CaptureRecord) {
     try {
-      void runtime?.sendMessage({ type: "record", record })?.catch?.((e: unknown) => debug(`not sent: ${e}`));
+      void runtime?.sendMessage({ type: "record", record, key })?.catch?.((e: unknown) => debug(`not sent: ${e}`));
     } catch (e) {
       debug(`not sent: ${e}`);
     }

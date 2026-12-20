@@ -18,8 +18,8 @@ export function Welcome({ onExit }: { onExit(): void }) {
   const picked = useState<BrowserId>(detectBrowser);
   if (!status) return null;
 
-  // With no plugin that can capture, setup is only connecting.
-  const capturable = status.catalog.length > 0;
+  // With no plugin that can capture, or a browser too old for user scripts, setup is only connecting.
+  const capturable = status.catalog.length > 0 && status.userScripts !== "unsupported";
   const steps: Step[] = !capturable ? ["connect", "done"] : capture === false ? ["connect", "choose", "done"] : ["connect", "choose", "platforms", "scripts", "done"];
   const index = steps.indexOf(step);
   const next = () => setStep(steps[index + 1]!);
@@ -135,7 +135,7 @@ function Choice({ selected, onClick, children }: { selected: boolean; onClick():
 
 function Done({ status, capture, onScripts, onExit }: { status: Status; capture: boolean; onScripts(): void; onExit(): void }) {
   const on = status.catalog.filter((p) => status.capture.plugins[p.id]?.on);
-  const waiting = capture && status.userScripts !== "on";
+  const waiting = capture && status.userScripts === "off";
   const running = capture && !waiting && on.length > 0;
   const backfill = running ? on.flatMap((p) => (p.backfill ?? []).map((b) => ({ ...b, plugin: p }))) : [];
   const shortcut = useShortcut();

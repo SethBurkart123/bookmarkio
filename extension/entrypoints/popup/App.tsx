@@ -299,13 +299,14 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
 
   let row: { text: string; action?: { label: string; run(): void } } | undefined;
   if (plugin && capture.on && capture.plugins[plugin.id]?.on) {
-    if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Allow", run: () => openSettings("#scripts") } };
+    if (status.userScripts === "unsupported") row = { text: `Update your browser to back up ${plugin.name}` };
+    else if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Allow", run: () => openSettings("#scripts") } };
     else if (status.missingSites.includes(plugin.id)) row = { text: `Allow Bookmarkio on ${plugin.name}`, action: { label: "Allow", run: () => void turnOn(plugin) } };
     else if (capture.paused) row = { text: "Backing up is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
     else if (status.running.includes(plugin.id)) row = { text: `Backing up ${plugin.name}` };
     else if (status.needsUpdate.includes(plugin.id)) row = { text: `Update the extension to back up ${plugin.name}` };
     else row = { text: `Reload to start backing up ${plugin.name}`, action: { label: "Reload", run: () => void browser.tabs.reload(tab.id!) } };
-  } else if (plugin && (capture.on || !status.setupDone)) {
+  } else if (plugin && status.userScripts !== "unsupported" && (capture.on || !status.setupDone)) {
     // Someone who chose only the saver isn't asked again; the switch in settings is there if they change their mind.
     const text = `Back up ${plugin.name} as you browse`;
     row = capture.on

@@ -115,6 +115,7 @@ export default defineBackground(() => {
 
     const scripts: Browser.userScripts.RegisteredUserScript[] = [];
     const hashes: string[][] = [];
+    const keys = await pluginKeys(wanted.map((p) => p.id));
     for (const p of wanted) {
       const bundle = await bundleFor(p).catch(() => undefined);
       if (!bundle) continue;
@@ -126,7 +127,7 @@ export default defineBackground(() => {
         runAt: "document_start",
         world: "USER_SCRIPT",
         worldId: p.id,
-        js: [{ code: `var __bookmarkioPlugin = ${JSON.stringify(p.id)};` }, { file: "capture-runtime.js" }, { code: bundle.code }],
+        js: [{ code: `var __bookmarkioPlugin = ${JSON.stringify(p.id)}, __bookmarkioKey = ${JSON.stringify(keys[p.id])};` }, { file: "capture-runtime.js" }, { code: bundle.code }],
       });
     }
     if (scripts.length)
@@ -139,7 +140,7 @@ export default defineBackground(() => {
       });
 
     // The hashes of the bundles registered, so an old one kept after a failed fetch is replaced once the new one arrives.
-    const signature = JSON.stringify([scripts.map((s) => [s.id, s.matches]), hashes]);
+    const signature = JSON.stringify([scripts.map((s) => [s.id, s.matches]), hashes, keys]);
     const existing = await browser.userScripts.getScripts();
     const { registered } = await browser.storage.session.get("registered").catch(() => ({ registered: undefined }));
     if (registered !== signature || existing.length !== scripts.length) {
@@ -199,17 +200,26 @@ export default defineBackground(() => {
 
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  async function accept(record: CaptureRecord, world?: string) {
+  /** Each plugin's secret, injected into its own world only, so a plugin can't send records as another. */
+  async function pluginKeys(ids: string[]) {
+    const { keys = {} } = (await browser.storage.session.get("keys")) as { keys?: Record<string, string> };
+    const missing = ids.filter((id) => !keys[id]);
+    for (const id of missing) keys[id] = crypto.randomUUID();
+    if (missing.length) await browser.storage.session.set({ keys });
+    return keys;
+  }
+
+  async function accept(record: CaptureRecord, world?: string, key?: string) {
     if (!record || typeof record !== "object" || !KINDS.has(record.kind) || typeof record.id !== "string") return;
-    // A plugin speaks only for itself: its world names it.
-    if (record.plugin !== world) return;
+    // A plugin speaks only for itself: Firefox names the sending world; Chrome doesn't, so there its key has to match.
+    if (world !== undefined ? record.plugin !== world : !key || key !== (await pluginKeys([]))[record.plugin]) return;
     const settings = await captureSettings();
     if (!settings.on || settings.paused || !settings.plugins[record.plugin]?.on) return;
     if (JSON.stringify(record).length > MAX_RECORD) return;
     // Per plugin, so two plugins identifying at once can't overwrite each other.
-    const key = `who:${record.plugin}`;
-    if (record.kind === "identify" && record.who) await browser.storage.local.set({ [key]: record.who });
-    const stamped = { ...record, who: record.who ?? ((await browser.storage.local.get(key))[key] as Who | undefined), queuedAt: Date.now() };
+    const whoKey = `who:${record.plugin}`;
+    if (record.kind === "identify" && record.who) await browser.storage.local.set({ [whoKey]: record.who });
+    const stamped = { ...record, who: record.who ?? ((await browser.storage.local.get(whoKey))[whoKey] as Who | undefined), queuedAt: Date.now() };
     await withQueue((q) => [[...q, stamped], undefined]);
     alarm("flush", 1); // retries while anything waits, until the queue is empty
     clearTimeout(timer);
@@ -218,8 +228,8 @@ export default defineBackground(() => {
 
   type Sender = { id?: string; userScriptWorldId?: string };
   const onRecord = (message: unknown, sender: Sender) => {
-    const m = message as { type?: string; record?: CaptureRecord };
-    if (m?.type === "record" && m.record) void accept(m.record, sender.userScriptWorldId || undefined);
+    const m = message as { type?: string; record?: CaptureRecord; key?: string };
+    if (m?.type === "record" && m.record) void accept(m.record, sender.userScriptWorldId || undefined, m.key);
   };
   // On Firefox the event exists only once userScripts is granted, which setup does after this first ran.
   const listen = () => {
@@ -258,13 +268,12 @@ export default defineBackground(() => {
           return;
         }
         const done = new Set(results.filter((r) => r.ok || !r.retry).map((r) => r.id));
-        for (const r of results) if (!done.has(r.id)) waiting.add(r.id);
+        // Everything else in the batch, answered or not, is passed over, so each pass sends new records or ends.
+        for (const r of batch) if (!done.has(r.id)) waiting.add(r.id);
         const sentOk = results.filter((r) => r.ok).length;
         await withQueue((q) => [q.filter((r) => !done.has(r.id)), undefined]);
         const { sent = 0 } = (await browser.storage.local.get("sent")) as { sent?: number };
         await browser.storage.local.set({ sent: sent + sentOk, lastSentAt: new Date().toISOString(), lastError: results.find((r) => !r.ok)?.error });
-        // A batch that filed nothing means the backend can't take more now; the next alarm tries again.
-        if (!done.size) return;
       }
     } finally {
       flushing = false;
