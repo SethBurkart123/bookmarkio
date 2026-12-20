@@ -338,7 +338,7 @@ function CaptureStrip({ status, tab, loadedAt }: { status: Status; tab: Tab; loa
           {row.action ? (
             <Button size="sm" variant="secondary" onClick={row.action.run}>{row.action.label}</Button>
           ) : row.running && (
-            <button aria-label="Pause backing up" title="Pause backing up" onClick={() => void updateCapture((c) => ({ ...c, paused: true }))} className="-me-1 grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
+            <button aria-label="Pause backing up on every site" title="Pause backing up on every site" onClick={() => void updateCapture((c) => ({ ...c, paused: true }))} className="-me-1 grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
               <PauseIcon className="size-4" />
             </button>
           )}

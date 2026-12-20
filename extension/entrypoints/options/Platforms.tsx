@@ -4,7 +4,7 @@ import { isOn, type CatalogPlugin, type Status } from "../../lib/capture";
 import { cn, listOf, PlatformMark, siteOf, Switch } from "../../components/ui";
 
 /** What leaves the browser, said before anything is switched on. Setup and settings both show it. */
-export const CAPTURE_LEAD = "Your Bookmarkio can back up what you save on these sites as you save it. Only those saves, and which account you're signed in as, are sent.";
+export const CAPTURE_LEAD = "Only what you save on these sites, and the account you're signed in as, goes to your Bookmarkio.";
 
 /** A platform the backend can back up, with its switch. Turning it on asks the browser for its sites in the same click. */
 export function PlatformRow({ plugin, status }: { plugin: CatalogPlugin; status: Status }) {

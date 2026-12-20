@@ -74,8 +74,18 @@ const DEFAULT_CAPTURE: CaptureSettings = { paused: false, plugins: {} };
 export const isOn = (c: CaptureSettings, id: string) => !!c.plugins[id]?.on;
 
 export async function captureSettings(): Promise<CaptureSettings> {
-  const { capture } = await browser.storage.local.get("capture");
-  return { ...DEFAULT_CAPTURE, ...(capture as Partial<CaptureSettings> | undefined) };
+  const stored = await browser.storage.local.get(["capture", "catalog"]);
+  const { on, ...rest } = (stored.capture ?? {}) as Partial<CaptureSettings> & { on?: boolean };
+  const settings = { ...DEFAULT_CAPTURE, ...rest };
+  if (on === undefined) return settings;
+  // Before each platform had its own switch, one switch covered them all. Off there, whether switched off or never set
+  // up, means every platform is decided off, so nothing starts backing up again and none is offered again.
+  if (!on) {
+    const ids = [...Object.keys(settings.plugins), ...((stored.catalog as CatalogPlugin[] | undefined) ?? []).map((p) => p.id)];
+    settings.plugins = Object.fromEntries(ids.map((id) => [id, { on: false }]));
+  }
+  await browser.storage.local.set({ capture: settings });
+  return settings;
 }
 
 export async function updateCapture(patch: (c: CaptureSettings) => CaptureSettings) {

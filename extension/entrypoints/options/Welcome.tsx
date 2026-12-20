@@ -24,7 +24,8 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
   // With no plugin that can capture, or a browser too old for user scripts, setup is only connecting.
   const capturable = status.connection === "ok" && status.catalog.length > 0 && status.userScripts !== "unsupported";
   const anyOn = status.catalog.some((p) => isOn(status.capture, p.id));
-  const steps: Step[] = !capturable ? ["connect", "done"] : anyOn ? ["connect", "capture", "scripts", "done"] : ["connect", "capture", "done"];
+  // Allowing user scripts is skipped when nothing is switched on, but still counted so the dots don't change as switches do.
+  const steps: Step[] = capturable ? ["connect", "capture", "scripts", "done"] : ["connect", "done"];
   const index = steps.indexOf(step);
   const next = () => setStep(steps[index + 1]!);
 
@@ -39,7 +40,7 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
           ) : (
             <Mark />
           )}
-          <div className="flex gap-1" aria-label={`Step ${index + 1} of ${steps.length}`}>
+          <div className={cn("flex gap-1", status.connection !== "ok" && "invisible")} aria-label={`Step ${index + 1} of ${steps.length}`}>
             {steps.map((s, i) => (
               <span key={s} className={cn("h-1 rounded-full transition-all duration-300", i === index ? "w-4 bg-foreground" : "w-1 bg-foreground/20")} />
             ))}
@@ -59,12 +60,12 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
           <Page title="Back up what you save as you browse?" lead={CAPTURE_LEAD}>
             <Card>{status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}</Card>
             <Footer>
-              <Button size="lg" variant={anyOn ? "primary" : "ghost"} className={cn(!anyOn && "-me-4")} onClick={async () => {
+              <Button size="lg" onClick={async () => {
                 // Each one left off counts as decided, so the popup doesn't offer it again.
-                await updateCapture((c) => ({ ...c, plugins: Object.fromEntries(status.catalog.map((p) => [p.id, { on: isOn(c, p.id) }])) }));
-                next();
+                await updateCapture((c) => ({ ...c, plugins: { ...c.plugins, ...Object.fromEntries(status.catalog.map((p) => [p.id, { on: isOn(c, p.id) }])) } }));
+                setStep(anyOn ? "scripts" : "done");
               }}>
-                {anyOn ? "Continue" : "Skip, just pages and links"}
+                Continue
               </Button>
             </Footer>
           </Page>
@@ -81,7 +82,7 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
           </Page>
         )}
 
-        {step === "done" && <Done status={status} capture={capturable && anyOn} onScripts={() => setStep("scripts")} onExit={onExit} />}
+        {step === "done" && <Done status={status} capture={anyOn && status.userScripts !== "unsupported"} onScripts={() => setStep("scripts")} onExit={onExit} />}
       </div>
     </div>
   );

@@ -38,6 +38,7 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
             {status.userScripts === "unsupported" && (
               <li className="p-4 text-muted-foreground">This browser is too old to back up as you browse. Update it, and saving pages works meanwhile.</li>
             )}
+            {status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
             {anyOn && status.userScripts === "off" && (
               <li id="scripts" className="flex animate-rise flex-col gap-6 bg-muted p-4">
                 <div className="flex flex-col gap-2">
@@ -47,7 +48,6 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
                 <UserScriptsGuide state={status.userScripts} browser={picked[0]} resume="" />
               </li>
             )}
-            {status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
             {anyOn && <Activity status={status} />}
           </Card>
         )}
