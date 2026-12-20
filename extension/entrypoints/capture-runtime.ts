@@ -29,13 +29,15 @@ export default defineUnlistedScript(() => {
   }
 
   // Saves made before the page names its account wait for identify(), so they file under this page's account and not
-  // the last one seen. A plugin that never identifies sends them after a few seconds, and the background fills in who.
+  // the last one seen. Only a plugin that doesn't declare `identifies` sends them after a few seconds without it, and
+  // the background fills in who.
+  let identifies = false;
   const early: CaptureRecord[] = [];
   const sendEarly = () => early.splice(0).forEach((r) => post({ ...r, who }));
   function send(record: Omit<CaptureRecord, "id" | "plugin" | "at" | "who">, listed = false) {
     const full: CaptureRecord = { ...record, id: uuid(), plugin, at: listed ? listStamp() : new Date().toISOString(), who };
     if (who || record.kind === "identify") return post(full);
-    if (!early.length) setTimeout(sendEarly, 5000);
+    if (!early.length && !identifies) setTimeout(sendEarly, 5000);
     early.push(full);
   }
 
@@ -156,6 +158,7 @@ export default defineUnlistedScript(() => {
 
   (globalThis as { __bookmarkioCapture?: unknown }).__bookmarkioCapture = {
     start(spec: CaptureSpec) {
+      identifies = spec.identifies === true;
       const announce = () => document.dispatchEvent(new CustomEvent("bookmarkio:announce", { detail: JSON.stringify({ plugin, responses: spec.responses }) }));
       document.addEventListener("bookmarkio:hook", announce);
       announce();

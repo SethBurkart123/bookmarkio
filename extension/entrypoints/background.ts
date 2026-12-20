@@ -265,13 +265,13 @@ export default defineBackground(() => {
     if (flushing) return;
     flushing = true;
     try {
-      // Paused means nothing leaves, queued records included; they wait until backing up resumes.
-      if ((await captureSettings()).paused) return;
       const server = await address();
       // Records the backend asked to retry are passed over for the rest of this flush, so later ones (above all the
       // identify record that would unblock them) still go.
       const waiting = new Set<string>();
       for (;;) {
+        // Paused means nothing leaves, queued records included, even mid-flush; they wait until backing up resumes.
+        if ((await captureSettings()).paused) return;
         const batch = await withQueue((q) => {
           const fresh = q.filter((r) => Date.now() - r.queuedAt < QUEUE_DAYS * 86_400_000);
           const ready = fresh.filter((r) => r.server === server && !waiting.has(r.id));

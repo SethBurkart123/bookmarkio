@@ -108,9 +108,14 @@ export default defineUnlistedScript(() => {
   // XMLHttpRequest: remember open()'s method and URL, then read the response on loadend by its responseType.
   const proto = XMLHttpRequest.prototype;
   const opened = new WeakMap<XMLHttpRequest, { method: string; url: URL }>();
+  // A request's loadend listener, dropped if the page reopens the XHR first (open() ends a request without loadend).
+  const pending = new WeakMap<XMLHttpRequest, () => void>();
   proto.open = new Proxy(proto.open, {
     apply(target, xhr: XMLHttpRequest, args: unknown[]) {
       try {
+        const old = pending.get(xhr);
+        if (old) xhr.removeEventListener("loadend", old);
+        pending.delete(xhr);
         opened.set(xhr, { method: String(args[0]).toUpperCase(), url: toUrl(args[1]) });
       } catch { /* unparsable URL: not ours */ }
       return Reflect.apply(target, xhr, args);
@@ -123,16 +128,18 @@ export default defineUnlistedScript(() => {
         const matched = meta ? matching(meta.method, meta.url) : [];
         if (meta && matched.length) {
           const requestBody = typeof args[0] === "string" ? args[0] : undefined;
-          xhr.addEventListener("loadend", () => {
+          const onEnd = () => {
+            pending.delete(xhr);
             try {
-              if (xhr.readyState !== XMLHttpRequest.DONE) return; // reopened by the page before this ran
               let body: string | undefined;
               if (xhr.responseType === "" || xhr.responseType === "text") body = xhr.responseText;
               else if (xhr.responseType === "json") body = xhr.response == null ? undefined : JSON.stringify(xhr.response);
               else if (xhr.responseType === "arraybuffer" && xhr.response) body = new TextDecoder().decode(xhr.response as ArrayBuffer);
               if (body !== undefined && body.length <= MAX_BODY) deliver(matched, meta.method, xhr.responseURL || meta.url.href, xhr.status, body, requestBody);
             } catch { /* blob and document responses are skipped */ }
-          }, { once: true }); // a reused XHR must not carry this request's body into the next one
+          };
+          pending.set(xhr, onEnd);
+          xhr.addEventListener("loadend", onEnd, { once: true });
         }
       } catch { /* never in the page's way */ }
       return Reflect.apply(target, xhr, args);

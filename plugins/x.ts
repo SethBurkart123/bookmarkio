@@ -744,6 +744,7 @@ function tweetsIn(node: unknown, out: Raw[] = [], depth = 0): Raw[] {
 export const capture = defineCapture<Meta>({
   matches: ["https://x.com/*", "https://twitter.com/*", "https://mobile.x.com/*"],
   feeds: [...FEEDS],
+  identifies: true,
   backfill: [
     { feed: "bookmarks", url: "https://x.com/i/bookmarks", hint: "Scroll to the end once to back up older bookmarks" },
     { feed: "likes", url: "https://x.com/", hint: "Open your profile's Likes tab and scroll to back up older likes" },

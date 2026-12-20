@@ -494,9 +494,18 @@ test("the listener for other computers turns off with null, keeps a working addr
   const free = Bun.serve({ port: 0, fetch: () => new Response() });
   const port = free.port;
   free.stop(true);
+  const appHost = new URL(server.url).host.replace("localhost", "127.0.0.1");
+  // Set only by the environment: a failed change leaves the setting unset, so the environment's address still applies.
+  process.env.BOOKMARKIO_CAPTURE_LISTEN = `127.0.0.1:${port}`;
+  try {
+    expect((await put(appHost)).status).toBe(400);
+    expect((await json(await fetch(server.url + "/api/capture/listen"))).body.listen).toBe(`127.0.0.1:${port}`);
+  } finally {
+    delete process.env.BOOKMARKIO_CAPTURE_LISTEN;
+  }
   expect((await put(`127.0.0.1:${port}`)).status).toBe(200);
   // The app's own port is taken, so this one can't bind and the working listener stays.
-  const taken = await put(new URL(server.url).host.replace("localhost", "127.0.0.1"));
+  const taken = await put(appHost);
   expect(taken.status).toBe(400);
   expect((await json(await fetch(server.url + "/api/capture/listen"))).body.listen).toBe(`127.0.0.1:${port}`);
 

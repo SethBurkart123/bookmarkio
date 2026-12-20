@@ -231,8 +231,9 @@ export function routes(app: Hono, deps: Deps) {
     store.setSetting("captureListen", listen);
     const failed = restartListener?.();
     if (failed) {
-      // Keep the listener that worked; a stored null still means off.
-      store.setSetting("captureListen", previous ?? null);
+      // Put back what was there, an unset setting included, so the environment's address still applies.
+      if (previous === undefined) store.deleteSetting("captureListen");
+      else store.setSetting("captureListen", previous);
       restartListener?.();
       throw new HTTPException(400, { message: failed });
     }
