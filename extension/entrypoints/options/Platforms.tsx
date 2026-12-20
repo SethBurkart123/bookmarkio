@@ -11,16 +11,18 @@ export function PlatformRow({ plugin, status }: { plugin: CatalogPlugin; status:
   const on = isOn(status.capture, plugin.id);
   const [denied, setDenied] = useState(false);
   const blocked = on && status.missingSites.includes(plugin.id);
+  // A plugin built for a newer extension can't be switched on, but one already on keeps its switch to turn it off.
+  const outdated = status.needsUpdate.includes(plugin.id);
   return (
     <li className="flex items-center gap-3 px-4 py-3">
       <PlatformMark plugin={plugin} />
       <div className="min-w-0 flex-1">
         <div className="font-medium">{plugin.name}</div>
-        <div className={cn("truncate text-muted-foreground text-sm", (denied || blocked) && "text-warning-foreground")}>
-          {denied ? `${siteOf(plugin)} wasn't allowed` : blocked ? `Allow ${siteOf(plugin)} to start` : listOf(plugin.feeds.map((f) => f.name))}
+        <div className={cn("truncate text-muted-foreground text-sm", (denied || blocked || (on && outdated)) && "text-warning-foreground")}>
+          {denied ? `${siteOf(plugin)} wasn't allowed` : blocked ? `Allow ${siteOf(plugin)} to start` : on && outdated ? "Update the extension to start" : listOf(plugin.feeds.map((f) => f.name))}
         </div>
       </div>
-      {status.needsUpdate.includes(plugin.id) ? (
+      {outdated && !on ? (
         <span className="text-muted-foreground text-sm">Update the extension</span>
       ) : (
         <Switch
