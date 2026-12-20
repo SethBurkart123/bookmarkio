@@ -351,4 +351,8 @@ export const store = {
   setSetting(key: string, value: unknown): void {
     db.query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(key, JSON.stringify(value));
   },
+
+  deleteSetting(key: string): void {
+    db.query("DELETE FROM settings WHERE key = ?").run(key);
+  },
 };

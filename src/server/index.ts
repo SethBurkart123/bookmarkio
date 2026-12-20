@@ -21,6 +21,7 @@ import { db, emit, store, subscribe } from "../store";
 import { createUpdater, type Updater } from "../updates";
 import { updateRoutes } from "../updates/routes";
 import { mcp } from "./mcp";
+import { browserRoute, EXTENSION_ORIGIN, listen as listenForBrowsers, pairedBrowser, routes as captureRoutes } from "../capture";
 
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync; updater?: Updater };
 
@@ -103,7 +104,7 @@ export async function signIn(deps: Deps, id: string) {
   try {
     await deps.access.signIn(started.profile, await loginUrl(started.plugin));
     if (!stillOurs(started)) return; // deleted or replaced while the window was open
-    store.updateAccount(id, { status: "idle" });
+    store.updateAccount(id, { status: "idle", capture: undefined });
     await deps.sync.run(id);
   } catch (e) {
     if (stillOurs(started)) store.updateAccount(id, { lastError: message(e) });
@@ -298,8 +299,6 @@ async function render(bookmarks: Bookmark[], view: "card" | "detail") {
 export function serve(deps: Deps, port = PORT) {
   const app = new Hono();
 
-  // The companion extension (extension/), its id pinned by the manifest key; any other extension's origin stays out.
-  const EXTENSION = "chrome-extension://dihoimbggeggklbfncdidllenhhdlkhj";
   // write_plugin over MCP is code execution, so only same-machine, same-origin callers get in (blocks DNS rebinding and cross-site requests).
   app.use(async (c, next) => {
     const host = c.req.header("host");
@@ -307,12 +306,15 @@ export function serve(deps: Deps, port = PORT) {
     if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`) return c.json({ error: "Forbidden host" }, 403);
     // The extension saves, tags and files bookmarks; it never needs MCP, plugins or accounts.
     const { method, path } = c.req;
-    const extension = origin === EXTENSION && (
-      (method === "GET" && ["/api/facets", "/api/bookmarks"].includes(path)) ||
-      (method === "POST" && (path === "/api/bookmarks" || /^\/api\/bookmarks\/[^/]+\/clips$/.test(path))) ||
-      (method === "PATCH" && /^\/api\/bookmarks\/[^/]+$/.test(path))
-    );
-    if (origin !== undefined && origin !== `http://${host}` && !extension) return c.json({ error: "Forbidden origin" }, 403);
+    // The pinned extension (its id fixed by the manifest key) reaches the extension's routes by origin; any other browser by token.
+    const route = browserRoute(method, path);
+    // Pairing is open to extensions only: a web page's simple POST could otherwise burn a code's guesses.
+    const pairing = method === "POST" && path === "/api/capture/pair" && (origin === undefined || /^(chrome|moz)-extension:\/\//.test(origin));
+    const paired = pairing || (route && !!pairedBrowser(c));
+    if (origin !== undefined && origin !== `http://${host}` && !(origin === EXTENSION_ORIGIN && route) && !paired) return c.json({ error: "Forbidden origin" }, 403);
+    // The token only opens the extension's routes; the rest of the API stays same-origin. A revoked token on one of
+    // those routes gets 401, so the browser knows to pair again.
+    if (c.req.header("x-bookmarkio-listener") && !paired) return route ? c.json({ error: "Pair this browser with Bookmarkio first" }, 401) : c.json({ error: "Not found" }, 404);
     await next();
   });
 
@@ -589,7 +591,7 @@ export function serve(deps: Deps, port = PORT) {
         z.object({ kind: z.literal("new"), title: z.string().max(500) }),
       ]),
     }));
-    const extension = c.req.header("origin") === EXTENSION;
+    const extension = c.req.header("origin") === EXTENSION_ORIGIN || !!pairedBrowser(c);
     if (extension && destination.kind !== "bookmark") throw new HTTPException(403, { message: "The extension can only clip to the bookmark note" });
     const storedForClip = bookmark(c.req.param("id"));
     const clipPlugin = await loadPlugin(storedForClip.plugin).catch(() => undefined);
@@ -751,6 +753,7 @@ export function serve(deps: Deps, port = PORT) {
 
   routes(app);
   connectionRoutes(app);
+  captureRoutes(app, deps);
   const updater = deps.updater ?? createUpdater({
     onPluginsUpdated: () => {
       clearPluginCache();
@@ -777,5 +780,6 @@ export function serve(deps: Deps, port = PORT) {
   };
   const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: process.env.NODE_ENV !== "production" && { hmr: false }, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
   const stopWatching = watchPlugins();
-  return { url: `http://127.0.0.1:${server.port}`, stop: () => { updater.stop(); stopDevices(); stopWatching(); return server.stop(true); } };
+  const stopListener = listenForBrowsers(app, () => server.port ?? port);
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => { updater.stop(); stopDevices(); stopWatching(); stopListener(); return server.stop(true); } };
 }

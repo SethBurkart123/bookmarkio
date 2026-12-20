@@ -67,6 +67,8 @@ export interface Account {
   progress?: { feed?: string; seen?: number; fresh: number; full?: { done: number; left: number } };
   identity?: Identity; // who the profile is signed in as, from the plugin's whoami at the last sync
   label?: string; // the user's own name for it
+  /** "only": made by the browser extension the first time it saw this sign-in; it has no profile and headless sync skips it. */
+  capture?: "only";
 }
 
 /** How an account is named everywhere: the user's label, else who it is signed in as, else "<Platform> account <n>" in creation order. */
@@ -558,8 +560,20 @@ export type CollectionShare = Required<ShareOptions> & {
 /** Where the app runs: this computer's library, or the hosted web app of a sync server and who is signed in to it. */
 export type Runtime = { hosted: false } | { hosted: true; authenticated: boolean; email: string | null; registrationOpen: boolean; passwordResetEnabled: boolean };
 
+// ---- browser capture ----
+
+/** A browser paired with this backend for capture and saving; its token is stored only as a hash. */
+export interface PairedBrowser { id: string; name: string; pairedAt: string; lastSeenAt?: string }
+
 export interface Api {
   "GET /api/runtime": { out: Runtime };
+  /** A 6-digit code that pairs one browser, for ten minutes. */
+  "POST /api/capture/code": { out: { code: string; expiresAt: string } };
+  "GET /api/capture/browsers": { out: PairedBrowser[] };
+  "DELETE /api/capture/browsers/:id": {};
+  /** host:port of the listener for browsers on other computers; null turns it off. */
+  "GET /api/capture/listen": { out: { listen: string | null } };
+  "PUT /api/capture/listen": { in: { listen: string | null }; out: { listen: string | null } };
   "GET /api/device-sync": { out: DeviceSyncState };
   "POST /api/device-sync/connect": { in: { remote: string; email: string; password: string; register: boolean }; out: DeviceSyncState };
   "POST /api/device-sync/disconnect": {};

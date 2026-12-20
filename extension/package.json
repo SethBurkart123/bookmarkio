@@ -7,7 +7,10 @@
     "dev": "wxt",
     "build": "wxt build",
     "zip": "wxt zip",
-    "postinstall": "wxt prepare"
+    "postinstall": "wxt prepare",
+    "build:firefox": "wxt build -b firefox",
+    "zip:firefox": "wxt zip -b firefox",
+    "check": "tsc --noEmit"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

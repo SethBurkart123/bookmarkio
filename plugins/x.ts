@@ -24,6 +24,7 @@ import {
   type TextRun,
   type View,
 } from "bookmarkio";
+import { defineCapture } from "bookmarkio/capture";
 
 // X varies optional fields by tweet type and by web client version.
 type Raw = Record<string, any>;
@@ -423,6 +424,22 @@ function extractTimeline(data: Raw | undefined, feedId: string) {
   return data?.user?.result?.timeline?.timeline ?? data?.bookmark_timeline_v2?.timeline;
 }
 
+/** A timeline entry that is one of the list's own tweets: not a cursor, an ad or a module. */
+const listed = (node: Raw | undefined): node is Raw =>
+  !!node && !node.promotedMetadata && !node.promoted_metadata && (node.itemType ?? node.__typename) === "TimelineTweet";
+
+/** The tweets a Bookmarks or Likes timeline lists, skipped the way sync skips them. */
+const listedTweets = (timeline: Raw | undefined): Raw[] =>
+  (timeline?.instructions ?? []).flatMap((i: Raw) => i.entries ?? []).flatMap((e: Raw) => {
+    const node = e.content?.itemContent ?? e.content?.content;
+    if (!listed(node)) return [];
+    try {
+      return unwrap(node.tweet_results?.result) ?? [];
+    } catch {
+      return [];
+    }
+  });
+
 const FEED_OPS: Record<string, string[]> = {
   bookmarks: ["Bookmarks", "BookmarkTimeline"],
   likes: ["Likes", "likesQuery"],
@@ -747,6 +764,149 @@ function replyNode(r: Post, b: Bookmark<Meta>): CommentNode {
   };
 }
 
+
+const FEEDS = [
+  { id: "bookmarks", name: "Bookmarks", icon: "bookmark" },
+  { id: "likes", name: "Likes", icon: "heart" },
+  { id: "reposts", name: "Reposts", icon: "repost" },
+] as const;
+
+const GRAPHQL_HOST = "^(api\\.)?(x|twitter)\\.com$";
+const operation = (url: string) => new URL(url).pathname.match(/\/graphql\/[^/]+\/(\w+)$/)?.[1];
+// The mutation behind each button, the feed it changes, and whether it adds or removes.
+const MUTATIONS: Record<string, [feed: string, added: boolean, idKey: string]> = {
+  CreateBookmark: ["bookmarks", true, "tweet_id"],
+  DeleteBookmark: ["bookmarks", false, "tweet_id"],
+  FavoriteTweet: ["likes", true, "tweet_id"],
+  UnfavoriteTweet: ["likes", false, "tweet_id"],
+  CreateRetweet: ["reposts", true, "tweet_id"],
+  DeleteRetweet: ["reposts", false, "source_tweet_id"],
+};
+
+/** Every tweet in a GraphQL response, wherever X nested it. */
+function tweetsIn(node: unknown, out: Raw[] = [], depth = 0): Raw[] {
+  if (!node || typeof node !== "object" || depth > 40) return out;
+  if (Array.isArray(node)) {
+    for (const n of node) tweetsIn(n, out, depth + 1);
+    return out;
+  }
+  const o = node as Raw;
+  if (o.tweet_results?.result) {
+    try {
+      const t = unwrap(o.tweet_results.result);
+      if (t) out.push(t);
+    } catch { /* an unexpected result type is skipped, like sync does */ }
+  }
+  for (const [key, value] of Object.entries(o)) if (key !== "tweet_results" && value && typeof value === "object") tweetsIn(value, out, depth + 1);
+  return out;
+}
+
+/** Passive capture: what you bookmark, like and repost on x.com, filed as you do it, with the same parser sync uses. */
+export const capture = defineCapture<Meta>({
+  matches: ["https://x.com/*", "https://twitter.com/*", "https://mobile.x.com/*"],
+  feeds: [...FEEDS],
+  identifies: true,
+  backfill: [
+    { feed: "bookmarks", url: "https://x.com/i/bookmarks", hint: "Scroll to the end once to back up older bookmarks" },
+    { feed: "likes", url: "https://x.com/", hint: "Open your profile's Likes tab and scroll to back up older likes" },
+  ],
+  // The first rule a response matches wins, so the catch-all for sightings comes last.
+  responses: [
+    { id: "mutation", host: GRAPHQL_HOST, path: `/graphql/[^/]+/(${Object.keys(MUTATIONS).join("|")})$`, method: ["POST"], requestBody: true },
+    { id: "bookmarks", host: GRAPHQL_HOST, path: `/graphql/[^/]+/(${FEED_OPS.bookmarks!.join("|")})$` },
+    { id: "likes", host: GRAPHQL_HOST, path: `/graphql/[^/]+/(${FEED_OPS.likes!.join("|")})$` },
+    { id: "graphql", host: GRAPHQL_HOST, path: "/graphql/[^/]+/\\w+$" },
+  ],
+  setup(cap) {
+    let me: string | undefined;
+    const { log } = cap;
+    const parsed = (tweets: Raw[]) => tweets.flatMap((t) => { try { return item(t, log, "sync") ?? []; } catch { return []; } });
+
+    // Likes that arrived before the page named its account wait for it.
+    const waiting: (() => void)[] = [];
+    const identify = (who: { handle: string; name?: string; avatar?: string }) => {
+      const handle = who.handle.replace(/^@/, "");
+      if (handle.toLowerCase() === me) return;
+      me = handle.toLowerCase();
+      cap.identify({ ...who, handle: "@" + handle });
+      waiting.splice(0).forEach((run) => run());
+    };
+
+    cap.observe('a[data-testid="AppTabBar_Profile_Link"]', (link) => {
+      const handle = link.getAttribute("href")?.match(/^\/(\w+)$/)?.[1];
+      if (handle) identify({ handle });
+    });
+
+    // X's Relay client streams the first page of a feed, and who is signed in, into inline scripts it removes again
+    // during hydration, the same payloads sync reads from the page's HTML.
+    cap.observe("script", (script) => {
+      const text = script.textContent ?? "";
+      if (!text.includes("Result.Ok")) return;
+      const viewer = viewerFromText(text);
+      if (viewer) identify(viewer);
+      const page = location.pathname.toLowerCase();
+      const feed = page === "/i/bookmarks" ? "bookmarks" : page.endsWith("/likes") ? "likes" : undefined;
+      if (!feed) return;
+      const items = parseTsrPayloadsFromText(text).flatMap((payload) => parsed(listedTweets(extractTimeline(payload.data, feed))));
+      if (!items.length) return;
+      // A Likes page is yours only on your own profile; the page is the only owner a server-rendered list names.
+      const file = () => {
+        const own = feed === "bookmarks" || page === `/${me}/likes`;
+        for (const it of items) own ? cap.save(feed, it) : cap.seen(it);
+      };
+      if (feed === "bookmarks" || me) file();
+      else waiting.push(file);
+    });
+
+    cap.onResponse("mutation", (res) => {
+      const op = operation(res.url);
+      const known = op && MUTATIONS[op];
+      if (!known || res.status !== 200) return;
+      const body = res.json() as Raw | undefined;
+      if (body?.errors?.length) return;
+      const [feed, added, key] = known;
+      const id = String((res.requestJson() as Raw | undefined)?.variables?.[key] ?? "");
+      if (!/^\d+$/.test(id)) return;
+      if (added) cap.saveRef(feed, id, `https://x.com/i/status/${id}`);
+      else cap.unsave(feed, id);
+    });
+
+    cap.onResponse("bookmarks", (res) => {
+      if (res.status !== 200) return;
+      for (const saved of parsed(listedTweets(extractTimeline((res.json() as Raw)?.data, "bookmarks")))) cap.save("bookmarks", saved);
+    });
+
+    // Only your own Likes list holds your likes; anyone else's is a sighting. The request names whose list it is, and the
+    // twid cookie names you; where either is missing, the page you're on decides, once the page has named your account.
+    const ownId = () => decodeURIComponent(document.cookie.match(/(?:^|;\s*)twid=([^;]+)/)?.[1] ?? "").match(/u=(\d+)/)?.[1];
+    const listOwner = (url: string) => {
+      try {
+        return String(JSON.parse(new URL(url).searchParams.get("variables") ?? "{}").userId ?? "") || undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    cap.onResponse("likes", (res) => {
+      if (res.status !== 200) return;
+      const items = parsed(listedTweets(extractTimeline((res.json() as Raw)?.data, "likes")));
+      const owner = listOwner(res.url);
+      const mine = ownId();
+      const page = location.pathname.toLowerCase();
+      const file = () => {
+        const own = owner && mine ? owner === mine : page === `/${me}/likes`;
+        for (const it of items) own ? cap.save("likes", it) : cap.seen(it);
+      };
+      if ((owner && mine) || me) file();
+      else waiting.push(file);
+    });
+
+    cap.onResponse("graphql", (res) => {
+      if (res.status !== 200) return;
+      for (const it of parsed(tweetsIn(res.json()))) cap.seen(it);
+    });
+  },
+});
+
 export default definePlugin<Meta>({
   id: "x",
   name: "X",
@@ -878,11 +1038,7 @@ export default definePlugin<Meta>({
     meta.replies = [...threadIds].flatMap(id => children.get(id) ?? []).map(saveReply);
     return saved;
   },
-  feeds: () => [
-    { id: "bookmarks", name: "Bookmarks", icon: "bookmark" },
-    { id: "likes", name: "Likes", icon: "heart" },
-    { id: "reposts", name: "Reposts", icon: "repost" },
-  ],
+  feeds: () => [...FEEDS],
   async *sync({ page, account, log }, feed) {
     const reposts = feed.id === "reposts";
     const operations = FEED_OPS[feed.id] ?? [feed.name];
@@ -981,7 +1137,7 @@ export default definePlugin<Meta>({
             entries++;
             const node = c?.itemContent ?? c?.content;
             const itemType = node?.itemType ?? node?.__typename;
-            if (!node || node.promotedMetadata || node.promoted_metadata || itemType !== "TimelineTweet") {
+            if (!listed(node)) {
               log("Skipped X timeline entry: " + (itemType ?? c?.entryType ?? c?.__typename));
               continue;
             }

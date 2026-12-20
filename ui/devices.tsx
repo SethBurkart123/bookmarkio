@@ -1,6 +1,6 @@
-import { CreditCardIcon, ExternalLinkIcon, FileTextIcon, GlobeIcon, HardDriveIcon, KeyRoundIcon, Link2Icon, LogOutIcon, MonitorSmartphoneIcon, RefreshCwIcon, TagIcon, TriangleAlertIcon, UserIcon, UserXIcon } from "lucide-react";
+import { CreditCardIcon, PlugIcon, PuzzleIcon, RadioTowerIcon, ExternalLinkIcon, FileTextIcon, GlobeIcon, HardDriveIcon, KeyRoundIcon, Link2Icon, LogOutIcon, MonitorSmartphoneIcon, RefreshCwIcon, TagIcon, TriangleAlertIcon, UserIcon, UserXIcon } from "lucide-react";
 import { Fragment, useEffect, useState, type FormEvent, type MouseEvent } from "react";
-import type { CollectionShare, DeviceSyncProgress, DeviceSyncState, SyncAccount } from "../src/contracts.ts";
+import type { CollectionShare, DeviceSyncProgress, DeviceSyncState, PairedBrowser, SyncAccount } from "../src/contracts.ts";
 import { ago, api, send } from "./api.ts";
 import { Confirm, Pane, Section, SettingRow } from "./controls.tsx";
 import { collectionIcon } from "./filters.tsx";
@@ -70,6 +70,7 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
           </SettingRow>
         </Section>
       )}
+      {!runtime.hosted && <Browsers />}
       <Fragment key={`${remote} ${sync.email}`}>
         <Shared plugins={plugins} />
         <Account onDeleted={load} />
@@ -304,6 +305,61 @@ function SignIn({ onDone }: { onDone(): void }) {
           <Button type="submit" value="in" size="compact" loading={busy === "in"} disabled={!!busy}>Sign in</Button>
         </div>
       </form>
+      {!runtime.hosted && <Browsers />}
     </Pane>
+  );
+}
+
+/**
+ * Browsers paired with this library through the extension. The extension on this computer pairs by itself; Firefox, Edge
+ * or a browser on another computer enters the 6-digit code shown here.
+ */
+function Browsers() {
+  const [list, setList] = useState<PairedBrowser[]>([]);
+  const [code, setCode] = useState<{ code: string; expiresAt: string }>();
+  const [listen, setListen] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  // One code request at a time: each replaces the last code, so an earlier answer arriving late would show a dead code.
+  const [asking, setAsking] = useState(false);
+  const load = () => api("GET /api/capture/browsers").then((next) => (setList(next), next), fail);
+  const showListen = (r: { listen: string | null }) => (setListen(r.listen), setDraft(r.listen ?? ""));
+  useEffect(() => {
+    void load();
+    void api("GET /api/capture/listen").then(showListen, fail);
+  }, []);
+  // While a code is up, the browser that takes it shows up here on its own, and the code is used up.
+  useEffect(() => {
+    if (!code) return;
+    const before = list.length;
+    const timer = setInterval(() => {
+      if (Date.parse(code.expiresAt) < Date.now()) setCode(undefined);
+      void load().then((next) => next && next.length > before && setCode(undefined));
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [code]);
+  const saveListen = (value: string | null) => api("PUT /api/capture/listen", { body: { listen: value } }).then(showListen, fail);
+  return (
+    <Section title="Browser extension" action={<Button size="compact" variant="ghost" leadingIcon={PlugIcon} disabled={asking} onClick={() => (setAsking(true), void api("POST /api/capture/code").then(setCode, fail).finally(() => setAsking(false)))}>Pair a browser</Button>}>
+      {code && (
+        <div className="flex items-center gap-4 px-4 py-3">
+          <span className="font-semibold text-xl tabular-nums tracking-[0.25em]">{code.code.slice(0, 3)} {code.code.slice(3)}</span>
+          <span className="text-muted-foreground text-sm">Enter this in the extension's setup. It works once, for ten minutes.</span>
+        </div>
+      )}
+      {list.map((b) => (
+        <SettingRow key={b.id} icon={<PuzzleIcon />} label={<>{b.name} <span className="text-muted-foreground">{b.lastSeenAt ? `seen ${ago(b.lastSeenAt)}` : `paired ${ago(b.pairedAt)}`}</span></>}>
+          <Confirm label={`Unpair ${b.name}`} question={`Unpair ${b.name}?`} description="It stops saving and capturing until it pairs again. The extension on this computer pairs again by itself." onConfirm={() => api("DELETE /api/capture/browsers/:id", { id: b.id }).then(load, fail)} />
+        </SettingRow>
+      ))}
+      {!list.length && !code && (
+        <SettingRow icon={<PuzzleIcon />} label={<span className="text-muted-foreground">The extension in Chrome on this computer pairs by itself. Pair Firefox, Edge or another computer with a code.</span>} />
+      )}
+      <SettingRow icon={<RadioTowerIcon />} label={<>Browsers on other computers <span className="text-muted-foreground">{listen ? `listening on ${listen}` : "off"}</span></>}>
+        <form className="flex gap-2" onSubmit={(e) => (e.preventDefault(), void saveListen(draft.trim() || null))}>
+          <Input aria-label="Listen address" placeholder="0.0.0.0:4748" value={draft} onChange={(e) => setDraft(e.target.value)} className="w-40" />
+          <Button type="submit" size="compact" variant="ghost">{draft.trim() ? "Listen" : "Turn off"}</Button>
+        </form>
+      </SettingRow>
+    </Section>
   );
 }

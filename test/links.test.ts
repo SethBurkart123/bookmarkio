@@ -454,3 +454,69 @@ test("reclaimWebLinks migrates previously-web bookmarks to newly matching plugin
   expect(moved).toMatchObject({ plugin: "tube", externalId: "reclaim1", tags: ["video"], note: "watch later", collections: [ADDED] });
   expect(store.memberships(moved!.id).some((m) => m.plugin === "tube" && m.collection === ADDED)).toBe(true);
 });
+
+test("a browser pairs automatically from the pinned extension, by code from anywhere else, and its token opens only the extension's routes", async () => {
+  const call = (path: string, init: { method?: string; origin?: string; token?: string; body?: unknown } = {}) => fetch(server.url + path, {
+    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+    headers: { ...(init.origin && { Origin: init.origin }), ...(init.token && { Authorization: `Bearer ${init.token}` }), "Content-Type": "application/json" },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const firefox = "moz-extension://4a1f9c2e-0000-4000-8000-000000000000";
+  const auto = await json(await call("/api/capture/pair", { origin: "chrome-extension://dihoimbggeggklbfncdidllenhhdlkhj", body: { name: "Chrome" } }));
+  expect(auto.status).toBe(200);
+  expect(auto.body.token).toStartWith("bmc_");
+
+  expect((await call("/api/capture/pair", { origin: firefox, body: { name: "Firefox" } })).status).toBe(403);
+  expect((await call("/api/capture/pair", { origin: firefox, body: { name: "Firefox", code: "000000" } })).status).toBe(403);
+  // A web page can't spend a code's guesses.
+  expect((await call("/api/capture/pair", { origin: "https://evil.example", body: { name: "Page", code: "000000" } })).status).toBe(403);
+  const { code } = (await json(await call("/api/capture/code", { body: {} }))).body;
+  const paired = await json(await call("/api/capture/pair", { origin: firefox, body: { name: "Firefox", code } }));
+  expect(paired.status).toBe(200);
+  const token = paired.body.token as string;
+  // The code works once.
+  expect((await call("/api/capture/pair", { origin: firefox, body: { name: "Again", code } })).status).toBe(403);
+
+  expect((await call("/api/capture/scripts", { origin: firefox })).status).toBe(403);
+  expect((await call("/api/capture/scripts", { origin: firefox, token })).status).toBe(200);
+  expect((await call("/api/facets", { origin: firefox, token })).status).toBe(200);
+  expect((await call("/api/accounts", { origin: firefox, token })).status).toBe(403);
+  expect((await call("/mcp", { origin: firefox, token, body: {} })).status).toBe(403);
+
+  const listed = (await json(await call("/api/capture/browsers"))).body as { id: string; name: string }[];
+  expect(listed.map((b) => b.name)).toEqual(expect.arrayContaining(["Chrome", "Firefox"]));
+  await call(`/api/capture/browsers/${listed.find((b) => b.name === "Firefox")!.id}`, { method: "DELETE" });
+  expect((await call("/api/capture/scripts", { origin: firefox, token })).status).toBe(403);
+});
+
+test("the listener for other computers turns off with null, keeps a working address when a new one can't bind, and says 401 to a revoked token", async () => {
+  const put = (listen: string | null) => fetch(server.url + "/api/capture/listen", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listen }) });
+  const free = Bun.serve({ port: 0, fetch: () => new Response() });
+  const port = free.port;
+  free.stop(true);
+  const appHost = new URL(server.url).host.replace("localhost", "127.0.0.1");
+  // Set only by the environment: a failed change leaves the setting unset, so the environment's address still applies.
+  process.env.BOOKMARKIO_CAPTURE_LISTEN = `127.0.0.1:${port}`;
+  try {
+    expect((await put(appHost)).status).toBe(400);
+    expect((await json(await fetch(server.url + "/api/capture/listen"))).body.listen).toBe(`127.0.0.1:${port}`);
+  } finally {
+    delete process.env.BOOKMARKIO_CAPTURE_LISTEN;
+  }
+  expect((await put(`127.0.0.1:${port}`)).status).toBe(200);
+  // The app's own port is taken, so this one can't bind and the working listener stays.
+  const taken = await put(appHost);
+  expect(taken.status).toBe(400);
+  expect((await json(await fetch(server.url + "/api/capture/listen"))).body.listen).toBe(`127.0.0.1:${port}`);
+
+  const revoked = await fetch(`http://127.0.0.1:${port}/api/capture/scripts`, { headers: { Authorization: "Bearer bmc_revokedrevokedrevoked00" } });
+  expect(revoked.status).toBe(401);
+  expect((await fetch(`http://127.0.0.1:${port}/api/accounts`)).status).toBe(404);
+
+  process.env.BOOKMARKIO_CAPTURE_LISTEN = `127.0.0.1:${port}`;
+  try {
+    expect((await json(await put(null))).body.listen).toBeNull();
+  } finally {
+    delete process.env.BOOKMARKIO_CAPTURE_LISTEN;
+  }
+});
