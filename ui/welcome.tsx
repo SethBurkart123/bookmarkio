@@ -7,6 +7,7 @@ import type { Plugin } from "./feed.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { uploadBookmarks } from "./integrations.tsx";
 import { runtime } from "./runtime.ts";
+import { navigate } from "./url.ts";
 import { ACTIONS, combo, matchesBinding, type ActionId } from "./shortcuts.ts";
 import { Button } from "@/components/fluid/button";
 import { formatShortcut, useIsMac } from "@/components/fluid/command-menu";
@@ -139,7 +140,7 @@ export function Welcome({ onDone }: { onDone(): void }) {
                     <Footer>{primary("Continue")}</Footer>
                   </>
                 )}
-                {step === "done" && <Done>{primary("Open Bookmarkio")}</Done>}
+                {step === "done" && <Done onKeys={() => (navigate({ settings: "keyboard" }), next())}>{primary("Open Bookmarkio")}</Done>}
               </motion.section>
             </AnimatePresence>
           </div>
@@ -149,11 +150,14 @@ export function Welcome({ onDone }: { onDone(): void }) {
   );
 }
 
+// Stable, so it runs when the heading mounts and not on every render.
+const focusOnMount = (el: HTMLElement | null) => el?.focus();
+
 function Title({ title, lead }: { title: string; lead?: ReactNode }) {
   return (
     <header className="flex flex-col gap-2">
       {/* Focused as the step opens, so a screen reader announces it; Enter and J K still work from here. */}
-      <h1 tabIndex={-1} ref={(h) => h?.focus()} className="font-semibold text-xl outline-none">{title}</h1>
+      <h1 tabIndex={-1} ref={focusOnMount} className="font-semibold text-xl outline-none">{title}</h1>
       {lead && <p className="text-muted-foreground text-sm">{lead}</p>}
     </header>
   );
@@ -186,8 +190,10 @@ function Import({ browsers, results, onResult }: { browsers: Plugin[]; results: 
     onResult(id, { busy: true, error: undefined });
     try {
       const was = (await api("GET /api/accounts")).find((x) => x.id === id);
-      if (was) return onResult(id, { busy: false, added: 0, existing: was.count });
-      await api("POST /api/accounts", { body: { plugin: id } });
+      // A failed read runs again, as Resume in Settings does; a working one keeps what this visit added.
+      if (was?.lastError || was?.status === "paused") await api("POST /api/accounts/:id/resume", { id });
+      else if (was) return onResult(id, { busy: false, existing: was.count });
+      else await api("POST /api/accounts", { body: { plugin: id } });
       for (;;) {
         const a = (await api("GET /api/accounts")).find((x) => x.id === id);
         const over = a?.status !== "syncing";
@@ -225,7 +231,7 @@ function Import({ browsers, results, onResult }: { browsers: Plugin[]; results: 
   );
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2">
       <input ref={input} type="file" hidden onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = ""; // so choosing the same file again still fires
@@ -237,10 +243,10 @@ function Import({ browsers, results, onResult }: { browsers: Plugin[]; results: 
         {FILES.map((s) => row(s.id, s.site ? <PlatformIcon plugin={s} /> : <FileIcon className="size-4 text-muted-foreground" />, s.name, () => choose(s), s))}
       </div>
       {/* For the row under the pointer or focus: why it failed, else where to find its file. The line keeps its height so nothing moves. */}
-      <div className="min-h-5 text-muted-foreground text-sm" aria-hidden>
+      <div className="h-5 text-muted-foreground text-sm" aria-hidden>
         <AnimatePresence mode="wait" initial={false}>
           {line && (
-            <motion.p key={line} initial={{ opacity: 0, y: 2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring.moderate} className={cn(results[active!]?.error && "text-destructive-foreground")}>
+            <motion.p key={line} initial={{ opacity: 0, y: 2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring.moderate} title={line} className={cn("truncate", results[active!]?.error && "text-destructive-foreground")}>
               {line}
             </motion.p>
           )}
@@ -346,9 +352,8 @@ function Keys() {
           <SearchIcon className="size-4" />
           <span className="flex flex-1 items-center">
             {query || (open !== "search" && "Search")}
-            {open === "search" && <motion.span className="ms-px h-4 w-px bg-foreground" animate={{ opacity: [1, 0] }} transition={{ duration: 0.6, repeat: Infinity, repeatType: "reverse" }} />}
+            {open === "search" && <motion.span className="ms-px h-4 w-px bg-foreground" animate={{ opacity: [1, 1, 0, 0] }} transition={{ duration: 1.06, times: [0, 0.5, 0.5, 1], repeat: Infinity, ease: "linear" }} />}
           </span>
-          {open !== "search" && <KeyCaps keys={caps("search")} />}
         </div>
         <ul className="relative isolate flex h-42 flex-col p-1">
           {shown.length > 0 && <Highlight index={at} height={40} />}
@@ -378,15 +383,21 @@ function Keys() {
                 animate={{ scale: 1 }}
                 exit={{ scale: 0.97 }}
                 transition={spring.moderate}
-                className="relative isolate w-full rounded-xl border bg-popover p-1 text-sm shadow-lg"
+                className="w-full overflow-hidden rounded-xl border bg-popover text-sm shadow-lg"
               >
-                <Highlight index={command} height={36} />
-                {COMMANDS.map((id) => (
-                  <div key={id} className="flex h-9 items-center justify-between px-3">
-                    {ACTIONS.find((a) => a.id === id)!.label}
-                    <KeyCaps keys={caps(id)} />
-                  </div>
-                ))}
+                <div className="flex h-11 items-center gap-2 border-b px-4 text-muted-foreground">
+                  <SearchIcon className="size-4" />
+                  Type a command
+                </div>
+                <div className="relative isolate p-1">
+                  <Highlight index={command} height={36} />
+                  {COMMANDS.map((id) => (
+                    <div key={id} className="flex h-9 items-center justify-between px-3">
+                      {ACTIONS.find((a) => a.id === id)!.label}
+                      <KeyCaps keys={caps(id)} />
+                    </div>
+                  ))}
+                </div>
               </motion.div>
             </motion.div>
           )}
@@ -397,7 +408,7 @@ function Keys() {
           const done = tried.includes(id);
           return (
             <li key={id} className={cn("col-span-2 grid grid-cols-subgrid items-center transition-colors", done ? "text-foreground" : "text-muted-foreground")}>
-              <KeyCaps keys={keys} className="justify-self-end" />
+              <KeyCaps keys={keys} />
               <span className="flex items-center gap-2">
                 {label}
                 <AnimatePresence>{done && <motion.span initial={{ opacity: 0, scale: 0.5 }} animate={{ opacity: 1, scale: 1 }} transition={spring.slow}><CheckIcon className="size-3.5" /></motion.span>}</AnimatePresence>
@@ -411,10 +422,16 @@ function Keys() {
 }
 
 /** The whole library's size, not the sum of the rows: the same link from two browsers is one bookmark. */
-function Done({ children }: { children: ReactNode }) {
+/** `onKeys`: the shortcuts key opens the app on its keyboard settings, so the line it is named in does what it says. */
+function Done({ onKeys, children }: { onKeys(): void; children: ReactNode }) {
   const mac = useIsMac();
   const [total, setTotal] = useState(0);
   useEffect(() => void api("GET /api/bookmarks", { query: { limit: 1 } }).then((r) => setTotal(totals.get(r) ?? r.length)), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => matchesBinding(e, combo("keys")) && (e.preventDefault(), onKeys());
+    addEventListener("keydown", onKey, true);
+    return () => removeEventListener("keydown", onKey, true);
+  });
   return (
     <>
       <Title
@@ -422,7 +439,7 @@ function Done({ children }: { children: ReactNode }) {
         lead={
           <>
             {total > 0 && <><Count n={total} /> {total === 1 ? "bookmark is" : "bookmarks are"} in your library. </>}
-            In the app, press <KeyCaps keys={formatShortcut(combo("keys"), mac)} className="mx-0.5 align-middle" /> for every shortcut.
+            Press <KeyCaps keys={formatShortcut(combo("keys"), mac)} className="mx-0.5 align-middle" /> to see every shortcut.
           </>
         }
       />

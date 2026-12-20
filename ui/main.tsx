@@ -272,7 +272,13 @@ function Root() {
   }, []);
   if (welcome === undefined) return null;
   return welcome ? (
-    <Welcome onDone={() => setWelcome(false)} />
+    <Welcome
+      onDone={() => {
+        setWelcome(false);
+        // The app comes in the way the welcome went out.
+        document.getElementById("root")!.animate({ opacity: [0, 1], transform: ["translateY(8px)", "none"] }, { duration: 240, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
+      }}
+    />
   ) : (
     <SidebarProvider width="15rem" shortcut={null}>
       <App />
