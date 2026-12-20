@@ -140,9 +140,12 @@ function App() {
 
     const events = new EventSource("/api/events");
     let refresh: ReturnType<typeof setTimeout> | undefined;
+    let nextRefresh = 0;
+    let connected = false;
     events.onopen = () => {
       setOnline(true);
-      loadAccounts(); // catches up on anything missed while disconnected
+      if (connected) setBookmarksChanged(n => n + 1);
+      connected = true;
     };
     events.onerror = () => setOnline(false);
     events.onmessage = (m) => {
@@ -152,8 +155,9 @@ function App() {
       if (e.type !== "bookmark") return apply(e);
       refresh ??= setTimeout(() => {
         refresh = undefined;
+        nextRefresh = Date.now() + 1000;
         setBookmarksChanged((n) => n + 1);
-      }, 1000);
+      }, Math.max(0, nextRefresh - Date.now()));
     };
 
     // Every failed action lands here, so no call site needs its own error UI.

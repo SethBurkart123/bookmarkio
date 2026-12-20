@@ -111,7 +111,7 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   }, [wide]);
   useEffect(() => {
     dispatchEvent(new CustomEvent("bookmarkest:results", { detail: { query: q, count: t.total ?? t.items.length, loading: t.loading } }));
-  }, [q, t.items.length, t.loading]);
+  }, [q, t.total, t.items.length, t.loading]);
 
   // Edits from anywhere (a row's menu, the selection bar, the pane) show on the rows; a post they take out of this view leaves it.
   useEffect(() => {
@@ -198,6 +198,12 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   }, [selected]);
   const shown = selected ?? leaving;
   const List = { feed: Timeline, table: BookmarkTable, grid: BookmarkGrid }[view];
+  const [away, setAway] = useState<HTMLElement>();
+  useLayoutEffect(() => setAway(undefined), [view, t.key]);
+  useEffect(() => {
+    if (!away && t.pending) t.merge();
+  }, [away, t.pending]);
+
   const detail = shown && (
     <Detail
       id={shown}
@@ -250,7 +256,12 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
       <DataTableFilterChips table={bar} size="compact" className="min-h-11 shrink-0 border-b px-3 py-1.5" />
       <Actions get={get} picked={picked} onPick={(ids) => setPicked(new Set(ids))} selected={selected} tags={tags}>
       <div
-        className="min-h-0 flex-1"
+        className="relative min-h-0 flex-1"
+        onScrollCapture={e => {
+          const el = e.target as HTMLElement;
+          if (el === e.currentTarget.firstElementChild || (view === "table" && el.matches("[data-slot=scroll-area-viewport]") && !pane.current?.contains(el)))
+            setAway(el.scrollTop > 0 ? el : undefined);
+        }}
         onClickCapture={(e) => {
           const id = rowId(e.target);
           if (view !== "grid" || !id || !(e.metaKey || e.ctrlKey || e.shiftKey) || (e.target as Element).closest("a[href]")) return;
@@ -283,6 +294,13 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
         >
           {end}
         </List>
+        {away && t.pending && (
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center">
+            <Button size="xs" variant="tertiary" leadingIcon={ArrowUpIcon} className="pointer-events-auto rounded-full bg-popover tabular-nums shadow-md" onClick={() => away.scrollTo({ top: 0 })}>
+              {t.pending.count === PAGE ? `${PAGE}+` : t.pending.count} new
+            </Button>
+          </div>
+        )}
         {wide && shown && (
           <aside
             ref={pane}
@@ -407,15 +425,12 @@ function Welcome({ plugins, onAdd }: { plugins: Plugin[]; onAdd(): void }) {
 }
 
 type Found = Api["GET /api/bookmarks"]["out"];
-type List = { key?: string; items: Found; total?: number; next: number; done: boolean; fresh: Found; gap: boolean };
+type List = { key?: string; items: Found; total?: number; next: number; done: boolean; pending?: { page: Found; count: number } };
 
-/**
- * Pages of a query, plus posts that arrived since: each refresh fetches only the first page and keeps the posts
- * above the newest one shown in `fresh`, so nothing under the reader moves until `merge` puts them on top.
- */
+/** Hold a changed first page until the reader returns to the top. */
 function useTimeline(query: Query, scope: string, refresh: number) {
   const key = JSON.stringify([query, scope]);
-  const [list, setList] = useState<List>({ items: [], next: 0, done: false, fresh: [], gap: false });
+  const [list, setList] = useState<List>({ items: [], next: 0, done: false });
   type Operation = "reset" | "more" | "refresh";
   const request = useMemo(() => ({ busy: false, paused: false, refreshQueued: false }), [key]);
   const current = useRef(request);
@@ -436,12 +451,12 @@ function useTimeline(query: Query, scope: string, refresh: number) {
       if (current.current !== request) return;
       setList((prev) => {
         if (operation === "reset")
-          return { key, items: page, total: totals.get(page), next: page.length, done: page.length < limit, fresh: [], gap: false };
+          return { key, items: page, total: totals.get(page), next: page.length, done: page.length < limit };
         if (prev.key !== key) return prev;
         const shown = new Set(prev.items.map((b) => b.id));
         if (operation === "refresh") {
-          const i = page.findIndex((b) => shown.has(b.id));
-          return { ...prev, fresh: i < 0 ? page : page.slice(0, i), gap: i < 0 };
+          const count = page.filter(b => !shown.has(b.id)).length;
+          return { ...prev, total: totals.get(page), pending: count ? { page, count } : undefined };
         }
         return { ...prev, items: [...prev.items, ...page.filter((b) => !shown.has(b.id))], next: prev.next + page.length, done: page.length < limit };
       });
@@ -463,8 +478,13 @@ function useTimeline(query: Query, scope: string, refresh: number) {
   useEffect(() => { void load("reset"); }, [key]);
   useEffect(() => { if (list.key === key) void load("refresh"); }, [refresh]);
 
-  const merge = () =>
-    list.gap ? void load("reset") : setList((prev) => ({ ...prev, items: [...prev.fresh, ...prev.items], next: prev.next + prev.fresh.length, fresh: [] }));
+  const merge = () => setList(prev => {
+    if (!prev.pending) return prev;
+    const { page } = prev.pending;
+    const boundary = prev.items.findIndex(b => b.id === page.at(-1)?.id);
+    const items = boundary < 0 ? page : [...page, ...prev.items.slice(boundary + 1)];
+    return { ...prev, items, next: items.length, done: boundary < 0 ? page.length < PAGE : prev.done, pending: undefined };
+  });
   const retry = () => {
     if (!failed || request.busy) return;
     request.paused = false;
@@ -548,14 +568,9 @@ function Timeline({ t, edits, selected, picked, marks, column, platform, onSelec
   };
   const first = at(view.top - OVERSCAN);
   const last = Math.min(t.items.length, at(view.top + view.height + OVERSCAN) + 1);
-  const atTop = view.top < 1;
-
   useEffect(() => {
     if (offsets.at(-1)! - view.top - view.height < OVERSCAN) t.more();
   });
-  useEffect(() => {
-    if (atTop && t.fresh.length) t.merge();
-  }, [atTop, t.fresh]);
 
   const keys = useRef<(e: KeyboardEvent) => void>(null);
   keys.current = (e) => {
@@ -590,13 +605,6 @@ function Timeline({ t, edits, selected, picked, marks, column, platform, onSelec
       onScroll={(e) => setView({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })}
     >
       <div className={cn("min-h-full", column)}>
-        {t.fresh.length > 0 && !atTop && (
-          <div className="sticky top-3 z-10 flex h-0 justify-center">
-            <Button size="xs" variant="tertiary" leadingIcon={ArrowUpIcon} className="rounded-full bg-popover tabular-nums shadow-md" onClick={() => (scroller.current!.scrollTop = 0)}>
-              {t.gap ? `${PAGE}+` : t.fresh.length} new
-            </Button>
-          </div>
-        )}
         <div role="feed" aria-busy={t.loading} className="relative" style={{ paddingTop: offsets[first], paddingBottom: offsets.at(-1)! - offsets[last]! }}>
           {t.items.slice(first, last).map((b, i) => (
             <Row
