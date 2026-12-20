@@ -68,6 +68,7 @@ test("Pinboard JSON: tags, notes and dates", async () => {
   const json = JSON.stringify([
     { href: "https://bun.sh/blog", description: "Bun blog", extended: "read later", time: "2024-03-01T10:00:00Z", tags: "js runtime" },
     { href: "ftp://example.com/file", description: "Nope" },
+    { href: "https://exa mple.com", description: "Broken" },
   ]);
   expect(await imported("pinboard_export.json", json)).toEqual([
     { handoff: true, url: "https://bun.sh/blog", title: "Bun blog", note: "read later", savedAt: "2024-03-01T10:00:00.000Z", tags: ["js", "runtime"] },

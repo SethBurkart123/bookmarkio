@@ -11,7 +11,7 @@ export type Entry = {
   readingList?: boolean;
 };
 
-const web = (url: string) => /^https?:\/\//i.test(url);
+const web = (url: string) => /^https?:\/\//i.test(url) && URL.canParse(url);
 
 /** Chromium, WebKit and Gecko count dates from different epochs, all in microseconds. */
 const CHROMIUM_EPOCH = Date.UTC(1601, 0, 1);

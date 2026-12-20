@@ -86,8 +86,8 @@ export function localBookmarks(id: string, name: string, site: string, family: "
         else if (family === "firefox") entries = parseFirefox(file);
         else entries = readSafari(file);
         // shortcut: attach Safari ReadingListArchives when a saved archive is available to verify.
-        for (const { url, title, folder, readingList } of entries)
-          if (!!readingList === (feed.id === "Reading List")) yield { handoff: true, url, title, folder };
+        for (const { url, title, folder, addedAt, readingList } of entries)
+          if (!!readingList === (feed.id === "Reading List")) yield { handoff: true, url, title, folder, savedAt: addedAt };
       }
     },
     render: (b) => ({ blocks: [{ kind: "title", text: b.title ?? b.url, url: b.url }] }), // previously imported bookmarks
