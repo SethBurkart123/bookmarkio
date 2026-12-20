@@ -49,8 +49,8 @@ const SLIDE = {
  * First run: a hello, bringing in bookmarks from browsers and other managers, the keys, done.
  * Enter continues, Esc goes back, ↑ ↓ or J K move between choices. Steps take the keys they need first.
  */
-/** `fading`: the app is mounted underneath, so the welcome can fade off it. */
-export function Welcome({ fading, onLeave, onDone }: { fading: boolean; onLeave(): void; onDone(): void }) {
+/** `onSettle`: a step has slid in, and whether it's the last, where the app loads underneath. `fading`: leaving, over the app. */
+export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean; onSettle(last: boolean): void; onLeave(): void; onDone(): void }) {
   const [[at, dir], setAt] = useState([0, 1]);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [browsers, setBrowsers] = useState<Plugin[]>([]);
@@ -119,7 +119,17 @@ export function Welcome({ fading, onLeave, onDone }: { fading: boolean; onLeave(
           </div>
           <div ref={page}>
             <AnimatePresence mode="wait" initial={false} custom={dir}>
-              <motion.section key={step} custom={dir} variants={SLIDE} initial="enter" animate="center" exit="exit" transition={spring.slow} className="flex flex-col gap-6">
+              <motion.section
+                key={step}
+                custom={dir}
+                variants={SLIDE}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                transition={spring.slow}
+                onAnimationComplete={(to) => to === "center" && onSettle(step === "done")}
+                className="flex flex-col gap-6"
+              >
                 {step === "hello" && (
                   <>
                     {/* The ribbon unrolls downward, as a bookmark falls between pages. */}
@@ -439,9 +449,12 @@ function Done({ onKeys, children }: { onKeys(): void; children: ReactNode }) {
   // The library's size, not the rows' sum: the same link from two browsers is one bookmark.
   useEffect(() => void api("GET /api/bookmarks", { query: { limit: 1 } }).then((r) => setTotal(totals.get(r) ?? r.length), () => {}), []);
   const keys = keyboard && !runtime.hosted ? formatShortcut(combo("keys"), mac) : [];
+  // The app is loading underneath by now, and its shortcuts listen on the window too: only the welcome's own keys go on.
   useEffect(() => {
-    if (!keys.length) return;
-    const onKey = (e: KeyboardEvent) => matchesBinding(e, combo("keys")) && (e.preventDefault(), onKeys());
+    const onKey = (e: KeyboardEvent) => {
+      if (keys.length && matchesBinding(e, combo("keys"))) (e.preventDefault(), onKeys());
+      else if (!["Enter", "Escape", "Tab"].includes(e.key)) e.stopImmediatePropagation();
+    };
     addEventListener("keydown", onKey, true);
     return () => removeEventListener("keydown", onKey, true);
   });

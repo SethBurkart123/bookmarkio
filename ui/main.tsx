@@ -263,14 +263,8 @@ function App() {
 
 /** The welcome on first run, or when the command menu asks for it; the app otherwise. */
 function Root() {
-  const [welcome, setWelcome] = useState<"open" | "leaving" | "closed">();
-  // The fade starts a frame after the app mounts under the welcome, so mounting doesn't eat the fade.
-  const [fading, setFading] = useState(false);
-  useEffect(() => {
-    if (welcome !== "leaving") return setFading(false);
-    const frame = requestAnimationFrame(() => setFading(true));
-    return () => cancelAnimationFrame(frame);
-  }, [welcome]);
+  // "behind": the welcome's last step is up and the app loads under it, so the welcome can fade off a library that's already drawn.
+  const [welcome, setWelcome] = useState<"open" | "behind" | "fading" | "closed">();
   useEffect(() => {
     void firstRun().then((fresh) => setWelcome(fresh ? "open" : "closed"));
     const open = () => setWelcome("open");
@@ -280,14 +274,23 @@ function Root() {
   if (!welcome) return null;
   return (
     <>
-      {/* Mounted as the welcome starts to leave, so the app loads under it rather than after it. */}
       {welcome !== "open" && (
-        <SidebarProvider width="15rem" shortcut={null}>
-          <App />
-          <Held />
-        </SidebarProvider>
+        <div inert={welcome !== "closed"} className="contents">
+          <SidebarProvider width="15rem" shortcut={null}>
+            <App />
+            <Held />
+          </SidebarProvider>
+        </div>
       )}
-      {welcome !== "closed" && <Welcome fading={fading} onLeave={() => setWelcome("leaving")} onDone={() => setWelcome("closed")} />}
+      {welcome !== "closed" && (
+        <Welcome
+          fading={welcome === "fading"}
+          // Back from the last step, the app goes again: its own keys would answer the earlier steps' keys.
+          onSettle={(last) => setWelcome((w) => (w === "fading" ? w : last ? "behind" : "open"))}
+          onLeave={() => setWelcome("fading")}
+          onDone={() => setWelcome("closed")}
+        />
+      )}
     </>
   );
 }
