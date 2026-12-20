@@ -221,7 +221,7 @@ function Ambient({ samples }: { samples: RenderedBookmark[] }) {
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1, y: side ? ["-50%", "0%"] : ["0%", "-50%"] }}
-        transition={{ opacity: { duration: 1.2 }, y: { duration: samples.length * 18, ease: "linear", repeat: Infinity } }}
+        transition={{ opacity: { duration: 1.2 }, y: { duration: samples.length * 72, ease: "linear", repeat: Infinity } }}
         className="px-6"
       >
         {[0, 1].map((copy) => (
