@@ -152,7 +152,9 @@ test("Git sources: catalogue without running code, install, update, uninstall, r
   const url = `file://${repo}`;
   mine.push(join(paths.personal, "alpha.ts"));
 
-  expect(await call("POST /api/sources", { location: url })).toEqual({
+  const added = await call("POST /api/sources", { location: url });
+  added.plugins?.sort((a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id)); // listed in the file system's order
+  expect(added).toEqual({
     kind: "git",
     location: url,
     name: "official",

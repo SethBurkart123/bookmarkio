@@ -3,14 +3,14 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { keyed } from "./mcp";
-import { createAccess } from "../src/access";
-import type { Account, AppEvent, Facets, RenderedBookmark } from "../src/contracts";
-import { createMedia } from "../src/media";
-import { paths } from "../src/paths";
-import { createSearchIndex } from "../src/search";
-import { serve } from "../src/server";
-import { createSync } from "../src/sync";
+import { keyed } from "../mcp";
+import { createAccess } from "../../src/access";
+import type { Account, AppEvent, Facets, RenderedBookmark } from "../../src/contracts";
+import { createMedia } from "../../src/media";
+import { paths } from "../../src/paths";
+import { createSearchIndex } from "../../src/search";
+import { serve } from "../../src/server";
+import { createSync } from "../../src/sync";
 
 setDefaultTimeout(180_000); // first EmbeddingGemma load and a Camoufox launch per sync
 
@@ -57,7 +57,7 @@ const BASE = site.url.origin;
 
 const PARSE_V1 = `const items = body.items.map((p) => ({ externalId: p.id, text: p.text, author: p.author, image: p.image })); const next = body.next;`;
 const PARSE_V2 = `const items = body.data.entries.map((p) => ({ externalId: p.rest_id, text: p.full_text, author: p.user.screen_name, image: p.media_url })); const next = body.cursor;`;
-const pluginSource = (parse: string, id = "e2efix", loginPath = "/login") => `import { NeedsAuth, html, mediaSrc } from "${join(import.meta.dir, "../src/contracts.ts")}";
+const pluginSource = (parse: string, id = "e2efix", loginPath = "/login") => `import { NeedsAuth, html, mediaSrc } from "${join(import.meta.dir, "../../src/contracts.ts")}";
 const BASE = "${BASE}";
 export default {
   id: "${id}",

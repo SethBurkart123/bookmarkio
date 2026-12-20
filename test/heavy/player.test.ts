@@ -1,6 +1,6 @@
 import { test } from "bun:test";
-import { createAccess } from "../src/access";
-import fixture from "./fixtures/player.html";
+import { createAccess } from "../../src/access";
+import fixture from "../fixtures/player.html";
 
 test("the player marks both moments, starts at the best and steps through them in time order", async () => {
   const server = Bun.serve({ port: 0, routes: { "/": fixture } });

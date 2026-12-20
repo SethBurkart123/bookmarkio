@@ -1,5 +1,7 @@
 [test]
 preload = ["./test/setup.ts"]
+# A real browser and real models: `bun run test:heavy`.
+pathIgnorePatterns = ["test/heavy/**"]
 
 [serve.static]
 plugins = ["bun-plugin-tailwind"]
