@@ -49,15 +49,15 @@ const SLIDE = {
  * First run: a hello, bringing in bookmarks from browsers and other managers, the keys, done.
  * Enter continues, Esc goes back, ↑ ↓ or J K move between choices. Steps take the keys they need first.
  */
-export function Welcome({ onLeave, onDone }: { onLeave(): void; onDone(): void }) {
+/** `fading`: the app is mounted underneath, so the welcome can fade off it. */
+export function Welcome({ fading, onLeave, onDone }: { fading: boolean; onLeave(): void; onDone(): void }) {
   const [[at, dir], setAt] = useState([0, 1]);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [browsers, setBrowsers] = useState<Plugin[]>([]);
-  const [leaving, setLeaving] = useState(false);
   const page = useRef<HTMLDivElement>(null);
   const step = STEPS[at]!;
   const go = (to: number) => setAt([to, to > at ? 1 : -1]);
-  const leave = () => (welcomed(), setLeaving(true), onLeave());
+  const leave = () => (welcomed(), onLeave());
   const next = () => (at < STEPS.length - 1 ? go(at + 1) : leave());
   const brought = Object.values(results).some((r) => r.added || r.existing);
 
@@ -83,22 +83,25 @@ export function Welcome({ onLeave, onDone }: { onLeave(): void; onDone(): void }
   }, [at]);
 
   const primary = (label: string, ghost?: boolean) => (
-    <Button data-primary variant={ghost ? "ghost" : "primary"} className={cn(ghost && "-me-3")} shortcut="↵" onClick={next}>
+    <Button key={label} data-primary variant={ghost ? "ghost" : "primary"} className={cn(ghost && "-me-3")} shortcut="↵" onClick={next}>
       {label}
     </Button>
   );
 
   return (
     <MotionConfig reducedMotion="user">
-      {/* In the desktop window the top strip is the title bar. */}
-      <div data-drag-region className="fixed inset-x-0 top-0 h-10" />
       <motion.main
+        role="dialog"
+        aria-modal
+        aria-label="Welcome"
         initial={{ opacity: 0, y: 8 }}
-        animate={leaving ? { opacity: 0, scale: 0.98 } : { opacity: 1, y: 0 }}
+        animate={fading ? { opacity: 0, scale: 0.98 } : { opacity: 1, y: 0 }}
         transition={spring.slow}
-        onAnimationComplete={() => leaving && onDone()}
-        className={cn("fixed inset-0 z-50 flex justify-center overflow-y-auto bg-sidebar px-6 pt-16 pb-8", leaving && "pointer-events-none")}
+        onAnimationComplete={() => fading && onDone()}
+        className={cn("fixed inset-0 z-50 flex justify-center overflow-y-auto bg-sidebar px-6 pt-16 pb-8", fading && "pointer-events-none")}
       >
+        {/* In the desktop window the top strip is the title bar. */}
+        <div data-drag-region className="fixed inset-x-0 top-0 h-10" />
         <div className="flex w-full max-w-[480px] flex-col gap-8">
           <div className="flex h-8 items-center justify-between">
             {at > 0 ? (
@@ -133,7 +136,6 @@ export function Welcome({ onLeave, onDone }: { onLeave(): void; onDone(): void }
                     <Import browsers={browsers} results={results} onResult={(id, r) => setResults((all) => ({ ...all, [id]: { ...all[id], ...r } }))}>
                       {brought ? primary("Continue") : primary("Skip", true)}
                     </Import>
-                    
                   </>
                 )}
                 {step === "keys" && (
@@ -181,8 +183,7 @@ const FILES: Source[] = [
 
 const ROW = "flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-start outline-none hover:bg-hover focus-visible:bg-hover";
 
-/** The browsers on this computer, read in place, then other managers' export files. */
-/** `children`: the step's button, which shares its row with the hint. */
+/** The browsers on this computer, read in place, then other managers' export files. `children`: the step's button, beside the hint. */
 function Import({ browsers, results, onResult, children }: { browsers: Plugin[]; results: Record<string, Result>; onResult(id: string, r: Result): void; children: ReactNode }) {
   const [active, setActive] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
@@ -229,7 +230,7 @@ function Import({ browsers, results, onResult, children }: { browsers: Plugin[];
 
   const row = (id: string, icon: ReactNode, name: string, onClick: () => void, source?: Source) => (
     // Busy stays focusable, so Enter and J K carry on from it.
-    <button key={id} type="button" className={ROW} aria-disabled={results[id]?.busy} aria-description={results[id]?.error ?? source?.hint} onClick={() => results[id]?.busy || onClick()} onFocus={() => setActive(id)} onPointerEnter={() => setActive(id)}>
+    <button key={id} type="button" className={ROW} aria-disabled={results[id]?.busy} aria-description={results[id]?.error ?? source?.hint} onClick={() => results[id]?.busy || onClick()} onFocus={() => setActive(id)} onBlur={() => setActive(undefined)} onPointerEnter={() => setActive(id)}>
       <span className="grid size-8 shrink-0 place-items-center rounded-lg border">{icon}</span>
       <span className="min-w-0 flex-1 truncate font-medium text-sm">{name}</span>
       <Outcome result={results[id]} />
@@ -252,7 +253,7 @@ function Import({ browsers, results, onResult, children }: { browsers: Plugin[];
         {/* For the row under the pointer or focus: why it failed, else where to find its file. */}
         <div className="min-w-0 flex-1 text-muted-foreground text-sm" aria-hidden>
           {line && (
-            <motion.p key={line} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={spring.moderate} title={line} className={cn("truncate", results[active!]?.error && "text-destructive-foreground")}>
+            <motion.p key={line} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={spring.moderate} title={line} className={results[active!]?.error ? "text-destructive-foreground" : "truncate"}>
               {line}
             </motion.p>
           )}
@@ -290,7 +291,7 @@ function Count({ n }: { n: number }) {
 // Saves of the kind people keep, to try the keys on.
 const SAVES = [
   { host: "youtube.com", title: "Hand-wiring a 40% keyboard", when: "18m" },
-  { host: "x.com", title: "Dark mode shipped. Three lines of CSS, two weeks of arguing.", when: "2h" },
+  { host: "x.com", title: "Dark mode shipped. Took two weeks of arguing.", when: "2h" },
   { host: "github.com", title: "tailwindlabs/tailwindcss", when: "Mar 4" },
   { host: "en.wikipedia.org", title: "Fitts's law", when: "Feb 27" },
 ];
@@ -449,10 +450,12 @@ function Done({ onKeys, children }: { onKeys(): void; children: ReactNode }) {
       <Title
         title="You're all set"
         lead={
-          <>
-            {total > 0 && <><Count n={total} /> {total === 1 ? "bookmark is" : "bookmarks are"} in your library. </>}
-            {keys.length > 0 && <>Press <KeyCaps keys={keys} className="mx-0.5 align-middle" /> to see every shortcut.</>}
-          </>
+          (total > 0 || keys.length > 0) && (
+            <>
+              {total > 0 && `${total.toLocaleString()} ${total === 1 ? "bookmark is" : "bookmarks are"} in your library. `}
+              {keys.length > 0 && <>Press <KeyCaps keys={keys} className="mx-0.5 align-middle" /> to see every shortcut.</>}
+            </>
+          )
         }
       />
       <Footer>{children}</Footer>

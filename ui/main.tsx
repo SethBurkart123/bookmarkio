@@ -264,6 +264,13 @@ function App() {
 /** The welcome on first run, or when the command menu asks for it; the app otherwise. */
 function Root() {
   const [welcome, setWelcome] = useState<"open" | "leaving" | "closed">();
+  // The fade starts a frame after the app mounts under the welcome, so mounting doesn't eat the fade.
+  const [fading, setFading] = useState(false);
+  useEffect(() => {
+    if (welcome !== "leaving") return setFading(false);
+    const frame = requestAnimationFrame(() => setFading(true));
+    return () => cancelAnimationFrame(frame);
+  }, [welcome]);
   useEffect(() => {
     void firstRun().then((fresh) => setWelcome(fresh ? "open" : "closed"));
     const open = () => setWelcome("open");
@@ -280,7 +287,7 @@ function Root() {
           <Held />
         </SidebarProvider>
       )}
-      {welcome !== "closed" && <Welcome onLeave={() => setWelcome("leaving")} onDone={() => setWelcome("closed")} />}
+      {welcome !== "closed" && <Welcome fading={fading} onLeave={() => setWelcome("leaving")} onDone={() => setWelcome("closed")} />}
     </>
   );
 }
