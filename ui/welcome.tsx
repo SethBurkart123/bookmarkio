@@ -34,10 +34,9 @@ export async function firstRun() {
   return false;
 }
 
-// Hosted, there is no computer to read browsers from and no file import, as in the empty library; a touch screen has no keys to try.
-const STEPS = (["hello", "import", "keys", "done"] as const).filter(
-  (s) => !(s === "import" && runtime.hosted) && !(s === "keys" && matchMedia("(pointer: coarse)").matches),
-);
+// Hosted, there is no computer to read browsers from, no file import and no keyboard settings; a touch screen has no keys to try.
+const keyboard = !matchMedia("(pointer: coarse)").matches;
+const STEPS = (["hello", "import", "keys", "done"] as const).filter((s) => !(s === "import" && runtime.hosted) && !(s === "keys" && !keyboard));
 type Result = { busy?: boolean; added?: number; existing?: number; error?: string };
 
 const SLIDE = {
@@ -59,16 +58,17 @@ export function Welcome({ onDone }: { onDone(): void }) {
   const step = STEPS[at]!;
   const go = (to: number) => setAt([to, to > at ? 1 : -1]);
   const next = () => (at < STEPS.length - 1 ? go(at + 1) : (welcomed(), setLeaving(true)));
-  const added = Object.values(results).reduce((n, r) => n + (r.added ?? 0), 0);
+  const brought = Object.values(results).some((r) => r.added || r.existing);
 
   // Fetched during the hello, so the import list is whole when it slides in.
-  useEffect(() => void api("GET /api/plugins").then((all) => setBrowsers(all.filter((p) => p.browser && p.available !== false))), []);
+  useEffect(() => void api("GET /api/plugins").then((all) => setBrowsers(all.filter((p) => p.browser && p.available !== false)), () => {}), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || (e.repeat && e.key === "Enter") || e.metaKey || e.ctrlKey || e.altKey) return;
       const down = e.key === "ArrowDown" || e.key === "j";
-      if (e.key === "Escape" && at > 0) go(at - 1);
+      // Esc on the first step leaves, for someone who opened it again from the command menu.
+      if (e.key === "Escape") at > 0 ? go(at - 1) : (welcomed(), setLeaving(true));
       else if (down || e.key === "ArrowUp" || e.key === "k") {
         const items = [...page.current!.querySelectorAll<HTMLElement>("button:not(:disabled)")];
         const i = items.indexOf(document.activeElement as HTMLElement);
@@ -130,7 +130,7 @@ export function Welcome({ onDone }: { onDone(): void }) {
                   <>
                     <Title title="Bring in your bookmarks" lead="Your originals stay as they are." />
                     <Import browsers={browsers} results={results} onResult={(id, r) => setResults((all) => ({ ...all, [id]: { ...all[id], ...r } }))} />
-                    <Footer>{added ? primary("Continue") : primary("Skip", true)}</Footer>
+                    <Footer>{brought ? primary("Continue") : primary("Skip", true)}</Footer>
                   </>
                 )}
                 {step === "keys" && (
@@ -184,20 +184,20 @@ function Import({ browsers, results, onResult }: { browsers: Plugin[]; results: 
   const input = useRef<HTMLInputElement>(null);
   const picking = useRef<Source>(undefined);
 
-  // A new browser account syncs on its own and is syncing once connected; its count climbs until that sync ends.
-  // One already connected isn't synced again, so it shows what it holds.
+  // A browser's account is syncing as soon as it's connected or resumed; its count climbs until that sync ends.
   const read = async (id: string) => {
     onResult(id, { busy: true, error: undefined });
     try {
       const was = (await api("GET /api/accounts")).find((x) => x.id === id);
-      // A failed read runs again, as Resume in Settings does; a working one keeps what this visit added.
-      if (was?.lastError || was?.status === "paused") await api("POST /api/accounts/:id/resume", { id });
-      else if (was) return onResult(id, { busy: false, existing: was.count });
-      else await api("POST /api/accounts", { body: { plugin: id } });
+      if (!was) await api("POST /api/accounts", { body: { plugin: id } });
+      // A failed read runs again, as Resume in Settings does; a sync already running is watched.
+      else if (was.status !== "syncing" && (was.lastError || was.status === "paused")) await api("POST /api/accounts/:id/resume", { id });
+      // A working one isn't read again, and keeps what this visit added.
+      else if (was.status !== "syncing") return onResult(id, { busy: false, existing: was.count });
       for (;;) {
         const a = (await api("GET /api/accounts")).find((x) => x.id === id);
         const over = a?.status !== "syncing";
-        onResult(id, { busy: !over, added: a?.count, error: a?.lastError?.split("\n")[0] });
+        onResult(id, { busy: !over, added: (a?.count ?? 0) - (was?.count ?? 0), error: a?.lastError?.split("\n")[0] });
         if (over) return;
         await new Promise((r) => setTimeout(r, 800));
       }
@@ -239,18 +239,16 @@ function Import({ browsers, results, onResult }: { browsers: Plugin[]; results: 
         }}
       />
       <div className="divide-y overflow-hidden rounded-xl border bg-card" onPointerLeave={() => setActive(undefined)}>
-        {browsers.map((b) => row(b.id, <PlatformIcon plugin={b} />, b.name, () => read(b.id)))}
-        {FILES.map((s) => row(s.id, s.site ? <PlatformIcon plugin={s} /> : <FileIcon className="size-4 text-muted-foreground" />, s.name, () => choose(s), s))}
+        {browsers.map((b) => row(b.id, <PlatformIcon plugin={b} className="bg-transparent" />, b.name, () => read(b.id)))}
+        {FILES.map((s) => row(s.id, s.site ? <PlatformIcon plugin={s} className="bg-transparent" /> : <FileIcon className="size-4 text-muted-foreground" />, s.name, () => choose(s), s))}
       </div>
       {/* For the row under the pointer or focus: why it failed, else where to find its file. The line keeps its height so nothing moves. */}
       <div className="h-5 text-muted-foreground text-sm" aria-hidden>
-        <AnimatePresence mode="wait" initial={false}>
-          {line && (
-            <motion.p key={line} initial={{ opacity: 0, y: 2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring.moderate} title={line} className={cn("truncate", results[active!]?.error && "text-destructive-foreground")}>
-              {line}
-            </motion.p>
-          )}
-        </AnimatePresence>
+        {line && (
+          <motion.p key={line} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={spring.moderate} title={line} className={cn("truncate", results[active!]?.error && "text-destructive-foreground")}>
+            {line}
+          </motion.p>
+        )}
       </div>
     </div>
   );
@@ -300,8 +298,10 @@ function Keys() {
   const [open, setOpen] = useState<"search" | "palette">();
   const [command, setCommand] = useState(0);
   const [query, setQuery] = useState("");
+  const [find, setFind] = useState("");
   const [tried, setTried] = useState<Tried[]>([]);
   const shown = saves.filter((s) => s.title.toLowerCase().includes(query.toLowerCase()));
+  const commands = COMMANDS.map((id) => ACTIONS.find((a) => a.id === id)!).filter((a) => a.label.toLowerCase().includes(find.toLowerCase()));
   const caps = (id: ActionId) => formatShortcut(combo(id), mac);
   const type = (q: string) => (setQuery(q), setAt(0));
 
@@ -316,10 +316,14 @@ function Keys() {
       if (open) {
         if (e.key === "Escape" || e.key === "Enter" || (open === "palette" && matchesBinding(e, combo("palette")))) {
           setOpen(undefined);
+          setFind("");
           if (e.key === "Escape" && open === "search") type("");
-        } else if (open === "palette" && move) setCommand((i) => clamp(i + move, COMMANDS.length));
-        else if (open === "search" && e.key === "Backspace") type(query.slice(0, -1));
-        else if (open === "search" && e.key.length === 1 && bare) type(query + e.key);
+        } else if (open === "palette" && move) setCommand((i) => clamp(i + move, commands.length));
+        else if (e.key === "Backspace" || (e.key.length === 1 && bare)) {
+          const edit = (q: string) => (e.key === "Backspace" ? q.slice(0, -1) : q + e.key);
+          if (open === "search") type(edit(query));
+          else (setFind(edit), setCommand(0));
+        }
       } else if (move) {
         setAt((i) => clamp(i + move, shown.length));
         did = "move";
@@ -336,14 +340,15 @@ function Keys() {
     };
     addEventListener("keydown", onKey, true);
     return () => removeEventListener("keydown", onKey, true);
-  }, [open, shown, at, query]);
+  }, [open, shown, at, query, commands.length]);
 
-  const TRY: [Tried, string[], string][] = [
+  // An action unbound in Settings has nothing to try.
+  const TRY = ([
     ["move", ["J", "K"], "Move"],
     ["archive", caps("archive"), "Archive"],
     ["search", caps("search"), "Search"],
     ["palette", caps("palette"), "Commands"],
-  ];
+  ] satisfies [Tried, string[], string][]).filter(([, keys]) => keys.length);
 
   return (
     <div className="flex flex-col gap-4">
@@ -377,7 +382,7 @@ function Keys() {
         </ul>
         <AnimatePresence>
           {open === "palette" && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring.moderate} className="absolute inset-0 grid place-items-center bg-card/90 px-6">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring.moderate} className="absolute inset-0 grid place-items-center bg-card px-6">
               <motion.div
                 initial={{ scale: 0.97 }}
                 animate={{ scale: 1 }}
@@ -385,18 +390,19 @@ function Keys() {
                 transition={spring.moderate}
                 className="w-full overflow-hidden rounded-xl border bg-popover text-sm shadow-lg"
               >
-                <div className="flex h-11 items-center gap-2 border-b px-4 text-muted-foreground">
+                <div className={cn("flex h-11 items-center gap-2 border-b px-4", !find && "text-muted-foreground")}>
                   <SearchIcon className="size-4" />
-                  Type a command
+                  {find || "Type a command"}
                 </div>
-                <div className="relative isolate p-1">
-                  <Highlight index={command} height={36} />
-                  {COMMANDS.map((id) => (
-                    <div key={id} className="flex h-9 items-center justify-between px-3">
-                      {ACTIONS.find((a) => a.id === id)!.label}
-                      <KeyCaps keys={caps(id)} />
+                <div className="relative isolate h-[116px] p-1">
+                  {commands.length > 0 && <Highlight index={command} height={36} />}
+                  {commands.map((a) => (
+                    <div key={a.id} className="flex h-9 items-center justify-between px-3">
+                      {a.label}
+                      <KeyCaps keys={caps(a.id)} />
                     </div>
                   ))}
+                  {!commands.length && <p className="px-3 py-2 text-muted-foreground">No matches</p>}
                 </div>
               </motion.div>
             </motion.div>
@@ -408,7 +414,7 @@ function Keys() {
           const done = tried.includes(id);
           return (
             <li key={id} className={cn("col-span-2 grid grid-cols-subgrid items-center transition-colors", done ? "text-foreground" : "text-muted-foreground")}>
-              <KeyCaps keys={keys} />
+              <KeyCaps keys={keys} className="justify-self-end" />
               <span className="flex items-center gap-2">
                 {label}
                 <AnimatePresence>{done && <motion.span initial={{ opacity: 0, scale: 0.5 }} animate={{ opacity: 1, scale: 1 }} transition={spring.slow}><CheckIcon className="size-3.5" /></motion.span>}</AnimatePresence>
@@ -421,13 +427,15 @@ function Keys() {
   );
 }
 
-/** The whole library's size, not the sum of the rows: the same link from two browsers is one bookmark. */
 /** `onKeys`: the shortcuts key opens the app on its keyboard settings, so the line it is named in does what it says. */
 function Done({ onKeys, children }: { onKeys(): void; children: ReactNode }) {
   const mac = useIsMac();
   const [total, setTotal] = useState(0);
-  useEffect(() => void api("GET /api/bookmarks", { query: { limit: 1 } }).then((r) => setTotal(totals.get(r) ?? r.length)), []);
+  // The library's size, not the rows' sum: the same link from two browsers is one bookmark.
+  useEffect(() => void api("GET /api/bookmarks", { query: { limit: 1 } }).then((r) => setTotal(totals.get(r) ?? r.length), () => {}), []);
+  const keys = keyboard && !runtime.hosted ? formatShortcut(combo("keys"), mac) : [];
   useEffect(() => {
+    if (!keys.length) return;
     const onKey = (e: KeyboardEvent) => matchesBinding(e, combo("keys")) && (e.preventDefault(), onKeys());
     addEventListener("keydown", onKey, true);
     return () => removeEventListener("keydown", onKey, true);
@@ -439,7 +447,7 @@ function Done({ onKeys, children }: { onKeys(): void; children: ReactNode }) {
         lead={
           <>
             {total > 0 && <><Count n={total} /> {total === 1 ? "bookmark is" : "bookmarks are"} in your library. </>}
-            Press <KeyCaps keys={formatShortcut(combo("keys"), mac)} className="mx-0.5 align-middle" /> to see every shortcut.
+            {keys.length > 0 && <>Press <KeyCaps keys={keys} className="mx-0.5 align-middle" /> to see every shortcut.</>}
           </>
         }
       />

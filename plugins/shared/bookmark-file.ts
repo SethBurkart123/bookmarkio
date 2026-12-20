@@ -73,7 +73,7 @@ function* parsePinboard(json: unknown): Generator<Handoff> {
   if (!Array.isArray(json)) throw new Error("Expected a Pinboard JSON export");
   for (const p of json) {
     if (!web(text(p?.href))) continue;
-    yield { handoff: true, url: p.href, title: text(p.description) || undefined, note: text(p.extended) || undefined, savedAt: iso(Date.parse(text(p.time))), tags: text(p.tags).split(" ").filter(Boolean) };
+    yield { handoff: true, url: p.href, title: text(p.description) || undefined, note: text(p.extended) || undefined, savedAt: iso(Date.parse(text(p.time))), tags: text(p.tags).split(" ").filter(Boolean), folder: p.toread === "yes" ? ["Unread"] : [] };
   }
 }
 
