@@ -155,14 +155,19 @@ export default defineBackground(() => {
 
   /**
    * Reconnects and re-registers: on install, update and browser start, every half hour, when the address changes, and
-   * to pair with a code. One at a time, so two never pair twice.
+   * to pair with a code. One at a time, so two never pair twice, and calls without a code share the one already
+   * waiting, so polls against a backend that doesn't answer don't pile up.
    */
+  let plain: Promise<void> | undefined;
   function refresh(code?: string) {
+    if (!code && plain) return plain;
     const run = refreshing.then(async () => {
+      if (!code && plain === run) plain = undefined; // started: later polls queue a fresh one
       await connect(code);
       await register().catch((e) => console.warn("Bookmarkio could not register capture scripts", e));
       void flush();
     });
+    if (!code) plain = run;
     refreshing = run.catch(() => {});
     return run;
   }
@@ -276,7 +281,10 @@ export default defineBackground(() => {
         const sentOk = results.filter((r) => r.ok).length;
         await withQueue((q) => [q.filter((r) => !done.has(r.id)), undefined]);
         const { sent = 0 } = (await browser.storage.local.get("sent")) as { sent?: number };
-        await browser.storage.local.set({ sent: sent + sentOk, lastSentAt: new Date().toISOString(), lastError: results.find((r) => !r.ok)?.error });
+        const error = results.find((r) => !r.ok)?.error;
+        await browser.storage.local.set({ sent: sent + sentOk, lastSentAt: new Date().toISOString(), ...(error && { lastError: error }) });
+        // Chrome's storage drops a key set to undefined rather than clearing it.
+        if (!error) await browser.storage.local.remove("lastError");
       }
     } finally {
       flushing = false;

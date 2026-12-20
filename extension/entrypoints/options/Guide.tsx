@@ -16,7 +16,6 @@ export function UserScriptsGuide({ state, browser: id }: { state: UserScripts; b
         <CheckIcon className="size-4" strokeWidth={3} /> User scripts are on
       </p>
     );
-  if (state === "unsupported") return <p className="text-muted-foreground">This browser is too old to back up as you browse. Update it, and saving pages works meanwhile.</p>;
   if (id === "firefox")
     return <Button size="lg" onClick={() => void allowUserScripts()}>Allow user scripts</Button>;
 

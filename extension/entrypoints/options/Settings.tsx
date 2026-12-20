@@ -35,7 +35,10 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
           </Row>
           {capture.on && (
             <>
-              {status.userScripts !== "on" && (
+              {status.userScripts === "unsupported" && (
+                <li className="p-4 text-muted-foreground">This browser is too old to back up as you browse. Update it, and saving pages works meanwhile.</li>
+              )}
+              {status.userScripts === "off" && (
                 <li id="scripts" className="flex animate-rise flex-col gap-6 bg-muted p-4">
                   <div className="flex flex-col gap-2">
                     <div className="font-medium">Allow user scripts to start backing up</div>
