@@ -206,7 +206,7 @@ const shuffled = <T,>(list: T[]) => list.map((x) => [Math.random(), x] as const)
 
 /**
  * Sample posts down both edges, behind the step, fading out toward it: the plugins' own cards, as a library shows them.
- * They scroll without end, slowly, the left up and the right down. Too wide for a narrow window, so it's left out there.
+ * They scroll without end, slowly, the left up and the right down, half past the window's edge. A narrow window leaves them out.
  */
 function Ambient({ samples }: { samples: RenderedBookmark[] }) {
   const sides = useMemo(() => [shuffled(samples), shuffled(samples)], [samples]);
@@ -215,7 +215,7 @@ function Ambient({ samples }: { samples: RenderedBookmark[] }) {
     <div
       key={side}
       inert
-      className={cn("fixed inset-y-0 hidden w-96 overflow-hidden opacity-40 mask-y-from-60% min-[1440px]:block dark:opacity-35 dark:[&_img]:opacity-70", side ? "end-0 mask-l-from-50%" : "start-0 mask-r-from-50%")}
+      className={cn("fixed inset-y-0 hidden w-96 overflow-hidden opacity-40 mask-y-from-60% lg:block dark:opacity-35 dark:[&_img]:opacity-70", side ? "-end-48 mask-l-from-50%" : "-start-48 mask-r-from-50%")}
     >
       {/* Two copies one after the other; moving by one copy's height lands where it started. */}
       <motion.div
