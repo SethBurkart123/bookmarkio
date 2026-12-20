@@ -65,7 +65,7 @@ export function Welcome({ onDone }: { onDone(): void }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || (e.repeat && e.key === "Enter") || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || (e.repeat && (e.key === "Enter" || e.key === "Escape")) || e.metaKey || e.ctrlKey || e.altKey) return;
       const down = e.key === "ArrowDown" || e.key === "j";
       // Esc on the first step leaves, for someone who opened it again from the command menu.
       if (e.key === "Escape") at > 0 ? go(at - 1) : (welcomed(), setLeaving(true));
@@ -169,11 +169,11 @@ type Source = { id: string; name: string; site?: string; plugin?: string; accept
 
 // Raindrop and Pocket file under their own platforms; the rest are plain links.
 const FILES: Source[] = [
-  { id: "raindrop", name: "Raindrop.io", site: "https://raindrop.io/", plugin: "raindrop", accept: ".html,.htm,.csv,.txt", hint: "In Raindrop, open Settings, then Backups, and export HTML or CSV." },
-  { id: "pocket", name: "Pocket", site: "https://getpocket.com/", plugin: "pocket", accept: ".zip,.csv,.html,.htm", hint: "The zip Pocket sent you, or the CSV inside it." },
-  { id: "pinboard", name: "Pinboard", site: "https://pinboard.in/", accept: ".json,.html,.htm", hint: "In Pinboard, open Settings, then Backup, and download JSON or HTML." },
-  { id: "instapaper", name: "Instapaper", site: "https://www.instapaper.com/", accept: ".csv", hint: "In Instapaper, open Settings and choose Export CSV." },
-  { id: "file", name: "Bookmarks file", accept: ".html,.htm,.json", hint: "The HTML file any browser or bookmark manager exports." },
+  { id: "raindrop", name: "Raindrop.io", site: "https://raindrop.io/", plugin: "raindrop", accept: ".html,.htm,.csv,.txt", hint: "Choose the HTML or CSV export from Raindrop's Settings, under Backups." },
+  { id: "pocket", name: "Pocket", site: "https://getpocket.com/", plugin: "pocket", accept: ".zip,.csv,.html,.htm", hint: "Choose the zip Pocket sent you, or the CSV inside it." },
+  { id: "pinboard", name: "Pinboard", site: "https://pinboard.in/", accept: ".json,.html,.htm", hint: "Choose the JSON or HTML backup from Pinboard's Settings." },
+  { id: "instapaper", name: "Instapaper", site: "https://www.instapaper.com/", accept: ".csv", hint: "Choose the CSV from Instapaper's Settings, under Export." },
+  { id: "file", name: "Bookmarks file", accept: ".html,.htm,.json", hint: "Choose an HTML file exported from any browser or bookmark manager." },
 ];
 
 const ROW = "flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-start outline-none hover:bg-hover focus-visible:bg-hover";
@@ -219,7 +219,9 @@ function Import({ browsers, results, onResult }: { browsers: Plugin[]; results: 
     );
   };
 
-  const line = active && (results[active]?.error ?? FILES.find((s) => s.id === active)?.hint);
+  // Once a row has brought something in, how to export its file no longer helps.
+  const done = active && (results[active]?.added || results[active]?.existing);
+  const line = active && (results[active]?.error ?? (done ? undefined : FILES.find((s) => s.id === active)?.hint));
 
   const row = (id: string, icon: ReactNode, name: string, onClick: () => void, source?: Source) => (
     // Busy stays focusable, so Enter and J K carry on from it.
@@ -318,7 +320,8 @@ function Keys() {
           setOpen(undefined);
           setFind("");
           if (e.key === "Escape" && open === "search") type("");
-        } else if (open === "palette" && move) setCommand((i) => clamp(i + move, commands.length));
+        } else if (open === "palette" && (e.key === "ArrowDown" || e.key === "ArrowUp")) setCommand((i) => clamp(i + MOVES[e.key]!, commands.length));
+        else if (!bare) return; // the browser's and the app window's own shortcuts still work
         else if (e.key === "Backspace" || (e.key.length === 1 && bare)) {
           const edit = (q: string) => (e.key === "Backspace" ? q.slice(0, -1) : q + e.key);
           if (open === "search") type(edit(query));
@@ -353,7 +356,7 @@ function Keys() {
   return (
     <div className="flex flex-col gap-4">
       <div className="relative overflow-hidden rounded-xl border bg-card" aria-hidden>
-        <div className={cn("flex h-11 items-center gap-2 border-b px-4 text-sm", open === "search" ? "text-foreground" : "text-muted-foreground")}>
+        <div className={cn("flex h-11 items-center gap-2 border-b px-4 text-sm", query || open === "search" ? "text-foreground" : "text-muted-foreground")}>
           <SearchIcon className="size-4" />
           <span className="flex flex-1 items-center">
             {query || (open !== "search" && "Search")}
