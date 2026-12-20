@@ -77,7 +77,7 @@ export function watchPlugins() {
 export function filesIn(location: string): Map<string, string> {
   if (location.endsWith(".ts")) return new Map(statSync(location, { throwIfNoEntry: false }) ? [[basename(location, ".ts"), location]] : []);
   const dir = pluginDir(location);
-  const files = isDir(dir) ? readdirSync(dir).filter((f) => f.endsWith(".ts")).sort() : [];
+  const files = isDir(dir) ? readdirSync(dir).filter((f) => f.endsWith(".ts")) : [];
   return new Map(files.map((f) => [f.slice(0, -3), join(dir, f)] as const).filter(([id]) => PLUGIN_ID.test(id)));
 }
 
