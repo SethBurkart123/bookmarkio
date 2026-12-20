@@ -295,8 +295,8 @@ function Import({ browsers, results, onResult, picked, onPick, keep, keeping, on
         const a = (await api("GET /api/accounts")).find((x) => x.id === id);
         const over = a?.status !== "syncing";
         onResult(id, { busy: !over, added: (a?.count ?? 0) - (was?.count ?? 0), error: a?.lastError?.split("\n")[0] });
-        // Off only once the read is over: turning an account off stops its sync.
-        if (over) return void (keeping.current || schedule(id, false).catch(() => {})); // what was read stays read either way
+        // The switch applies once the read is over, as turning an account off stops its sync; what was read stays either way.
+        if (over) return void (a && a.enabled !== keeping.current && schedule(id, keeping.current).catch(() => {}));
         await new Promise((r) => setTimeout(r, 800));
       }
     } catch (e) {
