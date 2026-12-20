@@ -21,8 +21,9 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
   const picked = useState<BrowserId>(detectBrowser);
   if (!status) return null;
 
-  // With no plugin that can capture, or a browser too old for user scripts, setup is only connecting.
-  const capturable = status.connection === "ok" && status.catalog.length > 0 && status.userScripts !== "unsupported";
+  // With no plugin that can capture, or a browser too old for user scripts, setup is only connecting. Not tied to the
+  // connection, so a blip partway through doesn't reshape the steps; the connect step waits for it anyway.
+  const capturable = status.catalog.length > 0 && status.userScripts !== "unsupported";
   const anyOn = status.catalog.some((p) => isOn(status.capture, p.id));
   // Allowing user scripts is skipped when nothing is switched on, but still counted so the dots don't change as switches do.
   const steps: Step[] = capturable ? ["connect", "capture", "scripts", "done"] : ["connect", "done"];
