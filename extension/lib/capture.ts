@@ -17,10 +17,9 @@ export interface CatalogPlugin {
 }
 
 export interface CaptureSettings {
-  /** The user chose passive capture in setup; off means the extension is only the saver. */
-  on: boolean;
   /** Stops sending without unregistering anything. */
   paused: boolean;
+  /** Each of the backend's plugins the user has switched on or off; one never chosen is missing. */
   plugins: Record<string, { on: boolean }>;
 }
 
@@ -69,7 +68,10 @@ export type Request =
   | { type: "pair"; code?: string }
   | { type: "flush" };
 
-const DEFAULT_CAPTURE: CaptureSettings = { on: false, paused: false, plugins: {} };
+const DEFAULT_CAPTURE: CaptureSettings = { paused: false, plugins: {} };
+
+/** Whether this plugin backs up: the user switched it on. With none on, the extension is only the saver. */
+export const isOn = (c: CaptureSettings, id: string) => !!c.plugins[id]?.on;
 
 export async function captureSettings(): Promise<CaptureSettings> {
   const { capture } = await browser.storage.local.get("capture");

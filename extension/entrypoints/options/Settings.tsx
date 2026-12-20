@@ -1,13 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { ago } from "../../../ui/api";
-import { updateCapture, type Status } from "../../lib/capture";
+import { isOn, updateCapture, type Status } from "../../lib/capture";
 import { ask } from "../../lib/messages";
 import { useStatus } from "../../lib/use-status";
-import { Button, Card, Mark, Switch } from "../../components/ui";
+import { Button, Card, Mark } from "../../components/ui";
 import { Connect } from "./Connect";
 import { Picker, UserScriptsGuide } from "./Guide";
 import { detectBrowser, type BrowserId } from "../../lib/browsers";
-import { PlatformRow } from "./Platforms";
+import { CAPTURE_LEAD, PlatformRow } from "./Platforms";
 
 export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): void }) {
   const [status, reload] = useStatus(1500);
@@ -16,7 +16,7 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
     if (focus && status) document.getElementById(focus)?.scrollIntoView({ block: "center" });
   }, [focus, !!status]);
   if (!status) return null;
-  const { capture } = status;
+  const anyOn = status.catalog.some((p) => isOn(status.capture, p.id));
 
   return (
     <div className="flex min-h-screen justify-center px-6 py-16">
@@ -29,40 +29,30 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
 
         <Card><li className="p-4"><Connect status={status} onConnected={reload} /></li></Card>
 
-        <Card>
-          <Row title="Back up what you save as you browse">
-            <Switch label="Back up what you save as you browse" checked={capture.on} onChange={(on) => void updateCapture((c) => ({ ...c, on }))} />
-          </Row>
-          {capture.on && (
-            <>
-              {status.userScripts === "unsupported" && (
-                <li className="p-4 text-muted-foreground">This browser is too old to back up as you browse. Update it, and saving pages works meanwhile.</li>
-              )}
-              {status.userScripts === "off" && (
-                <li id="scripts" className="flex animate-rise flex-col gap-6 bg-muted p-4">
-                  <div className="flex flex-col gap-2">
-                    <div className="font-medium">Allow user scripts to start backing up</div>
-                    {picked[0] !== "firefox" && <Picker id={picked[0]} onPick={picked[1]} />}
-                  </div>
-                  <UserScriptsGuide state={status.userScripts} browser={picked[0]} resume="" />
-                </li>
-              )}
-              {status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
-              <Activity status={status} />
-            </>
-          )}
-        </Card>
+        {status.catalog.length > 0 && (
+          <Card>
+            <li className="flex flex-col gap-1 p-4">
+              <span className="font-medium">Back up what you save as you browse</span>
+              <span className="text-muted-foreground">{CAPTURE_LEAD}</span>
+            </li>
+            {status.userScripts === "unsupported" && (
+              <li className="p-4 text-muted-foreground">This browser is too old to back up as you browse. Update it, and saving pages works meanwhile.</li>
+            )}
+            {anyOn && status.userScripts === "off" && (
+              <li id="scripts" className="flex animate-rise flex-col gap-6 bg-muted p-4">
+                <div className="flex flex-col gap-2">
+                  <div className="font-medium">Allow user scripts to start backing up</div>
+                  {picked[0] !== "firefox" && <Picker id={picked[0]} onPick={picked[1]} />}
+                </div>
+                <UserScriptsGuide state={status.userScripts} browser={picked[0]} resume="" />
+              </li>
+            )}
+            {status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
+            {anyOn && <Activity status={status} />}
+          </Card>
+        )}
       </main>
     </div>
-  );
-}
-
-function Row({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <li className="flex items-center gap-4 px-4 py-3">
-      <span className="flex-1 font-medium">{title}</span>
-      {children}
-    </li>
   );
 }
 

@@ -1,8 +1,7 @@
 import { originsOf, updateCapture, type CatalogPlugin } from "./capture";
 
-/** Switches one platform; turning one on turns capture on too. */
-const setPlugin = (p: CatalogPlugin, on: boolean) =>
-  updateCapture((c) => ({ ...c, on: c.on || on, plugins: { ...c.plugins, [p.id]: { on } } }));
+/** Switches one platform. */
+const setPlugin = (p: CatalogPlugin, on: boolean) => updateCapture((c) => ({ ...c, plugins: { ...c.plugins, [p.id]: { on } } }));
 
 /**
  * Turns capture on for a platform and asks for its sites. The prompt must open inside the click, so it goes first, and
