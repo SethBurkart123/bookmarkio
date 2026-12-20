@@ -227,8 +227,15 @@ export function routes(app: Hono, deps: Deps) {
   app.get("/api/capture/listen", (c) => c.json({ listen: listenAddress() }));
   app.put("/api/capture/listen", async (c) => {
     const { listen } = await body(c, z.object({ listen: z.string().trim().regex(/^(\[[0-9a-f:]+\]|[\w.-]+):\d{1,5}$/i, "Use host:port, like 0.0.0.0:4748").nullable() }));
+    const previous = store.setting<string | null | undefined>("captureListen", undefined);
     store.setSetting("captureListen", listen);
-    restartListener?.();
+    const failed = restartListener?.();
+    if (failed) {
+      // Keep the listener that worked; a stored null still means off.
+      store.setSetting("captureListen", previous ?? null);
+      restartListener?.();
+      throw new HTTPException(400, { message: failed });
+    }
     return c.json({ listen: listenAddress() });
   });
   app.get("/api/capture/browsers", (c) => c.json(browsers()));
@@ -270,10 +277,14 @@ export function routes(app: Hono, deps: Deps) {
   });
 }
 
-let restartListener: (() => void) | undefined;
+/** Restarts the listener on the current setting; returns why it couldn't bind, if it couldn't. */
+let restartListener: (() => string | undefined) | undefined;
 
-/** The address the listener for other computers binds, e.g. "0.0.0.0:4748"; unset means no listener. */
-const listenAddress = () => store.setting<string | null>("captureListen", null) ?? process.env.BOOKMARKIO_CAPTURE_LISTEN ?? null;
+/** The address the listener for other computers binds, e.g. "0.0.0.0:4748". The environment's applies until it is set here; null is off. */
+const listenAddress = () => {
+  const stored = store.setting<string | null | undefined>("captureListen", undefined);
+  return stored === undefined ? (process.env.BOOKMARKIO_CAPTURE_LISTEN ?? null) : stored;
+};
 
 /**
  * capture.listen ("0.0.0.0:4748"): a second listener for browsers on other computers. It serves only pairing by code and the
@@ -281,7 +292,7 @@ const listenAddress = () => store.setting<string | null>("captureListen", null) 
  */
 export function listen(app: Hono, port: () => number) {
   let server: ReturnType<typeof Bun.serve> | undefined;
-  const start = () => {
+  const start = (): string | undefined => {
     server?.stop(true);
     server = undefined;
     const parsed = listenAddress()?.match(/^\[?([^\]]*?)\]?:(\d{1,5})$/);
@@ -303,7 +314,9 @@ export function listen(app: Hono, port: () => number) {
       });
       console.log(`Listening for browsers on ${hostname}:${server.port} (pairing by code only)`);
     } catch (e) {
-      console.warn(`Could not listen for browsers on ${hostname}:${portText}: ${e instanceof Error ? e.message : e}`);
+      const why = `Could not listen for browsers on ${hostname}:${portText}: ${e instanceof Error ? e.message : e}`;
+      console.warn(why);
+      return why;
     }
   };
   start();

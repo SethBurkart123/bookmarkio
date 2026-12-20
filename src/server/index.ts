@@ -310,8 +310,9 @@ export function serve(deps: Deps, port = PORT) {
     const pairing = method === "POST" && path === "/api/capture/pair" && (origin === undefined || /^(chrome|moz)-extension:\/\//.test(origin));
     const paired = pairing || (route && !!pairedBrowser(c));
     if (origin !== undefined && origin !== `http://${host}` && !(origin === EXTENSION_ORIGIN && route) && !paired) return c.json({ error: "Forbidden origin" }, 403);
-    // The token only opens the extension's routes; the rest of the API stays same-origin.
-    if (c.req.header("x-bookmarkio-listener") && !paired) return c.json({ error: "Not found" }, 404);
+    // The token only opens the extension's routes; the rest of the API stays same-origin. A revoked token on one of
+    // those routes gets 401, so the browser knows to pair again.
+    if (c.req.header("x-bookmarkio-listener") && !paired) return route ? c.json({ error: "Pair this browser with Bookmarkio first" }, 401) : c.json({ error: "Not found" }, 404);
     await next();
   });
 

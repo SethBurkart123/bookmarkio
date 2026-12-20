@@ -760,11 +760,31 @@ export const capture = defineCapture<Meta>({
     const { log } = cap;
     const parsed = (tweets: Raw[]) => tweets.flatMap((t) => { try { return item(t, log, "sync") ?? []; } catch { return []; } });
 
+    // Likes that arrived before the page named its account wait for it.
+    const waiting: (() => void)[] = [];
+    const identify = (who: { handle: string; name?: string; avatar?: string }) => {
+      const handle = who.handle.replace(/^@/, "");
+      if (handle.toLowerCase() === me) return;
+      me = handle.toLowerCase();
+      cap.identify({ ...who, handle: "@" + handle });
+      waiting.splice(0).forEach((run) => run());
+    };
+
     cap.observe('a[data-testid="AppTabBar_Profile_Link"]', (link) => {
       const handle = link.getAttribute("href")?.match(/^\/(\w+)$/)?.[1];
-      if (!handle || handle.toLowerCase() === me) return;
-      me = handle.toLowerCase();
-      cap.identify({ handle: "@" + handle });
+      if (handle) identify({ handle });
+    });
+
+    // X's Relay client streams the first page of a feed, and who is signed in, into inline scripts it removes again
+    // during hydration, the same payloads sync reads from the page's HTML.
+    cap.observe("script", (script) => {
+      const text = script.textContent ?? "";
+      if (!text.includes("Result.Ok")) return;
+      const viewer = viewerFromText(text);
+      if (viewer) identify(viewer);
+      if (location.pathname !== "/i/bookmarks") return;
+      for (const payload of parseTsrPayloadsFromText(text))
+        for (const saved of parsed(listedTweets(extractTimeline(payload.data, "bookmarks")))) cap.save("bookmarks", saved);
     });
 
     cap.onResponse("mutation", (res) => {
@@ -785,12 +805,28 @@ export const capture = defineCapture<Meta>({
       for (const saved of parsed(listedTweets(extractTimeline((res.json() as Raw)?.data, "bookmarks")))) cap.save("bookmarks", saved);
     });
 
-    // Only your own Likes tab lists your likes; anyone else's is a sighting.
+    // Only your own Likes list holds your likes; anyone else's is a sighting. The request names whose list it is, and the
+    // twid cookie names you; where either is missing, the page you're on decides, once the page has named your account.
+    const ownId = () => decodeURIComponent(document.cookie.match(/(?:^|;\s*)twid=([^;]+)/)?.[1] ?? "").match(/u=(\d+)/)?.[1];
+    const listOwner = (url: string) => {
+      try {
+        return String(JSON.parse(new URL(url).searchParams.get("variables") ?? "{}").userId ?? "") || undefined;
+      } catch {
+        return undefined;
+      }
+    };
     cap.onResponse("likes", (res) => {
       if (res.status !== 200) return;
       const items = parsed(listedTweets(extractTimeline((res.json() as Raw)?.data, "likes")));
-      const own = me && location.pathname.toLowerCase() === `/${me}/likes`;
-      for (const it of items) own ? cap.save("likes", it) : cap.seen(it);
+      const owner = listOwner(res.url);
+      const mine = ownId();
+      const page = location.pathname.toLowerCase();
+      const file = () => {
+        const own = owner && mine ? owner === mine : page === `/${me}/likes`;
+        for (const it of items) own ? cap.save("likes", it) : cap.seen(it);
+      };
+      if ((owner && mine) || me) file();
+      else waiting.push(file);
     });
 
     cap.onResponse("graphql", (res) => {

@@ -52,6 +52,8 @@ export interface Status {
   /** Plugins switched on whose sites Chrome has not granted. */
   missingSites: string[];
   queued: number;
+  /** When the capture scripts last changed; pages loaded before then run without them. */
+  registeredAt?: number;
   sent: number;
   lastSentAt?: string;
   lastError?: string;

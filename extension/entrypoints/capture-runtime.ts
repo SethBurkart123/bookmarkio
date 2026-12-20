@@ -32,24 +32,18 @@ export default defineUnlistedScript(() => {
   // the last one seen. A plugin that never identifies sends them after a few seconds, and the background fills in who.
   const early: CaptureRecord[] = [];
   const sendEarly = () => early.splice(0).forEach((r) => post({ ...r, who }));
-  function send(record: Omit<CaptureRecord, "id" | "plugin" | "at" | "who">) {
-    const full: CaptureRecord = { ...record, id: uuid(), plugin, at: stamp(), who };
+  function send(record: Omit<CaptureRecord, "id" | "plugin" | "at" | "who">, listed = false) {
+    const full: CaptureRecord = { ...record, id: uuid(), plugin, at: listed ? listStamp() : new Date().toISOString(), who };
     if (who || record.kind === "identify") return post(full);
     if (!early.length) setTimeout(sendEarly, 5000);
     early.push(full);
   }
 
-  // Saves in one burst (a list page) keep their order: each is a millisecond older than the one before.
-  let burst = 0;
-  let burstAt = 0;
-  function stamp() {
-    const now = Date.now();
-    if (now !== burstAt) {
-      burstAt = now;
-      burst = 0;
-    }
-    return new Date(now - burst++).toISOString();
-  }
+  // Items read from a saved list keep the list's order across every page of it scrolled in this document: each is a
+  // millisecond older than the one before, counting down from the first. Saves the user makes now are stamped now.
+  let listStart = 0;
+  let listed = 0;
+  const listStamp = () => new Date((listStart ||= Date.now()) - listed++).toISOString();
 
   let who: Who | undefined;
   const seen = new Map<string, Item>();
@@ -100,22 +94,18 @@ export default defineUnlistedScript(() => {
     for (const handler of responders.get(raw.rule) ?? []) safe(`response ${raw.rule}`, () => handler(res));
   });
 
-  function scan(root: ParentNode) {
+  function scan(root: Element | Document) {
     for (const o of observers)
-      for (const el of root.querySelectorAll(o.selector))
+      for (const el of [...(root instanceof Element && root.matches(o.selector) ? [root] : []), ...root.querySelectorAll(o.selector)])
         if (!o.done.has(el)) {
           o.done.add(el);
           safe(`observe ${o.selector}`, () => o.handler(el));
         }
   }
-  let scanQueued = false;
-  new MutationObserver(() => {
-    if (scanQueued || !observers.length) return;
-    scanQueued = true;
-    requestAnimationFrame(() => {
-      scanQueued = false;
-      scan(document);
-    });
+  // Each added element as it arrives, so one a page removes again soon after (X's inline data scripts) is still seen.
+  new MutationObserver((records) => {
+    if (!observers.length) return;
+    for (const r of records) for (const node of r.addedNodes) if (node instanceof Element) scan(node);
   }).observe(document, { childList: true, subtree: true });
 
   const cap: CaptureApi = {
@@ -134,11 +124,11 @@ export default defineUnlistedScript(() => {
     },
     save(feed, item) {
       if ("handoff" in item) {
-        if (once(`${feed}:${item.url}`, "save")) send({ kind: "save", feed, handoff: item });
+        if (once(`${feed}:${item.url}`, "save")) send({ kind: "save", feed, handoff: item }, true);
         return;
       }
       cap.seen(item);
-      if (once(`${feed}:${item.externalId}`, "save")) send({ kind: "save", feed, item });
+      if (once(`${feed}:${item.externalId}`, "save")) send({ kind: "save", feed, item }, true);
     },
     saveRef(feed, externalId, url) {
       const key = `${feed}:${externalId}`;
@@ -156,6 +146,7 @@ export default defineUnlistedScript(() => {
     },
     identify(next) {
       if (!next?.handle || next.handle === who?.handle) return;
+      if (who) sent.clear(); // another account: what this page sent before was for the last one
       who = { handle: next.handle, name: next.name, avatar: next.avatar };
       send({ kind: "identify" });
       sendEarly();

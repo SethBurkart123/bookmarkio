@@ -10,12 +10,14 @@ export const LOCAL = "http://127.0.0.1:4747";
 
 export const address = async () => ((await browser.storage.local.get("server")).server as string | undefined) ?? LOCAL;
 
-/** The token for the current address, if this browser has paired with it. */
-export async function token(): Promise<string | undefined> {
-  const { pairing } = await browser.storage.local.get("pairing");
-  const p = pairing as { address: string; token: string } | undefined;
-  return p && p.address === (await address()) ? p.token : undefined;
+/** The current address and its token, read together so a request never carries one backend's token to another. */
+async function target() {
+  const { server = LOCAL, pairing } = (await browser.storage.local.get(["server", "pairing"])) as { server?: string; pairing?: { address: string; token: string } };
+  return { server, token: pairing?.address === server ? pairing.token : undefined };
 }
+
+/** The token for the current address, if this browser has paired with it. */
+export const token = async () => (await target()).token;
 
 export const isLocal = (url: string) => /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(url);
 
@@ -27,8 +29,8 @@ export class ApiError extends Error {
 
 /** A request to the backend with this browser's token; throws the backend's own error message on failure. */
 export async function request(path: string, init?: { method: string; body?: unknown }) {
-  const auth = await token();
-  const res = await fetch((await address()) + path, {
+  const { server, token: auth } = await target();
+  const res = await fetch(server + path, {
     method: init?.method ?? "GET",
     headers: { ...(init && { "Content-Type": "application/json" }), ...(auth && { Authorization: `Bearer ${auth}` }) },
     body: init ? JSON.stringify(init.body ?? {}) : undefined,

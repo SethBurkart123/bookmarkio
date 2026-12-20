@@ -37,8 +37,9 @@ export interface CaptureApi<Meta = Record<string, unknown>> {
 
   /** Remembered in this page only, so a later saveRef can send the full post. Never leaves the browser. */
   seen(item: Item<Meta>): void;
+  /** An item listed in a saved feed (a Bookmarks page): items keep the list's order, newest first, across pages. */
   save(feed: string, item: Item<Meta> | Handoff): void;
-  /** Filled from what the page has seen, else sent as a partial stub. */
+  /** A save the user just made, by id: filled from what the page has seen, else sent as a partial stub. */
   saveRef(feed: string, externalId: string, url?: string): void;
   unsave(feed: string, externalId: string): void;
   identify(who: { handle: string; name?: string; avatar?: string }): void;

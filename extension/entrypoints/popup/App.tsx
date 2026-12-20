@@ -28,6 +28,7 @@ export function App() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
+  const [loadedAt, setLoadedAt] = useState<number>();
   const [status] = useStatus(4000);
   const saveable = /^https?:/.test(tab?.url ?? "");
 
@@ -44,10 +45,13 @@ export function App() {
       setNote(b.note ?? "");
     }
     // Text selected on the page becomes a highlight; pages scripts cannot reach (chrome://, the store) have none.
-    const [selected] = web && current?.id
-      ? await browser.scripting.executeScript({ target: { tabId: current.id }, func: () => getSelection()?.toString() ?? "" }).catch(() => [])
+    // When the page loaded tells the strip whether it has the current capture scripts.
+    const [page] = web && current?.id
+      ? await browser.scripting.executeScript({ target: { tabId: current.id }, func: () => ({ selection: getSelection()?.toString() ?? "", loadedAt: performance.timeOrigin }) }).catch(() => [])
       : [];
-    const text = String(selected?.result ?? "").trim();
+    const { selection = "", loadedAt } = (page?.result ?? {}) as { selection?: string; loadedAt?: number };
+    setLoadedAt(loadedAt);
+    const text = selection.trim();
     if (text) {
       setHighlight(text);
       setDirty(true);
@@ -167,7 +171,11 @@ export function App() {
                   className={cn(FIELD, "max-h-40 min-h-16 resize-none py-2 [field-sizing:content]")}
                   value={note}
                   onChange={(e) => edit(setNote)(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && void submit(e)}
+                  onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey) return;
+              e.stopPropagation(); // the form's own Cmd+Enter would save a second time
+              void submit(e);
+            }}
                 />
                 {error && <p className="text-destructive-foreground">{error}</p>}
                 {stored && !dirty ? (
@@ -186,7 +194,7 @@ export function App() {
         </>
       )}
 
-      {status && tab && <CaptureStrip status={status} tab={tab} />}
+      {status && tab && <CaptureStrip status={status} tab={tab} loadedAt={loadedAt} />}
     </div>
   );
 }
@@ -251,9 +259,10 @@ function PasteLink({ current }: { current?: string }) {
     if (!valid || !url) return;
     setState("busy");
     try {
+      const submitted = value;
       await save(url.href);
       setState("saved");
-      setValue("");
+      setValue((v) => (v === submitted ? "" : v)); // keep a link typed while this one saved
       setTimeout(() => setState("idle"), 2000);
     } catch (err) {
       setState({ error: say(err) });
@@ -293,7 +302,7 @@ function PasteLink({ current }: { current?: string }) {
 }
 
 /** What capture is doing on this site, with the one action that would change it. */
-function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
+function CaptureStrip({ status, tab, loadedAt }: { status: Status; tab: Tab; loadedAt?: number }) {
   const { capture, catalog } = status;
   const plugin = pluginForUrl(tab.url, catalog);
 
@@ -303,7 +312,8 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
     else if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Allow", run: () => openSettings("#scripts") } };
     else if (status.missingSites.includes(plugin.id)) row = { text: `Allow Bookmarkio on ${plugin.name}`, action: { label: "Allow", run: () => void turnOn(plugin) } };
     else if (capture.paused) row = { text: "Backing up is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
-    else if (status.running.includes(plugin.id)) row = { text: `Backing up ${plugin.name}`, running: true };
+    else if (status.running.includes(plugin.id) && !(loadedAt && status.registeredAt && loadedAt < status.registeredAt))
+      row = { text: `Backing up ${plugin.name}`, running: true };
     else if (status.needsUpdate.includes(plugin.id)) row = { text: `Update the extension to back up ${plugin.name}` };
     else row = { text: `Reload to start backing up ${plugin.name}`, action: { label: "Reload", run: () => void browser.tabs.reload(tab.id!) } };
   } else if (plugin && status.userScripts !== "unsupported" && (capture.on || !status.setupDone)) {

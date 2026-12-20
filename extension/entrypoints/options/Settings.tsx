@@ -44,7 +44,7 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
                     <div className="font-medium">Allow user scripts to start backing up</div>
                     {picked[0] !== "firefox" && <Picker id={picked[0]} onPick={picked[1]} />}
                   </div>
-                  <UserScriptsGuide state={status.userScripts} browser={picked[0]} />
+                  <UserScriptsGuide state={status.userScripts} browser={picked[0]} resume="" />
                 </li>
               )}
               {status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
@@ -82,7 +82,7 @@ function Activity({ status }: { status: Status }) {
       </span>
       {paused ? (
         <Button size="sm" variant="secondary" onClick={() => void updateCapture((c) => ({ ...c, paused: false }))}>Resume</Button>
-      ) : status.queued > 0 && <Button size="sm" variant="secondary" busy={busy} onClick={() => (setBusy(true), void ask({ type: "flush" }).finally(() => setBusy(false)))}>Send now</Button>}
+      ) : status.queued > 0 && status.connection === "ok" && <Button size="sm" variant="secondary" busy={busy} onClick={() => (setBusy(true), void ask({ type: "flush" }).finally(() => setBusy(false)))}>Send now</Button>}
     </li>
   );
 }

@@ -24,11 +24,13 @@ export async function fileItem(
   const stored = store.bookmark(id) ?? (opts.claimsLinks ? store.claimed(account.plugin, normalized.externalId) : undefined);
   const filing = { account: account.id, plugin: account.plugin, collection };
   const plugin = () => opts.plugin ? Promise.resolve(opts.plugin) : loadPlugin(account.plugin).catch(() => undefined);
-  const stub = stored?.partial && stored.meta?.captureStub && !normalized.meta?.captureStub;
-  // Already saved: only its collections grow, so notes, tags and saved media stay; a stub takes the fuller item.
+  const incomingStub = !!normalized.meta?.captureStub;
+  const stub = stored?.partial && stored.meta?.captureStub && !incomingStub;
+  // Already saved: only its collections grow, so notes, tags and saved media stay; a stub takes the fuller item, and an
+  // incoming stub (a save seen only by id) never replaces content already kept.
   if (stored) {
     if (!stub && store.count({ ids: [stored.id], accountId: account.id, collection })) return { status: "known" };
-    const b = stored.collections.length && !stub ? stored : merge(stored, normalized, await plugin());
+    const b = (stored.collections.length || incomingStub) && !stub ? stored : merge(stored, normalized, await plugin());
     if (stored.accountId === account.id) b.collections = [...new Set([...b.collections, collection])];
     store.saveBookmark(b, filing);
     return { status: "merged", bookmark: b };

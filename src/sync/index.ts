@@ -1,4 +1,4 @@
-import { COMPLETE_PER_RUN, type Access, type Account, type Bookmark, type Feed, type Identity, type SyncItem, type SyncContext, type Media, type SearchIndex, type Sync } from "../contracts";
+import { COMPLETE_PER_RUN, NeedsAuth, type Access, type Account, type Bookmark, type Feed, type Identity, type SyncItem, type SyncContext, type Media, type SearchIndex, type Sync } from "../contracts";
 import { fileHandoff, reload } from "../links";
 import { fileItem } from "../ingest";
 import { loadPlugin, loadPlugins, settingsOf } from "../plugins";
@@ -72,7 +72,8 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
   ) {
     const plugin = await loadPlugin(account.plugin);
     // A capture-only account has no signed-in profile: the browser extension fills it as you browse.
-    if (account.capture === "only") throw new Error(`${plugin.name} is captured from your browser; sign in here to also sync it in the background`);
+    // NeedsAuth, so the account offers its sign-in, which is how it also starts syncing in the background.
+    if (account.capture === "only") throw new NeedsAuth(`${plugin.name} is backed up from your browser; sign in here to also sync it in the background`);
     if (!plugin.feeds || !plugin.sync) throw new Error(`${plugin.name} has nothing to sync`);
     const walk = async (ctx: SyncContext) => {
       // Stored before feeds, so a sign-in shows who it is after one page load, even if the sync then fails.
@@ -151,10 +152,9 @@ export function createSync(deps: { access: Access; media: Media; index: SearchIn
             return true;
           }
           known = 0;
-          if (filed.status === "new") {
-            fresh++;
-            saveMedia(filed.bookmark.id, log);
-          }
+          if (filed.status === "new") fresh++;
+          // A merge can fill a captured stub with media; media already on disk is skipped.
+          saveMedia(filed.bookmark.id, log);
           index(filed.bookmark.id, log);
           return false;
         };

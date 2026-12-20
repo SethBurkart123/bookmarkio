@@ -319,6 +319,8 @@ function Browsers() {
   const [code, setCode] = useState<{ code: string; expiresAt: string }>();
   const [listen, setListen] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  // One code request at a time: each replaces the last code, so an earlier answer arriving late would show a dead code.
+  const [asking, setAsking] = useState(false);
   const load = () => api("GET /api/capture/browsers").then((next) => (setList(next), next), fail);
   const showListen = (r: { listen: string | null }) => (setListen(r.listen), setDraft(r.listen ?? ""));
   useEffect(() => {
@@ -337,7 +339,7 @@ function Browsers() {
   }, [code]);
   const saveListen = (value: string | null) => api("PUT /api/capture/listen", { body: { listen: value } }).then(showListen, fail);
   return (
-    <Section title="Browser extension" action={<Button size="compact" variant="ghost" leadingIcon={PlugIcon} onClick={() => api("POST /api/capture/code").then(setCode, fail)}>Pair a browser</Button>}>
+    <Section title="Browser extension" action={<Button size="compact" variant="ghost" leadingIcon={PlugIcon} disabled={asking} onClick={() => (setAsking(true), void api("POST /api/capture/code").then(setCode, fail).finally(() => setAsking(false)))}>Pair a browser</Button>}>
       {code && (
         <div className="flex items-center gap-4 px-4 py-3">
           <span className="font-semibold text-xl tabular-nums tracking-[0.25em]">{code.code.slice(0, 3)} {code.code.slice(3)}</span>

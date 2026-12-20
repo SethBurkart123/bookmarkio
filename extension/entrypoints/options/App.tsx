@@ -4,7 +4,7 @@ import { Welcome } from "./Welcome";
 
 const route = () => location.hash.slice(1);
 
-/** One page for setup (#welcome) and settings (#scripts scrolls to the user scripts steps). */
+/** One page for setup (#welcome, or #welcome-done after the reload that allowing user scripts takes) and settings (#scripts scrolls to the user scripts steps). */
 export function App() {
   const [hash, setHash] = useState(route);
   useEffect(() => {
@@ -17,6 +17,6 @@ export function App() {
     setHash(next);
     scrollTo(0, 0);
   };
-  if (hash === "welcome") return <Welcome onExit={() => go("")} />;
+  if (hash.startsWith("welcome")) return <Welcome done={hash === "welcome-done"} onExit={() => go("")} />;
   return <Settings focus={hash === "scripts" ? "scripts" : undefined} onSetup={() => go("welcome")} />;
 }

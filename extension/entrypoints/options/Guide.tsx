@@ -1,5 +1,5 @@
 import { CheckIcon, CopyIcon, ExternalLinkIcon, LoaderCircleIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { allowUserScripts } from "../../lib/actions";
 import { BROWSERS, openExtensionDetails, type BrowserId } from "../../lib/browsers";
 import type { UserScripts } from "../../lib/capture";
@@ -9,7 +9,8 @@ import { Button, cn, LINK } from "../../components/ui";
  * The one step only the user can take: letting the browser run user scripts for Bookmarkio. Shows the steps for the
  * browser picked above it (detected first, with the Picker in case that guessed wrong). The background notices the change on its next status check.
  */
-export function UserScriptsGuide({ state, browser: id }: { state: UserScripts; browser: BrowserId }) {
+export function UserScriptsGuide({ state, browser: id, resume }: { state: UserScripts; browser: BrowserId; resume: string }) {
+  useRestartWhenAllowed(state, resume);
   if (state === "on")
     return (
       <p className="flex animate-rise items-center gap-2 font-medium text-success-foreground">
@@ -110,4 +111,34 @@ export function Picker({ id, onPick }: { id: BrowserId; onPick(next: BrowserId):
       )}
     </div>
   );
+}
+
+/**
+ * The background can't see user scripts turn on: its context started while they were off, and only a reload resets that.
+ * So a fresh hidden page checks every few seconds, and once it sees them on while the background still doesn't, the
+ * extension reloads and the background reopens this page at `resume`.
+ */
+function useRestartWhenAllowed(state: UserScripts, resume: string) {
+  useEffect(() => {
+    if (state !== "off") return;
+    let seenOn = 0;
+    const heard = (e: MessageEvent) => {
+      if (e.origin !== location.origin || e.data?.bookmarkioUserScripts !== "on") return;
+      // Twice in a row, so a background that notices on its own (Firefox, after the permission) gets the chance first.
+      if (++seenOn < 2) return;
+      void browser.storage.local.set({ resume }).then(() => browser.runtime.reload());
+    };
+    addEventListener("message", heard);
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    document.body.append(frame);
+    const probe = () => (frame.src = browser.runtime.getURL("/probe.html"));
+    probe();
+    const timer = setInterval(probe, 2000);
+    return () => {
+      clearInterval(timer);
+      removeEventListener("message", heard);
+      frame.remove();
+    };
+  }, [state, resume]);
 }

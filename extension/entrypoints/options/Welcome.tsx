@@ -11,10 +11,11 @@ import { PlatformRow } from "./Platforms";
 type Step = "connect" | "choose" | "platforms" | "scripts" | "done";
 
 /** First run: connect, choose between the plain saver and passive capture, pick sites, allow user scripts. */
-export function Welcome({ onExit }: { onExit(): void }) {
+export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
   const [status, reload] = useStatus(1000);
-  const [step, setStep] = useState<Step>("connect");
-  const [capture, setCapture] = useState<boolean>();
+  // Back from the reload that allowing user scripts takes, which happens only on the way to backing up.
+  const [step, setStep] = useState<Step>(done ? "done" : "connect");
+  const [capture, setCapture] = useState<boolean | undefined>(done || undefined);
   const picked = useState<BrowserId>(detectBrowser);
   if (!status) return null;
 
@@ -49,12 +50,7 @@ export function Welcome({ onExit }: { onExit(): void }) {
           <Page title={connectTitle(status)} lead={status.connection === "unpaired" ? PAIR_HINT : undefined}>
             <Connect status={status} onConnected={reload} titled={false} />
             <Footer>
-              <Button size="lg" disabled={status.connection !== "ok"} onClick={async () => {
-                if (!capturable) await browser.storage.local.set({ setupDone: true });
-                next();
-              }}>
-                Continue
-              </Button>
+              <Button size="lg" disabled={status.connection !== "ok"} onClick={next}>Continue</Button>
             </Footer>
           </Page>
         )}
@@ -68,7 +64,6 @@ export function Welcome({ onExit }: { onExit(): void }) {
             <Footer>
               <Button size="lg" disabled={capture === undefined} onClick={async () => {
                 await updateCapture((c) => ({ ...c, on: !!capture }));
-                if (!capture) await browser.storage.local.set({ setupDone: true });
                 next();
               }}>
                 Continue
@@ -86,12 +81,9 @@ export function Welcome({ onExit }: { onExit(): void }) {
 
         {step === "scripts" && (
           <Page title="Allow user scripts to start backing up" lead={status.userScripts === "off" && picked[0] !== "firefox" && <Picker id={picked[0]} onPick={picked[1]} />}>
-            <UserScriptsGuide state={status.userScripts} browser={picked[0]} />
+            <UserScriptsGuide state={status.userScripts} browser={picked[0]} resume="welcome-done" />
             <Footer>
-              <Button size="lg" variant={status.userScripts === "on" ? "primary" : "ghost"} className={cn(status.userScripts !== "on" && "-me-4")} onClick={async () => {
-                await browser.storage.local.set({ setupDone: true });
-                next();
-              }}>
+              <Button size="lg" variant={status.userScripts === "on" ? "primary" : "ghost"} className={cn(status.userScripts !== "on" && "-me-4")} onClick={next}>
                 {status.userScripts === "on" ? "Continue" : "Later"}
               </Button>
             </Footer>
@@ -139,10 +131,16 @@ function Done({ status, capture, onScripts, onExit }: { status: Status; capture:
   const running = capture && !waiting && on.length > 0;
   const backfill = running ? on.flatMap((p) => (p.backfill ?? []).map((b) => ({ ...b, plugin: p }))) : [];
   const shortcut = useShortcut();
+  // Every way through setup ends here.
+  useEffect(() => void browser.storage.local.set({ setupDone: true }), []);
   return (
     <Page
       title={waiting ? "Saving is ready" : "You're all set"}
-      lead={running ? `Bookmarkio is backing up ${listOf(on.map((p) => p.name))}. Tabs already open start after a reload.` : undefined}
+      lead={
+        running && status.capture.paused
+          ? "Backing up is paused until you resume it in settings."
+          : running ? `Bookmarkio is backing up ${listOf(on.map((p) => p.name))}. Tabs already open start after a reload.` : undefined
+      }
     >
       <Card className="text-muted-foreground">
         {waiting && (

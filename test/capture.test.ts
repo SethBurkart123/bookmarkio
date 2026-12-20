@@ -80,9 +80,15 @@ test("unsaving takes the bookmark out of that feed and keeps it", async () => {
   const kept = store.bookmark(id)!;
   expect(kept.collections).toEqual([]);
   expect(store.memberships(id).some((m) => m.collection === "Saved")).toBe(false);
+
+  // Saved again by id only: it rejoins the feed and keeps what it had.
+  await fileRecords(deps, [record({ kind: "save", feed: "saved", who, item: post("3", { text: "", partial: true, meta: { captureStub: true } }) })]);
+  expect(store.bookmark(id)!.text).toBe("post 3");
+  expect(store.bookmark(id)!.collections).toEqual(["Saved"]);
 });
 
 test("a second handle gets its own account; bad records are refused without retry", async () => {
+  await fileRecords(deps, [record({ kind: "save", feed: "saved", who: { handle: "@ana" }, item: post("4a") })]);
   await fileRecords(deps, [record({ kind: "save", feed: "saved", who: { handle: "@bo" }, item: post("4") })]);
   const accounts = store.accounts().filter((a) => a.plugin === "pinly");
   expect(accounts.map((a) => a.identity?.handle).sort()).toEqual(["@ana", "@bo"]);

@@ -488,3 +488,26 @@ test("a browser pairs automatically from the pinned extension, by code from anyw
   await call(`/api/capture/browsers/${listed.find((b) => b.name === "Firefox")!.id}`, { method: "DELETE" });
   expect((await call("/api/capture/scripts", { origin: firefox, token })).status).toBe(403);
 });
+
+test("the listener for other computers turns off with null, keeps a working address when a new one can't bind, and says 401 to a revoked token", async () => {
+  const put = (listen: string | null) => fetch(server.url + "/api/capture/listen", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ listen }) });
+  const free = Bun.serve({ port: 0, fetch: () => new Response() });
+  const port = free.port;
+  free.stop(true);
+  expect((await put(`127.0.0.1:${port}`)).status).toBe(200);
+  // The app's own port is taken, so this one can't bind and the working listener stays.
+  const taken = await put(new URL(server.url).host.replace("localhost", "127.0.0.1"));
+  expect(taken.status).toBe(400);
+  expect((await json(await fetch(server.url + "/api/capture/listen"))).body.listen).toBe(`127.0.0.1:${port}`);
+
+  const revoked = await fetch(`http://127.0.0.1:${port}/api/capture/scripts`, { headers: { Authorization: "Bearer bmc_revokedrevokedrevoked00" } });
+  expect(revoked.status).toBe(401);
+  expect((await fetch(`http://127.0.0.1:${port}/api/accounts`)).status).toBe(404);
+
+  process.env.BOOKMARKIO_CAPTURE_LISTEN = `127.0.0.1:${port}`;
+  try {
+    expect((await json(await put(null))).body.listen).toBeNull();
+  } finally {
+    delete process.env.BOOKMARKIO_CAPTURE_LISTEN;
+  }
+});

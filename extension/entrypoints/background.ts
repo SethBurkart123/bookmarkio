@@ -25,6 +25,14 @@ export default defineBackground(() => {
   });
   browser.runtime.onStartup.addListener(() => void refresh());
 
+  // The user scripts guide reloads the extension once they're allowed; reopen it where it was and register.
+  void browser.storage.local.get("resume").then(async ({ resume }) => {
+    if (typeof resume !== "string") return;
+    await browser.storage.local.remove("resume");
+    await browser.tabs.create({ url: browser.runtime.getURL(`/options.html${resume ? `#${resume}` : ""}`) });
+    void refresh();
+  });
+
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
     const saving = info.menuItemId === "highlight" ? save(info.pageUrl!).then((b) => appendHighlight(b.id, info.selectionText!)) : save(info.linkUrl ?? info.pageUrl!);
     const ok = await saving.then(() => true, () => false);
@@ -142,11 +150,13 @@ export default defineBackground(() => {
     // The hashes of the bundles registered, so an old one kept after a failed fetch is replaced once the new one arrives.
     const signature = JSON.stringify([scripts.map((s) => [s.id, s.matches]), hashes, keys]);
     const existing = await browser.userScripts.getScripts();
-    const { registered } = await browser.storage.session.get("registered").catch(() => ({ registered: undefined }));
+    // Kept across restarts like the scripts themselves; an update clears the scripts, which the count catches.
+    const { registered } = await browser.storage.local.get("registered");
     if (registered !== signature || existing.length !== scripts.length) {
       if (existing.length) await browser.userScripts.unregister();
       if (scripts.length) await browser.userScripts.register(scripts);
-      await browser.storage.session.set({ registered: signature }).catch(() => {});
+      // Pages loaded before this don't have the new scripts; the popup compares their load time with it.
+      await browser.storage.local.set({ registered: signature, registeredAt: Date.now() });
     }
     running = wanted.map((p) => p.id).filter((id) => scripts.some((s) => s.id === `plugin-${id}`));
   }
@@ -181,7 +191,7 @@ export default defineBackground(() => {
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.server) void refresh();
-    else if (changes.capture) void register();
+    else if (changes.capture) void register().then(() => flush()); // a resume sends what waited
   });
   browser.permissions.onAdded.addListener(() => void register());
   // A site taken away in the browser's own settings stops that plugin instead of leaving it on with nothing running.
@@ -189,7 +199,8 @@ export default defineBackground(() => {
 
   // ---- records ----
 
-  type Queued = CaptureRecord & { queuedAt: number };
+  /** A record waiting to send, with the backend it was captured for, so changing the address never files it elsewhere. */
+  type Queued = CaptureRecord & { queuedAt: number; server: string };
 
   let queueLock: Promise<unknown> = Promise.resolve();
   function withQueue<T>(fn: (q: Queued[]) => [Queued[], T]): Promise<T> {
@@ -227,7 +238,7 @@ export default defineBackground(() => {
     // Per plugin, so two plugins identifying at once can't overwrite each other.
     const whoKey = `who:${record.plugin}`;
     if (record.kind === "identify" && record.who) await browser.storage.local.set({ [whoKey]: record.who });
-    const stamped = { ...record, who: record.who ?? ((await browser.storage.local.get(whoKey))[whoKey] as Who | undefined), queuedAt: Date.now() };
+    const stamped = { ...record, who: record.who ?? ((await browser.storage.local.get(whoKey))[whoKey] as Who | undefined), queuedAt: Date.now(), server: await address() };
     await withQueue((q) => [[...q, stamped], undefined]);
     alarm("flush", 1); // retries while anything waits, until the queue is empty
     clearTimeout(timer);
@@ -254,13 +265,16 @@ export default defineBackground(() => {
     if (flushing) return;
     flushing = true;
     try {
+      // Paused means nothing leaves, queued records included; they wait until backing up resumes.
+      if ((await captureSettings()).paused) return;
+      const server = await address();
       // Records the backend asked to retry are passed over for the rest of this flush, so later ones (above all the
       // identify record that would unblock them) still go.
       const waiting = new Set<string>();
       for (;;) {
         const batch = await withQueue((q) => {
           const fresh = q.filter((r) => Date.now() - r.queuedAt < QUEUE_DAYS * 86_400_000);
-          const ready = fresh.filter((r) => !waiting.has(r.id));
+          const ready = fresh.filter((r) => r.server === server && !waiting.has(r.id));
           return [fresh, [...ready.filter((r) => r.kind === "identify"), ...ready.filter((r) => r.kind !== "identify")].slice(0, BATCH)];
         });
         if (!batch.length) {
@@ -269,7 +283,7 @@ export default defineBackground(() => {
         }
         let results: { id: string; ok: boolean; retry?: boolean; error?: string }[];
         try {
-          results = (await api<{ results: typeof results }>("/api/capture/records", { method: "POST", body: { records: batch.map(({ queuedAt: _, ...r }) => r) } })).results;
+          results = (await api<{ results: typeof results }>("/api/capture/records", { method: "POST", body: { records: batch.map(({ queuedAt: _, server: __, ...r }) => r) } })).results;
         } catch (e) {
           await browser.storage.local.set({ lastError: e instanceof Error ? e.message : String(e) });
           if (e instanceof ApiError && e.status === 401) void refresh();
@@ -291,7 +305,6 @@ export default defineBackground(() => {
     }
   }
 
-  browser.tabs.onRemoved.addListener(() => void flush());
 
   // ---- status for the popup and settings ----
 
@@ -302,11 +315,12 @@ export default defineBackground(() => {
     const scriptsNow = await userScriptsState();
     if (lastUserScripts !== undefined && scriptsNow !== lastUserScripts) await register().catch(() => {});
     lastUserScripts = scriptsNow;
-    const stored = (await browser.storage.local.get(["queue", "sent", "lastSentAt", "lastError", "setupDone"])) as {
-      queue?: unknown[]; sent?: number; lastSentAt?: string; lastError?: string; setupDone?: boolean;
+    const server = await address();
+    const stored = (await browser.storage.local.get(["queue", "sent", "lastSentAt", "lastError", "setupDone", "registeredAt"])) as {
+      queue?: Queued[]; sent?: number; lastSentAt?: string; lastError?: string; setupDone?: boolean; registeredAt?: number;
     };
     return {
-      server: await address(),
+      server,
       connection,
       userScripts: scriptsNow,
       capture: await captureSettings(),
@@ -314,7 +328,8 @@ export default defineBackground(() => {
       running,
       missingSites,
       needsUpdate,
-      queued: stored.queue?.length ?? 0,
+      queued: stored.queue?.filter((r) => r.server === server).length ?? 0,
+      registeredAt: stored.registeredAt,
       sent: stored.sent ?? 0,
       lastSentAt: stored.lastSentAt,
       lastError: stored.lastError,
