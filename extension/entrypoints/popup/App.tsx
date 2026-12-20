@@ -1,6 +1,6 @@
 import { ArrowRightIcon, CheckIcon, LinkIcon, LoaderCircleIcon, PauseIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
-import { turnOn } from "../../lib/actions";
+import { allowSites, turnOn } from "../../lib/actions";
 import { api, appendHighlight, isLocal, lookup, parseUrl, save, type Bookmark, type Facets } from "../../lib/api";
 import { isOn, pluginForUrl, updateCapture, type Status } from "../../lib/capture";
 import { useStatus } from "../../lib/use-status";
@@ -314,7 +314,7 @@ function CaptureStrip({ status, tab, loadedAt }: { status: Status; tab: Tab; loa
   if (plugin && isOn(capture, plugin.id)) {
     if (status.userScripts === "unsupported") row = { text: `Update your browser to back up ${plugin.name}` };
     else if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Allow", run: () => openSettings("#scripts") } };
-    else if (status.missingSites.includes(plugin.id)) row = { text: `Allow ${siteOf(plugin)} to start backing up`, action: { label: "Allow", run: () => void turnOn(plugin) } };
+    else if (status.missingSites.includes(plugin.id)) row = { text: `Allow ${siteOf(plugin)} to start backing up`, action: { label: "Allow", run: () => void allowSites(plugin) } };
     else if (capture.paused) row = { text: "Backing up is paused on every site", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
     else if (status.running.includes(plugin.id) && !(loadedAt && status.registeredAt && loadedAt < status.registeredAt))
       row = { text: `Backing up ${plugin.name}`, running: true };
