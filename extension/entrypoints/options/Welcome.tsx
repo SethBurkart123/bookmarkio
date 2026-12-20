@@ -60,12 +60,12 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
           <Page title="Back up what you save as you browse?" lead={CAPTURE_LEAD}>
             <Card>{status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}</Card>
             <Footer>
-              <Button size="lg" onClick={async () => {
+              <Button size="lg" variant={anyOn ? "primary" : "ghost"} className={cn(!anyOn && "-me-4")} onClick={async () => {
                 // Each one left off counts as decided, so the popup doesn't offer it again.
-                await updateCapture((c) => ({ ...c, plugins: { ...c.plugins, ...Object.fromEntries(status.catalog.map((p) => [p.id, { on: isOn(c, p.id) }])) } }));
-                setStep(anyOn ? "scripts" : "done");
+                const c = await updateCapture((c) => ({ ...c, plugins: { ...c.plugins, ...Object.fromEntries(status.catalog.map((p) => [p.id, { on: isOn(c, p.id) }])) } }));
+                setStep(status.catalog.some((p) => isOn(c, p.id)) ? "scripts" : "done");
               }}>
-                Continue
+                {anyOn ? "Continue" : "Skip"}
               </Button>
             </Footer>
           </Page>
@@ -82,7 +82,7 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
           </Page>
         )}
 
-        {step === "done" && <Done status={status} capture={anyOn && status.userScripts !== "unsupported"} onScripts={() => setStep("scripts")} onExit={onExit} />}
+        {step === "done" && <Done status={status} onScripts={() => setStep("scripts")} onExit={onExit} />}
       </div>
     </div>
   );
@@ -102,8 +102,9 @@ function Page({ title, lead, children }: { title: string; lead?: ReactNode; chil
 
 const Footer = ({ children }: { children: ReactNode }) => <div className="flex justify-end">{children}</div>;
 
-function Done({ status, capture, onScripts, onExit }: { status: Status; capture: boolean; onScripts(): void; onExit(): void }) {
+function Done({ status, onScripts, onExit }: { status: Status; onScripts(): void; onExit(): void }) {
   const on = status.catalog.filter((p) => isOn(status.capture, p.id));
+  const capture = on.length > 0 && status.userScripts !== "unsupported";
   const waiting = capture && status.userScripts === "off";
   // Only plugins actually registered; one still missing a site permission or an update shows that in Settings.
   const live = on.filter((p) => status.running.includes(p.id));
@@ -119,7 +120,7 @@ function Done({ status, capture, onScripts, onExit }: { status: Status; capture:
         running && status.capture.paused
           ? "Backing up is paused until you resume it in settings."
           : running ? `Bookmarkio is backing up ${listOf(live.map((p) => p.name))}. Tabs already open start after a reload.`
-          : capture && !waiting && on.length ? "Backing up hasn't started yet. Settings shows what it still needs." : undefined
+          : capture && !waiting ? "Backing up hasn't started yet. Settings shows what it still needs." : undefined
       }
     >
       <Card className="text-muted-foreground">

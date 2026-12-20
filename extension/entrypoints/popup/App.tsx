@@ -320,7 +320,7 @@ function CaptureStrip({ status, tab, loadedAt }: { status: Status; tab: Tab; loa
       row = { text: `Backing up ${plugin.name}`, running: true };
     else if (status.needsUpdate.includes(plugin.id)) row = { text: `Update the extension to back up ${plugin.name}` };
     else row = { text: `Reload to start backing up ${plugin.name}`, action: { label: "Reload", run: () => void browser.tabs.reload(tab.id!) } };
-  } else if (plugin && status.userScripts !== "unsupported" && !(plugin.id in capture.plugins)) {
+  } else if (plugin && status.connection === "ok" && status.userScripts !== "unsupported" && !(plugin.id in capture.plugins)) {
     // Offered until the user decides about this site; one switched off isn't asked again, and settings has its switch.
     const text = `Back up ${plugin.name} as you browse`;
     row = status.setupDone

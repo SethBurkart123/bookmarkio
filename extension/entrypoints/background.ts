@@ -329,16 +329,18 @@ export default defineBackground(() => {
     const stored = (await browser.storage.local.get(["queue", "sent", "lastSentAt", "lastError", "setupDone", "registeredAt"])) as {
       queue?: Queued[]; sent?: number; lastSentAt?: string; lastError?: string; setupDone?: boolean; registeredAt?: number;
     };
+    const capture = await captureSettings();
     return {
       server,
       connection,
       userScripts: scriptsNow,
-      capture: await captureSettings(),
+      capture,
       catalog: await catalog(),
       running,
       missingSites,
       needsUpdate,
-      queued: stored.queue?.filter((r) => r.server === server).length ?? 0,
+      // Only what would go: a platform switched off holds its records until it's on again or they expire.
+      queued: stored.queue?.filter((r) => r.server === server && isOn(capture, r.plugin)).length ?? 0,
       registeredAt: stored.registeredAt,
       sent: stored.sent ?? 0,
       lastSentAt: stored.lastSentAt,
