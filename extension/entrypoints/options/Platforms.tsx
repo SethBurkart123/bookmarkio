@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { turnOff, turnOn } from "../../lib/actions";
 import { isOn, type CatalogPlugin, type Status } from "../../lib/capture";
-import { cn, listOf, PlatformMark, siteOf, Switch } from "../../components/ui";
+import { Button, cn, listOf, PlatformMark, siteOf, Switch } from "../../components/ui";
 import { CAPTURE_RUNTIME } from "../../../src/capture/types";
 
 /** What leaves the browser, said before anything is switched on. Setup and settings both show it. */
@@ -15,6 +15,10 @@ export function PlatformRow({ plugin, status }: { plugin: CatalogPlugin; status:
   const outdated = plugin.runtime > CAPTURE_RUNTIME;
   // Allowing its sites would start nothing until the extension is updated, so an outdated plugin only asks for that.
   const blocked = on && !outdated && status.missingSites.includes(plugin.id);
+  const ask = () => {
+    setDenied(false);
+    void turnOn(plugin).then((ok) => setDenied(!ok));
+  };
   return (
     <li className="flex items-center gap-3 px-4 py-3">
       <PlatformMark plugin={plugin} />
@@ -24,18 +28,12 @@ export function PlatformRow({ plugin, status }: { plugin: CatalogPlugin; status:
           {denied ? `${siteOf(plugin)} wasn't allowed` : blocked ? `Allow ${siteOf(plugin)} to start` : on && outdated ? "Update the extension to start" : listOf(plugin.feeds.map((f) => f.name))}
         </div>
       </div>
+      {blocked && <Button size="sm" variant="secondary" onClick={ask}>Allow</Button>}
       {outdated && !on ? (
         <span className="text-muted-foreground text-sm">Update the extension</span>
       ) : (
-        <Switch
-          label={`Back up ${plugin.name}`}
-          checked={on && !blocked}
-          onChange={(next) => {
-            setDenied(false);
-            if (next) void turnOn(plugin).then((ok) => setDenied(!ok));
-            else void turnOff(plugin);
-          }}
-        />
+        // Shows the stored setting, so one waiting on its sites can still be switched off; Allow asks for them.
+        <Switch label={`Back up ${plugin.name}`} checked={on} onChange={(next) => (next ? ask() : (setDenied(false), void turnOff(plugin)))} />
       )}
     </li>
   );
