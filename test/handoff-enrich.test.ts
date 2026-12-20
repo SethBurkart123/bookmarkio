@@ -28,8 +28,6 @@ test("handoff reads merge public previews and retire dead links without losing b
     const dead = await file("gone");
     store.saveBookmark({ ...live, tags: ["tag"], note: "keep" });
     expect(hits).toEqual([]);
-    // The old handoff format has the filing but no marker.
-    store.saveBookmark({ ...dead, needsPageRead: undefined });
     const runner = Bun.spawn([process.execPath, "-e", `
       import { outbound } from "./src/outbound";
       import { startEnrich } from "./src/enrich";

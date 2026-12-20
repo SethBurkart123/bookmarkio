@@ -85,7 +85,7 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
           const cause = (e instanceof Error ? e.cause ?? e : e) as NodeJS.ErrnoException | undefined;
           if (/\b429\b/.test(String(e)) || ["ENETDOWN", "ENETUNREACH", "EHOSTUNREACH", "EAI_AGAIN", "NetworkUnreachable"].includes(cause?.code ?? "")) {
             delay = LIMITED_MS;
-            if (b.needsPageRead) retry.add(id);
+            retry.add(id);
           } else if (b.needsPageRead) {
             const now = store.bookmark(id);
             if (now?.needsPageRead) store.saveBookmark({ ...now, needsPageRead: undefined });
@@ -104,15 +104,6 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
   }
 
   prioritize = (id) => { first = id; add(id); };
-  const legacy = !store.setting("handoffReadsMarked", false);
-  const backfill = !store.setting("webPreviewsMarked", false);
-  if (backfill || legacy) for (const b of store.bookmarks()) {
-    const needsPreview = backfill && b.plugin === "web" && !b.attachments.some((a) => a.type === "image");
-    if (needsPreview || legacy && !b.collections.length && store.memberships(b.id).some((m) => m.plugin !== b.plugin || m.collection === "Imported"))
-      store.saveBookmark({ ...b, needsPageRead: true });
-  }
-  for (const id of store.bookmarkIds()) add(id);
-  if (backfill) store.setSetting("webPreviewsMarked", true);
-  if (legacy) store.setSetting("handoffReadsMarked", true);
+  for (const b of store.bookmarks()) if (b.needsPageRead) add(b.id);
   subscribe((e) => e.type === "bookmark" && add(e.id));
 }
