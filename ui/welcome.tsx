@@ -33,9 +33,10 @@ export async function firstRun() {
   return false;
 }
 
-type Step = "hello" | "import" | "keys" | "done";
-// Hosted, there is no computer to read browsers from and no file import, as in the empty library.
-const STEPS: Step[] = runtime.hosted ? ["hello", "keys", "done"] : ["hello", "import", "keys", "done"];
+// Hosted, there is no computer to read browsers from and no file import, as in the empty library; a touch screen has no keys to try.
+const STEPS = (["hello", "import", "keys", "done"] as const).filter(
+  (s) => !(s === "import" && runtime.hosted) && !(s === "keys" && matchMedia("(pointer: coarse)").matches),
+);
 type Result = { busy?: boolean; added?: number; existing?: number; error?: string };
 
 const SLIDE = {
@@ -51,6 +52,7 @@ const SLIDE = {
 export function Welcome({ onDone }: { onDone(): void }) {
   const [[at, dir], setAt] = useState([0, 1]);
   const [results, setResults] = useState<Record<string, Result>>({});
+  const [browsers, setBrowsers] = useState<Plugin[]>([]);
   const [leaving, setLeaving] = useState(false);
   const page = useRef<HTMLDivElement>(null);
   const step = STEPS[at]!;
@@ -58,9 +60,12 @@ export function Welcome({ onDone }: { onDone(): void }) {
   const next = () => (at < STEPS.length - 1 ? go(at + 1) : (welcomed(), setLeaving(true)));
   const added = Object.values(results).reduce((n, r) => n + (r.added ?? 0), 0);
 
+  // Fetched during the hello, so the import list is whole when it slides in.
+  useEffect(() => void api("GET /api/plugins").then((all) => setBrowsers(all.filter((p) => p.browser && p.available !== false))), []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || (e.repeat && e.key === "Enter") || e.metaKey || e.ctrlKey || e.altKey) return;
       const down = e.key === "ArrowDown" || e.key === "j";
       if (e.key === "Escape" && at > 0) go(at - 1);
       else if (down || e.key === "ArrowUp" || e.key === "k") {
@@ -76,7 +81,7 @@ export function Welcome({ onDone }: { onDone(): void }) {
   }, [at]);
 
   const primary = (label: string, quiet?: boolean) => (
-    <Button data-primary variant={quiet ? "ghost" : "primary"} shortcut="↵" onClick={next}>
+    <Button data-primary variant={quiet ? "ghost" : "primary"} className={cn(quiet && "-me-3")} shortcut="↵" onClick={next}>
       {label}
     </Button>
   );
@@ -90,7 +95,7 @@ export function Welcome({ onDone }: { onDone(): void }) {
         animate={leaving ? { opacity: 0, scale: 0.98 } : { opacity: 1, y: 0 }}
         transition={spring.slow}
         onAnimationComplete={() => leaving && onDone()}
-        className="flex min-h-svh justify-center px-6 pt-16 pb-8"
+        className="flex min-h-svh justify-center bg-sidebar px-6 pt-16 pb-8"
       >
         <div className="flex w-full max-w-[480px] flex-col gap-8">
           <div className="flex h-8 items-center justify-between">
@@ -123,13 +128,13 @@ export function Welcome({ onDone }: { onDone(): void }) {
                 {step === "import" && (
                   <>
                     <Title title="Bring in your bookmarks" lead="Your originals stay as they are." />
-                    <Import results={results} onResult={(id, r) => setResults((all) => ({ ...all, [id]: { ...all[id], ...r } }))} />
+                    <Import browsers={browsers} results={results} onResult={(id, r) => setResults((all) => ({ ...all, [id]: { ...all[id], ...r } }))} />
                     <Footer>{added ? primary("Continue") : primary("Skip", true)}</Footer>
                   </>
                 )}
                 {step === "keys" && (
                   <>
-                    <Title title="Made for the keyboard" lead="Try them here." />
+                    <Title title="Made for the keyboard" lead="Try each key here." />
                     <Keys />
                     <Footer>{primary("Continue")}</Footer>
                   </>
@@ -147,7 +152,8 @@ export function Welcome({ onDone }: { onDone(): void }) {
 function Title({ title, lead }: { title: string; lead?: ReactNode }) {
   return (
     <header className="flex flex-col gap-2">
-      <h1 className="font-semibold text-xl">{title}</h1>
+      {/* Focused as the step opens, so a screen reader announces it; Enter and J K still work from here. */}
+      <h1 tabIndex={-1} ref={(h) => h?.focus()} className="font-semibold text-xl outline-none">{title}</h1>
       {lead && <p className="text-muted-foreground text-sm">{lead}</p>}
     </header>
   );
@@ -159,34 +165,32 @@ type Source = { id: string; name: string; site?: string; plugin?: string; accept
 
 // Raindrop and Pocket file under their own platforms; the rest are plain links.
 const FILES: Source[] = [
-  { id: "raindrop", name: "Raindrop.io", site: "https://raindrop.io/", plugin: "raindrop", accept: ".html,.htm,.csv,.txt", hint: "In Raindrop, Settings, Backups, then export as HTML or CSV." },
+  { id: "raindrop", name: "Raindrop.io", site: "https://raindrop.io/", plugin: "raindrop", accept: ".html,.htm,.csv,.txt", hint: "In Raindrop, open Settings, then Backups, and export HTML or CSV." },
   { id: "pocket", name: "Pocket", site: "https://getpocket.com/", plugin: "pocket", accept: ".zip,.csv,.html,.htm", hint: "The zip Pocket sent you, or the CSV inside it." },
-  { id: "pinboard", name: "Pinboard", site: "https://pinboard.in/", accept: ".json,.html,.htm", hint: "In Pinboard, Settings, Backup, then JSON or HTML." },
-  { id: "instapaper", name: "Instapaper", site: "https://www.instapaper.com/", accept: ".csv", hint: "In Instapaper, Settings, then Export CSV." },
+  { id: "pinboard", name: "Pinboard", site: "https://pinboard.in/", accept: ".json,.html,.htm", hint: "In Pinboard, open Settings, then Backup, and download JSON or HTML." },
+  { id: "instapaper", name: "Instapaper", site: "https://www.instapaper.com/", accept: ".csv", hint: "In Instapaper, open Settings and choose Export CSV." },
   { id: "file", name: "Bookmarks file", accept: ".html,.htm,.json", hint: "The HTML file any browser or bookmark manager exports." },
 ];
 
-const ROW = "flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-start outline-none hover:bg-accent focus-visible:bg-accent";
+const ROW = "flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-start outline-none hover:bg-hover focus-visible:bg-hover";
 
 /** The browsers on this computer, read in place, then other managers' export files. */
-function Import({ results, onResult }: { results: Record<string, Result>; onResult(id: string, r: Result): void }) {
-  const [browsers, setBrowsers] = useState<Plugin[]>([]);
-  const [active, setActive] = useState<Source>();
+function Import({ browsers, results, onResult }: { browsers: Plugin[]; results: Record<string, Result>; onResult(id: string, r: Result): void }) {
+  const [active, setActive] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
   const picking = useRef<Source>(undefined);
-  useEffect(() => void api("GET /api/plugins").then((all) => setBrowsers(all.filter((p) => p.browser && p.available !== false))), []);
 
-  // A new browser account syncs on its own; its count climbs until that sync ends. One read before keeps its sync.
+  // A new browser account syncs on its own and is syncing once connected; its count climbs until that sync ends.
+  // One already connected isn't synced again, so it shows what it holds.
   const read = async (id: string) => {
     onResult(id, { busy: true, error: undefined });
     try {
       const was = (await api("GET /api/accounts")).find((x) => x.id === id);
       if (was) return onResult(id, { busy: false, added: 0, existing: was.count });
       await api("POST /api/accounts", { body: { plugin: id } });
-      for (let started = false; ; ) {
+      for (;;) {
         const a = (await api("GET /api/accounts")).find((x) => x.id === id);
-        started ||= a?.status === "syncing";
-        const over = !a || (a.status !== "syncing" && (started || !!a.lastSyncedAt || !!a.lastError));
+        const over = a?.status !== "syncing";
         onResult(id, { busy: !over, added: a?.count, error: a?.lastError?.split("\n")[0] });
         if (over) return;
         await new Promise((r) => setTimeout(r, 800));
@@ -209,10 +213,12 @@ function Import({ results, onResult }: { results: Record<string, Result>; onResu
     );
   };
 
+  const line = active && (results[active]?.error ?? FILES.find((s) => s.id === active)?.hint);
+
   const row = (id: string, icon: ReactNode, name: string, onClick: () => void, source?: Source) => (
     // Busy stays focusable, so Enter and J K carry on from it.
-    <button key={id} type="button" className={ROW} aria-disabled={results[id]?.busy} aria-description={source?.hint} onClick={() => results[id]?.busy || onClick()} onFocus={() => setActive(source)} onPointerEnter={() => setActive(source)}>
-      <span className="grid size-8 shrink-0 place-items-center rounded-lg border bg-background">{icon}</span>
+    <button key={id} type="button" className={ROW} aria-disabled={results[id]?.busy} aria-description={results[id]?.error ?? source?.hint} onClick={() => results[id]?.busy || onClick()} onFocus={() => setActive(id)} onPointerEnter={() => setActive(id)}>
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg border">{icon}</span>
       <span className="min-w-0 flex-1 truncate font-medium text-sm">{name}</span>
       <Outcome result={results[id]} />
     </button>
@@ -230,12 +236,12 @@ function Import({ results, onResult }: { results: Record<string, Result>; onResu
         {browsers.map((b) => row(b.id, <PlatformIcon plugin={b} />, b.name, () => read(b.id)))}
         {FILES.map((s) => row(s.id, s.site ? <PlatformIcon plugin={s} /> : <FileIcon className="size-4 text-muted-foreground" />, s.name, () => choose(s), s))}
       </div>
-      {/* Where to find the file, for the row under the pointer or focus; the line keeps its height so nothing moves. */}
-      <div className="h-5 text-muted-foreground text-sm" aria-hidden>
+      {/* For the row under the pointer or focus: why it failed, else where to find its file. The line keeps its height so nothing moves. */}
+      <div className="min-h-5 text-muted-foreground text-sm" aria-hidden>
         <AnimatePresence mode="wait" initial={false}>
-          {active && (
-            <motion.p key={active.id} initial={{ opacity: 0, y: 2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring.moderate}>
-              {active.hint}
+          {line && (
+            <motion.p key={line} initial={{ opacity: 0, y: 2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={spring.moderate} className={cn(results[active!]?.error && "text-destructive-foreground")}>
+              {line}
             </motion.p>
           )}
         </AnimatePresence>
@@ -248,7 +254,7 @@ function Import({ results, onResult }: { results: Record<string, Result>; onResu
 function Outcome({ result }: { result?: Result }) {
   if (!result) return null;
   if (result.busy && !result.added) return <Spinner className="size-4 text-muted-foreground" />;
-  if (result.error) return <span className="max-w-48 truncate text-destructive-foreground text-sm" title={result.error}>{result.error}</span>;
+  if (result.error) return <span className="text-destructive-foreground text-sm">Couldn't import</span>;
   if (!result.busy && !result.added && !result.existing) return <span className="text-muted-foreground text-sm">Nothing found</span>;
   return (
     <motion.span initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={spring.slow} className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-sm tabular-nums">
@@ -344,7 +350,8 @@ function Keys() {
           </span>
           {open !== "search" && <KeyCaps keys={caps("search")} />}
         </div>
-        <ul className="flex h-42 flex-col p-1">
+        <ul className="relative isolate flex h-42 flex-col p-1">
+          {shown.length > 0 && <Highlight index={at} height={40} />}
           <AnimatePresence initial={false}>
             {shown.map((s, i) => (
               <motion.li
@@ -353,7 +360,7 @@ function Keys() {
                 animate={{ opacity: 1, height: 40 }}
                 exit={{ opacity: 0, height: 0, x: 24 }}
                 transition={spring.slow}
-                className={cn("flex shrink-0 items-center gap-3 overflow-hidden rounded-lg px-3 text-sm", i === at && "bg-accent")}
+                className="flex shrink-0 items-center gap-3 overflow-hidden px-3 text-sm"
               >
                 <PlatformIcon plugin={{ id: s.host, name: s.host.split(".").at(-2)!, site: `https://${s.host}/` }} />
                 <span className="min-w-0 flex-1 truncate">{s.title}</span>
@@ -361,19 +368,21 @@ function Keys() {
               </motion.li>
             ))}
           </AnimatePresence>
+          {!shown.length && <li className="px-3 py-2.5 text-muted-foreground text-sm">No matches</li>}
         </ul>
         <AnimatePresence>
           {open === "palette" && (
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring.moderate} className="absolute inset-0 grid place-items-center bg-card/80 px-6">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring.moderate} className="absolute inset-0 grid place-items-center bg-card/90 px-6">
               <motion.div
                 initial={{ scale: 0.97 }}
                 animate={{ scale: 1 }}
                 exit={{ scale: 0.97 }}
                 transition={spring.moderate}
-                className="w-full rounded-xl border bg-popover p-1 text-sm shadow-lg dark:bg-accent"
+                className="relative isolate w-full rounded-xl border bg-popover p-1 text-sm shadow-lg"
               >
-                {COMMANDS.map((id, i) => (
-                  <div key={id} className={cn("flex h-9 items-center justify-between rounded-lg px-3", i === command && "bg-accent")}>
+                <Highlight index={command} height={36} />
+                {COMMANDS.map((id) => (
+                  <div key={id} className="flex h-9 items-center justify-between px-3">
                     {ACTIONS.find((a) => a.id === id)!.label}
                     <KeyCaps keys={caps(id)} />
                   </div>
@@ -388,7 +397,7 @@ function Keys() {
           const done = tried.includes(id);
           return (
             <li key={id} className={cn("col-span-2 grid grid-cols-subgrid items-center transition-colors", done ? "text-foreground" : "text-muted-foreground")}>
-              <KeyCaps keys={keys} />
+              <KeyCaps keys={keys} className="justify-self-end" />
               <span className="flex items-center gap-2">
                 {label}
                 <AnimatePresence>{done && <motion.span initial={{ opacity: 0, scale: 0.5 }} animate={{ opacity: 1, scale: 1 }} transition={spring.slow}><CheckIcon className="size-3.5" /></motion.span>}</AnimatePresence>
@@ -408,11 +417,21 @@ function Done({ children }: { children: ReactNode }) {
   useEffect(() => void api("GET /api/bookmarks", { query: { limit: 1 } }).then((r) => setTotal(totals.get(r) ?? r.length)), []);
   return (
     <>
-      <Title title="You're all set" lead={total > 0 && <><Count n={total} /> {total === 1 ? "bookmark is" : "bookmarks are"} in your library.</>} />
-      <p className="flex items-center gap-2 text-muted-foreground text-sm">
-        Press <KeyCaps keys={formatShortcut(combo("keys"), mac)} /> for every shortcut.
-      </p>
+      <Title
+        title="You're all set"
+        lead={
+          <>
+            {total > 0 && <><Count n={total} /> {total === 1 ? "bookmark is" : "bookmarks are"} in your library. </>}
+            In the app, press <KeyCaps keys={formatShortcut(combo("keys"), mac)} className="mx-0.5 align-middle" /> for every shortcut.
+          </>
+        }
+      />
       <Footer>{children}</Footer>
     </>
   );
 }
+
+/** The selection in a list of rows `height` tall inside 4px of padding: one shape that slides from row to row. */
+const Highlight = ({ index, height }: { index: number; height: number }) => (
+  <motion.span initial={false} animate={{ y: index * height }} transition={spring.moderate} style={{ height }} className="absolute inset-x-1 top-1 -z-10 rounded-lg bg-accent" />
+);

@@ -427,7 +427,7 @@ export async function uploadBookmarks(file: File, source?: ImportSource): Promis
   body.set("file", file);
   for (const [key, value] of Object.entries(source ?? {})) body.set(key, value);
   const res = await fetch("/api/import", { method: "POST", body });
-  const out = await res.json();
+  const out = await res.json().catch(() => ({ error: res.statusText }));
   if (!res.ok) throw new Error(out.error);
   return out;
 }
