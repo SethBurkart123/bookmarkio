@@ -32,7 +32,11 @@ export function App() {
   const [status] = useStatus(4000);
   const saveable = /^https?:/.test(tab?.url ?? "");
 
-  async function load() {
+  // One load at a time: a second one finishing later would put the stored note back over an edit.
+  const loading = useRef<Promise<void> | undefined>(undefined);
+  const load = () => (loading.current ??= fetchPage().finally(() => (loading.current = undefined)));
+
+  async function fetchPage() {
     const [current] = await browser.tabs.query({ active: true, currentWindow: true });
     setTab(current);
     const web = /^https?:/.test(current?.url ?? "");

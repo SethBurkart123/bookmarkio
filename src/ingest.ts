@@ -30,8 +30,13 @@ export async function fileItem(
   // incoming stub (a save seen only by id) never replaces content already kept.
   if (stored) {
     if (!stub && store.count({ ids: [stored.id], accountId: account.id, collection })) return { status: "known" };
-    const b = (stored.collections.length || incomingStub) && !stub ? stored : merge(stored, normalized, await plugin());
-    if (stored.accountId === account.id) b.collections = [...new Set([...b.collections, collection])];
+    const keep = (stored.collections.length || incomingStub) && !stub;
+    const loaded = keep ? undefined : await plugin();
+    // Read again after loading the plugin, which can wait on disk: a delete or a note saved meanwhile must win.
+    const now = keep ? stored : store.bookmark(stored.id);
+    if (!now || store.deleted(account.plugin, normalized.externalId)) return { status: "deleted" };
+    const b = keep ? now : merge(now, normalized, loaded);
+    if (now.accountId === account.id) b.collections = [...new Set([...b.collections, collection])];
     store.saveBookmark(b, filing);
     return { status: "merged", bookmark: b };
   }

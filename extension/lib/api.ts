@@ -40,7 +40,8 @@ export async function request(path: string, init?: { method: string; body?: unkn
   return res;
 }
 
-export const api = async <T,>(path: string, init?: { method: string; body?: unknown }): Promise<T> => (await request(path, init)).json();
+export const api = async <T,>(path: string, init?: { method: string; body?: unknown }, base?: string): Promise<T> =>
+  (await request(path, init, base)).json();
 
 export const save = (url: string, input: { tags?: string[]; note?: string; collections?: string[] } = {}) =>
   api<Bookmark>("/api/bookmarks", { method: "POST", body: { url, ...input } });
@@ -72,5 +73,11 @@ export async function pair(name: string, code?: string) {
   await browser.storage.local.set({ pairing: { address: server, token } });
 }
 
-/** A typed address, with https:// assumed when it has no scheme. */
-export const parseUrl = (value: string) => URL.parse(value.trim()) ?? URL.parse(`https://${value.trim()}`);
+/** A typed address; without a scheme, http:// for this computer and https:// for any other. */
+export const parseUrl = (value: string) => {
+  const v = value.trim();
+  // "host:port" parses as a URL whose scheme is the host, so only an explicit "scheme://" counts as one. This computer
+  // is reached over http; anything else defaults to https.
+  if (/^[a-z][\w+.-]*:\/\//i.test(v)) return URL.parse(v);
+  return URL.parse(`${/^(localhost|127\.0\.0\.1)(:|\/|$)/i.test(v) ? "http" : "https"}://${v}`);
+};

@@ -1,4 +1,4 @@
-import { address, api, ApiError, appendHighlight, pair, request, save, token } from "../lib/api";
+import { address, api, ApiError, appendHighlight, LOCAL, pair, request, save, token } from "../lib/api";
 import {
   captureSettings, catalog, originsOf, userScriptsState,
   type CaptureRecord, type CatalogPlugin, type Connection, type Request, type Status, type Who,
@@ -50,7 +50,7 @@ export default defineBackground(() => {
 
   let connection: Connection = "down";
   const browserName = () => BROWSERS[detectBrowser()].name;
-  const scripts = () => api<{ plugins: CatalogPlugin[] }>("/api/capture/scripts");
+  const scripts = (server: string) => api<{ plugins: CatalogPlugin[] }>("/api/capture/scripts", undefined, server);
 
   /**
    * Makes sure this browser has a token (the store build on the same computer gets one without a code) and stores the
@@ -58,15 +58,17 @@ export default defineBackground(() => {
    */
   async function connect(code?: string) {
     try {
+      const server = await address();
       if (code || !(await token())) await pair(browserName(), code);
-      const { plugins } = await scripts().catch(async (e) => {
+      const { plugins } = await scripts(server).catch(async (e) => {
         // A revoked token: forget it and pair again once.
         if (!(e instanceof ApiError && e.status === 401) || code) throw e;
         await browser.storage.local.remove("pairing");
         await pair(browserName());
-        return scripts();
+        return scripts(server);
       });
-      await browser.storage.local.set({ catalog: plugins });
+      // The bundles come from the same backend as their catalog.
+      await browser.storage.local.set({ catalog: plugins, catalogServer: server });
       connection = "ok";
     } catch (e) {
       connection = e instanceof ApiError && (e.status === 403 || e.status === 401) ? "unpaired" : "down";
@@ -82,12 +84,15 @@ export default defineBackground(() => {
 
   type Bundle = { hash: string; code: string };
 
-  /** The plugin's browser bundle: the cached one while its hash matches, or when the new one can't be fetched. */
-  async function bundleFor(p: CatalogPlugin): Promise<Bundle | undefined> {
-    const key = `bundle:${p.id}`;
+  /**
+   * The plugin's browser bundle from the backend whose catalog listed it: the cached one while its hash matches, or when
+   * the new one can't be fetched. Cached per backend, so one backend's code never stands in for another's.
+   */
+  async function bundleFor(p: CatalogPlugin, server: string): Promise<Bundle | undefined> {
+    const key = `bundle:${server}:${p.id}`;
     const cached = (await browser.storage.local.get(key))[key] as Bundle | undefined;
     if (cached?.hash === p.hash) return cached;
-    const code = await request(`/api/capture/scripts/${p.id}`).then((r) => r.text(), () => undefined);
+    const code = await request(`/api/capture/scripts/${p.id}`, undefined, server).then((r) => r.text()).catch(() => undefined);
     if (!code) return cached;
     await browser.storage.local.set({ [key]: { hash: p.hash, code } });
     return { hash: p.hash, code };
@@ -124,8 +129,9 @@ export default defineBackground(() => {
     const scripts: Browser.userScripts.RegisteredUserScript[] = [];
     const hashes: string[][] = [];
     const keys = await pluginKeys(wanted.map((p) => p.id));
+    const { catalogServer = LOCAL } = (await browser.storage.local.get("catalogServer")) as { catalogServer?: string };
     for (const p of wanted) {
-      const bundle = await bundleFor(p).catch(() => undefined);
+      const bundle = await bundleFor(p, catalogServer).catch(() => undefined);
       if (!bundle) continue;
       hashes.push([p.id, bundle.hash]);
       await browser.userScripts.configureWorld({ worldId: p.id, messaging: true });
@@ -270,22 +276,24 @@ export default defineBackground(() => {
       // identify record that would unblock them) still go.
       const waiting = new Set<string>();
       for (;;) {
-        // Paused or off means nothing leaves, queued records included, even mid-flush; a platform turned off keeps its
-        // records too. They wait (up to the usual week) until backing up is on again.
+        const picked = await withQueue((q) => {
+          const fresh = q.filter((r) => Date.now() - r.queuedAt < QUEUE_DAYS * 86_400_000);
+          const ready = fresh.filter((r) => r.server === server && !waiting.has(r.id));
+          return [fresh, [...ready.filter((r) => r.kind === "identify"), ...ready.filter((r) => r.kind !== "identify")]];
+        });
+        // Read after the queue wait, right before sending: paused or off means nothing leaves, queued records included,
+        // and a platform turned off keeps its records too. They wait (up to the usual week) until it's on again.
         const settings = await captureSettings();
         if (!settings.on || settings.paused) return;
-        const batch = await withQueue((q) => {
-          const fresh = q.filter((r) => Date.now() - r.queuedAt < QUEUE_DAYS * 86_400_000);
-          const ready = fresh.filter((r) => r.server === server && settings.plugins[r.plugin]?.on && !waiting.has(r.id));
-          return [fresh, [...ready.filter((r) => r.kind === "identify"), ...ready.filter((r) => r.kind !== "identify")].slice(0, BATCH)];
-        });
+        const batch = picked.filter((r) => settings.plugins[r.plugin]?.on).slice(0, BATCH);
         if (!batch.length) {
           if (!waiting.size) await browser.alarms.clear("flush");
           return;
         }
         let results: { id: string; ok: boolean; retry?: boolean; error?: string }[];
         try {
-          results = (await api<{ results: typeof results }>("/api/capture/records", { method: "POST", body: { records: batch.map(({ queuedAt: _, server: __, ...r }) => r) } })).results;
+          // To the backend these records were captured for, even if the address changes meanwhile.
+          results = (await api<{ results: typeof results }>("/api/capture/records", { method: "POST", body: { records: batch.map(({ queuedAt: _, server: __, ...r }) => r) } }, server)).results;
         } catch (e) {
           await browser.storage.local.set({ lastError: e instanceof Error ? e.message : String(e) });
           if (e instanceof ApiError && e.status === 401) void refresh();
@@ -299,8 +307,9 @@ export default defineBackground(() => {
         const { sent = 0 } = (await browser.storage.local.get("sent")) as { sent?: number };
         const error = results.find((r) => !r.ok)?.error;
         await browser.storage.local.set({ sent: sent + sentOk, lastSentAt: new Date().toISOString(), ...(error && { lastError: error }) });
-        // Chrome's storage drops a key set to undefined rather than clearing it.
-        if (!error) await browser.storage.local.remove("lastError");
+        // The error stays while records it held back still wait. Chrome's storage drops a key set to undefined rather
+        // than clearing it.
+        if (!error && !waiting.size) await browser.storage.local.remove("lastError");
       }
     } finally {
       flushing = false;

@@ -1,5 +1,6 @@
 import { CheckIcon, LoaderCircleIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { isLocal, LOCAL, parseUrl, reach } from "../../lib/api";
 import type { Status } from "../../lib/capture";
 import { ask } from "../../lib/messages";
@@ -108,10 +109,16 @@ function CodeEntry({ onPaired }: { onPaired(): void }) {
     if (code.length !== 6) return;
     setBusy(true);
     void ask({ type: "pair", code }).then((r) => {
-      setBusy(false);
-      if (r.ok) return onPaired();
-      setError(r.error);
-      setDigits(Array(6).fill(""));
+      if (r.ok) {
+        setBusy(false);
+        return onPaired();
+      }
+      // The boxes have to be enabled again before the first one can take focus.
+      flushSync(() => {
+        setBusy(false);
+        setError(r.error);
+        setDigits(Array(6).fill(""));
+      });
       boxes.current[0]?.focus();
     });
   }, [code]);
