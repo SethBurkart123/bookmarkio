@@ -59,7 +59,7 @@ export default defineUnlistedScript(() => {
   };
 
   const responders = new Map<string, ((res: CapturedResponse) => void)[]>();
-  const observers: { selector: string; handler: (el: Element) => void; done: WeakSet<Element> }[] = [];
+  const observers: { selector: string; handler: (el: Element) => void; done: WeakMap<Element, number> }[] = [];
 
   const safe = (what: string, fn: () => void) => {
     try {
@@ -96,26 +96,36 @@ export default defineUnlistedScript(() => {
     for (const handler of responders.get(raw.rule) ?? []) safe(`response ${raw.rule}`, () => handler(res));
   });
 
+  // A script's text can arrive after the element (streamed HTML), so a script is handed over again whenever it has more
+  // text than when last seen, and an empty one waits for its text.
+  const length = (el: Element) => (el.tagName === "SCRIPT" ? el.textContent?.length ?? 0 : 1);
   function scan(root: Element | Document) {
     for (const o of observers)
-      for (const el of [...(root instanceof Element && root.matches(o.selector) ? [root] : []), ...root.querySelectorAll(o.selector)])
-        if (!o.done.has(el)) {
-          o.done.add(el);
+      for (const el of [...(root instanceof Element && root.matches(o.selector) ? [root] : []), ...root.querySelectorAll(o.selector)]) {
+        const n = length(el);
+        if (n > (o.done.get(el) ?? 0)) {
+          o.done.set(el, n);
           safe(`observe ${o.selector}`, () => o.handler(el));
         }
+      }
   }
   // Each added element as it arrives, so one a page removes again soon after (X's inline data scripts) is still seen.
   new MutationObserver((records) => {
     if (!observers.length) return;
-    for (const r of records) for (const node of r.addedNodes) if (node instanceof Element) scan(node);
-  }).observe(document, { childList: true, subtree: true });
+    for (const r of records) {
+      if (r.type === "characterData" && r.target.parentElement?.tagName === "SCRIPT") scan(r.target.parentElement);
+      for (const node of r.addedNodes)
+        if (node instanceof Element) scan(node);
+        else if (node.parentElement?.tagName === "SCRIPT") scan(node.parentElement);
+    }
+  }).observe(document, { childList: true, subtree: true, characterData: true });
 
   const cap: CaptureApi = {
     onResponse(rule, handler) {
       responders.set(rule, [...(responders.get(rule) ?? []), handler]);
     },
     observe(selector, handler) {
-      observers.push({ selector, handler, done: new WeakSet() });
+      observers.push({ selector, handler, done: new WeakMap() });
       if (document.readyState !== "loading") scan(document);
     },
     seen(item) {
