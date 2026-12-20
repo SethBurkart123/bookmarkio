@@ -56,16 +56,26 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
   const [browsers, setBrowsers] = useState<Plugin[]>([]);
   const page = useRef<HTMLDivElement>(null);
   const step = STEPS[at]!;
-  const go = (to: number) => setAt([to, to > at ? 1 : -1]);
+  // Leaving the last step takes the app away at once, before its keys can answer the steps' keys.
+  const go = (to: number) => (step === "done" && onSettle(false), setAt([to, to > at ? 1 : -1]));
   const leave = () => (welcomed(), onLeave());
   const next = () => (at < STEPS.length - 1 ? go(at + 1) : leave());
   const brought = Object.values(results).some((r) => r.added || r.existing);
+  const added = Object.values(results).reduce((n, r) => n + (r.added ?? 0), 0);
+  // The shortcuts key: none on a touch screen, and hosted has no keyboard settings to open.
+  const help = keyboard && !runtime.hosted ? combo("keys") : "";
 
   // Fetched during the hello, so the import list is whole when it slides in.
   useEffect(() => void api("GET /api/plugins").then((all) => setBrowsers(all.filter((p) => p.browser && p.available !== false)), () => {}), []);
 
+  // On the last step the app is loading underneath, and its own listeners on the window ignore what's handled:
+  // there this listener goes first, in the capture phase, and no key goes past it. A button's Enter still clicks.
+  const last = step === "done";
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (fading) return;
+      if (last && e.key !== "Tab") e.stopImmediatePropagation();
+      if (last && help && matchesBinding(e, help)) return (e.preventDefault(), navigate({ settings: "keyboard" }), leave());
       if (e.defaultPrevented || (e.repeat && (e.key === "Enter" || e.key === "Escape")) || e.metaKey || e.ctrlKey || e.altKey) return;
       const down = e.key === "ArrowDown" || e.key === "j";
       // Esc on the first step leaves, for someone who opened it again from the command menu.
@@ -78,9 +88,9 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
       else return;
       e.preventDefault();
     };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, [at]);
+    addEventListener("keydown", onKey, last);
+    return () => removeEventListener("keydown", onKey, last);
+  }, [at, fading]);
 
   const primary = (label: string, ghost?: boolean) => (
     <Button key={label} data-primary variant={ghost ? "ghost" : "primary"} className={cn(ghost && "-me-3")} shortcut="↵" onClick={next}>
@@ -155,7 +165,7 @@ export function Welcome({ fading, onSettle, onLeave, onDone }: { fading: boolean
                     <Footer>{primary("Continue")}</Footer>
                   </>
                 )}
-                {step === "done" && <Done onKeys={() => (navigate({ settings: "keyboard" }), next())}>{primary("Open Bookmarkio")}</Done>}
+                {step === "done" && <Done added={added} help={help}>{primary("Open Bookmarkio")}</Done>}
               </motion.section>
             </AnimatePresence>
           </div>
@@ -191,7 +201,7 @@ const FILES: Source[] = [
   { id: "file", name: "Bookmarks file", accept: ".html,.htm,.json", hint: "Choose an HTML export from any browser." },
 ];
 
-const ROW = "flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-start outline-none hover:bg-hover focus-visible:bg-hover";
+const ROW = "flex min-h-12 w-full items-center gap-3 px-4 py-2 text-start outline-none hover:bg-hover focus-visible:bg-hover";
 
 /** The browsers on this computer, read in place, then other managers' export files. `children`: the step's button, beside the hint. */
 function Import({ browsers, results, onResult, children }: { browsers: Plugin[]; results: Record<string, Result>; onResult(id: string, r: Result): void; children: ReactNode }) {
@@ -387,7 +397,7 @@ function Keys() {
             {shown.map((s, i) => (
               <motion.li
                 key={s.title}
-                initial={{ opacity: 0, height: 0 }}
+                initial={{ opacity: 0 }}
                 animate={{ opacity: 1, height: 40 }}
                 exit={{ opacity: 0, height: 0, x: 24 }}
                 transition={spring.slow}
@@ -401,10 +411,11 @@ function Keys() {
           </AnimatePresence>
           {!shown.length && <li className="px-3 py-2.5 text-muted-foreground text-sm">No matches</li>}
         </ul>
-        <AnimatePresence>
-          {open === "palette" && (
-            // The menu takes the library's place, its input where the search row was, as the app's menu covers what's under it.
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={spring.moderate} className="absolute inset-0 bg-card text-sm">
+        {open === "palette" && (
+          // The menu takes the library's place, its input where the search row was, as the app's menu covers what's under it.
+          // Opaque from the first frame, so the two lists never show through each other; only what's on it fades in.
+          <div className="absolute inset-0 bg-card text-sm">
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={spring.moderate}>
               <div className={cn("flex h-11 items-center gap-2 border-b px-4", !find && "text-muted-foreground")}>
                 <SearchIcon className="size-4" />
                 {find || "Type a command"}
@@ -420,8 +431,8 @@ function Keys() {
                 {!commands.length && <p className="px-3 py-2 text-muted-foreground">No matches</p>}
               </div>
             </motion.div>
-          )}
-        </AnimatePresence>
+          </div>
+        )}
       </div>
       <ul className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-x-3 gap-y-2 text-sm">
         {TRY.map(([id, keys, label]) => {
@@ -443,21 +454,13 @@ function Keys() {
 }
 
 /** `onKeys`: the shortcuts key opens the app on its keyboard settings, so the line it is named in does what it says. */
-function Done({ onKeys, children }: { onKeys(): void; children: ReactNode }) {
+/** `added`: what the import rows have brought in so far; a browser may still be reading, so the total follows it. `help`: the shortcuts key, which Welcome answers. */
+function Done({ added, help, children }: { added: number; help: string; children: ReactNode }) {
   const mac = useIsMac();
   const [total, setTotal] = useState(0);
   // The library's size, not the rows' sum: the same link from two browsers is one bookmark.
-  useEffect(() => void api("GET /api/bookmarks", { query: { limit: 1 } }).then((r) => setTotal(totals.get(r) ?? r.length), () => {}), []);
-  const keys = keyboard && !runtime.hosted ? formatShortcut(combo("keys"), mac) : [];
-  // The app is loading underneath by now, and its shortcuts listen on the window too: only the welcome's own keys go on.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (keys.length && matchesBinding(e, combo("keys"))) (e.preventDefault(), onKeys());
-      else if (!["Enter", "Escape", "Tab"].includes(e.key)) e.stopImmediatePropagation();
-    };
-    addEventListener("keydown", onKey, true);
-    return () => removeEventListener("keydown", onKey, true);
-  });
+  useEffect(() => void api("GET /api/bookmarks", { query: { limit: 1 } }).then((r) => setTotal(totals.get(r) ?? r.length), () => {}), [added]);
+  const keys = help ? formatShortcut(help, mac) : [];
   return (
     <>
       <Title

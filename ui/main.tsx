@@ -267,7 +267,8 @@ function Root() {
   const [welcome, setWelcome] = useState<"open" | "behind" | "fading" | "closed">();
   useEffect(() => {
     void firstRun().then((fresh) => setWelcome(fresh ? "open" : "closed"));
-    const open = () => setWelcome("open");
+    // An open post would come back over the last step as the app loads under it.
+    const open = () => (navigate({ post: undefined }, "replace"), setWelcome("open"));
     addEventListener("bookmarkest:welcome", open);
     return () => removeEventListener("bookmarkest:welcome", open);
   }, []);
