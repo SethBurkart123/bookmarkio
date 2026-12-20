@@ -36,7 +36,7 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
               <span className="text-muted-foreground">{CAPTURE_LEAD}</span>
             </li>
             {status.userScripts === "unsupported" && (
-              <li className="p-4 text-muted-foreground">This browser is too old to back up as you browse. Update it to back up these sites; saving pages still works.</li>
+              <li className="p-4 text-muted-foreground">This browser is too old to back up as you browse. Saving pages still works.</li>
             )}
             {status.userScripts !== "unsupported" && status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
             {anyOn && status.userScripts === "off" && (
