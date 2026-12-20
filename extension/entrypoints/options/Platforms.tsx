@@ -10,9 +10,10 @@ export const CAPTURE_LEAD = "Bookmarkio gets only what you save on these sites, 
 export function PlatformRow({ plugin, status }: { plugin: CatalogPlugin; status: Status }) {
   const on = isOn(status.capture, plugin.id);
   const [denied, setDenied] = useState(false);
-  const blocked = on && status.missingSites.includes(plugin.id);
   // A plugin built for a newer extension can't be switched on, but one already on keeps its switch to turn it off.
   const outdated = status.needsUpdate.includes(plugin.id);
+  // Allowing its sites would start nothing until the extension is updated, so an outdated plugin only asks for that.
+  const blocked = on && !outdated && status.missingSites.includes(plugin.id);
   return (
     <li className="flex items-center gap-3 px-4 py-3">
       <PlatformMark plugin={plugin} />
