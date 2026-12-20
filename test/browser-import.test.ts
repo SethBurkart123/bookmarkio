@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Bookmark } from "../src/contracts";
-import { parseChromium, parseNetscape } from "../plugins/shared/bookmark-file";
+import { importFile, parseChromium, parseNetscape } from "../plugins/shared/bookmark-file";
 import { parseFirefox, readSafari } from "../plugins/shared/local-bookmarks";
 import web from "../plugins/web";
 import x from "../plugins/x";
@@ -60,6 +60,33 @@ test("Netscape HTML: folders by depth, entities and dates", () => {
     ["https://bun.sh", "Bun", ["Bar", "Nested"]],
   ]);
   expect(entries[0]!.addedAt).toBe(new Date(1_700_000_000 * 1000).toISOString());
+});
+
+const imported = async (name: string, contents: string) => Array.fromAsync(importFile(name, new File([contents], name)));
+
+test("Pinboard JSON: tags, notes and dates", async () => {
+  const json = JSON.stringify([
+    { href: "https://bun.sh/blog", description: "Bun blog", extended: "read later", time: "2024-03-01T10:00:00Z", tags: "js runtime" },
+    { href: "ftp://example.com/file", description: "Nope" },
+  ]);
+  expect(await imported("pinboard_export.json", json)).toEqual([
+    { handoff: true, url: "https://bun.sh/blog", title: "Bun blog", note: "read later", savedAt: "2024-03-01T10:00:00.000Z", tags: ["js", "runtime"] },
+  ]);
+});
+
+test("Instapaper CSV: folder, highlight and date", async () => {
+  const csv = 'URL,Title,Selection,Folder,Timestamp\nhttps://example.com/a,"A, quoted",,Unread,1700000000\nhttps://example.com/b,B,a highlight,Archive,\n';
+  expect(await imported("instapaper-export.csv", csv)).toEqual([
+    { handoff: true, url: "https://example.com/a", title: "A, quoted", note: undefined, folder: ["Unread"], savedAt: new Date(1_700_000_000_000).toISOString() },
+    { handoff: true, url: "https://example.com/b", title: "B", note: "a highlight", folder: ["Archive"], savedAt: undefined },
+  ]);
+});
+
+test("HTML export keeps tags and dates", async () => {
+  const html = '<DL><p><DT><A HREF="https://bun.sh" ADD_DATE="1700000000" TAGS="js,tools">Bun</A></DL>';
+  expect(await imported("pinboard.html", html)).toEqual([
+    { handoff: true, url: "https://bun.sh", title: "Bun", folder: [], savedAt: new Date(1_700_000_000_000).toISOString(), tags: ["js", "tools"] },
+  ]);
 });
 
 test.skipIf(process.platform !== "darwin")("Safari plist: bookmarks and the reading list", () => {

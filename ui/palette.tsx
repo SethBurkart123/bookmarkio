@@ -1,5 +1,5 @@
 import {
-  ArchiveIcon, ArrowUpRightIcon, FileTextIcon, FolderIcon, HardDriveIcon, InboxIcon, KeyboardIcon, LayersIcon, LayoutGridIcon, LayoutListIcon, LinkIcon,
+  ArchiveIcon, ArrowUpRightIcon, DoorOpenIcon, FileTextIcon, FolderIcon, HardDriveIcon, InboxIcon, KeyboardIcon, LayersIcon, LayoutGridIcon, LayoutListIcon, LinkIcon,
   NetworkIcon, NotebookIcon, NotebookPenIcon, PanelLeftIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, Table2Icon, TagIcon, Trash2Icon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -54,6 +54,7 @@ export function Palette({ facets, accounts, plugins, onAdd, onFilters, onSetting
       { value: "go:graph", group: "Go to", label: "Go to Graph", icon: NetworkIcon, onSelect: () => openPage("graph") },
       { value: "go:notes", group: "Go to", label: "Go to Notes", icon: NotebookIcon, onSelect: () => openPage("notes") },
       { value: "go:settings", group: "Go to", label: "Open Settings", icon: SettingsIcon, shortcut: combo("settings"), onSelect: () => onSettings() },
+      { value: "go:welcome", group: "Go to", label: "Open the welcome", icon: DoorOpenIcon, keywords: ["import", "onboarding", "shortcuts"], onSelect: () => dispatchEvent(new Event("bookmarkest:welcome")) },
       // Hosted, Settings is the account alone.
       ...(runtime.hosted
         ? []

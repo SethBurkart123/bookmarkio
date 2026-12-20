@@ -25,6 +25,7 @@ import { Syncing } from "./syncing.tsx";
 import { useDeviceSync } from "./devices.tsx";
 import { Palette } from "./palette.tsx";
 import { TopBar } from "./topbar.tsx";
+import { firstRun, Welcome } from "./welcome.tsx";
 import { runtime } from "./runtime.ts";
 import { leave, navigate, shared, useNav } from "./url.ts";
 import {
@@ -260,6 +261,26 @@ function App() {
   );
 }
 
+/** The welcome on first run, or when the command menu asks for it; the app otherwise. */
+function Root() {
+  const [welcome, setWelcome] = useState<boolean>();
+  useEffect(() => {
+    void firstRun().then(setWelcome);
+    const open = () => setWelcome(true);
+    addEventListener("bookmarkest:welcome", open);
+    return () => removeEventListener("bookmarkest:welcome", open);
+  }, []);
+  if (welcome === undefined) return null;
+  return welcome ? (
+    <Welcome onDone={() => setWelcome(false)} />
+  ) : (
+    <SidebarProvider width="15rem" shortcut={null}>
+      <App />
+      <Held />
+    </SidebarProvider>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
   // Base UI would inject a <style> tag, which the CSP blocks; index.css ships that rule instead.
   <CSPProvider disableStyleElements>
@@ -268,10 +289,7 @@ createRoot(document.getElementById("root")!).render(
         {runtime.hosted && (!runtime.authenticated || location.hash.startsWith("#/reset/")) ? (
           <Auth runtime={runtime} />
         ) : (
-          <SidebarProvider width="15rem" shortcut={null}>
-            <App />
-            <Held />
-          </SidebarProvider>
+          <Root />
         )}
       </ToastProvider>
     </FluidProvider>
