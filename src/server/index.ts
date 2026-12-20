@@ -21,6 +21,7 @@ import { db, emit, store, subscribe } from "../store";
 import { createUpdater, type Updater } from "../updates";
 import { updateRoutes } from "../updates/routes";
 import { mcp } from "./mcp";
+import { SAMPLES } from "../samples";
 import { browserRoute, EXTENSION_ORIGIN, listen as listenForBrowsers, pairedBrowser, routes as captureRoutes } from "../capture";
 
 export type Deps = { access: Access; media: Media; index: SearchIndex; sync: Sync; updater?: Updater };
@@ -323,6 +324,7 @@ export function serve(deps: Deps, port = PORT) {
 
   app.get("/api/export", () => exportLibrary());
   app.get("/api/runtime", c => c.json({ hosted: false }));
+  app.get("/api/samples", async (c) => c.json(await render(SAMPLES, "card")));
   app.get("/api/health", (c) => c.json({ ok: true }));
 
   app.get("/api/events", (c) =>

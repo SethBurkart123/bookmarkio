@@ -271,9 +271,10 @@ export function PlatformIcon({ plugin, post, className }: { plugin: Plugin; post
   const favicon = own ?? (plugin.id === "web" ? (post?.site?.icon ?? legacy) : undefined);
   if (!favicon) return <Fallback className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
   return (
-    <span aria-hidden className={cn("relative grid size-4 shrink-0 place-items-center rounded-sm bg-muted font-medium text-[10px] text-muted-foreground uppercase", className)}>
+    // The initial behind is for a favicon that fails; once one loads, a transparent one mustn't show it through.
+    <span aria-hidden className={cn("relative grid size-4 shrink-0 place-items-center rounded-sm bg-muted font-medium text-[10px] text-muted-foreground uppercase data-loaded:bg-transparent data-loaded:text-transparent", className)}>
       {own ? plugin.name[0] : <Fallback className="size-3" />}
-      <img src={favicon} alt="" className="absolute inset-0 size-full rounded-sm" onError={(e) => e.currentTarget.remove()} />
+      <img src={favicon} alt="" className="absolute inset-0 size-full rounded-sm" onLoad={(e) => (e.currentTarget.parentElement!.dataset.loaded = "")} onError={(e) => e.currentTarget.remove()} />
     </span>
   );
 }

@@ -424,20 +424,23 @@ function ImportFile({ source }: { source: ImportSource }) {
 
 type ImportSource = { account: string } | { plugin: string };
 
-/** Uploads a bookmarks file (a browser's HTML export, or the account or plugin's own format) and toasts what it added. No source: Links. */
-export async function importBookmarks(file: File, source?: ImportSource) {
+/** Uploads a bookmarks file: a browser's export, or the account or plugin's own format. No source: Links. */
+export async function uploadBookmarks(file: File, source?: ImportSource): Promise<Api["POST /api/import"]["out"]> {
   const body = new FormData();
   body.set("file", file);
   for (const [key, value] of Object.entries(source ?? {})) body.set(key, value);
-  try {
-    const res = await fetch("/api/import", { method: "POST", body });
-    const out = await res.json();
-    if (!res.ok) throw new Error(out.error);
-    toastManager.add({ title: `${out.added.toLocaleString()} added`, description: out.existing ? `${out.existing.toLocaleString()} already saved` : undefined });
-  } catch (e) {
-    toastManager.add({ type: "error", title: (e as Error).message });
-  }
+  const res = await fetch("/api/import", { method: "POST", body });
+  const out = await res.json().catch(() => ({ error: res.statusText }));
+  if (!res.ok) throw new Error(out.error);
+  return out;
 }
+
+/** uploadBookmarks, then a toast of what it added. */
+export const importBookmarks = (file: File, source?: ImportSource) =>
+  uploadBookmarks(file, source).then(
+    (out) => void toastManager.add({ title: `${out.added.toLocaleString()} added`, description: out.existing ? `${out.existing.toLocaleString()} already saved` : undefined }),
+    (e) => void toastManager.add({ type: "error", title: (e as Error).message }),
+  );
 
 const Chip = ({ className, children }: { className?: string; children: ReactNode }) => (
   <span className={cn("inline-flex h-5 items-center gap-1 rounded-md bg-muted px-1.5 text-foreground/80 text-xs [&>svg]:size-3", className)}>{children}</span>

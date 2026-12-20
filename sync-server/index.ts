@@ -13,6 +13,7 @@ import { collectionFeed } from "./rss";
 import { hostedEvents } from "./events";
 import { hostedPages } from "./hosted-pages";
 import { hostedLibrary } from "./hosted-library";
+import { render, samples } from "./renderers.js";
 import { createLibrary } from "./library";
 import { createWriter, relayStamp, WriteError } from "./writes";
 import { webAsset, browserOrigin, sessionCookie } from "./web";
@@ -320,6 +321,12 @@ const server = Bun.serve({
       const token = bearer || cookie;
       const session = token ? findSession.get(digest(token), Date.now()) : undefined;
       if (req.method === "GET" && path === "/api/runtime") return json({ hosted: true, authenticated: !!session, email: session?.email ?? null, registrationOpen: process.env.SYNC_REGISTRATION !== "closed", passwordResetEnabled: Boolean(process.env.SYNC_MAIL_WEBHOOK) });
+      if (req.method === "GET" && path === "/api/samples") return json(samples.flatMap((b) => {
+        try {
+          const view = render(b, "card");
+          return view ? [{ ...b, view }] : [];
+        } catch { return []; } // one renderer that throws loses its card, not the welcome's whole library
+      }));
       if (req.method === "GET" && path === "/web/session") return json({ email: session?.email ?? null, registrationOpen: process.env.SYNC_REGISTRATION !== "closed", passwordResetEnabled: Boolean(process.env.SYNC_MAIL_WEBHOOK) });
       if (!session || !token) throw new Failure(401, "Sign in required");
       const expectedAccount = req.headers.get("x-bookmarkio-account");

@@ -1,4 +1,5 @@
 import type { Handoff } from "../../src/contracts";
+import { csvRecords } from "./csv";
 
 /** One saved link found in a browser's data files. */
 export type Entry = {
@@ -10,7 +11,7 @@ export type Entry = {
   readingList?: boolean;
 };
 
-const web = (url: string) => /^https?:\/\//i.test(url);
+const web = (url: string) => /^https?:\/\//i.test(url) && URL.canParse(url);
 
 /** Chromium, WebKit and Gecko count dates from different epochs, all in microseconds. */
 const CHROMIUM_EPOCH = Date.UTC(1601, 0, 1);
@@ -67,9 +68,29 @@ const decode = (s: string) =>
     return ENTITIES[e.toLowerCase()] ?? m;
   }).trim();
 
+/** Pinboard's JSON export: one object per link, tags space-separated. */
+function* parsePinboard(json: unknown): Generator<Handoff> {
+  if (!Array.isArray(json)) throw new Error("Expected a Pinboard JSON export");
+  for (const p of json) {
+    if (!web(text(p?.href))) continue;
+    yield { handoff: true, url: p.href, title: text(p.description) || undefined, note: text(p.extended) || undefined, savedAt: iso(Date.parse(text(p.time))), tags: text(p.tags).split(" ").filter(Boolean), folder: p.toread === "yes" ? ["Unread"] : [] };
+  }
+}
+
+/** Instapaper's CSV export: URL, Title, Selection, Folder, Timestamp (seconds). */
+function* parseInstapaper(csv: string): Generator<Handoff> {
+  for (const r of csvRecords(csv, ["URL", "Title"])) {
+    if (!web(r.URL!)) continue;
+    yield { handoff: true, url: r.URL!, title: r.Title || undefined, note: r.Selection || undefined, folder: [r.Folder!].filter(Boolean), savedAt: iso(Number(r.Timestamp) * 1000) };
+  }
+}
+
+/** Any browser's HTML or Chromium JSON export, Pinboard's JSON or Instapaper's CSV. */
 export async function* importFile(name: string, file: File): AsyncIterable<Handoff> {
   const contents = await file.text();
-  const entries = name.endsWith(".json") || contents.trimStart().startsWith("{")
-    ? parseChromium(JSON.parse(contents)) : parseNetscape(contents);
-  for (const { url, title, folder } of entries) yield { handoff: true, url, title, folder };
+  const start = contents.trimStart()[0];
+  if (start === "[") return yield* parsePinboard(JSON.parse(contents));
+  if (/\.csv$/i.test(name)) return yield* parseInstapaper(contents);
+  const entries = name.endsWith(".json") || start === "{" ? parseChromium(JSON.parse(contents)) : parseNetscape(contents);
+  for (const { url, title, folder, addedAt, tags } of entries) yield { handoff: true, url, title, folder, savedAt: addedAt, tags };
 }

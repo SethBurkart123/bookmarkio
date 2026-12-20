@@ -1,5 +1,5 @@
 import {
-  ArchiveIcon, ArrowUpRightIcon, DownloadIcon, FileTextIcon, FolderIcon, HardDriveIcon, InboxIcon, KeyboardIcon, LayersIcon, LayoutGridIcon, LayoutListIcon, LinkIcon,
+  ArchiveIcon, ArrowUpRightIcon, DoorOpenIcon, DownloadIcon, FileTextIcon, FolderIcon, HardDriveIcon, InboxIcon, KeyboardIcon, LayersIcon, LayoutGridIcon, LayoutListIcon, LinkIcon,
   NetworkIcon, NotebookIcon, NotebookPenIcon, PanelLeftIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, Table2Icon, TagIcon, Trash2Icon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -25,7 +25,7 @@ type Props = {
 
 const VIEWS = [["feed", "feed", LayoutListIcon], ["table", "table", Table2Icon], ["grid", "grid", LayoutGridIcon]] as const;
 // Actions on the posts at hand and on the window: a row appears only while something answers its key.
-const DOES: [ActionId, CommandMenuItemData["icon"]][] = [
+export const DOES: [ActionId, CommandMenuItemData["icon"]][] = [
   ["archive", ArchiveIcon], ["delete", Trash2Icon], ["tag", TagIcon], ["note", NotebookPenIcon],
   ["copy", LinkIcon], ["open", ArrowUpRightIcon], ["reload", RefreshCwIcon], ["view", LayoutListIcon], ["sidebar", PanelLeftIcon],
 ];
@@ -54,6 +54,7 @@ export function Palette({ facets, accounts, plugins, onAdd, onFilters, onSetting
       { value: "go:graph", group: "Go to", label: "Go to Graph", icon: NetworkIcon, onSelect: () => openPage("graph") },
       { value: "go:notes", group: "Go to", label: "Go to Notes", icon: NotebookIcon, onSelect: () => openPage("notes") },
       { value: "go:settings", group: "Go to", label: "Open Settings", icon: SettingsIcon, shortcut: combo("settings"), onSelect: () => onSettings() },
+      { value: "go:welcome", group: "Go to", label: "Open the welcome", icon: DoorOpenIcon, keywords: ["import", "onboarding", "shortcuts"], onSelect: () => dispatchEvent(new Event("bookmarkest:welcome")) },
       // Hosted, Settings is the account alone.
       ...(runtime.hosted
         ? []

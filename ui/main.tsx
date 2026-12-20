@@ -25,6 +25,7 @@ import { Syncing } from "./syncing.tsx";
 import { useDeviceSync } from "./devices.tsx";
 import { Palette } from "./palette.tsx";
 import { TopBar } from "./topbar.tsx";
+import { firstRun, Welcome } from "./welcome.tsx";
 import { runtime } from "./runtime.ts";
 import { leave, navigate, shared, useNav } from "./url.ts";
 import {
@@ -264,6 +265,41 @@ function App() {
   );
 }
 
+/** The welcome on first run, or when the command menu asks for it; the app otherwise. */
+function Root() {
+  // "behind": the welcome's last step is up and the app loads under it, so the welcome can fade off a library that's already drawn.
+  const [welcome, setWelcome] = useState<"open" | "behind" | "fading" | "closed">();
+  useEffect(() => {
+    void firstRun().then((fresh) => setWelcome(fresh ? "open" : "closed"));
+    // An open post or Settings would come back over the last step as the app loads under it.
+    const open = () => (navigate({ post: undefined, settings: undefined }, "replace"), setWelcome("open"));
+    addEventListener("bookmarkest:welcome", open);
+    return () => removeEventListener("bookmarkest:welcome", open);
+  }, []);
+  if (!welcome) return null;
+  return (
+    <>
+      {welcome !== "open" && (
+        <div inert={welcome !== "closed"} className="contents">
+          <SidebarProvider width="15rem" shortcut={null}>
+            <App />
+            <Held />
+          </SidebarProvider>
+        </div>
+      )}
+      {welcome !== "closed" && (
+        <Welcome
+          fading={welcome === "fading"}
+          // Back from the last step, the app goes again: its own keys would answer the earlier steps' keys.
+          onSettle={(last) => setWelcome((w) => (w === "fading" ? w : last ? "behind" : "open"))}
+          onLeave={() => setWelcome("fading")}
+          onDone={() => setWelcome("closed")}
+        />
+      )}
+    </>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
   // Base UI would inject a <style> tag, which the CSP blocks; index.css ships that rule instead.
   <CSPProvider disableStyleElements>
@@ -272,10 +308,7 @@ createRoot(document.getElementById("root")!).render(
         {runtime.hosted && (!runtime.authenticated || location.hash.startsWith("#/reset/")) ? (
           <Auth runtime={runtime} />
         ) : (
-          <SidebarProvider width="15rem" shortcut={null}>
-            <App />
-            <Held />
-          </SidebarProvider>
+          <Root />
         )}
       </ToastProvider>
     </FluidProvider>
