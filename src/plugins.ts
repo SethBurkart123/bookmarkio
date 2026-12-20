@@ -19,11 +19,12 @@ plugin({
 });
 
 mkdirSync(paths.personal, { recursive: true });
+mkdirSync(paths.otaPlugins, { recursive: true });
 
 export const PLUGIN_ID = /^[a-z0-9-]+$/;
 
-/** Where plugins load from, first wins: the folders and files the user added in their order, the personal folder, the bundled one. */
-export const locations = () => [...store.setting<string[]>("locations", []), paths.personal, paths.plugins];
+/** Where plugins load from, first wins: the folders and files the user added in their order, the personal folder, live OTA updates, the bundled one. */
+export const locations = () => [...store.setting<string[]>("locations", []), paths.personal, paths.otaPlugins, paths.plugins];
 
 const isDir = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 

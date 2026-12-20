@@ -56,7 +56,7 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
         )}
 
         {step === "choose" && (
-          <Page title="Back up what you save as you browse?" lead={`What you save on ${names} goes to Bookmarkio as you save it. Nothing else leaves your browser.`}>
+          <Page title="Back up what you save as you browse?" lead={`What you save or unsave on ${names}, and which account you're signed in as there, goes to your Bookmarkio as it happens. Nothing else leaves your browser.`}>
             <div className="grid gap-3">
               <Choice selected={capture === true} onClick={() => setCapture(true)}>Yes</Choice>
               <Choice selected={capture === false} onClick={() => setCapture(false)}>No, just pages and links</Choice>
@@ -128,8 +128,10 @@ function Choice({ selected, onClick, children }: { selected: boolean; onClick():
 function Done({ status, capture, onScripts, onExit }: { status: Status; capture: boolean; onScripts(): void; onExit(): void }) {
   const on = status.catalog.filter((p) => status.capture.plugins[p.id]?.on);
   const waiting = capture && status.userScripts === "off";
-  const running = capture && !waiting && on.length > 0;
-  const backfill = running ? on.flatMap((p) => (p.backfill ?? []).map((b) => ({ ...b, plugin: p }))) : [];
+  // Only plugins actually registered; one still missing a site permission or an update shows that in Settings.
+  const live = on.filter((p) => status.running.includes(p.id));
+  const running = capture && !waiting && live.length > 0;
+  const backfill = running ? live.flatMap((p) => (p.backfill ?? []).map((b) => ({ ...b, plugin: p }))) : [];
   const shortcut = useShortcut();
   // Every way through setup ends here.
   useEffect(() => void browser.storage.local.set({ setupDone: true }), []);
@@ -139,7 +141,8 @@ function Done({ status, capture, onScripts, onExit }: { status: Status; capture:
       lead={
         running && status.capture.paused
           ? "Backing up is paused until you resume it in settings."
-          : running ? `Bookmarkio is backing up ${listOf(on.map((p) => p.name))}. Tabs already open start after a reload.` : undefined
+          : running ? `Bookmarkio is backing up ${listOf(live.map((p) => p.name))}. Tabs already open start after a reload.`
+          : capture && !waiting && on.length ? "Backing up hasn't started yet. Settings shows what it still needs." : undefined
       }
     >
       <Card className="text-muted-foreground">

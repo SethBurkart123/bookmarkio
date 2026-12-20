@@ -98,7 +98,10 @@ export default defineUnlistedScript(() => {
         result.then(async (res) => {
           try {
             const body = await readCapped(res.clone());
-            if (body !== undefined) deliver(matched, method, url, res.status, body, await request);
+            // Rules describe the response URL, so a redirect elsewhere is matched again.
+            const final = res.url || url;
+            const hit = final === url ? matched : matching(method, new URL(final));
+            if (body !== undefined && hit.length) deliver(hit, method, final, res.status, body, await request);
           } catch { /* the page keeps its response either way */ }
         }, () => {});
       return result;
@@ -108,34 +111,61 @@ export default defineUnlistedScript(() => {
   // XMLHttpRequest: remember open()'s method and URL, then read the response on loadend by its responseType.
   const proto = XMLHttpRequest.prototype;
   const opened = new WeakMap<XMLHttpRequest, { method: string; url: URL }>();
+  // A request's loadend listener, dropped if the page reopens the XHR first (open() ends a request without loadend).
+  const pending = new WeakMap<XMLHttpRequest, () => void>();
   proto.open = new Proxy(proto.open, {
     apply(target, xhr: XMLHttpRequest, args: unknown[]) {
+      let next: { method: string; url: URL } | undefined;
       try {
-        opened.set(xhr, { method: String(args[0]).toUpperCase(), url: toUrl(args[1]) });
+        next = { method: String(args[0]).toUpperCase(), url: toUrl(args[1]) };
       } catch { /* unparsable URL: not ours */ }
-      return Reflect.apply(target, xhr, args);
+      // A rejected open() leaves the request it would have replaced running, so bookkeeping changes only after it returns.
+      const result = Reflect.apply(target, xhr, args);
+      const old = pending.get(xhr);
+      if (old) xhr.removeEventListener("loadend", old);
+      pending.delete(xhr);
+      if (next) opened.set(xhr, next);
+      else opened.delete(xhr);
+      return result;
     },
   });
   proto.send = new Proxy(proto.send, {
     apply(target, xhr: XMLHttpRequest, args: unknown[]) {
+      let onEnd: (() => void) | undefined;
+      const prev = pending.get(xhr);
       try {
         const meta = opened.get(xhr);
         const matched = meta ? matching(meta.method, meta.url) : [];
         if (meta && matched.length) {
           const requestBody = typeof args[0] === "string" ? args[0] : undefined;
-          xhr.addEventListener("loadend", () => {
+          onEnd = () => {
+            pending.delete(xhr);
             try {
-              if (xhr.readyState !== XMLHttpRequest.DONE) return; // reopened by the page before this ran
               let body: string | undefined;
               if (xhr.responseType === "" || xhr.responseType === "text") body = xhr.responseText;
               else if (xhr.responseType === "json") body = xhr.response == null ? undefined : JSON.stringify(xhr.response);
               else if (xhr.responseType === "arraybuffer" && xhr.response) body = new TextDecoder().decode(xhr.response as ArrayBuffer);
-              if (body !== undefined && body.length <= MAX_BODY) deliver(matched, meta.method, xhr.responseURL || meta.url.href, xhr.status, body, requestBody);
+              const final = xhr.responseURL || meta.url.href;
+              const hit = final === meta.url.href ? matched : matching(meta.method, new URL(final));
+              if (body !== undefined && body.length <= MAX_BODY && hit.length) deliver(hit, meta.method, final, xhr.status, body, requestBody);
             } catch { /* blob and document responses are skipped */ }
-          }, { once: true }); // a reused XHR must not carry this request's body into the next one
+          };
+          // Added before send(), since a synchronous request ends inside it.
+          pending.set(xhr, onEnd);
+          xhr.addEventListener("loadend", onEnd, { once: true });
         }
       } catch { /* never in the page's way */ }
-      return Reflect.apply(target, xhr, args);
+      try {
+        return Reflect.apply(target, xhr, args);
+      } catch (e) {
+        // send() refused (already sent): the request in flight keeps its own listener.
+        if (onEnd) {
+          xhr.removeEventListener("loadend", onEnd);
+          if (prev) pending.set(xhr, prev);
+          else pending.delete(xhr);
+        }
+        throw e;
+      }
     },
   });
 });

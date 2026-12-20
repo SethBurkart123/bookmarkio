@@ -1,5 +1,5 @@
 import {
-  ArchiveIcon, ArrowUpRightIcon, DoorOpenIcon, FileTextIcon, FolderIcon, HardDriveIcon, InboxIcon, KeyboardIcon, LayersIcon, LayoutGridIcon, LayoutListIcon, LinkIcon,
+  ArchiveIcon, ArrowUpRightIcon, DoorOpenIcon, DownloadIcon, FileTextIcon, FolderIcon, HardDriveIcon, InboxIcon, KeyboardIcon, LayersIcon, LayoutGridIcon, LayoutListIcon, LinkIcon,
   NetworkIcon, NotebookIcon, NotebookPenIcon, PanelLeftIcon, PlusIcon, RefreshCwIcon, SearchIcon, SettingsIcon, Table2Icon, TagIcon, Trash2Icon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -61,6 +61,7 @@ export function Palette({ facets, accounts, plugins, onAdd, onFilters, onSetting
         : [
             section("keyboard", "Keyboard", KeyboardIcon, combo("keys")),
             section("storage", "Storage", HardDriveIcon),
+            section("updates", "Updates", DownloadIcon),
             section("search", "Search", SearchIcon),
             section("add", "Add platform", PlusIcon),
             ...[...new Set(accounts.map((a) => a.plugin))].map((id) => ({ ...section(id, name(id), icon(id)), keywords: ["platform"] })),

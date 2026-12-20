@@ -53,6 +53,8 @@ export interface CaptureSpec<Meta = Record<string, unknown>> {
   feeds: Feed[];
   /** The responses the hook hands to this extractor, tested before any body is read. */
   responses: ResponseRule[];
+  /** This plugin always names the signed-in account with identify(), so its saves wait for that with no time limit. */
+  identifies?: true;
   /** Runs once per page load in the plugin's own user-script world. */
   setup(cap: CaptureApi<Meta>): void;
   /** Pages to open and scroll to back up a whole feed. */

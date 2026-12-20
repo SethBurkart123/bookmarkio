@@ -1,10 +1,10 @@
 import { parseHTML } from "linkedom";
 import { html, Html, mediaSrc, type Attachment } from "../../src/contracts";
 
-const tags = new Set("a abbr b blockquote br caption code dd del details div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img li mark ol p pre s small source span strong sub summary sup table tbody td th thead tr ul video".split(" "));
+const tags = new Set("a abbr aside b blockquote br caption code dd del details div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img li mark ol p pre s small source span strong sub summary sup table tbody td th thead tr u ul video math mrow mi mn mo mtext msup msub msubsup mfrac msqrt mroot mover munder munderover mtable mtr mtd mspace mstyle".split(" "));
 const voidTags = new Set(["br", "hr", "img", "source"]);
 const block = /^(p|h[1-6]|li|blockquote|pre|figcaption|tr)$/;
-const omit = new Set(["math", "noscript", "script", "style", "svg", "template"]);
+const omit = new Set(["annotation", "noscript", "script", "style", "svg", "template"]);
 
 function web(value: string | null, base?: string, mail = false) {
   const url = value && URL.parse(value, base);
@@ -50,7 +50,8 @@ function clean(document: ParentNode, base?: string, imageBase = base, saved: Att
       const url = src(e.getAttribute("src"), "video");
       const poster = src(e.getAttribute("poster"), "image");
       const sources = kids();
-      return (url || sources.some(s => s instanceof Html)) ? html`<video${url && html` src="${url}"`}${poster && html` poster="${poster}"`} controls preload="metadata">${sources}</video>` : undefined;
+      const loop = e.hasAttribute("loop") && html` loop muted playsinline`;
+      return (url || sources.some(s => s instanceof Html)) ? html`<video${url && html` src="${url}"`}${poster && html` poster="${poster}"`}${loop} controls preload="metadata">${sources}</video>` : undefined;
     }
     if (tag === "source") {
       const url = e.parentElement?.localName === "video" && src(e.getAttribute("src"), "video");

@@ -11,9 +11,10 @@ export const LOCAL = "http://127.0.0.1:4747";
 export const address = async () => ((await browser.storage.local.get("server")).server as string | undefined) ?? LOCAL;
 
 /** The current address and its token, read together so a request never carries one backend's token to another. */
-async function target() {
+async function target(base?: string) {
   const { server = LOCAL, pairing } = (await browser.storage.local.get(["server", "pairing"])) as { server?: string; pairing?: { address: string; token: string } };
-  return { server, token: pairing?.address === server ? pairing.token : undefined };
+  const to = base ?? server;
+  return { server: to, token: pairing?.address === to ? pairing.token : undefined };
 }
 
 /** The token for the current address, if this browser has paired with it. */
@@ -28,8 +29,8 @@ export class ApiError extends Error {
 }
 
 /** A request to the backend with this browser's token; throws the backend's own error message on failure. */
-export async function request(path: string, init?: { method: string; body?: unknown }) {
-  const { server, token: auth } = await target();
+export async function request(path: string, init?: { method: string; body?: unknown }, base?: string) {
+  const { server, token: auth } = await target(base);
   const res = await fetch(server + path, {
     method: init?.method ?? "GET",
     headers: { ...(init && { "Content-Type": "application/json" }), ...(auth && { Authorization: `Bearer ${auth}` }) },
@@ -39,7 +40,8 @@ export async function request(path: string, init?: { method: string; body?: unkn
   return res;
 }
 
-export const api = async <T,>(path: string, init?: { method: string; body?: unknown }): Promise<T> => (await request(path, init)).json();
+export const api = async <T,>(path: string, init?: { method: string; body?: unknown }, base?: string): Promise<T> =>
+  (await request(path, init, base)).json();
 
 export const save = (url: string, input: { tags?: string[]; note?: string; collections?: string[] } = {}) =>
   api<Bookmark>("/api/bookmarks", { method: "POST", body: { url, ...input } });
@@ -65,10 +67,17 @@ export const reach = async (server: string) =>
  * anything else (Firefox, Edge, a backend on another computer) gives the 6-digit code from Bookmarkio's settings.
  */
 export async function pair(name: string, code?: string) {
+  // One address for the request and the token it brings back, even if the address changes meanwhile.
   const server = await address();
-  const { token } = await api<{ token: string }>("/api/capture/pair", { method: "POST", body: { name, code } });
+  const { token } = await (await request("/api/capture/pair", { method: "POST", body: { name, code } }, server)).json();
   await browser.storage.local.set({ pairing: { address: server, token } });
 }
 
-/** A typed address, with https:// assumed when it has no scheme. */
-export const parseUrl = (value: string) => URL.parse(value.trim()) ?? URL.parse(`https://${value.trim()}`);
+/** A typed address; without a scheme, http:// for this computer and https:// for any other. */
+export const parseUrl = (value: string) => {
+  const v = value.trim();
+  // "host:port" parses as a URL whose scheme is the host, so only an explicit "scheme://" counts as one. This computer
+  // is reached over http; anything else defaults to https.
+  if (/^[a-z][\w+.-]*:\/\//i.test(v)) return URL.parse(v);
+  return URL.parse(`${/^(localhost|127\.0\.0\.1)(:|\/|$)/i.test(v) ? "http" : "https"}://${v}`);
+};

@@ -97,7 +97,7 @@ export async function sources(errors = new Map<string, string>()): Promise<Sourc
     return {
       kind: location.endsWith(".ts") ? "file" : "folder",
       location,
-      name: location === paths.personal ? "Your plugins" : location === paths.plugins ? "Built in" : nameOf(location),
+      name: location === paths.personal ? "Your plugins" : location === paths.otaPlugins ? "Live updates" : location === paths.plugins ? "Built in" : nameOf(location),
       removable: userLocations().includes(location),
       error: existsSync(location) ? error : "Not found",
       plugins: [...filesIn(location)].map(([id, file]) => ({
