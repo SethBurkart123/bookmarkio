@@ -169,11 +169,11 @@ type Source = { id: string; name: string; site?: string; plugin?: string; accept
 
 // Raindrop and Pocket file under their own platforms; the rest are plain links.
 const FILES: Source[] = [
-  { id: "raindrop", name: "Raindrop.io", site: "https://raindrop.io/", plugin: "raindrop", accept: ".html,.htm,.csv,.txt", hint: "Choose the HTML or CSV export from Raindrop's Settings, under Backups." },
-  { id: "pocket", name: "Pocket", site: "https://getpocket.com/", plugin: "pocket", accept: ".zip,.csv,.html,.htm", hint: "Choose the zip Pocket sent you, or the CSV inside it." },
-  { id: "pinboard", name: "Pinboard", site: "https://pinboard.in/", accept: ".json,.html,.htm", hint: "Choose the JSON or HTML backup from Pinboard's Settings." },
-  { id: "instapaper", name: "Instapaper", site: "https://www.instapaper.com/", accept: ".csv", hint: "Choose the CSV from Instapaper's Settings, under Export." },
-  { id: "file", name: "Bookmarks file", accept: ".html,.htm,.json", hint: "Choose an HTML file exported from any browser or bookmark manager." },
+  { id: "raindrop", name: "Raindrop.io", site: "https://raindrop.io/", plugin: "raindrop", accept: ".html,.htm,.csv,.txt", hint: "Choose a backup from Raindrop's settings." },
+  { id: "pocket", name: "Pocket", site: "https://getpocket.com/", plugin: "pocket", accept: ".zip,.csv,.html,.htm", hint: "Choose the zip or CSV that Pocket sent you." },
+  { id: "pinboard", name: "Pinboard", site: "https://pinboard.in/", accept: ".json,.html,.htm", hint: "Choose a JSON or HTML backup from Pinboard." },
+  { id: "instapaper", name: "Instapaper", site: "https://www.instapaper.com/", accept: ".csv", hint: "Choose the CSV that Instapaper exports." },
+  { id: "file", name: "Bookmarks file", accept: ".html,.htm,.json", hint: "Choose an HTML export from any browser." },
 ];
 
 const ROW = "flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-start outline-none hover:bg-hover focus-visible:bg-hover";
