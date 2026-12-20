@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { BunPlugin } from "bun";
 import { paths } from "../paths";
@@ -78,9 +78,11 @@ export function buildCapture(file: string, hash: string): Promise<string> {
 
 async function build(file: string, hash: string) {
   mkdirSync(dir, { recursive: true });
-  const entry = join(dir, `entry-${hash}.ts`);
+  // One entry per plugin file and version, deleted once built.
+  const entry = join(dir, `entry-${Bun.hash(file)}-${hash}.ts`);
   await Bun.write(entry, `import { capture } from ${JSON.stringify(resolve(file))};\n(globalThis as any).__bookmarkioCapture.start(capture);\n`);
-  const result = await Bun.build({ entrypoints: [entry], target: "browser", format: "iife", minify: true, plugins: [browserSafe()], throw: false });
+  const result = await Bun.build({ entrypoints: [entry], target: "browser", format: "iife", minify: true, plugins: [browserSafe()], throw: false })
+    .finally(() => rmSync(entry, { force: true }));
   if (!result.success) throw new Error(result.logs.map((l) => String(l.message ?? l)).join("\n") || "build failed");
   const code = await result.outputs[0]!.text();
   if (code.length > MAX_BUNDLE) throw new Error(`capture bundle is ${(code.length / 1024).toFixed(0)} KB, over the ${MAX_BUNDLE / 1024} KB limit`);

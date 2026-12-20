@@ -4,13 +4,11 @@
  * says is only as trustworthy as the page. Sightings stay here, in page memory; only saves, unsaves and who is signed in
  * go to the background, which checks and queues them.
  */
-import type { ResponseRule } from "../../src/capture/types";
+import type { CaptureApi, CapturedResponse, CaptureSpec } from "../../src/capture/types";
+import type { Item } from "../../src/contracts";
 import type { CaptureRecord, Who } from "../lib/capture";
 
 declare const __bookmarkioPlugin: string;
-
-type Item = NonNullable<CaptureRecord["item"]>;
-type Spec = { responses: ResponseRule[]; setup(cap: unknown): void };
 
 export default defineUnlistedScript(() => {
   const plugin = __bookmarkioPlugin;
@@ -62,7 +60,7 @@ export default defineUnlistedScript(() => {
     return true;
   };
 
-  const responders = new Map<string, ((res: unknown) => void)[]>();
+  const responders = new Map<string, ((res: CapturedResponse) => void)[]>();
   const observers: { selector: string; handler: (el: Element) => void; done: WeakSet<Element> }[] = [];
 
   const safe = (what: string, fn: () => void) => {
@@ -83,7 +81,7 @@ export default defineUnlistedScript(() => {
     if (raw.plugin !== plugin) return;
     let parsed: unknown;
     let parsedOnce = false;
-    const res = {
+    const res: CapturedResponse = {
       rule: raw.rule, method: raw.method, url: raw.url, status: raw.status,
       text: () => raw.body,
       json: () => {
@@ -118,31 +116,29 @@ export default defineUnlistedScript(() => {
     });
   }).observe(document, { childList: true, subtree: true });
 
-  const cap = {
-    onResponse(rule: string, handler: (res: unknown) => void) {
+  const cap: CaptureApi = {
+    onResponse(rule, handler) {
       responders.set(rule, [...(responders.get(rule) ?? []), handler]);
     },
-    observe(selector: string, handler: (el: Element) => void) {
+    observe(selector, handler) {
       observers.push({ selector, handler, done: new WeakSet() });
       if (document.readyState !== "loading") scan(document);
     },
-    seen(item: Item) {
+    seen(item) {
       if (!item?.externalId) return;
       seen.delete(item.externalId);
       seen.set(item.externalId, item);
       if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value!);
     },
-    save(feed: string, item: Item | { handoff: true; url: string; title?: string }) {
-      if ("handoff" in item && item.handoff === true) {
-        const handoff = item as { handoff: true; url: string; title?: string };
-        if (once(`${feed}:${handoff.url}`, "save")) send({ kind: "save", feed, handoff });
+    save(feed, item) {
+      if ("handoff" in item) {
+        if (once(`${feed}:${item.url}`, "save")) send({ kind: "save", feed, handoff: item });
         return;
       }
-      const post = item as Item;
-      cap.seen(post);
-      if (once(`${feed}:${post.externalId}`, "save")) send({ kind: "save", feed, item: post });
+      cap.seen(item);
+      if (once(`${feed}:${item.externalId}`, "save")) send({ kind: "save", feed, item });
     },
-    saveRef(feed: string, externalId: string, url?: string) {
+    saveRef(feed, externalId, url) {
       const key = `${feed}:${externalId}`;
       const full = seen.get(externalId);
       if (full) {
@@ -153,10 +149,10 @@ export default defineUnlistedScript(() => {
       if (sent.get(key) === "save" || !once(key, "stub")) return;
       send({ kind: "save", feed, item: { externalId, url: url ?? location.href, text: "", partial: true, meta: { captureStub: true } } });
     },
-    unsave(feed: string, externalId: string) {
+    unsave(feed, externalId) {
       if (once(`${feed}:${externalId}`, "unsave")) send({ kind: "unsave", feed, externalId });
     },
-    identify(next: Who) {
+    identify(next) {
       if (!next?.handle || next.handle === who?.handle) return;
       who = { handle: next.handle, name: next.name, avatar: next.avatar };
       send({ kind: "identify" });
@@ -166,7 +162,7 @@ export default defineUnlistedScript(() => {
   };
 
   (globalThis as { __bookmarkioCapture?: unknown }).__bookmarkioCapture = {
-    start(spec: Spec) {
+    start(spec: CaptureSpec) {
       const announce = () => document.dispatchEvent(new CustomEvent("bookmarkio:announce", { detail: JSON.stringify({ plugin, responses: spec.responses }) }));
       document.addEventListener("bookmarkio:hook", announce);
       announce();

@@ -45,33 +45,28 @@ export function Button({ variant = "primary", size = "md", busy, className, chil
   );
 }
 
-export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange(next: boolean): void; label: string; disabled?: boolean }) {
+export function Switch({ checked, onChange, label }: { checked: boolean; onChange(next: boolean): void; label: string }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
-      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={cn("inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 disabled:opacity-50", checked ? "bg-brand" : "bg-foreground/15")}
+      className={cn("inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200", checked ? "bg-brand" : "bg-foreground/15")}
     >
       <span className={cn("size-4 rounded-full bg-white shadow-sm transition-transform duration-200 ease-[var(--ease-out)]", checked && "translate-x-4")} />
     </button>
   );
 }
 
-const X_LOGO = { color: "currentColor", path: "M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" };
-
-/** The platform's own mark where the app has one. */
-const markOf = (host: string) => (host === "x.com" || host.endsWith(".x.com") ? X_LOGO : logoOf(host));
 
 /** The host a plugin's first match pattern names. */
 export const siteOf = (plugin: CatalogPlugin) => plugin.matches[0]?.match(/^[^:]+:\/\/(?:\*\.)?([^/]+)/)?.[1];
 
 /** A site's mark in a tile: its own logo where the app has one, else its favicon, else its initial. */
 export function SiteMark({ host, name, favicon }: { host?: string; name: string; favicon?: string }) {
-  const logo = host ? markOf(host) : undefined;
+  const logo = host ? logoOf(host) : undefined;
   const icon = favicon ?? (host && `https://${host}/favicon.ico`);
   return (
     <span className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border bg-card font-medium text-muted-foreground">

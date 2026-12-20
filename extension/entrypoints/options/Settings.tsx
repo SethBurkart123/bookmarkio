@@ -5,11 +5,13 @@ import { ask } from "../../lib/messages";
 import { useStatus } from "../../lib/use-status";
 import { Button, Card, Mark, Switch } from "../../components/ui";
 import { Connect } from "./Connect";
-import { UserScriptsGuide } from "./Guide";
+import { Picker, UserScriptsGuide } from "./Guide";
+import { detectBrowser, type BrowserId } from "../../lib/browsers";
 import { PlatformRow } from "./Platforms";
 
 export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): void }) {
   const [status, reload] = useStatus(1500);
+  const picked = useState<BrowserId>(detectBrowser);
   useEffect(() => {
     if (focus && status) document.getElementById(focus)?.scrollIntoView({ block: "center" });
   }, [focus, !!status]);
@@ -29,19 +31,17 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
 
         <Card>
           <Row title="Back up what you save as you browse">
-            {capture.on && (
-              <Button size="sm" variant="secondary" onClick={() => void updateCapture((c) => ({ ...c, paused: !c.paused }))}>
-                {capture.paused ? "Resume" : "Pause"}
-              </Button>
-            )}
             <Switch label="Back up what you save as you browse" checked={capture.on} onChange={(on) => void updateCapture((c) => ({ ...c, on }))} />
           </Row>
           {capture.on && (
             <>
               {status.userScripts !== "on" && (
-                <li id="scripts" className="flex animate-rise flex-col gap-4 bg-muted p-4">
-                  <div className="font-medium">Allow user scripts to start backing up</div>
-                  <UserScriptsGuide state={status.userScripts} />
+                <li id="scripts" className="flex animate-rise flex-col gap-6 bg-muted p-4">
+                  <div className="flex flex-col gap-2">
+                    <div className="font-medium">Allow user scripts to start backing up</div>
+                    {picked[0] !== "firefox" && <Picker id={picked[0]} onPick={picked[1]} />}
+                  </div>
+                  <UserScriptsGuide state={status.userScripts} picked={picked} />
                 </li>
               )}
               {status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}
@@ -68,14 +68,18 @@ function Activity({ status }: { status: Status }) {
   const sent = status.sent
     ? `${status.sent.toLocaleString()} ${status.sent === 1 ? "save" : "saves"} sent${status.lastSentAt ? `, last ${ago(status.lastSentAt)}` : ""}`
     : "Nothing sent yet";
+  const paused = status.capture.paused;
   return (
     <li className="flex items-center gap-4 px-4 py-3 text-muted-foreground text-sm">
       <span className="flex-1">
+        {paused && "Paused. "}
         {sent}
-        {status.queued > 0 && `. ${status.queued.toLocaleString()} waiting${status.connection !== "ok" ? " until Bookmarkio is reachable" : ""}`}
+        {status.queued > 0 && `. ${status.queued.toLocaleString()} waiting to send${status.connection !== "ok" ? " until Bookmarkio is reachable" : ""}`}
         {status.lastError && <span className="block text-warning-foreground">{status.lastError}</span>}
       </span>
-      {status.queued > 0 && <Button size="sm" variant="secondary" busy={busy} onClick={() => (setBusy(true), void ask({ type: "flush" }).finally(() => setBusy(false)))}>Send now</Button>}
+      {paused ? (
+        <Button size="sm" variant="secondary" onClick={() => void updateCapture((c) => ({ ...c, paused: false }))}>Resume</Button>
+      ) : status.queued > 0 && <Button size="sm" variant="secondary" busy={busy} onClick={() => (setBusy(true), void ask({ type: "flush" }).finally(() => setBusy(false)))}>Send now</Button>}
     </li>
   );
 }

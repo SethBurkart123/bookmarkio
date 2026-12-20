@@ -303,6 +303,7 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
     else if (status.missingSites.includes(plugin.id)) row = { text: `Allow Bookmarkio on ${plugin.name}`, action: { label: "Allow", run: () => void turnOn(plugin) } };
     else if (capture.paused) row = { text: "Backing up is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
     else if (status.running.includes(plugin.id)) row = { text: `Backing up ${plugin.name}` };
+    else if (status.needsUpdate.includes(plugin.id)) row = { text: `Update the extension to back up ${plugin.name}` };
     else row = { text: `Reload to start backing up ${plugin.name}`, action: { label: "Reload", run: () => void browser.tabs.reload(tab.id!) } };
   } else if (plugin) {
     const text = `Back up ${plugin.name} as you browse`;

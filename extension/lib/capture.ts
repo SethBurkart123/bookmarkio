@@ -3,9 +3,6 @@ import { chromeVersion } from "./browsers";
 
 /** Capture state shared by the background, the popup and the settings page. All of it lives in storage.local. */
 
-/** The capture API version this build's runtime implements; a bundle built for a newer one waits for an extension update. */
-export { CAPTURE_RUNTIME as RUNTIME } from "../../src/capture/types";
-
 /** One plugin the backend can capture, as GET /api/capture/scripts lists it. */
 export interface CatalogPlugin {
   id: string;
@@ -47,7 +44,6 @@ export type UserScripts = "on" | "off" | "unsupported";
 export interface Status {
   server: string;
   connection: Connection;
-  connectionError?: string;
   userScripts: UserScripts;
   capture: CaptureSettings;
   catalog: CatalogPlugin[];

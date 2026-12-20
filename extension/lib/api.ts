@@ -1,6 +1,6 @@
 /** The Bookmarkio backend this browser saves to: on this computer by default, or another one paired with a code. */
 
-export interface Bookmark { id: string; url: string; title?: string; tags: string[]; note?: string; collections: string[] }
+export interface Bookmark { id: string; url: string; tags: string[]; note?: string; collections: string[] }
 export interface Facets {
   plugins: { id: string; collections: { name: string }[] }[];
   tags: { name: string; color?: string }[];

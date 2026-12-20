@@ -1,9 +1,10 @@
 import { address, api, ApiError, appendHighlight, pair, request, save, token } from "../lib/api";
 import {
-  captureSettings, catalog, originsOf, RUNTIME, userScriptsState,
+  captureSettings, catalog, originsOf, userScriptsState,
   type CaptureRecord, type CatalogPlugin, type Connection, type Request, type Status, type Who,
 } from "../lib/capture";
 import { BROWSERS, detectBrowser } from "../lib/browsers";
+import { CAPTURE_RUNTIME } from "../../src/capture/types";
 
 const QUEUE_DAYS = 7;
 const BATCH = 100;
@@ -40,7 +41,6 @@ export default defineBackground(() => {
   // ---- pairing and the plugin list ----
 
   let connection: Connection = "down";
-  let connectionError: string | undefined;
   const browserName = () => BROWSERS[detectBrowser()].name;
   const scripts = () => api<{ plugins: CatalogPlugin[] }>("/api/capture/scripts");
 
@@ -60,10 +60,8 @@ export default defineBackground(() => {
       });
       await browser.storage.local.set({ catalog: plugins });
       connection = "ok";
-      connectionError = undefined;
     } catch (e) {
       connection = e instanceof ApiError && (e.status === 403 || e.status === 401) ? "unpaired" : "down";
-      connectionError = e instanceof Error ? e.message : String(e);
       if (code) throw e;
     }
   }
@@ -106,7 +104,7 @@ export default defineBackground(() => {
     if (settings.on)
       for (const p of plugins) {
         if (!settings.plugins[p.id]?.on) continue;
-        if (p.runtime > RUNTIME) outdated.push(p.id);
+        if (p.runtime > CAPTURE_RUNTIME) outdated.push(p.id);
         else if (!(await browser.permissions.contains({ origins: originsOf(p.matches) }))) missing.push(p.id);
         else wanted.push(p);
       }
@@ -215,11 +213,17 @@ export default defineBackground(() => {
   }
 
   type Sender = { id?: string; userScriptWorldId?: string };
-  const runtime = browser.runtime as typeof browser.runtime & { onUserScriptMessage?: typeof browser.runtime.onMessage };
-  runtime.onUserScriptMessage?.addListener((message: unknown, sender: Sender) => {
+  const onRecord = (message: unknown, sender: Sender) => {
     const m = message as { type?: string; record?: CaptureRecord };
     if (m?.type === "record" && m.record) void accept(m.record, sender.userScriptWorldId || undefined);
-  });
+  };
+  // On Firefox the event exists only once userScripts is granted, which setup does after this first ran.
+  const listen = () => {
+    const event = browser.runtime.onUserScriptMessage;
+    if (event && !event.hasListener(onRecord)) event.addListener(onRecord);
+  };
+  listen();
+  browser.permissions.onAdded.addListener(listen);
 
   let flushing = false;
 
@@ -280,7 +284,6 @@ export default defineBackground(() => {
     return {
       server: await address(),
       connection,
-      connectionError,
       userScripts: scriptsNow,
       capture: await captureSettings(),
       catalog: await catalog(),
