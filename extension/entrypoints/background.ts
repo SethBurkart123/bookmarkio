@@ -270,11 +270,13 @@ export default defineBackground(() => {
       // identify record that would unblock them) still go.
       const waiting = new Set<string>();
       for (;;) {
-        // Paused means nothing leaves, queued records included, even mid-flush; they wait until backing up resumes.
-        if ((await captureSettings()).paused) return;
+        // Paused or off means nothing leaves, queued records included, even mid-flush; a platform turned off keeps its
+        // records too. They wait (up to the usual week) until backing up is on again.
+        const settings = await captureSettings();
+        if (!settings.on || settings.paused) return;
         const batch = await withQueue((q) => {
           const fresh = q.filter((r) => Date.now() - r.queuedAt < QUEUE_DAYS * 86_400_000);
-          const ready = fresh.filter((r) => r.server === server && !waiting.has(r.id));
+          const ready = fresh.filter((r) => r.server === server && settings.plugins[r.plugin]?.on && !waiting.has(r.id));
           return [fresh, [...ready.filter((r) => r.kind === "identify"), ...ready.filter((r) => r.kind !== "identify")].slice(0, BATCH)];
         });
         if (!batch.length) {
