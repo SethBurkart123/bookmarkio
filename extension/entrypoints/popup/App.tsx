@@ -297,13 +297,13 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
   const { capture, catalog } = status;
   const plugin = pluginForUrl(tab.url, catalog);
 
-  let row: { text: string; action?: { label: string; run(): void } } | undefined;
+  let row: { text: string; action?: { label: string; run(): void }; running?: true } | undefined;
   if (plugin && capture.on && capture.plugins[plugin.id]?.on) {
     if (status.userScripts === "unsupported") row = { text: `Update your browser to back up ${plugin.name}` };
     else if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Allow", run: () => openSettings("#scripts") } };
     else if (status.missingSites.includes(plugin.id)) row = { text: `Allow Bookmarkio on ${plugin.name}`, action: { label: "Allow", run: () => void turnOn(plugin) } };
     else if (capture.paused) row = { text: "Backing up is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
-    else if (status.running.includes(plugin.id)) row = { text: `Backing up ${plugin.name}` };
+    else if (status.running.includes(plugin.id)) row = { text: `Backing up ${plugin.name}`, running: true };
     else if (status.needsUpdate.includes(plugin.id)) row = { text: `Update the extension to back up ${plugin.name}` };
     else row = { text: `Reload to start backing up ${plugin.name}`, action: { label: "Reload", run: () => void browser.tabs.reload(tab.id!) } };
   } else if (plugin && status.userScripts !== "unsupported" && (capture.on || !status.setupDone)) {
@@ -323,7 +323,7 @@ function CaptureStrip({ status, tab }: { status: Status; tab: Tab }) {
           <span className="min-w-0 flex-1">{row.text}</span>
           {row.action ? (
             <Button size="sm" variant="secondary" onClick={row.action.run}>{row.action.label}</Button>
-          ) : (
+          ) : row.running && (
             <button aria-label="Pause backing up" title="Pause backing up" onClick={() => void updateCapture((c) => ({ ...c, paused: true }))} className="-me-1 grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
               <PauseIcon className="size-4" />
             </button>

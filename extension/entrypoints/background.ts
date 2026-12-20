@@ -200,12 +200,15 @@ export default defineBackground(() => {
 
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  /** Each plugin's secret, injected into its own world only, so a plugin can't send records as another. */
+  /**
+   * Each plugin's secret, injected into its own world only, so a plugin can't send records as another. Kept in local
+   * storage: registered scripts outlive a browser restart, and tabs restored with them still carry their key.
+   */
   async function pluginKeys(ids: string[]) {
-    const { keys = {} } = (await browser.storage.session.get("keys")) as { keys?: Record<string, string> };
+    const { keys = {} } = (await browser.storage.local.get("keys")) as { keys?: Record<string, string> };
     const missing = ids.filter((id) => !keys[id]);
     for (const id of missing) keys[id] = crypto.randomUUID();
-    if (missing.length) await browser.storage.session.set({ keys });
+    if (missing.length) await browser.storage.local.set({ keys });
     return keys;
   }
 
