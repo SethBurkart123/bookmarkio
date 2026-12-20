@@ -16,6 +16,7 @@ const create = async (body: object): Promise<Page> => (await call("POST", "/api/
 const titles = async (query = "") => ((await call("GET", `/api/pages${query}`)).json as PageSummary[]).map((p) => p.title);
 
 const clear = () => pages.list().filter((p) => !p.parentId).forEach((p) => pages.delete(p.id));
+clear(); // other files share this store
 const events: AppEvent[] = [];
 subscribe((e) => events.push(e));
 

@@ -1,28 +1,26 @@
 import { expect, spyOn, test } from "bun:test";
-import { AutoModel, AutoTokenizer } from "../src/search/transformers";
+import { AutoConfig, AutoModel } from "../src/search/transformers";
 import { createEmbedder, DEFAULT_SPEC } from "../src/search/embedding-model";
 
+// The model is faked: what is checked is the fallback, not the embedding.
 test.each(["initialisation", "first inference"])("CPU embeds the same batch after WebGPU fails at %s", async (failure) => {
-  const tokenizer = await AutoTokenizer.from_pretrained(DEFAULT_SPEC.id);
-  const inputs = tokenizer(["a red apple", "a blue bird"], { padding: true });
-  const load = AutoModel.from_pretrained.bind(AutoModel);
   const devices: unknown[] = [];
-  const spy = spyOn(AutoModel, "from_pretrained").mockImplementation(async (name, options) => {
+  const config = spyOn(AutoConfig, "from_pretrained").mockResolvedValue({} as any);
+  const model = spyOn(AutoModel, "from_pretrained").mockImplementation(async (_name, options) => {
     devices.push(options?.device);
-    if (options?.device !== "webgpu") return load(name, options);
-    if (failure === "initialisation") throw new Error("no adapter");
-    return Object.assign(async () => { throw new Error("GPU inference failed"); }, { async dispose() {} }) as any;
+    if (options?.device === "webgpu" && failure === "initialisation") throw new Error("no adapter");
+    const run = options?.device === "webgpu"
+      ? async () => { throw new Error("GPU inference failed"); }
+      : async () => ({ sentence_embedding: { data: new Float32Array([0.6, 0.8]) } });
+    return Object.assign(run, { async dispose() {} }) as any;
   });
   try {
     const embed = createEmbedder(DEFAULT_SPEC);
-    const first = await embed(inputs);
-    expect(first.device).toBe("cpu");
-    expect(first.vector).toHaveLength(2 * 768);
-    const next = await embed(inputs);
-    expect(next.device).toBeUndefined();
-    expect(next.vector).toEqual(first.vector);
+    expect(await embed({})).toEqual({ vector: new Float32Array([0.6, 0.8]), device: "cpu" });
+    expect((await embed({})).device).toBeUndefined();
     expect(devices).toEqual(["webgpu", "cpu"]);
   } finally {
-    spy.mockRestore();
+    config.mockRestore();
+    model.mockRestore();
   }
-}, 60_000);
+});

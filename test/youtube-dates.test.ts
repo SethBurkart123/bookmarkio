@@ -59,6 +59,9 @@ test("public backfill commits exact dates and stops at the first 429", () => {
       insert.run(id, savedAt, JSON.stringify({ externalId: id, createdAt: id === "dated" ? savedAt : undefined }));
     }
     const result = Bun.spawnSync([process.execPath, "-e", `
+      const { outbound } = await import("./src/outbound");
+      outbound.allowPrivate = true; // the stubbed fetch answers; skip the DNS check
+      Bun.sleep = async () => {}; // the 1s pause between requests
       const original = globalThis.fetch;
       globalThis.fetch = async url => {
         const id = new URL(url).searchParams.get("v");

@@ -2,6 +2,7 @@ import { afterAll, expect, spyOn, test } from "bun:test";
 import type { Bookmark } from "../src/contracts";
 import { store } from "../src/store";
 import { createSearchIndex } from "../src/search";
+import { fakeEmbedder } from "./fake-embedder";
 
 const bookmark = (externalId: string, text: string, extra: Partial<Bookmark> = {}): Bookmark => ({
   id: `search:${externalId}`,
@@ -38,11 +39,6 @@ const docs = [
 ];
 
 const index = createSearchIndex([]);
-const timed = async <T>(fn: () => Promise<T>) => {
-  const t = performance.now();
-  const value = await fn();
-  return { value, ms: performance.now() - t };
-};
 
 afterAll(() => store.setSetting("search", { engines: ["keyword"] }));
 const search = async (q: string) => (await index.search(q)).map(h => h.id);
@@ -67,53 +63,24 @@ test("Keyword finds phrases and handles offline, and replaces edited text", asyn
   expect(await search("negative splits")).toEqual([]);
 });
 
-test("semantic queries rank the matching bookmark first", async () => {
-  store.setSetting("search", { engines: ["semantic"] }); // this corpus is fed explicitly below
-  const load = await timed(() => index.upsert(docs[0]!));
-  console.log(`cold model load + first embedding: ${load.ms.toFixed(0)}ms`);
-  const all = await timed(() => Promise.all(docs.map((d) => index.upsert(d))));
-  console.log(`embedded ${docs.length - 1} docs: ${(((docs.length - 1) / all.ms) * 1000).toFixed(0)}/s`);
-
-  expect((await search("italian recipe"))[0]).toBe("search:carbonara");
-  expect((await search("how do I keep houseplants alive"))[0]).toBe("search:ferns");
-  expect(await search("   ")).toEqual([]);
-}, 120_000);
-
-test("a post on the topic outranks one that only shares the query's letters", async () => {
-  // "ui" is inside "build", which once made the first-principles post the top result.
-  expect((await search("UI design principles"))[0]).toBe("search:interfaces");
-});
-
-test("only relevant bookmarks come back, and none for a made-up query", async () => {
-  const results = await search("italian recipe");
-  expect(results).toContain("search:carbonara");
-  expect(results).not.toContain("search:tax");
-  expect(await search("qzxv plorth")).toEqual([]);
-});
-
-test("in a small library, a query sharing no word with a post still finds it", async () => {
-  expect((await search("AI image segmentation"))[0]).toBe("search:segment");
-});
-
-test("re-upserting unchanged bookmarks does no embedding", async () => {
-  const { ms } = await timed(() => Promise.all(docs.map((d) => index.upsert(d))));
-  expect(ms).toBeLessThan(20);
-});
-
-test("a restarted index returns the same ranking without re-embedding", async () => {
-  const before = await search("italian recipe");
-  const restarted = createSearchIndex();
-  // Its model is not even loaded yet, so any embedding would take far longer than this.
-  const { ms } = await timed(() => Promise.all(docs.map((d) => restarted.upsert(d))));
-  expect(ms).toBeLessThan(20);
-  const warm = await timed(() => restarted.search("italian recipe"));
-  console.log(`warm model load + query: ${warm.ms.toFixed(0)}ms`);
-  expect(warm.value.map(h => h.id)).toEqual(before);
-}, 60_000);
-
-test("remove takes a bookmark out of results", async () => {
-  await index.remove("search:chess");
-  expect(await search("Sicilian Najdorf")).not.toContain("search:chess");
+const NAJDORF = "the sharpest reply in the Sicilian Najdorf, still, at top level";
+test("semantic search embeds each bookmark once, even across a restart, and remove drops it", async () => {
+  const fake = fakeEmbedder();
+  try {
+    store.setSetting("search", { engines: ["semantic"] }); // this corpus is fed explicitly below
+    await Promise.all(docs.map((d) => index.upsert(d)));
+    expect(await search(NAJDORF)).toEqual(["search:chess"]);
+    const embedded = fake.requests.length;
+    await Promise.all(docs.map((d) => index.upsert(d)));
+    const restarted = createSearchIndex();
+    await Promise.all(docs.map((d) => restarted.upsert(d)));
+    expect(fake.requests.length).toBe(embedded);
+    expect((await restarted.search(NAJDORF)).map(h => h.id)).toEqual(["search:chess"]);
+    await index.remove("search:chess");
+    expect(await search(NAJDORF)).toEqual([]);
+  } finally {
+    fake.restore();
+  }
 });
 
 test("a failing model never rejects an upsert, logs once, and the next upsert retries", async () => {

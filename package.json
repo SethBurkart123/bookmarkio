@@ -8,6 +8,7 @@
     "stop": "curl -fsS -X POST http://127.0.0.1:4747/api/shutdown",
     "app": "cd desktop && bun run dev",
     "test": "bun test",
+    "test:heavy": "bun test --path-ignore-patterns=none test/heavy",
     "check": "tsc --noEmit"
   },
   "dependencies": {

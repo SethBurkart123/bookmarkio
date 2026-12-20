@@ -2,8 +2,8 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
-import { createAccess } from "../src/access/index.ts";
-import { paths } from "../src/paths.ts";
+import { createAccess } from "../../src/access/index.ts";
+import { paths } from "../../src/paths.ts";
 
 const DATA = { items: [{ id: 1, text: "saved post" }] };
 const server = Bun.serve({
