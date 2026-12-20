@@ -1,10 +1,10 @@
 import { ArrowRightIcon, CheckIcon, LinkIcon, LoaderCircleIcon, PauseIcon, SettingsIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
-import { turnOn } from "../../lib/actions";
+import { allowSites, turnOn } from "../../lib/actions";
 import { api, appendHighlight, isLocal, lookup, parseUrl, save, type Bookmark, type Facets } from "../../lib/api";
-import { pluginForUrl, updateCapture, type Status } from "../../lib/capture";
+import { isOn, pluginForUrl, updateCapture, type Status } from "../../lib/capture";
 import { useStatus } from "../../lib/use-status";
-import { Button, cn, FIELD, Mark, say, SiteMark } from "../../components/ui";
+import { Button, cn, FIELD, Mark, say, siteOf, SiteMark } from "../../components/ui";
 import { connectTitle } from "../options/Connect";
 
 type Tab = Browser.tabs.Tab;
@@ -311,24 +311,24 @@ function CaptureStrip({ status, tab, loadedAt }: { status: Status; tab: Tab; loa
   const plugin = pluginForUrl(tab.url, catalog);
 
   let row: { text: string; action?: { label: string; run(): void }; running?: true } | undefined;
-  if (plugin && capture.on && capture.plugins[plugin.id]?.on) {
+  if (plugin && isOn(capture, plugin.id)) {
     if (status.userScripts === "unsupported") row = { text: `Update your browser to back up ${plugin.name}` };
     else if (status.userScripts !== "on") row = { text: "Allow user scripts to start backing up", action: { label: "Allow", run: () => openSettings("#scripts") } };
-    else if (status.missingSites.includes(plugin.id)) row = { text: `Allow Bookmarkio on ${plugin.name}`, action: { label: "Allow", run: () => void turnOn(plugin) } };
-    else if (capture.paused) row = { text: "Backing up is paused", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
+    else if (status.missingSites.includes(plugin.id)) row = { text: `Allow ${siteOf(plugin)} to start backing up`, action: { label: "Allow", run: () => void allowSites(plugin) } };
+    else if (capture.paused) row = { text: "Backing up is paused on every site", action: { label: "Resume", run: () => void updateCapture((c) => ({ ...c, paused: false })) } };
     else if (status.running.includes(plugin.id) && !(loadedAt && status.registeredAt && loadedAt < status.registeredAt))
       row = { text: `Backing up ${plugin.name}`, running: true };
     else if (status.needsUpdate.includes(plugin.id)) row = { text: `Update the extension to back up ${plugin.name}` };
     else row = { text: `Reload to start backing up ${plugin.name}`, action: { label: "Reload", run: () => void browser.tabs.reload(tab.id!) } };
-  } else if (plugin && status.userScripts !== "unsupported" && (capture.on || !status.setupDone)) {
-    // Someone who chose only the saver isn't asked again; the switch in settings is there if they change their mind.
+  } else if (plugin && status.connection === "ok" && status.userScripts !== "unsupported" && !(plugin.id in capture.plugins)) {
+    // Offered until the user decides about this site; one switched off isn't asked again, and settings has its switch.
     const text = `Back up ${plugin.name} as you browse`;
-    row = capture.on
+    row = status.setupDone
       ? { text, action: { label: "Turn on", run: () => void turnOn(plugin).then((ok) => ok && status.userScripts !== "on" && openSettings("#scripts")) } }
       : { text, action: { label: "Set up", run: () => openSettings("#welcome") } };
   }
 
-  const waiting = capture.on && status.queued > 0;
+  const waiting = status.queued > 0;
   if (!row && !waiting) return null;
   return (
     <footer className="flex flex-col gap-2 border-t bg-muted px-4 py-3">
@@ -338,7 +338,7 @@ function CaptureStrip({ status, tab, loadedAt }: { status: Status; tab: Tab; loa
           {row.action ? (
             <Button size="sm" variant="secondary" onClick={row.action.run}>{row.action.label}</Button>
           ) : row.running && (
-            <button aria-label="Pause backing up" title="Pause backing up" onClick={() => void updateCapture((c) => ({ ...c, paused: true }))} className="-me-1 grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
+            <button aria-label="Pause backing up on every site" title="Pause backing up on every site" onClick={() => void updateCapture((c) => ({ ...c, paused: true }))} className="-me-1 grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
               <PauseIcon className="size-4" />
             </button>
           )}

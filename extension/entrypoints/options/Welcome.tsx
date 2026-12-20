@@ -1,32 +1,34 @@
-import { ArrowLeftIcon, CheckIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { updateCapture, type Status } from "../../lib/capture";
+import { isOn, updateCapture, type Status } from "../../lib/capture";
 import { useStatus } from "../../lib/use-status";
 import { Button, Card, cn, Kbd, listOf, Mark } from "../../components/ui";
 import { detectBrowser, type BrowserId } from "../../lib/browsers";
 import { Connect, connectTitle, PAIR_HINT } from "./Connect";
 import { Picker, UserScriptsGuide } from "./Guide";
-import { PlatformRow } from "./Platforms";
+import { CAPTURE_LEAD, PlatformRow } from "./Platforms";
 
-type Step = "connect" | "choose" | "platforms" | "scripts" | "done";
+type Step = "connect" | "capture" | "scripts" | "done";
 
-/** First run: connect, choose between the plain saver and passive capture, pick sites, allow user scripts. */
+/**
+ * First run: connect to the user's Bookmarkio, then, if its plugins can back up as you browse, switch on the ones wanted
+ * and allow user scripts. Which platforms exist is the backend's to say, so nothing is named before it answers.
+ */
 export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
   const [status, reload] = useStatus(1000);
   // Back from the reload that allowing user scripts takes, which happens only on the way to backing up.
   const [step, setStep] = useState<Step>(done ? "done" : "connect");
-  const [capture, setCapture] = useState<boolean | undefined>(done || undefined);
   const picked = useState<BrowserId>(detectBrowser);
   if (!status) return null;
 
-  // With no plugin that can capture, or a browser too old for user scripts, setup is only connecting.
+  // With no plugin that can capture, or a browser too old for user scripts, setup is only connecting. Not tied to the
+  // connection, so a blip partway through doesn't reshape the steps; the connect step waits for it anyway.
   const capturable = status.catalog.length > 0 && status.userScripts !== "unsupported";
-  const steps: Step[] = !capturable ? ["connect", "done"] : capture === false ? ["connect", "choose", "done"] : ["connect", "choose", "platforms", "scripts", "done"];
+  const anyOn = status.catalog.some((p) => isOn(status.capture, p.id));
+  // Allowing user scripts is skipped when nothing is switched on, but still counted so the dots don't change as switches do.
+  const steps: Step[] = capturable ? ["connect", "capture", "scripts", "done"] : ["connect", "done"];
   const index = steps.indexOf(step);
   const next = () => setStep(steps[index + 1]!);
-  const names = status.catalog.length > 3
-    ? `${status.catalog.slice(0, 3).map((p) => p.name).join(", ")} and ${status.catalog.length - 3} more`
-    : listOf(status.catalog.map((p) => p.name));
 
   return (
     <div className="flex min-h-screen justify-center px-6 py-16">
@@ -39,7 +41,7 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
           ) : (
             <Mark />
           )}
-          <div className="flex gap-1" aria-label={`Step ${index + 1} of ${steps.length}`}>
+          <div className={cn("flex gap-1", status.connection !== "ok" && "invisible")} aria-label={`Step ${index + 1} of ${steps.length}`}>
             {steps.map((s, i) => (
               <span key={s} className={cn("h-1 rounded-full transition-all duration-300", i === index ? "w-4 bg-foreground" : "w-1 bg-foreground/20")} />
             ))}
@@ -55,27 +57,18 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
           </Page>
         )}
 
-        {step === "choose" && (
-          <Page title="Back up what you save as you browse?" lead={`What you save or unsave on ${names}, and which account you're signed in as there, goes to your Bookmarkio as it happens. Nothing else leaves your browser.`}>
-            <div className="grid gap-3">
-              <Choice selected={capture === true} onClick={() => setCapture(true)}>Yes</Choice>
-              <Choice selected={capture === false} onClick={() => setCapture(false)}>No, just pages and links</Choice>
-            </div>
+        {step === "capture" && (
+          <Page title="Back up what you save as you browse?" lead={CAPTURE_LEAD}>
+            <Card>{status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}</Card>
             <Footer>
-              <Button size="lg" disabled={capture === undefined} onClick={async () => {
-                await updateCapture((c) => ({ ...c, on: !!capture }));
-                next();
+              <Button size="lg" variant={anyOn ? "primary" : "ghost"} className={cn(!anyOn && "-me-4")} onClick={async () => {
+                // Each one left off counts as decided, so the popup doesn't offer it again.
+                const c = await updateCapture((c) => ({ ...c, plugins: { ...c.plugins, ...Object.fromEntries(status.catalog.map((p) => [p.id, { on: isOn(c, p.id) }])) } }));
+                setStep(status.catalog.some((p) => isOn(c, p.id)) ? "scripts" : "done");
               }}>
-                Continue
+                {anyOn ? "Continue" : "Skip"}
               </Button>
             </Footer>
-          </Page>
-        )}
-
-        {step === "platforms" && (
-          <Page title="Which sites?" lead="Your browser asks once for each site.">
-            <Card>{status.catalog.map((p) => <PlatformRow key={p.id} plugin={p} status={status} />)}</Card>
-            <Footer><Button size="lg" disabled={!Object.values(status.capture.plugins).some((p) => p.on)} onClick={next}>Continue</Button></Footer>
           </Page>
         )}
 
@@ -90,7 +83,7 @@ export function Welcome({ done, onExit }: { done?: boolean; onExit(): void }) {
           </Page>
         )}
 
-        {step === "done" && <Done status={status} capture={capturable && !!capture} onScripts={() => setStep("scripts")} onExit={onExit} />}
+        {step === "done" && <Done status={status} onScripts={() => setStep("scripts")} onExit={onExit} />}
       </div>
     </div>
   );
@@ -110,23 +103,9 @@ function Page({ title, lead, children }: { title: string; lead?: ReactNode; chil
 
 const Footer = ({ children }: { children: ReactNode }) => <div className="flex justify-end">{children}</div>;
 
-function Choice({ selected, onClick, children }: { selected: boolean; onClick(): void; children: ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={selected}
-      className={cn("flex h-12 items-center gap-3 rounded-xl border bg-card px-4 text-start font-medium transition-[border-color,box-shadow] hover:border-foreground/20", selected && "border-brand ring-3 ring-brand/15 hover:border-brand")}
-    >
-      <span className={cn("grid size-4 place-items-center rounded-full border border-foreground/25 transition-colors", selected && "border-brand bg-brand text-white")}>
-        {selected && <CheckIcon className="size-2.5 animate-pop" strokeWidth={4} />}
-      </span>
-      {children}
-    </button>
-  );
-}
-
-function Done({ status, capture, onScripts, onExit }: { status: Status; capture: boolean; onScripts(): void; onExit(): void }) {
-  const on = status.catalog.filter((p) => status.capture.plugins[p.id]?.on);
+function Done({ status, onScripts, onExit }: { status: Status; onScripts(): void; onExit(): void }) {
+  const on = status.catalog.filter((p) => isOn(status.capture, p.id));
+  const capture = on.length > 0 && status.userScripts !== "unsupported";
   const waiting = capture && status.userScripts === "off";
   // Only plugins actually registered; one still missing a site permission or an update shows that in Settings.
   const live = on.filter((p) => status.running.includes(p.id));
@@ -142,7 +121,7 @@ function Done({ status, capture, onScripts, onExit }: { status: Status; capture:
         running && status.capture.paused
           ? "Backing up is paused until you resume it in settings."
           : running ? `Bookmarkio is backing up ${listOf(live.map((p) => p.name))}. Tabs already open start after a reload.`
-          : capture && !waiting && on.length ? "Backing up hasn't started yet. Settings shows what it still needs." : undefined
+          : capture && !waiting ? "Backing up hasn't started yet. Settings shows what it still needs." : undefined
       }
     >
       <Card className="text-muted-foreground">

@@ -1,6 +1,6 @@
 import { address, api, ApiError, appendHighlight, LOCAL, pair, request, save, token } from "../lib/api";
 import {
-  captureSettings, catalog, originsOf, userScriptsState,
+  captureSettings, catalog, isOn, originsOf, userScriptsState,
   type CaptureRecord, type CatalogPlugin, type Connection, type Request, type Status, type Who,
 } from "../lib/capture";
 import { BROWSERS, detectBrowser } from "../lib/browsers";
@@ -116,13 +116,12 @@ export default defineBackground(() => {
     const wanted: CatalogPlugin[] = [];
     const missing: string[] = [];
     const outdated: string[] = [];
-    if (settings.on)
-      for (const p of plugins) {
-        if (!settings.plugins[p.id]?.on) continue;
-        if (p.runtime > CAPTURE_RUNTIME) outdated.push(p.id);
-        else if (!(await browser.permissions.contains({ origins: originsOf(p.matches) }))) missing.push(p.id);
-        else wanted.push(p);
-      }
+    for (const p of plugins) {
+      if (!isOn(settings, p.id)) continue;
+      if (p.runtime > CAPTURE_RUNTIME) outdated.push(p.id);
+      else if (!(await browser.permissions.contains({ origins: originsOf(p.matches) }))) missing.push(p.id);
+      else wanted.push(p);
+    }
     missingSites = missing;
     needsUpdate = outdated;
 
@@ -239,7 +238,7 @@ export default defineBackground(() => {
     // A plugin speaks only for itself: Firefox names the sending world; Chrome doesn't, so there its key has to match.
     if (world !== undefined ? record.plugin !== world : !key || key !== (await pluginKeys([]))[record.plugin]) return;
     const settings = await captureSettings();
-    if (!settings.on || settings.paused || !settings.plugins[record.plugin]?.on) return;
+    if (settings.paused || !isOn(settings, record.plugin)) return;
     if (JSON.stringify(record).length > MAX_RECORD) return;
     // Per plugin, so two plugins identifying at once can't overwrite each other.
     const whoKey = `who:${record.plugin}`;
@@ -284,8 +283,8 @@ export default defineBackground(() => {
         // Read after the queue wait, right before sending: paused or off means nothing leaves, queued records included,
         // and a platform turned off keeps its records too. They wait (up to the usual week) until it's on again.
         const settings = await captureSettings();
-        if (!settings.on || settings.paused) return;
-        const batch = picked.filter((r) => settings.plugins[r.plugin]?.on).slice(0, BATCH);
+        if (settings.paused) return;
+        const batch = picked.filter((r) => isOn(settings, r.plugin)).slice(0, BATCH);
         if (!batch.length) {
           if (!waiting.size) await browser.alarms.clear("flush");
           return;
@@ -330,16 +329,18 @@ export default defineBackground(() => {
     const stored = (await browser.storage.local.get(["queue", "sent", "lastSentAt", "lastError", "setupDone", "registeredAt"])) as {
       queue?: Queued[]; sent?: number; lastSentAt?: string; lastError?: string; setupDone?: boolean; registeredAt?: number;
     };
+    const capture = await captureSettings();
     return {
       server,
       connection,
       userScripts: scriptsNow,
-      capture: await captureSettings(),
+      capture,
       catalog: await catalog(),
       running,
       missingSites,
       needsUpdate,
-      queued: stored.queue?.filter((r) => r.server === server).length ?? 0,
+      // Only what would go: a platform switched off holds its records until it's on again or they expire.
+      queued: stored.queue?.filter((r) => r.server === server && isOn(capture, r.plugin)).length ?? 0,
       registeredAt: stored.registeredAt,
       sent: stored.sent ?? 0,
       lastSentAt: stored.lastSentAt,
