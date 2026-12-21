@@ -54,7 +54,7 @@ final class BookmarkFeed {
         let mine = generation
         loading = true
         defer { if mine == generation { loading = false } }
-        let first: [Bookmark] = try await client.get("/api/bookmarks", query: query.items + [.init(name: "limit", value: "\(Self.page)")])
+        let first = try await client.bookmarks(query.items + [.init(name: "limit", value: "\(Self.page)")])
         guard mine == generation else { return }
         items = first
         finished = first.count < Self.page
@@ -66,7 +66,7 @@ final class BookmarkFeed {
         let mine = generation
         loading = true
         defer { if mine == generation { loading = false } }
-        let next: [Bookmark] = try await client.get("/api/bookmarks", query: query.items + [.init(name: "limit", value: "\(Self.page)"), .init(name: "offset", value: "\(items.count)")])
+        let next = try await client.bookmarks(query.items + [.init(name: "limit", value: "\(Self.page)"), .init(name: "offset", value: "\(items.count)")])
         guard mine == generation else { return }
         let known = Set(items.map(\.id))
         items += next.filter { !known.contains($0.id) }

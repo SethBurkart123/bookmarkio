@@ -40,7 +40,7 @@ struct SearchView: View {
             try? await Task.sleep(for: .milliseconds(250)) // typing pauses before a search goes out
             guard !Task.isCancelled else { return }
             let feed = feed, query = query
-            async let found: [PageSummary] = client.get("/api/pages", query: [.init(name: "q", value: q)])
+            async let found = client.pages(matching: q)
             do {
                 try await feed.reload(query, client: client)
                 pages = try await found

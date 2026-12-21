@@ -1,0 +1,329 @@
+import Foundation
+
+// Every address the app asks the server for lives here, each behind a typed method, so the screens say what they
+// want ("this page's sharing", "the next 40 posts") and never build a path. The web views reach the server on their
+// own, through AppSchemeHandler.
+
+// MARK: - Sharing types
+
+/// Someone's access to a page, as the desktop's Share panel names it. Full access can also share it and change who has it.
+enum ShareRole: String, Codable, CaseIterable, Identifiable, Hashable {
+    case full, edit, comment, view
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .full: "Full access"
+        case .edit: "Can edit"
+        case .comment: "Can comment"
+        case .view: "Can view"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .full: "Edit, share and change who has access"
+        case .edit: "Edit this page and the pages inside it"
+        case .comment: "Read and comment"
+        case .view: "Read only"
+        }
+    }
+
+    /// The roles someone with this role may hand on, as the desktop offers them.
+    var grantable: [ShareRole] {
+        switch self {
+        case .full: [.full, .edit, .view]
+        case .edit: [.edit, .view]
+        case .comment, .view: [.view]
+        }
+    }
+}
+
+/// Which page, and whose: your own pages are "me", a page shared with you is addressed by its owner's account number.
+/// In a route the two read "<page id>" and "<owner id>/<page id>".
+struct PageAddress: Hashable {
+    let owner: Int?
+    let id: String
+
+    init(owner: Int? = nil, id: String) {
+        self.owner = owner
+        self.id = id
+    }
+
+    /// "123/abc" is page abc of account 123; anything else is one of your own pages.
+    init(route: String) {
+        let parts = route.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        if parts.count == 2, let owner = Int(parts[0]), !parts[1].isEmpty {
+            self.init(owner: owner, id: String(parts[1]))
+        } else {
+            self.init(id: route)
+        }
+    }
+
+    var isOwn: Bool { owner == nil }
+    /// The form the web views and the app's routes use.
+    var route: String { owner.map { "\($0)/\(id)" } ?? id }
+    /// The form the server's sharing routes use.
+    var path: String { (owner.map { String($0) } ?? "me") + "/" + URLPath.segment(id) }
+}
+
+struct PageRef: Decodable, Hashable {
+    let id: String
+    let title: String
+    let icon: String?
+
+    var displayTitle: String { title.isEmpty ? "Untitled" : title }
+}
+
+/// GET /v1/shared-pages: a page someone else shared with this account.
+struct SharedPage: Decodable, Hashable, Identifiable {
+    let ownerId: Int
+    let ownerEmail: String
+    let role: ShareRole
+    let page: PageRef
+
+    var address: PageAddress { PageAddress(owner: ownerId, id: page.id) }
+    var id: String { address.route }
+}
+
+/// GET /v1/page-access/<owner>/<page>: the Share panel for one page, as the person looking sees it.
+struct PageAccessPanel: Decodable {
+    struct You: Decodable { let email: String; let role: ShareRole; let owner: Bool }
+    struct Owner: Decodable { let email: String; let name: String?; let color: String? }
+    struct Person: Decodable, Identifiable, Hashable {
+        let email: String
+        let name: String?
+        let color: String?
+        /// A ShareRole, or "none" where a parent page's invite was taken away here.
+        let role: String
+        let inheritedFrom: PageRef?
+        let pending: Bool
+        let you: Bool
+
+        var id: String { email }
+        var shareRole: ShareRole? { ShareRole(rawValue: role) }
+    }
+    struct General: Decodable {
+        /// "invited" (only the people listed) or "link" (anyone with the link).
+        let audience: String
+        let role: ShareRole
+        let expired: Bool
+        let inheritedFrom: PageRef?
+        let link: String?
+    }
+
+    let you: You
+    let owner: Owner
+    let canManage: Bool
+    let canInvite: Bool
+    let people: [Person]
+    let general: General
+    let pageUrl: String
+}
+
+/// A page put on the web read-only, at /api/device-sync/shares.
+struct Publication: Decodable, Identifiable {
+    let id: String
+    let kind: String
+    let targetId: String
+    var title: String
+    var slug: String
+    var includeNotes: Bool
+    let url: String
+}
+
+// MARK: - Admin types
+
+struct AdminSettings: Decodable {
+    var name: String
+    var registration: String
+    let registrationLocked: Bool
+}
+
+struct ServerMember: Decodable, Identifiable {
+    let id: String
+    let email: String
+    let name: String
+    let color: String
+    let role: String
+
+    var isAdmin: Bool { role == "admin" }
+}
+
+struct InviteCode: Decodable, Identifiable {
+    let id: String
+    let hint: String?
+    let code: String?
+    let expires: Double?
+    let uses: Int?
+    let maxUses: Int?
+}
+
+// MARK: - Calls
+
+// A call that takes a [String: Any] body runs on the caller's actor, as send and perform do, so the body never crosses.
+extension BookmarkioClient {
+    // Library
+
+    func bookmarks(_ query: [URLQueryItem]) async throws -> [Bookmark] {
+        try await get("/api/bookmarks", query: query)
+    }
+
+    func bookmark(id: String) async throws -> Bookmark {
+        try await get("/api/bookmarks/" + URLPath.segment(id), query: [.init(name: "view", value: "card")])
+    }
+
+    /// Saves a link, with any note and tags the body carries, as the desktop's save does.
+    nonisolated(nonsending) func addBookmark(_ fields: [String: Any]) async throws {
+        try await perform("POST", "/api/bookmarks", json: fields)
+    }
+
+    func setArchived(_ archived: Bool, ids: [String]) async throws {
+        try await perform("POST", "/api/bookmarks/bulk", json: ["ids": ids, "archived": archived])
+    }
+
+    func deleteBookmark(id: String) async throws {
+        try await perform("DELETE", "/api/bookmarks/" + URLPath.segment(id))
+    }
+
+    func retagBookmark(id: String, add: [String], remove: [String]) async throws -> Bookmark {
+        try await send("PATCH", "/api/bookmarks/" + URLPath.segment(id), json: ["addTags": add, "removeTags": remove])
+    }
+
+    func facets() async throws -> Facets {
+        try await get("/api/facets")
+    }
+
+    // Your pages
+
+    func pages(matching text: String? = nil) async throws -> [PageSummary] {
+        try await get("/api/pages", query: text.map { [URLQueryItem(name: "q", value: $0)] } ?? [])
+    }
+
+    nonisolated(nonsending) func createPage(_ fields: [String: Any]) async throws -> PageSummary {
+        try await send("POST", "/api/pages", json: fields)
+    }
+
+    /// Title, icon or parentId (NSNull for the top level).
+    @discardableResult
+    nonisolated(nonsending) func updatePage(id: String, _ fields: [String: Any]) async throws -> PageSummary {
+        try await send("PATCH", "/api/pages/" + URLPath.segment(id), json: fields)
+    }
+
+    /// Deletes the page and what is inside it; answers every id that went.
+    @discardableResult
+    func deletePage(id: String) async throws -> [String] {
+        struct Removed: Decodable { let ids: [String] }
+        let removed: Removed = try await send("DELETE", "/api/pages/" + URLPath.segment(id))
+        return removed.ids
+    }
+
+    // Sharing pages with people on this server
+
+    func sharedPages() async throws -> [SharedPage] {
+        try await get("/v1/shared-pages")
+    }
+
+    func pageAccess(_ page: PageAddress) async throws -> PageAccessPanel {
+        try await get("/v1/page-access/" + page.path)
+    }
+
+    func invite(_ emails: [String], as role: ShareRole, to page: PageAddress) async throws -> PageAccessPanel {
+        try await send("POST", "/v1/page-access/" + page.path + "/invite", json: ["emails": emails, "role": role.rawValue])
+    }
+
+    /// A new role for someone, or nil to take them off this page.
+    func setAccess(_ role: ShareRole?, for email: String, on page: PageAddress) async throws -> PageAccessPanel {
+        try await send("PATCH", "/v1/page-access/" + page.path + "/members", json: ["email": email, "role": role?.rawValue ?? "remove"])
+    }
+
+    /// Who can open the page without an invite: only the people listed, or anyone with the link (to view or edit).
+    func setGeneralAccess(link: Bool, role: ShareRole? = nil, on page: PageAddress) async throws -> PageAccessPanel {
+        var change: [String: Any] = ["audience": link ? "link" : "invited"]
+        if let role { change["role"] = role.rawValue }
+        return try await send("PATCH", "/v1/page-access/" + page.path + "/general", json: change)
+    }
+
+    func resetLink(on page: PageAddress) async throws -> PageAccessPanel {
+        try await send("POST", "/v1/page-access/" + page.path + "/reset-link")
+    }
+
+    // Publishing to the web
+
+    func publications() async throws -> [Publication] {
+        try await get("/api/device-sync/shares")
+    }
+
+    func publish(pageID: String, title: String) async throws -> Publication {
+        try await send("POST", "/api/device-sync/shares", json: ["kind": "page", "targetId": pageID, "title": title])
+    }
+
+    /// slug or includeNotes.
+    nonisolated(nonsending) func updatePublication(id: String, _ change: [String: Any]) async throws -> Publication {
+        try await send("PATCH", "/api/device-sync/shares/" + URLPath.segment(id), json: change)
+    }
+
+    func unpublish(id: String) async throws {
+        try await perform("DELETE", "/api/device-sync/shares/" + URLPath.segment(id))
+    }
+
+    // Your account
+
+    func runtime() async throws -> ServerRuntime {
+        try await get("/api/runtime")
+    }
+
+    func me() async throws -> Profile {
+        try await get("/v1/me")
+    }
+
+    func updateMe(name: String, color: String) async throws -> Profile {
+        try await send("PATCH", "/v1/me", json: ["name": name, "color": color])
+    }
+
+    func devices() async throws -> [SignedInDevice] {
+        try await get("/v1/devices")
+    }
+
+    func signOutDevice(id: String) async throws {
+        try await perform("DELETE", "/v1/devices/" + URLPath.segment(id))
+    }
+
+    // Running the server (admins)
+
+    func adminSettings() async throws -> AdminSettings {
+        try await get("/v1/admin/settings")
+    }
+
+    /// name or registration ("open", "invite" or "closed").
+    nonisolated(nonsending) func updateAdminSettings(_ change: [String: Any]) async throws -> AdminSettings {
+        try await send("PATCH", "/v1/admin/settings", json: change)
+    }
+
+    func members() async throws -> [ServerMember] {
+        try await get("/v1/admin/users")
+    }
+
+    /// "admin" or "member"; answers everyone on the server.
+    func setMemberRole(_ role: String, id: String) async throws -> [ServerMember] {
+        try await send("PATCH", "/v1/admin/users/" + URLPath.segment(id), json: ["role": role])
+    }
+
+    func removeMember(id: String) async throws {
+        try await perform("DELETE", "/v1/admin/users/" + URLPath.segment(id))
+    }
+
+    func inviteCodes() async throws -> [InviteCode] {
+        try await get("/v1/admin/invites")
+    }
+
+    /// A one-person code that lasts a week; its code is shown this once.
+    func createInviteCode() async throws -> InviteCode {
+        try await send("POST", "/v1/admin/invites", json: ["maxUses": 1, "days": 7])
+    }
+
+    func revokeInviteCode(id: String) async throws {
+        try await perform("DELETE", "/v1/admin/invites/" + URLPath.segment(id))
+    }
+}

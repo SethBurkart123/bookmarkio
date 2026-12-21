@@ -68,7 +68,7 @@ final class ShareModel {
         if !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["note"] = note }
         Task { [body] in
             do {
-                try await client.perform("POST", "/api/bookmarks", json: body)
+                try await client.addBookmark(body)
                 state = .saved
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 try? await Task.sleep(for: .milliseconds(700))

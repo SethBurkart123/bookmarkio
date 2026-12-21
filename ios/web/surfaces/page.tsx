@@ -1,9 +1,7 @@
 import { BoldIcon, CheckSquareIcon, CodeIcon, Heading2Icon, ItalicIcon, KeyboardIcon, ListIcon, QuoteIcon, SlashIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { PageView } from "../../../ui/notes/page.tsx";
-import { usePages } from "../../../ui/notes/pages.ts";
-import { flush } from "../../../ui/notes/save.ts";
 import { exposed, post } from "../bridge.ts";
+import { PageView, flush, usePages } from "../../../ui/embed.ts";
 
 // Only what the bar calls; tiptap's own chain type depends on every loaded extension.
 type Chain = {

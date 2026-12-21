@@ -4,11 +4,7 @@ import { createRoot } from "react-dom/client";
 import { post, route } from "./bridge.ts";
 import { PageSurface } from "./surfaces/page.tsx";
 import { PostSurface } from "./surfaces/post.tsx";
-import { Held } from "../../ui/notes/held.tsx";
-import { MediaViewer } from "../../ui/media.tsx";
-import { ToastProvider } from "@/components/ui/toast";
-import { holdClipTime } from "../../ui/clip-time.ts";
-import { FluidProvider } from "@/lib/fluid-provider";
+import { FluidProvider, Held, MediaViewer, ToastProvider, holdClipTime } from "../../ui/embed.ts";
 
 /**
  * One web view shows one thing the iOS app pushed: #/page/<id> is a page in the desktop's editor, #/post/<id> an opened

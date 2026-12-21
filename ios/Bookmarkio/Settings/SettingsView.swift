@@ -87,9 +87,9 @@ struct SettingsView: View {
     private func check() async {
         guard let client else { return }
         do {
-            let _: ServerRuntime = try await client.get("/api/runtime")
+            _ = try await client.runtime()
             reachable = true
-            profile = try? await client.get("/v1/me")
+            profile = try? await client.me()
         } catch {
             reachable = false
         }

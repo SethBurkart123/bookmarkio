@@ -2,6 +2,7 @@ import SwiftUI
 
 /// A page in the desktop's editor: the same blocks, slash menu, tables, mentions and autosave, with a native bar.
 struct PageEditorView: View {
+    /// "<page id>" for your own page, "<owner id>/<page id>" for one shared with you.
     let id: String
     @State private var title: String
     @State private var icon: String?
@@ -19,6 +20,8 @@ struct PageEditorView: View {
         _title = State(initialValue: title)
     }
 
+    private var address: PageAddress { PageAddress(route: id) }
+
     var body: some View {
         WebSurface(route: "page/\(id)", onMessage: handle, onClosed: { model.pagesVersion += 1 }, controller: controller)
             .ignoresSafeArea(.container, edges: .bottom)
@@ -28,14 +31,17 @@ struct PageEditorView: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Share", systemImage: "person.crop.circle.badge.plus") { sharing = true }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Menu("More", systemImage: "ellipsis") {
-                        Button("Delete Page", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                // Only the owner deletes a page: someone it's shared with can't.
+                if address.isOwn {
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu("More", systemImage: "ellipsis") {
+                            Button("Delete Page", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                        }
                     }
                 }
             }
             .sheet(item: $safari) { SafariView(url: $0).ignoresSafeArea() }
-            .sheet(isPresented: $sharing) { PageShareSheet(pageID: id, title: title) }
+            .sheet(isPresented: $sharing) { PageShareSheet(page: address, title: title) }
             .confirmationDialog("Delete this page?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive, action: delete)
             } message: {
@@ -58,10 +64,10 @@ struct PageEditorView: View {
     }
 
     private func delete() {
-        guard let client else { return }
+        guard let client, address.isOwn else { return }
         Task {
             do {
-                try await client.perform("DELETE", "/api/pages/" + BookmarkActions.escape(id))
+                try await client.deletePage(id: address.id)
                 model.pagesVersion += 1
                 dismiss()
             } catch { model.report(error) }

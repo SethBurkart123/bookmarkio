@@ -31,7 +31,7 @@ final class AppModel {
 
     func loadFacets() async {
         guard let client else { return }
-        let next = try? await client.get("/api/facets", as: Facets.self)
+        let next = try? await client.facets()
         if let next { facets = next }
     }
 

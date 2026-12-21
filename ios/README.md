@@ -24,6 +24,15 @@ origins, and the session token stays in the keychain, never in JavaScript. Live 
 `/v1/collab/<page>`) goes through [`WebSocketRelay`](Bookmarkio/Web/WebSocketRelay.swift): the page's WebSocket is a
 stand-in that the app backs with a real `URLSessionWebSocketTask` carrying the session.
 
+Where each concern lives:
+
+- **Server calls:** [`ServerAPI.swift`](Shared/ServerAPI.swift) has one typed method per server address, with the
+  response types and the single `ShareRole` type. Screens call those methods and never build a path; the web views
+  reach the server through `AppSchemeHandler` instead.
+- **Desktop views:** the web side imports from [`ui/embed.ts`](../ui/embed.ts), the one list of what it takes from
+  `ui/`. `tsconfig.json` type-checks `ios/web` with the rest of the repository.
+- **Which page:** a page shared with you is addressed `<owner id>/<page id>`; `PageAddress` reads and writes that form.
+
 Android later: the server API, the web views and this split carry over; only the native shell would be new.
 
 ## Building
@@ -110,7 +119,8 @@ decides who may join (open, invite code, or closed).
 - ✅ Formatting bar above the keyboard (bold, italic, heading, lists, to-do, quote, code, insert block)
 - ✅ Links to pages and posts inside a page open natively; web links open in Safari's sheet
 - ✅ Publish a page to the web with a link, custom address, take it down (works on today's server)
-- 🔶 Share a page with people on the server (edit, comment, view) and Shared with You (pull request 9)
+- 🔶 Share a page with people on the server (full access, edit, comment, view), anyone-with-the-link access with reset, and Shared with You, through `/v1/page-access` and `/v1/shared-pages` (pull request 7). A page shared with you offers Share but not Delete or Publish
+- ⬜ Link expiry, "Editors can share" and per-subpage overrides from the desktop's Share panel
 - 🔶 Live editing with others' carets in their colours: the app relays the page's socket; the caret UI arrives with
   the desktop editor's collaboration support, which the web views pick up as they are
 - ⬜ Graph view

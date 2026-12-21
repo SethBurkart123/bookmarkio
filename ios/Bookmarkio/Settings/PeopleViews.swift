@@ -89,7 +89,7 @@ struct ProfileView: View {
         let name = profile.name.trimmingCharacters(in: .whitespaces), color = profile.color
         Task {
             do {
-                let saved: Profile = try await client.send("PATCH", "/v1/me", json: ["name": name, "color": color])
+                let saved = try await client.updateMe(name: name, color: color)
                 onSaved(saved)
             } catch { model.report(error) }
         }
@@ -137,21 +137,21 @@ struct DevicesView: View {
 
     private func load() async {
         guard let client else { return }
-        do { devices = try await client.get("/v1/devices") } catch { model.report(error) }
+        do { devices = try await client.devices() } catch { model.report(error) }
     }
 
     private func signOut(_ device: SignedInDevice) {
         guard let client else { return }
         devices.removeAll { $0.id == device.id }
-        Task { do { try await client.perform("DELETE", "/v1/devices/\(device.id)") } catch { model.report(error); await load() } }
+        Task { do { try await client.signOutDevice(id: device.id) } catch { model.report(error); await load() } }
     }
 }
 
 /// For a server's admin: its name, who may join, invite codes and the people on it.
 struct ServerAdminView: View {
-    struct Settings: Decodable { var name: String; var registration: String; let registrationLocked: Bool }
-    struct Person: Decodable, Identifiable { let id: String; let email: String; let name: String; let color: String; let role: String }
-    struct Invite: Decodable, Identifiable { let id: String; let hint: String?; let code: String?; let expires: Double?; let uses: Int?; let maxUses: Int? }
+    typealias Settings = AdminSettings
+    typealias Person = ServerMember
+    typealias Invite = InviteCode
 
     let me: Profile
     @State private var settings: Settings?
@@ -242,23 +242,23 @@ struct ServerAdminView: View {
     private func load() async {
         guard let client else { return }
         do {
-            settings = try await client.get("/v1/admin/settings")
-            people = try await client.get("/v1/admin/users")
-            invites = try await client.get("/v1/admin/invites")
+            settings = try await client.adminSettings()
+            people = try await client.members()
+            invites = try await client.inviteCodes()
         } catch { model.report(error) }
     }
 
     private func update(_ change: [String: Any]) {
         guard let client else { return }
-        Task { do { settings = try await client.send("PATCH", "/v1/admin/settings", json: change) } catch { model.report(error); await load() } }
+        Task { do { settings = try await client.updateAdminSettings(change) } catch { model.report(error); await load() } }
     }
 
     private func createInvite() {
         guard let client else { return }
         Task {
             do {
-                newCode = try await client.send("POST", "/v1/admin/invites", json: ["maxUses": 1, "days": 7])
-                invites = try await client.get("/v1/admin/invites")
+                newCode = try await client.createInviteCode()
+                invites = try await client.inviteCodes()
             } catch { model.report(error) }
         }
     }
@@ -266,17 +266,17 @@ struct ServerAdminView: View {
     private func revoke(_ invite: Invite) {
         guard let client else { return }
         invites.removeAll { $0.id == invite.id }
-        Task { do { try await client.perform("DELETE", "/v1/admin/invites/\(invite.id)") } catch { model.report(error); await load() } }
+        Task { do { try await client.revokeInviteCode(id: invite.id) } catch { model.report(error); await load() } }
     }
 
     private func setRole(_ person: Person, _ role: String) {
         guard let client else { return }
-        Task { do { people = try await client.send("PATCH", "/v1/admin/users/\(person.id)", json: ["role": role]) } catch { model.report(error) } }
+        Task { do { people = try await client.setMemberRole(role, id: person.id) } catch { model.report(error) } }
     }
 
     private func remove(_ person: Person) {
         guard let client else { return }
         people.removeAll { $0.id == person.id }
-        Task { do { try await client.perform("DELETE", "/v1/admin/users/\(person.id)") } catch { model.report(error); await load() } }
+        Task { do { try await client.removeMember(id: person.id) } catch { model.report(error); await load() } }
     }
 }

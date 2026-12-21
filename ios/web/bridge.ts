@@ -1,9 +1,12 @@
-import { takeClipTime } from "../../ui/clip-time.ts";
 /**
  * The page's side of the bridge to the iOS app. Messages go up through WKScriptMessageHandler ("bookmarkio"); the app
  * calls down through window.bookmarkio. Requests need nothing special: the page is served from the app's own scheme,
  * which forwards /api, /media and /plugins.css to your server with the signed-in session, so the token never reaches JS.
  */
+// Straight from its own file, not ui/embed.ts: this module runs before the rest of ui/ loads (see route below), and
+// clip-time.ts imports nothing.
+import { takeClipTime } from "../../ui/clip-time.ts";
+
 export type Message =
   | { type: "ready" }
   | { type: "open-page"; id: string | null }

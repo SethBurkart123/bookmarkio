@@ -34,12 +34,12 @@ struct PagesList: View {
             if folder == nil, !store.shared.isEmpty {
                 Section("Shared with You") {
                     ForEach(store.shared) { shared in
-                        NavigationLink(value: Route.page(id: shared.id, title: shared.title)) {
+                        NavigationLink(value: Route.page(id: shared.address.route, title: shared.page.title)) {
                             HStack(spacing: 12) {
-                                PersonAvatar(name: shared.owner.name, color: shared.owner.color, size: 28)
+                                PersonAvatar(name: shared.ownerEmail, color: "", size: 28)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(shared.title.isEmpty ? "Untitled" : shared.title).bookmarkioFont(.body, weight: .medium).lineLimit(2)
-                                    Text("\(shared.owner.name) · \(shared.role == "edit" ? "Can edit" : shared.role == "comment" ? "Can comment" : "Can view")")
+                                    Text(shared.page.displayTitle).bookmarkioFont(.body, weight: .medium).lineLimit(2)
+                                    Text("\(shared.ownerEmail) · \(shared.role.label)")
                                         .bookmarkioFont(.footnote).foregroundStyle(.secondary)
                                 }
                             }

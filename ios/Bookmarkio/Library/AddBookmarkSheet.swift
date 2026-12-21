@@ -70,7 +70,7 @@ struct AddBookmarkSheet: View {
         Task { [body] in
             defer { saving = false }
             do {
-                let _: Bookmark = try await client.send("POST", "/api/bookmarks", json: body)
+                try await client.addBookmark(body)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 model.libraryVersion += 1
                 await model.loadFacets()

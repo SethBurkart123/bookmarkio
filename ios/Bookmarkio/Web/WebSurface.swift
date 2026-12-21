@@ -80,7 +80,10 @@ struct WebSurface: UIViewRepresentable {
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.scrollView.keyboardDismissMode = .interactive
         web.allowsLinkPreview = false
+        #if DEBUG
+        // Safari's Web Inspector reaches the page in development builds only.
         web.isInspectable = true
+        #endif
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         context.coordinator.onMessage = onMessage

@@ -1,15 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { Bookmark, RenderedBookmark } from "../../../src/contracts.ts";
-import { api } from "../../../ui/api.ts";
-import { Transcript } from "../../../ui/clip.tsx";
-import { Backlinks } from "../../../ui/notes/backlinks.tsx";
-import { Note } from "../../../ui/notes/note.tsx";
-import { flush } from "../../../ui/notes/save.ts";
-import { Players } from "../../../ui/player.tsx";
-import { PluginView } from "../../../ui/plugin-view.tsx";
-import { Reader } from "../../../ui/reader.tsx";
-import { Spinner } from "@/components/ui/spinner";
 import { exposed, post } from "../bridge.ts";
+import type { Bookmark, RenderedBookmark } from "../../../ui/embed.ts";
+import { Backlinks, Note, Players, PluginView, Reader, Spinner, Transcript, api, flush } from "../../../ui/embed.ts";
 
 /**
  * An opened bookmark: the post or its archived article as the desktop draws it, its transcript and players, then the

@@ -90,7 +90,7 @@ struct BookmarkDetailView: View {
 
     private func loadIfNeeded() async {
         guard bookmark == nil, let client else { return }
-        do { bookmark = try await client.get("/api/bookmarks/" + BookmarkActions.escape(id), query: [.init(name: "view", value: "card")]) } catch { model.report(error) }
+        do { bookmark = try await client.bookmark(id: id) } catch { model.report(error) }
     }
 
     private func toggleArchive() {
