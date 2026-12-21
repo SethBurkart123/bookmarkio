@@ -57,18 +57,18 @@ struct WebSurface: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let (web, handler) = Self.takeSpare(client) ?? Self.newWebView(client)
+        let spare = Self.takeSpare(client)
+        let (web, handler, messages) = spare ?? Self.newWebView(client)
         if let client {
             context.coordinator.relay = WebSocketRelay(client: client)
             DispatchQueue.main.async { Self.prepare(client) } // the next post or page's, once this one has started
         }
         context.coordinator.handler = handler
-        let contents = web.configuration.userContentController
-        contents.add(WeakMessageHandler(context.coordinator), name: "bookmarkio")
+        messages.target = context.coordinator
         // Posts and pages follow the reader's text size, as the native lists do.
         let scale = Self.textScale(dynamicTypeSize)
         context.coordinator.textScale = scale
-        contents.addUserScript(WKUserScript(source: Self.textScaleScript(scale), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        web.configuration.userContentController.addUserScript(WKUserScript(source: Self.textScaleScript(scale), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         context.coordinator.onMessage = onMessage
@@ -78,12 +78,21 @@ struct WebSurface: UIViewRepresentable {
         let encoded = route.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? route
         let address = URL(string: "\(AppSchemeHandler.scheme)://app/index.html#/\(encoded)")!
         context.coordinator.address = address
-        web.load(URLRequest(url: address))
+        guard spare != nil else {
+            web.load(URLRequest(url: address))
+            return web
+        }
+        // The spare's code is already loaded and waiting for a route; one still loading starts over with this one.
+        let show = Self.textScaleScript(scale) + "; if (!window.bookmarkio?.show) return false; window.bookmarkio.show(route); return true"
+        web.callAsyncJavaScript(show, arguments: ["route": route], in: nil, in: .page) { result in
+            if case .success(let shown as Bool) = result, shown { return }
+            web.load(URLRequest(url: address))
+        }
         return web
     }
 
-    /// A web view with the account's storage and the app's scheme, not yet showing anything.
-    private static func newWebView(_ client: BookmarkioClient?) -> (WKWebView, AppSchemeHandler?) {
+    /// A web view with the account's storage, the app's scheme and the page's message channel, not yet showing anything.
+    private static func newWebView(_ client: BookmarkioClient?) -> (WKWebView, AppSchemeHandler?, WeakMessageHandler) {
         let config = WKWebViewConfiguration()
         var handler: AppSchemeHandler?
         if let client {
@@ -96,6 +105,9 @@ struct WebSurface: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.dataDetectorTypes = []
+        // Added before any load: the page looks for it once, as it starts.
+        let messages = WeakMessageHandler()
+        config.userContentController.add(messages, name: "bookmarkio")
         let web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
         web.backgroundColor = .systemBackground
@@ -107,25 +119,25 @@ struct WebSurface: UIViewRepresentable {
         // Safari's Web Inspector reaches the page in development builds only.
         web.isInspectable = true
         #endif
-        return (web, handler)
+        return (web, handler, messages)
     }
 
-    /// WebKit starts a web process for every web view, and a post or page waited seconds for it before loading. One
-    /// is started ahead of time for the signed-in account; each post or page takes it and leaves the next one starting.
-    private static var spare: (web: WKWebView, handler: AppSchemeHandler?, client: BookmarkioClient)?
+    /// WebKit takes seconds to start a web process and parse the app's code. One web view is started ahead of time for
+    /// the signed-in account, its code loaded and waiting; each post or page takes it and leaves the next one starting.
+    private static var spare: (web: WKWebView, handler: AppSchemeHandler?, messages: WeakMessageHandler, client: BookmarkioClient)?
 
     static func prepare(_ client: BookmarkioClient) {
         guard spare?.client !== client else { return }
         spare?.handler?.close()
-        let (web, handler) = newWebView(client)
-        web.loadHTMLString("", baseURL: nil) // the process finishes starting only on its first load
-        spare = (web, handler, client)
+        let (web, handler, messages) = newWebView(client)
+        web.load(URLRequest(url: URL(string: "\(AppSchemeHandler.scheme)://app/index.html")!))
+        spare = (web, handler, messages, client)
     }
 
-    private static func takeSpare(_ client: BookmarkioClient?) -> (WKWebView, AppSchemeHandler?)? {
+    private static func takeSpare(_ client: BookmarkioClient?) -> (WKWebView, AppSchemeHandler?, WeakMessageHandler)? {
         guard let spare, spare.client === client else { return nil }
         self.spare = nil
-        return (spare.web, spare.handler)
+        return (spare.web, spare.handler, spare.messages)
     }
 
     /// The same UUID every launch for one server and account.
@@ -215,7 +227,6 @@ final class WebSurfaceController {
 /// WKUserContentController holds its handlers strongly; this breaks the cycle through the coordinator.
 private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
     weak var target: WKScriptMessageHandler?
-    init(_ target: WKScriptMessageHandler) { self.target = target }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(controller, didReceive: message)
     }

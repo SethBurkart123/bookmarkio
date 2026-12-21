@@ -32,6 +32,7 @@ export function post(message: Message) {
 
 /** What the app may call on the page. Each surface fills in what it supports. */
 export const exposed: {
+  show?: (route: string) => void;
   flush?: () => Promise<unknown>;
   command?: (name: string) => boolean;
   socket?: (id: number, event: "open" | "message" | "close", detail: { binary?: boolean; data?: string; code?: number; reason?: string }) => void;

@@ -17,7 +17,7 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
 
     init(client: BookmarkioClient) {
         self.client = client
-        session = URLSession(configuration: client.session.configuration)
+        session = URLSession(configuration: client.session.configuration, delegate: nil, delegateQueue: .main)
         root = Bundle.main.resourceURL!.appending(path: "Web", directoryHint: .isDirectory)
     }
 
@@ -75,26 +75,20 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
 
         do {
             if request.httpMethod == "GET" {
-                // Reads stream on as they arrive: the event stream stays open and goes on line by line, and a saved
-                // video starts playing from its first chunk rather than after the whole range has downloaded.
-                let events = path == "/api/events"
-                if events { request.timeoutInterval = .infinity }
-                let (bytes, response) = try await session.bytes(for: request)
-                guard live(id) else { return }
-                start(task, response)
-                var chunk = Data()
-                chunk.reserveCapacity(Self.chunkSize)
-                for try await byte in bytes {
-                    chunk.append(byte)
-                    if events ? byte == 0x0A : chunk.count >= Self.chunkSize {
-                        guard live(id) else { return }
-                        task.didReceive(chunk)
-                        chunk.removeAll(keepingCapacity: true)
+                if path == "/api/events" { request.timeoutInterval = .infinity }
+                let download = session.dataTask(with: request)
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { (ended: CheckedContinuation<Void, Never>) in
+                        download.delegate = Pipe(
+                            response: { [weak self] in if self?.live(id) == true { self?.start(task, $0) } },
+                            data: { [weak self] in if self?.live(id) == true { task.didReceive($0) } },
+                            end: { [weak self] error in
+                                if self?.live(id) == true { if let error { task.didFailWithError(error) } else { task.didFinish() } }
+                                ended.resume()
+                            })
+                        download.resume()
                     }
-                }
-                guard live(id) else { return }
-                if !chunk.isEmpty { task.didReceive(chunk) }
-                task.didFinish()
+                } onCancel: { download.cancel() }
             } else {
                 let (data, response) = try await session.data(for: request)
                 guard live(id) else { return }
@@ -130,8 +124,6 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
         task.didFinish()
     }
 
-    private static let chunkSize = 256 * 1024
-
     private nonisolated static func read(_ stream: InputStream) -> Data {
         stream.open()
         defer { stream.close() }
@@ -143,6 +135,33 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
             data.append(buffer, count: n)
         }
         return data
+    }
+}
+
+/// Hands a response to WebKit piece by piece as it arrives: the event stream line by line, a video from its first
+/// bytes. Its session calls it on the main queue.
+private final class Pipe: NSObject, URLSessionDataDelegate {
+    let response: @MainActor (URLResponse) -> Void
+    let data: @MainActor (Data) -> Void
+    let end: @MainActor (Error?) -> Void
+
+    init(response: @escaping @MainActor (URLResponse) -> Void, data: @escaping @MainActor (Data) -> Void, end: @escaping @MainActor (Error?) -> Void) {
+        self.response = response
+        self.data = data
+        self.end = end
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        MainActor.assumeIsolated { self.response(response) }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        MainActor.assumeIsolated { self.data(data) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        MainActor.assumeIsolated { self.end(error) }
     }
 }
 
