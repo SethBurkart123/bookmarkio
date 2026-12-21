@@ -16,9 +16,10 @@ body {
   overscroll-behavior-y: none;
 }
 
-/* The page column on a phone: less air above the title, room for the formatting bar below. */
+/* The page column on a phone: less air above the title than desktop, room for the formatting bar below. */
 [data-surface="page"] .max-w-180 {
-  padding-top: 1rem;
+  /* Room above the title for "Add icon", which touch screens always show. */
+  padding-top: 3rem;
   padding-inline: max(1.25rem, env(safe-area-inset-left));
   padding-bottom: calc(6rem + env(safe-area-inset-bottom));
 }
