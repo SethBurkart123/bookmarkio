@@ -57,21 +57,42 @@ struct WebSurface: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
+        let (web, handler) = Self.takeSpare(client) ?? Self.newWebView(client)
         if let client {
-            // Each server and account keeps its own storage: the editor keeps unsaved drafts in localStorage under the
-            // email alone, and every web view has the same bookmarkio://app origin.
-            config.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.storeID(client))
-            let handler = AppSchemeHandler(client: client)
-            config.setURLSchemeHandler(handler, forURLScheme: AppSchemeHandler.scheme)
-            context.coordinator.handler = handler
             context.coordinator.relay = WebSocketRelay(client: client)
+            DispatchQueue.main.async { Self.prepare(client) } // the next post or page's, once this one has started
         }
-        config.userContentController.add(WeakMessageHandler(context.coordinator), name: "bookmarkio")
+        context.coordinator.handler = handler
+        let contents = web.configuration.userContentController
+        contents.add(WeakMessageHandler(context.coordinator), name: "bookmarkio")
         // Posts and pages follow the reader's text size, as the native lists do.
         let scale = Self.textScale(dynamicTypeSize)
         context.coordinator.textScale = scale
-        config.userContentController.addUserScript(WKUserScript(source: Self.textScaleScript(scale), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        contents.addUserScript(WKUserScript(source: Self.textScaleScript(scale), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
+        context.coordinator.onMessage = onMessage
+        context.coordinator.onClosed = onClosed
+        context.coordinator.relay?.web = web
+        controller?.web = web
+        let encoded = route.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? route
+        let address = URL(string: "\(AppSchemeHandler.scheme)://app/index.html#/\(encoded)")!
+        context.coordinator.address = address
+        web.load(URLRequest(url: address))
+        return web
+    }
+
+    /// A web view with the account's storage and the app's scheme, not yet showing anything.
+    private static func newWebView(_ client: BookmarkioClient?) -> (WKWebView, AppSchemeHandler?) {
+        let config = WKWebViewConfiguration()
+        var handler: AppSchemeHandler?
+        if let client {
+            // Each server and account keeps its own storage: the editor keeps unsaved drafts in localStorage under the
+            // email alone, and every web view has the same bookmarkio://app origin.
+            config.websiteDataStore = WKWebsiteDataStore(forIdentifier: storeID(client))
+            handler = AppSchemeHandler(client: client)
+            config.setURLSchemeHandler(handler, forURLScheme: AppSchemeHandler.scheme)
+        }
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.dataDetectorTypes = []
@@ -86,17 +107,25 @@ struct WebSurface: UIViewRepresentable {
         // Safari's Web Inspector reaches the page in development builds only.
         web.isInspectable = true
         #endif
-        web.navigationDelegate = context.coordinator
-        web.uiDelegate = context.coordinator
-        context.coordinator.onMessage = onMessage
-        context.coordinator.onClosed = onClosed
-        context.coordinator.relay?.web = web
-        controller?.web = web
-        let encoded = route.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? route
-        let address = URL(string: "\(AppSchemeHandler.scheme)://app/index.html#/\(encoded)")!
-        context.coordinator.address = address
-        web.load(URLRequest(url: address))
-        return web
+        return (web, handler)
+    }
+
+    /// WebKit starts a web process for every web view, and a post or page waited seconds for it before loading. One
+    /// is started ahead of time for the signed-in account; each post or page takes it and leaves the next one starting.
+    private static var spare: (web: WKWebView, handler: AppSchemeHandler?, client: BookmarkioClient)?
+
+    static func prepare(_ client: BookmarkioClient) {
+        guard spare?.client !== client else { return }
+        spare?.handler?.close()
+        let (web, handler) = newWebView(client)
+        web.loadHTMLString("", baseURL: nil) // the process finishes starting only on its first load
+        spare = (web, handler, client)
+    }
+
+    private static func takeSpare(_ client: BookmarkioClient?) -> (WKWebView, AppSchemeHandler?)? {
+        guard let spare, spare.client === client else { return nil }
+        self.spare = nil
+        return (spare.web, spare.handler)
     }
 
     /// The same UUID every launch for one server and account.

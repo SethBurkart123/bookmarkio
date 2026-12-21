@@ -69,7 +69,10 @@ struct MainTabs: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .environment(pages)
-        .task { await model.loadFacets() }
+        .task {
+            if let client { WebSurface.prepare(client) }
+            await model.loadFacets()
+        }
         // Coming back to the app shows what changed meanwhile: a link saved from the share sheet, an edit on desktop.
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { wasInBackground = true }
