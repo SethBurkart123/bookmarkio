@@ -157,7 +157,7 @@ describe("live documents", () => {
   test("a member edits the owner's page live; a viewer watches but cannot write", async () => {
     expect((await post("/v1/pages/page-1/members", { email: "grace@example.com", role: "edit" }, ada.token)).status).toBe(200);
     const a = client(ada.token, "page-1", "ada");
-    const g = client(grace.token, `${ada.user.id}/page-1`, "grace");
+    const g = client(grace.token, encodeURIComponent(`${ada.user.id}/page-1`), "grace"); // as the editor names it
     await Promise.all([synced(a.provider), synced(g.provider)]);
     paragraph(g.doc, "Grace was here");
     await until(() => a.text().includes("Grace was here"));
