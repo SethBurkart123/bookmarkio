@@ -3,6 +3,8 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { DeviceSync, probe, requestReset } from "./client";
 import { createHosting } from "./hosting";
+import { profile } from "../collab/desktop";
+import { store } from "../store";
 import type { SearchIndex } from "../contracts";
 
 export function deviceSyncRoutes(app: Hono, index: SearchIndex) {
@@ -11,6 +13,13 @@ export function deviceSyncRoutes(app: Hono, index: SearchIndex) {
     if (devices.state().remote === hosting.local()) void devices.sync().catch(() => {});
   });
   void hosting.resume();
+  app.get("/api/me", c => c.json(profile()));
+  app.patch("/api/me", async c => {
+    const patch = z.object({ name: z.string().trim().min(1).max(60).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() }).parse(await c.req.json());
+    if (devices.state().server?.live) await devices.updateMe(patch);
+    else store.setSetting("profile", { ...store.setting("profile", {}), ...patch });
+    return c.json(profile());
+  });
   app.get("/api/hosting", c => c.json(hosting.state()));
   app.put("/api/hosting", async c => {
     const input = z.discriminatedUnion("enabled", [
@@ -41,6 +50,7 @@ export function deviceSyncRoutes(app: Hono, index: SearchIndex) {
   });
   api.patch("/me", async c => c.json(await devices.updateMe(z.object({ name: z.string().min(1).max(60).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() }).parse(await c.req.json()))));
   api.get("/devices", async c => c.json(await devices.devices()));
+  api.get("/shared", async c => c.json(await devices.shared()));
   api.delete("/devices/:id", async c => { await devices.signOutDevice(c.req.param("id")); return c.json({}); });
   api.get("/people", async c => c.json(await devices.people()));
   api.patch("/people/:id", async c => { await devices.setRole(c.req.param("id"), z.object({ role: z.enum(["admin", "member"]) }).parse(await c.req.json()).role); return c.json({}); });

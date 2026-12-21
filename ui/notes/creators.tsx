@@ -1,3 +1,4 @@
+import { creatorMention as creatorNode } from "../../src/collab/schema.ts";
 import { Node } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { UserIcon } from "lucide-react";
@@ -32,31 +33,8 @@ function decode(s: string) {
   }
 }
 
-/** Inline atom chip for a creator; attrs { plugin: string; author: string }; markdown `[[creator:<plugin>:<author>]]`. */
-export const creatorMention = Node.create({
-  name: "creatorMention",
-  group: "inline",
-  inline: true,
-  atom: true,
-  addAttributes: () => ({
-    plugin: { default: "", parseHTML: (el) => el.getAttribute("data-plugin"), renderHTML: (a) => ({ "data-plugin": a.plugin }) },
-    author: { default: "", parseHTML: (el) => el.getAttribute("data-author"), renderHTML: (a) => ({ "data-author": a.author }) },
-  }),
-  parseHTML: () => [{ tag: "span[data-creator]" }],
-  renderHTML: ({ HTMLAttributes }) => ["span", { ...HTMLAttributes, "data-creator": "" }],
-  addNodeView: () => ReactNodeViewRenderer(Creator),
-  markdownTokenizer: {
-    name: "creatorMention",
-    level: "inline",
-    start: (src: string) => src.indexOf("[[creator:"),
-    tokenize: (src: string) => {
-      const m = /^\[\[creator:([^:\]\s]+):([^\]\s]+)\]\]/.exec(src);
-      return m ? { type: "creatorMention", raw: m[0], plugin: m[1], author: m[2] } : undefined;
-    },
-  },
-  parseMarkdown: (token) => ({ type: "creatorMention", attrs: { plugin: token.plugin, author: decode(token.author) } }),
-  renderMarkdown: (node) => `[[creator:${node.attrs?.plugin}:${encode(node.attrs?.author ?? "")}]]`,
-});
+/** Inline atom chip for a creator (schema in src/collab/schema.ts); attrs { plugin: string; author: string }. */
+export const creatorMention = creatorNode.extend({ addNodeView: () => ReactNodeViewRenderer(Creator) });
 
 /** Rows for the "@" menu, group "Creators": up to 4 creators matching the query, [] when the query is empty. Picking one inserts the chip and a space. */
 export async function creatorItems(query: string): Promise<MenuItem[]> {

@@ -1,5 +1,6 @@
 import { autoUpdate, computePosition, flip, shift } from "@floating-ui/dom";
-import { Node, type Extensions, type Range, type Editor as Tiptap } from "@tiptap/core";
+import type { Extensions, Range, Editor as Tiptap } from "@tiptap/core";
+import { bookmarkEmbed, bookmarkMention, pageLink, pageMention, referenceNode } from "../../src/collab/schema.ts";
 import { NodeSelection } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { BookmarkXIcon } from "lucide-react";
@@ -417,50 +418,18 @@ function PageMention({ node }: ReactNodeViewProps) {
 }
 
 const encode =(id: string) => id.replace(/[\s\]%|]/g, encodeURIComponent);
-function decode(id: string) {
-  try {
-    return decodeURIComponent(id);
-  } catch {
-    return id;
-  }
-}
-
-/** A node written in markdown as `${syntax}<id>]]`, `${syntax}<id>|compact]]` for a compact view, or `${syntax}<id>|480]]` for a width; a block one only when it stands alone on its line. */
-function reference(name: string, syntax: string, block: boolean, view: FC<ReactNodeViewProps>, open: (id: string) => void) {
-  const attr = `data-${name.toLowerCase()}`;
-  const tag = block ? "div" : "span";
-  const escaped = syntax.replace(/[![\]]/g, "\\$&");
-  const pattern = new RegExp(`^${escaped}([^\\]\\s|]+)(?:\\|(compact|\\d+))?\\]\\]${block ? "[^\\S\\n]*(?:\\n+|$)" : ""}`);
-  const start = block ? new RegExp(`^${escaped}`, "m") : undefined;
-  return Node.create({
-    name,
-    group: block ? "block" : "inline",
-    inline: !block,
-    atom: true,
-    draggable: block,
-    addAttributes: () => ({ id: { default: "", parseHTML: (el) => el.getAttribute(attr), renderHTML: (a) => ({ [attr]: a.id }) } }),
-    parseHTML: () => [{ tag: `${tag}[${attr}]` }],
-    renderHTML: ({ HTMLAttributes }) => [tag, HTMLAttributes],
+/** A reference node from the shared schema, shown by view; Enter on a selected one opens it. */
+function reference(node: ReturnType<typeof referenceNode>, view: FC<ReactNodeViewProps>, open: (id: string) => void) {
+  return node.extend({
     addNodeView: () => ReactNodeViewRenderer(view),
     addKeyboardShortcuts: () => ({
       Enter: ({ editor }) => {
         const { selection } = editor.state;
-        if (!(selection instanceof NodeSelection) || selection.node.type.name !== name) return false;
+        if (!(selection instanceof NodeSelection) || selection.node.type.name !== node.name) return false;
         open(selection.node.attrs.id);
         return true;
       },
     }),
-    markdownTokenizer: {
-      name,
-      level: block ? "block" : "inline",
-      start: (src: string) => (start ? src.search(start) : src.indexOf(syntax)),
-      tokenize: (src: string) => {
-        const m = pattern.exec(src);
-        return m ? { type: name, raw: m[0], id: m[1], suffix: m[2] } : undefined;
-      },
-    },
-    parseMarkdown: (token) => ({ type: name, attrs: { id: decode(token.id), view: token.suffix === "compact" ? "compact" : undefined, width: Number(token.suffix) || null } }),
-    renderMarkdown: (node) => `${syntax}${encode(node.attrs?.id ?? "")}${node.attrs?.view === "compact" ? "|compact" : node.attrs?.width ? `|${node.attrs.width}` : ""}]]`,
   });
 }
 
@@ -526,18 +495,10 @@ const bookmarkMenu = menu({
 });
 
 export const references: Extensions = [
-  reference("bookmarkMention", "[[bookmark:", false, Mention, openPost),
-  reference("bookmarkEmbed", "![[bookmark:", true, Embed, openPost).extend({
-    addAttributes() {
-      return {
-        ...this.parent?.(),
-        view: { default: "card", parseHTML: (el) => el.getAttribute("data-view") ?? "card", renderHTML: (a) => ({ "data-view": a.view }) },
-        width: { default: null, parseHTML: (el) => Number(el.getAttribute("data-width")) || null, renderHTML: (a) => (a.width ? { "data-width": a.width } : {}) },
-      };
-    },
-  }),
-  reference("pageLink", "[[page:", true, PageLink, openPage),
-  reference("pageMention", "[[page:", false, PageMention, openPage),
+  reference(bookmarkMention, Mention, openPost),
+  reference(bookmarkEmbed, Embed, openPost),
+  reference(pageLink, PageLink, openPage),
+  reference(pageMention, PageMention, openPage),
   creatorMention,
   bookmarkMenu,
   switchDisplay,

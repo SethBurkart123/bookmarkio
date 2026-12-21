@@ -15,6 +15,9 @@ const FROM_MARKDOWN = "markdown";
 export const RELOAD = 4409; // the editor must start over from the room's document
 
 export type Remote = { url: string; token: string; binding: string };
+/** A page in someone else's library that they shared: `<ownerUserId>/<pageId>`. It lives on the server; this app caches it. */
+export const isShared = (page: string) => page.includes("/");
+const address = (page: string) => page.split("/").map(encodeURIComponent).join("/");
 export type LocalSocket = ServerWebSocket<{ page: string; peer?: Peer & { socket?: LocalSocket } }>;
 type Upstream = { peer: Peer; socket?: WebSocket; retry?: Timer; attempts: number; closed: boolean; synced?: boolean };
 type Open = { page: string; room: Room; idle?: Timer; markdown?: Timer; upstream?: Upstream };
@@ -42,7 +45,7 @@ export function localCollab(
   };
 
   async function request(remote: Remote, page: string, body: unknown) {
-    const res = await fetch(`${remote.url}/v1/docs/${encodeURIComponent(page)}/sync`, {
+    const res = await fetch(`${remote.url}/v1/docs/${address(page)}/sync`, {
       method: "POST",
       headers: { authorization: "Bearer " + remote.token, "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -57,7 +60,7 @@ export function localCollab(
   async function load(page: string): Promise<Y.Doc | undefined> {
     const stored = store.load(page);
     if (stored) return stored;
-    const markdown = deps.pageMarkdown(page);
+    const markdown = isShared(page) ? "" : deps.pageMarkdown(page);
     if (markdown === undefined) return;
     const remote = deps.remote();
     if (remote) {
@@ -72,6 +75,7 @@ export function localCollab(
         return doc;
       } catch {} // offline or slow: make it here
     }
+    if (isShared(page)) return; // someone else's page opens from the server the first time
     if (store.has(page)) return store.load(page);
     const doc = new Y.Doc({ gc: true });
     const seed = seedUpdate(page, markdown);
@@ -126,6 +130,7 @@ export function localCollab(
   function writeMarkdown(entry: Open) {
     clearTimeout(entry.markdown);
     entry.markdown = undefined;
+    if (isShared(entry.page)) return; // someone else's page: their library keeps its text
     const markdown = docMarkdown(entry.room.doc);
     if (markdown !== deps.pageMarkdown(entry.page)) deps.writeMarkdown(entry.page, markdown);
   }
@@ -156,7 +161,7 @@ export function localCollab(
         return;
       }
       if (up.closed || rooms.get(entry.page) !== entry) return;
-      const socket = new WebSocket(`${remote.url.replace(/^http/, "ws")}/v1/collab/${encodeURIComponent(entry.page)}`, {
+      const socket = new WebSocket(`${remote.url.replace(/^http/, "ws")}/v1/collab/${address(entry.page)}`, {
         headers: { authorization: "Bearer " + remote.token },
       } as unknown as string[]);
       socket.binaryType = "arraybuffer";
