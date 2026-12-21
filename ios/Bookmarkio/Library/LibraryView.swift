@@ -187,7 +187,13 @@ struct BookmarkList: View {
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         Task {
-            do { try await BookmarkActions.setArchived(archived, bookmark, client: client) } catch { model.report(error) }
+            do {
+                try await BookmarkActions.setArchived(archived, bookmark, client: client)
+            } catch {
+                model.report(error)
+                // The server didn't move it: show the list as the server has it.
+                try? await feed.reload(query, client: client)
+            }
         }
     }
 }

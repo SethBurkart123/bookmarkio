@@ -5,6 +5,7 @@ import { post, route } from "./bridge.ts";
 import { PageSurface } from "./surfaces/page.tsx";
 import { PostSurface } from "./surfaces/post.tsx";
 import { Held } from "../../ui/notes/held.tsx";
+import { MediaViewer } from "../../ui/media.tsx";
 import { ToastProvider } from "@/components/ui/toast";
 import { FluidProvider } from "@/lib/fluid-provider";
 
@@ -28,6 +29,8 @@ createRoot(document.getElementById("root")!).render(
     <FluidProvider>
       <ToastProvider>
         <Surface />
+        {/* Tapping a photo in a post opens it full size, as on desktop. */}
+        <MediaViewer />
         {/* An edit the server couldn't take (changed or deleted elsewhere) waits here to be kept, copied or discarded. */}
         <Held />
       </ToastProvider>

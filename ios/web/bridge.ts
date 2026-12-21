@@ -199,7 +199,8 @@ addEventListener("unhandledrejection", ({ reason }: PromiseRejectionEvent) => {
   post({ type: "error", message: reason instanceof Error ? reason.message : String(reason), unreachable });
 });
 
-// Links leave the page: the app opens them in Safari's sheet, or as a page or post when they are Bookmarkio's own.
+// Links leave the page: the app opens them in Safari's sheet. This listens in the bubble phase, after React's own
+// handlers at the root, so a link the post handles itself (a video poster that plays in place) never opens Safari.
 addEventListener(
   "click",
   (e) => {
@@ -211,7 +212,6 @@ addEventListener(
     e.preventDefault();
     post({ type: "open-url", url: url.href });
   },
-  true,
 );
 
 // The desktop's events for "show this page" and "open this post" become pushes in the app's navigation.
