@@ -37,6 +37,7 @@ function defaultBundledPaths(): string[] {
   return [
     join(import.meta.dir, "../../bin/yt-dlp"),
     join(dirname(process.execPath), "bin/yt-dlp"),
+    join(import.meta.dir, "../../desktop/server/bin/yt-dlp"),
   ];
 }
 

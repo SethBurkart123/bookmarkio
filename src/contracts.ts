@@ -86,6 +86,9 @@ export interface Identity {
 export interface Attachment {
   type: "image" | "video" | "audio" | "other";
   url: string;
+  copies?: Record<string, { path: string; bytes: number }>;
+  quality?: number; // selected video height in pixels
+  variants?: Record<number, string>; // direct video URLs by height
   path?: string; // relative to the media dir, once saved
   bytes?: number;
   width?: number;
@@ -406,8 +409,9 @@ export interface Access {
 export interface Media {
   /** Downloads the attachments the account's policy allows and stores their path/bytes on the bookmark. */
   save(bookmark: Bookmark): Promise<void>;
+  qualities(bookmark: Bookmark, index: number): Promise<number[]>;
   /** Downloads one attachment whatever the policy says, its size limit too (the user asked to play it), and returns it with its path. Throws when it fails. */
-  saveOne(bookmark: Bookmark, index: number): Promise<Attachment>;
+  saveOne(bookmark: Bookmark, index: number, height?: number): Promise<Attachment>;
   /** Bytes on disk per account id. */
   usage(): Promise<Record<string, number>>;
   /** Deletes saved media for one account, or all of it. */
@@ -657,8 +661,9 @@ export interface Api {
   "POST /api/bookmarks/:id/refresh": { in: { replies?: boolean }; out: RenderedBookmark };
   /** Appends a quote (and its video time) citing the post to its note, a page, or a new page. */
   "POST /api/bookmarks/:id/clips": { in: { text: string; seconds?: number; destination: { kind: "bookmark" } | { kind: "page"; id: string } | { kind: "new"; title: string } }; out: { bookmark: Bookmark } | { page: Page } };
+  "GET /api/bookmarks/:id/media/qualities": { query: { index: number }; out: number[] };
   /** Saves one attachment now, whatever the media switches say (play on demand); 502 { error } when it cannot be loaded. */
-  "POST /api/bookmarks/:id/media": { in: { index: number }; out: Attachment };
+  "POST /api/bookmarks/:id/media": { in: { index: number; height?: number }; out: Attachment };
   /** Multipart, one `file` field per file (at most 200 MB each): each becomes a bookmark of the files plugin in Added; the same bytes return the stored one. */
   "POST /api/files": { out: Bookmark[] };
   "GET /api/facets": { out: Facets };

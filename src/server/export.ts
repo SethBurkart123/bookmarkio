@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import type { Page } from "../contracts";
+import { mediaPaths } from "../media";
 import { paths } from "../paths";
 import { db, store } from "../store";
 
@@ -30,7 +31,7 @@ export async function exportLibrary() {
     for (const page of library.pages) {
       if (page.kind !== "folder") await writeFile(join(root, "notes", encodeURIComponent(page.id) + ".md"), page.markdown);
     }
-    const files = new Set(library.bookmarks.flatMap(b => b.attachments.flatMap(a => a.path ? [a.path] : [])));
+    const files = new Set(library.bookmarks.flatMap(mediaPaths));
     for (const file of files) {
       const source = resolve(paths.media, file);
       if (!source.startsWith(resolve(paths.media) + sep) || file.split(/[\\/]/).includes("..")) throw new Error("Invalid saved media path");

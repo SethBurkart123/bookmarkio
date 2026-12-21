@@ -224,8 +224,13 @@ function post(tweet: Raw, attachments: Attachment[]): Post {
     const photo = m.type === "photo";
     const info = m.video_info;
     const mp4 = info?.variants?.filter((v: Raw) => v.content_type === "video/mp4")
-      .sort((a: Raw, b: Raw) => (b.bitrate ?? 0) - (a.bitrate ?? 0))[0];
-    const src = URL.parse((photo ? m.media_url_https : mp4?.url ?? url) ?? "");
+      .sort((a: Raw, b: Raw) => (b.bitrate ?? 0) - (a.bitrate ?? 0)) ?? [];
+    const variants: Record<number, string> = {};
+    for (const v of mp4) {
+      const height = v.url?.match(/\/\d+x(\d+)\//)?.[1];
+      if (height) variants[Number(height)] ??= v.url;
+    }
+    const src = URL.parse((photo ? m.media_url_https : mp4[0]?.url ?? url) ?? "");
     if (!src || !/^https?:$/.test(src.protocol)) continue;
     if (photo) src.searchParams.set("name", "orig");
     const width = m.original_info?.width;
@@ -246,6 +251,7 @@ function post(tweet: Raw, attachments: Attachment[]): Post {
     attachments.push({
       type: photo ? "image" : "video",
       url: src.href,
+      ...(Object.keys(variants).length > 1 && { variants }),
       width,
       height,
       alt,

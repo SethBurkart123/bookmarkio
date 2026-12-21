@@ -378,7 +378,8 @@
   grid-row: span 2;
 }
 
-.plugin-body .media > .bmk-media-cell {
+.plugin-body .media > .bmk-media-cell,
+.plugin-body .media > .bmk-quality-host > .bmk-media-cell {
   height: 100%;
   min-height: 0;
   border-radius: 0;
@@ -427,6 +428,34 @@
 
 .plugin-body .bmk-video:empty {
   aspect-ratio: 16 / 9;
+}
+
+/* A video's download-quality menu, over its top corner (beside the poster it would otherwise sit inside). */
+.plugin-body .bmk-quality-host {
+  position: relative;
+  display: grid;
+  min-height: 0;
+}
+
+.plugin-body .bmk-quality {
+  position: absolute;
+  inset: 8px 8px auto auto;
+  z-index: 1;
+  display: grid;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 6px;
+  place-items: center;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.plugin-body .bmk-quality svg {
+  width: 14px;
+  height: 14px;
 }
 
 /* Play badge and duration/status badge laid over a poster. */

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readdir, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_MEDIA_POLICY, type Attachment, type Bookmark, type Media } from "../contracts";
 import { fetchPublic } from "../outbound";
@@ -36,9 +36,21 @@ function extension(url: string, contentType: string): string {
   return ext.toLowerCase();
 }
 
-/** Downloads one attachment into dir and returns its file name. Throws when it fails or is too big. */
-async function download(a: Attachment, dir: string, maxBytes: number): Promise<string> {
-  const res = await fetchPublic(a.url);
+// Reddit stores one DASH rendition as the fallback URL. Its sibling manifest lists every height and the audio track.
+function videoSource(url: string) {
+  return url.replace(/^(https:\/\/v\.redd\.it\/[a-z0-9]+\/)DASH_.+$/i, "$1DASHPlaylist.mpd");
+}
+
+function stream(url: string, type: string) {
+  return /^(text\/html|application\/(?:dash\+xml|(?:vnd\.apple\.|x-)?mpegurl))/i.test(type) || /\.(m3u8|mpd)$/i.test(new URL(url).pathname);
+}
+
+async function download(a: Attachment, owner: string, maxBytes: number, height?: number): Promise<Attachment> {
+  const dir = accountDir(owner);
+  const variant = height ? a.variants?.[height] : undefined;
+  if (height && (a.type !== "video" || (a.variants && !variant))) throw new Error("Unavailable resolution");
+  const url = variant ?? (a.type === "video" ? videoSource(a.url) : a.url);
+  const res = await fetchPublic(url);
   if (!res.ok || !res.body) {
     await res.body?.cancel();
     throw new Error(`HTTP ${res.status}`);
@@ -48,12 +60,17 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
     throw new Error("over the size limit");
   }
   const contentType = res.headers.get("content-type") ?? "";
-  const name = createHash("sha1").update(a.url).digest("hex");
+  const name = createHash("sha1").update(height ? JSON.stringify([url, height]) : url).digest("hex");
   await mkdir(dir, { recursive: true });
 
-  if (a.type === "video" && (contentType.startsWith("text/html") || /\.(m3u8|mpd)$/i.test(new URL(a.url).pathname))) {
+  if (a.type === "video" && stream(url, contentType)) {
     await res.body.cancel();
-    return ytdlp(a.url, dir, name, maxBytes);
+    const { file, quality } = await ytdlp(url, dir, name, maxBytes, height);
+    return { ...a, quality, path: `${owner}/${file}`, bytes: Bun.file(join(dir, file)).size };
+  }
+  if (height && !variant) {
+    await res.body.cancel();
+    throw new Error("This file has no alternate resolutions");
   }
 
   // A page or script under an image name stays out; /media/* serves only passive types inline anyway.
@@ -61,7 +78,7 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
     await res.body.cancel();
     throw new Error(`refused ${contentType}`);
   }
-  const file = `${name}.${extension(a.url, contentType)}`;
+  const file = `${name}.${extension(url, contentType)}`;
   // Another bookmark may already own this file, so a failed download must never touch it.
   const part = join(dir, `${file}.${crypto.randomUUID()}.part`);
   const writer = Bun.file(part).writer();
@@ -74,7 +91,8 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
     }
     await writer.end();
     await rename(part, join(dir, file));
-    return file;
+    const quality = height ?? Number(Object.entries(a.variants ?? {}).find(([, src]) => src === url)?.[0]);
+    return { ...a, path: `${owner}/${file}`, bytes, quality: quality || undefined };
   } catch (err) {
     await writer.end();
     await rm(part, { force: true });
@@ -82,21 +100,47 @@ async function download(a: Attachment, dir: string, maxBytes: number): Promise<s
   }
 }
 
-/** A watch page or streaming manifest: let bundled/OTA yt-dlp find the file. At most 720p, H.264 mp4 first, which every WebView plays. */
-async function ytdlp(url: string, dir: string, name: string, maxBytes: number): Promise<string> {
+async function runYtdlp(url: string, ...args: string[]) {
   const { path: bin } = resolveYtdlp();
   if (!bin) throw new Error("video download requires yt-dlp");
-  const proc = Bun.spawn(
-    [bin, ...YTDLP_SAFE_FLAGS, "--no-playlist", "--max-filesize", String(maxBytes), "-S", "res:720,vcodec:h264,ext:mp4:m4a", "--print", "after_move:filename", "-o", `${name}.%(ext)s`, "-P", dir, "--", url],
-    { stdout: "pipe", stderr: "pipe" },
-  );
+  const proc = Bun.spawn([bin, ...YTDLP_SAFE_FLAGS, "--no-playlist", ...args, "--", url], { stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-  const printed = out.trim().split(/[/\\]/).pop() ?? "";
-  const downloaded = (await proc.exited) === 0 && /^[0-9a-f]{40}\.[a-z0-9]+$/.test(printed);
-  const oversized = downloaded && Bun.file(join(dir, printed)).size > maxBytes;
-  if (downloaded && !oversized) return printed;
-  for (const leftover of new Bun.Glob(`${name}.*`).scanSync(dir)) await rm(join(dir, leftover), { force: true });
-  throw new Error(oversized ? "over the size limit" : (err.match(/ERROR: (.*)/)?.[1] ?? "yt-dlp saved nothing (too big or unsupported)"));
+  if (await proc.exited !== 0) throw new Error(err.match(/ERROR: (.*)/)?.[1] ?? "yt-dlp failed");
+  return out.trim();
+}
+
+async function qualities(a: Attachment): Promise<number[]> {
+  if (a.variants) return Object.keys(a.variants).map(Number).sort((a, b) => b - a);
+  const url = videoSource(a.url);
+  const res = await fetchPublic(url);
+  await res.body?.cancel();
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!stream(url, res.headers.get("content-type") ?? "")) return [];
+  const formats: { height?: number; vcodec?: string; acodec?: string; has_drm?: boolean }[] =
+    JSON.parse(await runYtdlp(url, "--skip-download", "--print", "%(formats.:.{height,vcodec,acodec,has_drm})j"));
+  const audio = formats.some(f => f.acodec && f.acodec !== "none" && !f.has_drm);
+  const merge = Bun.which("ffmpeg") && formats.some(f => f.vcodec === "none" && !f.has_drm);
+  const heights = new Set<number>();
+  for (const f of formats)
+    if (f.height && f.vcodec !== "none" && !f.has_drm && (!audio || merge || f.acodec !== "none")) heights.add(f.height);
+  return [...heights].sort((a, b) => b - a);
+}
+
+async function ytdlp(url: string, dir: string, name: string, maxBytes: number, height?: number) {
+  const exact = `[height=${height}]`;
+  const format = height ? ["-f", Bun.which("ffmpeg") ? `bv${exact}+ba/b${exact}/bv${exact}` : `b${exact}/bv${exact}`] : [];
+  const temp = await mkdtemp(join(dir, ".download-"));
+  try {
+    const out = await runYtdlp(url, ...format, "--max-filesize", String(maxBytes), "-S", "res:720,vcodec:h264,ext:mp4:m4a",
+      "--print", "after_move:%(height)s %(filename)s", "-o", `${name}.%(ext)s`, "-P", temp);
+    const printed = out.split(/[/\\]/).pop() ?? "";
+    if (!/^[0-9a-f]{40}\.[a-z0-9]+$/.test(printed)) throw new Error("yt-dlp saved nothing (too big or unsupported)");
+    if (Bun.file(join(temp, printed)).size > maxBytes) throw new Error("over the size limit");
+    await rename(join(temp, printed), join(dir, printed));
+    return { file: printed, quality: Number(out.split(" ")[0]) || height };
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 }
 
 /** Puts saved files on the stored bookmark. Re-reads it: sync may have updated it meanwhile, or its account may be gone. */
@@ -106,7 +150,18 @@ async function keep(id: string, saved: Map<string, Attachment>) {
     for (const a of saved.values()) await rm(join(paths.media, a.path!), { force: true });
     return;
   }
-  current.attachments = current.attachments.map((a) => (a.path ? a : (saved.get(a.url) ?? a)));
+  current.attachments = current.attachments.map(a => {
+    const next = saved.get(a.url);
+    if (!next || a.path === next.path) return a;
+    if (!a.path) return next;
+    if (a.type !== "video") return a;
+    next.copies = {
+      ...a.copies,
+      [a.quality ?? "auto"]: { path: a.path, bytes: a.bytes ?? 0 },
+      [next.quality ?? "auto"]: { path: next.path!, bytes: next.bytes! },
+    };
+    return next;
+  });
   store.saveBookmark(current);
 }
 
@@ -123,18 +178,22 @@ export async function keepUpload(file: Blob, name: string): Promise<{ sha: strin
   return { sha, path };
 }
 
+export function mediaPaths(b: Bookmark) {
+  return b.attachments.flatMap(a => a.copies ? Object.values(a.copies).map(c => c.path) : a.path ? [a.path] : []);
+}
+
 /** A retained post may still use its original account directory, even after that account is removed. */
 export async function removeOrphanMedia(account: string, removed: Bookmark[]) {
-  const retained = new Set(store.bookmarks().flatMap(b => b.attachments.map(a => a.path)));
+  const retained = new Set(store.bookmarks().flatMap(mediaPaths));
   for (const owner of new Set([account, ...removed.map(b => b.accountId)])) {
     if (owner === FILES) continue;
     const dir = accountDir(owner);
     if (![...retained].some(path => path?.startsWith(owner + "/")) && !store.account(owner)) {
       await rm(dir, { recursive: true, force: true });
     } else {
-      for (const b of removed) for (const a of b.attachments)
-        if (a.path?.startsWith(owner + "/") && !retained.has(a.path)) {
-          const name = a.path.slice(owner.length + 1);
+      for (const path of removed.flatMap(mediaPaths))
+        if (path.startsWith(owner + "/") && !retained.has(path)) {
+          const name = path.slice(owner.length + 1);
           if (name && name !== "." && name !== ".." && !/[/\\]/.test(name)) await rm(join(dir, name), { force: true });
         }
     }
@@ -149,7 +208,6 @@ export function createMedia(): Media {
       try {
         const policy = policyOf(bookmark);
         if (!policy.enabled) return;
-        const dir = accountDir(bookmark.accountId);
         const todo = bookmark.attachments.filter((a) => !a.path && policy[SWITCH[a.type]]);
 
         const saved = new Map<string, Attachment>();
@@ -157,8 +215,7 @@ export function createMedia(): Media {
           todo.map((a) =>
             limited(async () => {
               try {
-                const file = await download(a, dir, policy.maxMb * 1024 * 1024);
-                saved.set(a.url, { ...a, path: `${bookmark.accountId}/${file}`, bytes: Bun.file(join(dir, file)).size });
+                saved.set(a.url, await download(a, bookmark.accountId, policy.maxMb * 1024 * 1024));
               } catch (err) {
                 console.warn(`media: skipped ${a.url}: ${err instanceof Error ? err.message : err}`);
               }
@@ -171,12 +228,21 @@ export function createMedia(): Media {
       }
     },
 
-    async saveOne(bookmark: Bookmark, index: number) {
+    async qualities(bookmark, index) {
+      const a = bookmark.attachments[index];
+      if (a?.type !== "video" || bookmark.accountId === FILES) return [];
+      return limited(() => qualities(a));
+    },
+
+    async saveOne(bookmark, index, height) {
       const a = bookmark.attachments[index];
       if (!a) throw new Error("no such attachment");
-      if (a.path) return a;
-      const file = await limited(() => download(a, accountDir(bookmark.accountId), policyOf(bookmark).maxMb * 1024 * 1024));
-      const saved = { ...a, path: `${bookmark.accountId}/${file}`, bytes: Bun.file(join(accountDir(bookmark.accountId), file)).size };
+      if (a.path && (height === undefined || (a.quality ?? 0) === height)) return a;
+      const copy = a.copies?.[height || "auto"];
+      if (height === 0 && !copy) throw new Error("No default copy saved");
+      const saved = copy
+        ? { ...a, ...copy, quality: height || undefined }
+        : await limited(() => download(a, bookmark.accountId, policyOf(bookmark).maxMb * 1024 * 1024, height));
       await keep(bookmark.id, new Map([[a.url, saved]]));
       return saved;
     },
@@ -198,7 +264,7 @@ export function createMedia(): Media {
         if (dir !== FILES) await rm(accountDir(dir), { recursive: true, force: true });
       for (const b of store.bookmarks(accountId === undefined ? {} : { ownerId: accountId })) {
         if (b.accountId === FILES || !b.attachments.some((a) => a.path)) continue;
-        b.attachments = b.attachments.filter(a => a.url !== `/media/${a.path}`).map(({ path, bytes, ...a }) => a);
+        b.attachments = b.attachments.filter(a => a.url !== `/media/${a.path}`).map(({ path, bytes, quality, copies, ...a }) => a);
         store.saveBookmark(b);
       }
     },

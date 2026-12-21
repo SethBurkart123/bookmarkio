@@ -139,7 +139,7 @@ export function merge(stored: Bookmark, rawItem: Item, plugin?: Plugin<any>): Bo
   const attachments = incoming.map((a) => {
     const s = saved.get(key(a));
     saved.delete(key(a));
-    return s ? { ...a, path: s.path, bytes: s.bytes } : a;
+    return s ? { ...a, path: s.path, bytes: s.bytes, quality: s.quality, copies: s.copies } : a;
   });
   return {
     ...stored,

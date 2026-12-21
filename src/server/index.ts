@@ -639,10 +639,20 @@ export function serve(deps: Deps, port = PORT) {
     return c.json({ ...rendered, needsAuthenticatedPreview: unread || undefined, claims: claims.length > 1 ? claims.map(({ id, name, loginUrl, site }) => ({ id, name, loginUrl, site })) : undefined });
   });
 
+  app.get("/api/bookmarks/:id/media/qualities", async (c) => {
+    const index = parse(z.coerce.number().int().min(0), c.req.query("index"));
+    const b = bookmark(c.req.param("id"));
+    try {
+      return c.json(await deps.media.qualities(b, index));
+    } catch (err) {
+      throw new HTTPException(502, { message: message(err) });
+    }
+  });
+
   app.post("/api/bookmarks/:id/media", async (c) => {
     const id = c.req.param("id");
-    const { index } = await body(c, z.object({ index: z.number().int().min(0) }));
-    const one = () => deps.media.saveOne(bookmark(id), index);
+    const { index, height } = await body(c, z.object({ index: z.number().int().min(0), height: z.number().int().min(0).optional() }));
+    const one = () => deps.media.saveOne(bookmark(id), index, height);
     // A video URL can expire (X): read the post again once when the plugin can, then retry.
     const saved = await one().catch((first) =>
       refreshBookmark(deps, id).then(one).catch(() => {

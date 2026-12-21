@@ -1,9 +1,10 @@
-import { CheckIcon, CopyIcon } from "lucide-react";
-import { createContext, Fragment, useContext, useMemo, useRef, useState, type ComponentProps, type ElementType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefCallback } from "react";
+import { CheckIcon, CopyIcon, Settings2Icon } from "lucide-react";
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ElementType, type KeyboardEvent, type MouseEvent, type ReactNode, type RefCallback } from "react";
 import {
   ICONS,
   mediaSrc,
   type ActionItem,
+  type Attachment,
   type ChipItem,
   type FactItem,
   type IconName,
@@ -17,6 +18,8 @@ import {
 } from "../src/contracts.ts";
 import { api } from "./api.ts";
 import { SwapIcon } from "./controls.tsx";
+import { DropdownContent, DropdownMenu, DropdownTrigger } from "@/components/fluid/dropdown";
+import { MenuItem } from "@/components/fluid/menu-item";
 import { toastManager } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
@@ -29,7 +32,7 @@ import { cn } from "@/lib/utils";
 
 export type ViewMode = "card" | "detail";
 type Failure = { message: string; fix?: { label: string; run(): void } };
-type Download = { busy?: boolean; error?: string; path?: string };
+type Download = { busy?: boolean; error?: string; saved?: Attachment };
 type ActionError = Error & { status?: number };
 
 export type PluginViewProps = Omit<ComponentProps<"div">, "ref" | "children" | "dangerouslySetInnerHTML"> & {
@@ -53,7 +56,7 @@ type Context = {
   mode: ViewMode;
   playable: boolean;
   downloads: Record<number, Download>;
-  download(index: number): void;
+  download(index: number, height?: number): void;
   onAction?: PluginViewProps["onAction"];
   describe?: PluginViewProps["describeError"];
 };
@@ -122,12 +125,18 @@ export function PluginView({ bookmark, view = bookmark.view, html = "", mode, pl
   const items = downloads.id === bookmark.id ? downloads.items : {};
   const patch = (index: number, next: Download) => setDownloads((d) => ({ id: bookmark.id, items: { ...(d.id === bookmark.id ? d.items : {}), [index]: next } }));
 
-  const download = (index: number) => {
-    if (items[index]?.busy) return;
-    patch(index, { busy: true });
-    api("POST /api/bookmarks/:id/media", { id: bookmark.id, body: { index } }).then(
-      (a) => patch(index, { path: a.path }),
-      (e: Error) => patch(index, { error: e.message }),
+  // No height: the default save, failing on its poster. A chosen height keeps what plays now and fails in a toast.
+  const download = (index: number, height?: number) => {
+    const before = items[index];
+    if (before?.busy) return;
+    patch(index, { ...before, busy: true, error: undefined });
+    api("POST /api/bookmarks/:id/media", { id: bookmark.id, body: { index, height } }).then(
+      (saved) => patch(index, { saved }),
+      (e: Error) => {
+        if (height === undefined) return patch(index, { error: e.message });
+        patch(index, { ...before, busy: false });
+        toastManager.add({ type: "error", title: height ? `Couldn’t download ${height}p` : "Couldn’t switch to the saved copy", description: e.message });
+      },
     );
   };
 
@@ -313,13 +322,21 @@ function CopyButton({ value, label = "Copy", className, children }: { value: str
 }
 
 /** A video the page's player skin may take over (player.tsx adopts every `video[controls]` and moves it), so React must not manage its element. */
-function VideoSlot({ src, poster, width, height, loop, muted, autoPlay, className, style }: { src: string; poster?: string; width?: number; height?: number; loop?: boolean; muted?: boolean; autoPlay?: boolean; className?: string; style?: React.CSSProperties }) {
-  const markup = useMemo(
-    () =>
-      `<video src="${esc(src)}"${poster ? ` poster="${esc(poster)}"` : ""}${width ? ` width="${width}"` : ""}${height ? ` height="${height}"` : ""} controls playsinline preload="metadata"${loop ? " loop" : ""}${muted ? " muted" : ""}${autoPlay ? " autoplay" : ""}></video>`,
-    [src, poster, width, height, loop, muted, autoPlay],
-  );
-  return <div className={cn("bmk-video", className)} style={style} dangerouslySetInnerHTML={{ __html: markup }} />;
+function VideoSlot({ src, poster, width, height, loop, muted, autoPlay, renditions, className, style }: { src: string; poster?: string; width?: number; height?: number; loop?: boolean; muted?: boolean; autoPlay?: boolean; renditions?: Renditions; className?: string; style?: React.CSSProperties }) {
+  const slot = useRef<HTMLDivElement>(null);
+  const markup = useMemo(() => {
+    // A new source in a slot already playing (another quality) carries on from that one's time, playing or paused.
+    const was = slot.current?.querySelector("video");
+    const at = was?.currentTime ? `#t=${was.currentTime}` : "";
+    const play = was ? !was.paused : autoPlay;
+    return `<video src="${esc(src + at)}"${poster ? ` poster="${esc(poster)}"` : ""}${width ? ` width="${width}"` : ""}${height ? ` height="${height}"` : ""} controls playsinline preload="metadata"${loop ? " loop" : ""}${muted ? " muted" : ""}${play ? " autoplay" : ""}></video>`;
+  }, [src, poster, width, height, loop, muted, autoPlay]);
+  // On the element before the skin adopts it (a microtask later), so Video.js's quality feature finds them when it attaches.
+  useLayoutEffect(() => {
+    const video = slot.current?.querySelector("video");
+    if (video && renditions) Object.assign(video, { videoRenditions: renditions });
+  }, [markup, renditions]);
+  return <div ref={slot} className={cn("bmk-video", className)} style={style} dangerouslySetInnerHTML={{ __html: markup }} />;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -704,17 +721,22 @@ function MediaBlock({ block }: { block: Extract<SerializedBlock, { kind: "media"
 
 function MediaCell({ item }: { item: MediaItem }) {
   const ctx = useView();
-  const index = typeof item.playAttachment === "number" ? item.playAttachment : undefined;
+  // A saved video names no attachment to play, so find the one it plays; uploaded files have no other quality.
+  const saved = item.type === "video" && item.playAttachment === undefined && ctx.bookmark.plugin !== "files" ? ctx.bookmark.attachments.findIndex((a) => a.type === "video" && a.path && mediaSrc(a) === item.src) : -1;
+  const index = typeof item.playAttachment === "number" ? item.playAttachment : saved >= 0 ? saved : undefined;
   const dl = index === undefined ? undefined : ctx.downloads[index];
+  const attachment = dl?.saved ?? (index === undefined ? undefined : ctx.bookmark.attachments[index]);
+  const quality = ctx.playable && index !== undefined && attachment;
   if (item.type === "audio" && item.src) return <audio className="bmk-audio" src={item.src} controls preload="none" />;
 
   const portrait = item.portrait && "bmk-portrait";
   // A video with a file to play, or one just saved here: the player skin takes it over.
-  const file = dl?.path ? `/media/${dl.path}` : item.type === "video" && item.playAttachment === undefined ? item.src : undefined;
+  const file = dl?.saved?.path ? mediaSrc(dl.saved) : item.type === "video" && item.playAttachment === undefined ? item.src : undefined;
   if (file) {
+    const slot = { src: file, poster: item.poster ?? (item.type === "video" ? undefined : item.src), width: item.width, height: item.height, loop: item.loop, muted: item.muted, autoPlay: !!dl?.saved };
     return (
       <div className={cn("bmk-media-cell", portrait)}>
-        <VideoSlot src={file} poster={item.poster ?? (item.type === "video" ? undefined : item.src)} width={item.width} height={item.height} loop={item.loop} muted={item.muted} autoPlay={!!dl?.path} />
+        {quality ? <SavedVideo key={attachment.url} index={index} attachment={attachment} {...slot} /> : <VideoSlot {...slot} />}
       </div>
     );
   }
@@ -748,20 +770,26 @@ function MediaCell({ item }: { item: MediaItem }) {
       e.preventDefault();
       ctx.download(index!);
     };
-    if (href) {
-      return (
-        <a {...attrs} href={href} onClick={start}>
-          {img}
-          {overlay}
-        </a>
-      );
-    }
     const key = (e: KeyboardEvent) => (e.key === "Enter" || e.key === " ") && start(e);
-    return (
+    const poster = href ? (
+      <a {...attrs} href={href} onClick={start}>
+        {img}
+        {overlay}
+      </a>
+    ) : (
       <div {...attrs} role={playable ? "button" : undefined} tabIndex={playable ? 0 : undefined} aria-label={playable ? "Download and play video" : undefined} onClick={start} onKeyDown={playable ? key : undefined}>
         {img}
         {overlay}
       </div>
+    );
+    // The menu sits beside the poster, not in it: a button can't live inside its link.
+    return quality ? (
+      <div className={cn("bmk-quality-host", portrait)}>
+        {poster}
+        <QualityMenu key={attachment.url} index={index} attachment={attachment} busy={!!dl?.busy} />
+      </div>
+    ) : (
+      poster
     );
   }
 
@@ -785,6 +813,84 @@ function MediaCell({ item }: { item: MediaItem }) {
   ) : (
     body
   );
+}
+
+/**
+ * The heights a video can be saved at: those it offers, asked for on `load`, and the copies already saved, which work offline.
+ * "auto" is a copy saved before its height was known; it sorts last and is asked for as height 0.
+ */
+function useQualities(index: number, attachment: Attachment) {
+  const ctx = useView();
+  const [offered, setOffered] = useState<number[] | Error>();
+  const load = () => {
+    if (Array.isArray(offered)) return;
+    setOffered(undefined);
+    api("GET /api/bookmarks/:id/media/qualities", { id: ctx.bookmark.id, query: { index } }).then(setOffered, setOffered);
+  };
+  const current = attachment.quality ? String(attachment.quality) : attachment.path ? "auto" : undefined;
+  const copies = attachment.copies ?? (current ? { [current]: true } : {});
+  const keys = [...new Set([...(Array.isArray(offered) ? offered.map(String) : []), ...Object.keys(copies)])].sort((a, b) => (Number(b) || 0) - (Number(a) || 0));
+  const pick = (k: string) => k !== current && ctx.download(index, Number(k) || 0);
+  return { offered, load, current, copies, keys, pick };
+}
+
+/** Before a video is saved, picks the height it's saved at, over its poster. */
+function QualityMenu({ index, attachment, busy }: { index: number; attachment: Attachment; busy: boolean }) {
+  const { offered, load, copies, keys, current, pick } = useQualities(index, attachment);
+  const note = !offered ? "Loading…" : offered instanceof Error ? offered.message : !keys.length ? "No other qualities" : undefined;
+  const label = (k: string) => `${k === "auto" ? "Auto" : `${k}p`}${copies[k] ? " · saved" : ""}`;
+  return (
+    <DropdownMenu onOpenChange={(open) => open && load()}>
+      <DropdownTrigger render={<button type="button" className="bmk-quality" aria-label="Download quality" aria-busy={busy || undefined} disabled={busy} />}>
+        {attachment.quality ? `${attachment.quality}p` : <Settings2Icon />}
+      </DropdownTrigger>
+      <DropdownContent align="end">
+        {keys.map((k, i) => (
+          <MenuItem key={k} index={i} label={label(k)} checked={k === current} onSelect={() => pick(k)} />
+        ))}
+        {note && <MenuItem index={keys.length} label={note} disabled />}
+      </DropdownContent>
+    </DropdownMenu>
+  );
+}
+
+/** A saved video whose other heights are the player's renditions, so the skin's own Quality menu, beside Speed, switches between them. */
+function SavedVideo({ index, attachment, ...slot }: { index: number; attachment: Attachment } & ComponentProps<typeof VideoSlot>) {
+  const { load, current, copies, keys, pick } = useQualities(index, attachment);
+  const [renditions] = useState(() => new Renditions());
+  const [auto, setAuto] = useState(false);
+  useEffect(load, []);
+  useEffect(() => {
+    const heights = keys.filter(k => k !== "auto");
+    // These are local files. Auto picks the highest saved resolution without starting a download.
+    const best = copies["auto"] ? "auto" : heights.find(k => copies[k]);
+    renditions.update(heights, auto ? undefined : current, k => {
+      setAuto(k === "auto");
+      pick(k === "auto" ? best ?? "auto" : k);
+    });
+  });
+  return <VideoSlot {...slot} renditions={renditions} />;
+}
+
+/** The rendition list Video.js's quality feature reads off a media element: selecting one asks for that height instead. */
+class Renditions extends EventTarget {
+  #items: { id: string; height: number; selected: boolean }[] = [];
+  #pick?: (k: string) => void;
+  update(keys: string[], current: string | undefined, pick: (k: string) => void) {
+    this.#pick = pick;
+    if (keys.length === this.#items.length && this.#items.every((r, i) => r.id === keys[i] && r.selected === (r.id === current))) return;
+    this.#items = keys.map(k => ({ id: k, height: Number(k), selected: k === current }));
+    this.dispatchEvent(new Event("change"));
+  }
+  [Symbol.iterator]() {
+    return this.#items.values();
+  }
+  get selectedIndex() {
+    return this.#items.findIndex((r) => r.selected);
+  }
+  set selectedIndex(i: number) {
+    this.#pick?.(this.#items[i]?.id ?? "auto");
+  }
 }
 
 // ----- Files
