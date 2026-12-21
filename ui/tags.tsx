@@ -91,7 +91,7 @@ export function TagPill({ name, style, onClick, children }: { name: string; styl
   const Icon = style?.icon && ICONS[style.icon];
   const badge = (
     <Badge color={style?.color ?? "gray"}>
-      <span className="flex items-center gap-1.5">
+      <span className="flex min-w-0 items-center gap-1.5">
         {Icon && <Icon aria-hidden className="-ms-0.5 size-3 shrink-0" />}
         <span className="truncate">{name}</span>
         {children}

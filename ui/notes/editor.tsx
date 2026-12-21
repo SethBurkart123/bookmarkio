@@ -17,6 +17,7 @@ import { cn } from "../lib/utils.ts";
 import { cleanHTML, pasteMarkdown } from "./clipboard.ts";
 import { raw } from "./raw.ts";
 import { references } from "./references.tsx";
+import { DatabaseEmbed } from "./database/embed.tsx";
 import { pasteAs } from "./paste.tsx";
 import { slash } from "./slash.tsx";
 import { tables } from "./tables.ts";
@@ -60,6 +61,7 @@ export function Editor(props: {
       ...raw,
       slash(() => (latest.current.compact ? undefined : latest.current.pageId)),
       ...references,
+      DatabaseEmbed,
       uploads,
       pasteAs,
       pasteMarkdown,

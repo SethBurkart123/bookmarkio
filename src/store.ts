@@ -85,6 +85,7 @@ const inScope = `EXISTS (SELECT 1 FROM memberships m, json_each(?) s
 
 type BookmarkQuery = {
   status?: "inbox" | "archive";
+  untagged?: boolean; containsAll?: string[]; containsAny?: string[]; excludeAny?: string[];
   ownerId?: string; // the content owner, for media and signed-in reads
   accountId?: string; plugin?: string; collection?: string; tag?: string | string[]; url?: string; author?: string; ids?: string[]; sort?: BookmarkSort; dir?: "asc" | "desc"; partial?: boolean;
   /** "<plugin>" or "<plugin>/<collection>": a bookmark in any of them. */
@@ -156,6 +157,14 @@ function filter(q: BookmarkQuery) {
       where.push(not + hasValue("tags"));
       params.push(tag);
     }
+  }
+  if (q.untagged) where.push("coalesce(json_array_length(b.doc, '$.tags'), 0) = 0"); // an old bookmark may have no tags field at all
+  for (const [terms, mode] of [[q.containsAll, "all"], [q.containsAny, "any"], [q.excludeAny, "none"]] as const) {
+    if (!terms?.length) continue;
+    const fields = "concat_ws(char(10), json_extract(b.doc, '$.author'), json_extract(b.doc, '$.title'), json_extract(b.doc, '$.text'))";
+    const matches = terms.map(() => `${fields} LIKE ? ESCAPE '\\'`).join(mode === "all" ? " AND " : " OR ");
+    where.push(`${mode === "none" ? "NOT " : ""}(${matches})`);
+    params.push(...terms.map(containing));
   }
   if (q.url) {
     where.push("json_extract(b.doc, '$.url') = ?");

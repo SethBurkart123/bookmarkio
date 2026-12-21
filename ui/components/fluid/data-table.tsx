@@ -1974,6 +1974,7 @@ function DataTable<TData>({
   // The highlight's last frame, to place the bands again when the table
   // moves under them without the highlight moving in it (a scroll).
   const lastHoverBox = useRef<{ y: number; height: number; opacity: number } | null>(null);
+  const fadeSize = useRef<string>(undefined);
   const placeHoverFade = useCallback((box: { y: number; height: number; opacity: number }) => {
     lastHoverBox.current = box;
     for (const band of [hoverFadeRef.current, pinHoverRef.current, bottomHoverRef.current, pinMarkerRef.current]) {
@@ -2017,7 +2018,9 @@ function DataTable<TData>({
       });
       const frame = host.parentElement;
       if (frame && viewport)
-        frame.style.setProperty("--ff-fade", getComputedStyle(viewport).getPropertyValue("--scroll-fade-size").trim() || "48px");
+        // bookmarkest: read once, not on every scroll frame: a computed style read after the rows changed forces a style
+        // recalculation in the middle of the frame.
+        frame.style.setProperty("--ff-fade", (fadeSize.current ??= getComputedStyle(viewport).getPropertyValue("--scroll-fade-size").trim() || "48px"));
       // How far in from the box's edges the frozen cells start (the row
       // fill overhangs the table by that much on each side).
       const box = wrap.getBoundingClientRect();
