@@ -1,0 +1,172 @@
+import SafariServices
+import SwiftUI
+import WebKit
+
+/// What a web view tells the app (ios/web/bridge.ts has the other side).
+enum WebMessage {
+    case ready
+    case openPage(String?)
+    case openPost(String)
+    case openURL(URL)
+    case title(String, icon: String?)
+    case error(String, unreachable: Bool)
+
+    init?(_ body: Any) {
+        guard let dict = body as? [String: Any], let type = dict["type"] as? String else { return nil }
+        switch type {
+        case "ready": self = .ready
+        case "open-page": self = .openPage(dict["id"] as? String)
+        case "open-post":
+            guard let id = dict["id"] as? String else { return nil }
+            self = .openPost(id)
+        case "open-url":
+            guard let url = (dict["url"] as? String).flatMap(URL.init(string:)) else { return nil }
+            self = .openURL(url)
+        case "title": self = .title(dict["title"] as? String ?? "", icon: dict["icon"] as? String)
+        case "error": self = .error(dict["message"] as? String ?? "", unreachable: dict["unreachable"] as? Bool ?? false)
+        default: return nil
+        }
+    }
+}
+
+/// One of the desktop's own views (a page in its editor, an opened post), shown inside a native screen.
+struct WebSurface: UIViewRepresentable {
+    /// "page/<id>" or "post/<id>": the hash the web side reads.
+    let route: String
+    var onMessage: (WebMessage) -> Void = { _ in }
+    /// Set by the surface so the screen can call into the page (formatting, reloading after a native edit).
+    var controller: WebSurfaceController?
+    @Environment(\.client) private var client
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        if let client {
+            config.setURLSchemeHandler(AppSchemeHandler(client: client), forURLScheme: AppSchemeHandler.scheme)
+            context.coordinator.relay = WebSocketRelay(client: client)
+        }
+        config.userContentController.add(WeakMessageHandler(context.coordinator), name: "bookmarkio")
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = .all
+        config.dataDetectorTypes = []
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.isOpaque = false
+        web.backgroundColor = .systemBackground
+        web.scrollView.backgroundColor = .systemBackground
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.keyboardDismissMode = .interactive
+        web.allowsLinkPreview = false
+        web.isInspectable = true
+        web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
+        context.coordinator.onMessage = onMessage
+        context.coordinator.relay?.web = web
+        controller?.web = web
+        let encoded = route.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? route
+        web.load(URLRequest(url: URL(string: "\(AppSchemeHandler.scheme)://app/index.html#/\(encoded)")!))
+        return web
+    }
+
+    func updateUIView(_ web: WKWebView, context: Context) {
+        context.coordinator.onMessage = onMessage
+        controller?.web = web
+    }
+
+    /// Unsaved typing is sent before the view goes: the web view is kept alive until its save answers.
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "bookmarkio")
+        let relay = coordinator.relay
+        web.callAsyncJavaScript("await window.bookmarkio?.flush?.()", arguments: [:], in: nil, in: .page) { _ in
+            relay?.closeAll()
+            _ = web
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+        var onMessage: (WebMessage) -> Void = { _ in }
+        var relay: WebSocketRelay?
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let body = message.body as? [String: Any], (body["type"] as? String)?.hasPrefix("ws-") == true {
+                relay?.handle(body)
+            } else if let parsed = WebMessage(message.body) {
+                onMessage(parsed)
+            }
+        }
+
+        /// The page itself never navigates away; any link it follows opens outside it.
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            guard let url = action.request.url else { return .cancel }
+            if url.scheme == AppSchemeHandler.scheme { return .allow }
+            if action.navigationType == .linkActivated, ["http", "https"].contains(url.scheme) { onMessage(.openURL(url)) }
+            return .cancel
+        }
+
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if let url = action.request.url, ["http", "https"].contains(url.scheme) { onMessage(.openURL(url)) }
+            return nil
+        }
+
+        /// A web view whose content process died comes back rather than staying blank.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            webView.reload()
+        }
+    }
+}
+
+/// Calls into a surface's page from native controls.
+@MainActor
+final class WebSurfaceController {
+    weak var web: WKWebView?
+
+    func run(_ command: String) {
+        web?.callAsyncJavaScript("return window.bookmarkio?.command?.(name) ?? false", arguments: ["name": command], in: nil, in: .page, completionHandler: nil)
+    }
+
+    /// Asks the page to load its post again, after the app changed it (tags, archive).
+    func reload() {
+        web?.evaluateJavaScript("dispatchEvent(new Event('bookmarkio:reload'))")
+    }
+}
+
+/// WKUserContentController holds its handlers strongly; this breaks the cycle through the coordinator.
+private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
+    }
+}
+
+/// A link from a post or page, in Safari's own sheet with Reader and the share button.
+struct SafariView: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let config = SFSafariViewController.Configuration()
+        config.entersReaderIfAvailable = false
+        return SFSafariViewController(url: url, configuration: config)
+    }
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}
+
+extension URL: @retroactive Identifiable {
+    public var id: String { absoluteString }
+}
+
+/// Pushes a route onto the navigation stack the current screen is in.
+struct OpenRouteAction {
+    let push: (Route) -> Void
+    func callAsFunction(_ route: Route) { push(route) }
+}
+
+private struct OpenRouteKey: EnvironmentKey {
+    static let defaultValue = OpenRouteAction { _ in }
+}
+
+extension EnvironmentValues {
+    var openRoute: OpenRouteAction {
+        get { self[OpenRouteKey.self] }
+        set { self[OpenRouteKey.self] = newValue }
+    }
+}

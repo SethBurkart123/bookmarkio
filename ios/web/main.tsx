@@ -1,0 +1,31 @@
+import "./bridge.ts";
+import { CSPProvider } from "@base-ui/react/csp-provider";
+import { createRoot } from "react-dom/client";
+import { post, route } from "./bridge.ts";
+import { PageSurface } from "./surfaces/page.tsx";
+import { PostSurface } from "./surfaces/post.tsx";
+import { ToastProvider } from "@/components/ui/toast";
+import { FluidProvider } from "@/lib/fluid-provider";
+
+/**
+ * One web view shows one thing the iOS app pushed: #/page/<id> is a page in the desktop's editor, #/post/<id> an opened
+ * bookmark as the desktop draws it. Everything around them (navigation, lists, menus, sheets) is native.
+ */
+function Surface() {
+  const [, kind, raw] = route.match(/^#\/(page|post)\/(.+)$/) ?? [];
+  const id = raw && decodeURIComponent(raw);
+  if (kind === "page" && id) return <PageSurface id={id} />;
+  if (kind === "post" && id) return <PostSurface id={id} />;
+  return <p className="p-6 text-muted-foreground text-sm">Nothing to show.</p>;
+}
+
+createRoot(document.getElementById("root")!).render(
+  <CSPProvider disableStyleElements>
+    <FluidProvider>
+      <ToastProvider>
+        <Surface />
+      </ToastProvider>
+    </FluidProvider>
+  </CSPProvider>,
+);
+post({ type: "ready" });

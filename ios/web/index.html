@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The app scales nothing: iOS text size comes from the native side through --ios-text-scale. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <!-- Same policy as the desktop window: everything comes through the app's own scheme, which proxies /api and /media to your server. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'sha256-20mtW7QL/m+GnGSlicaFajrhxQFmju52t2iGt9eIJ9A='; connect-src 'self'; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; object-src 'none'; base-uri 'self'"
+    />
+    <base target="_blank" />
+    <title>Bookmarkio</title>
+    <link rel="stylesheet" href="./index.css" />
+  </head>
+  <body>
+    <div id="root" class="isolate relative flex min-h-svh flex-col"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

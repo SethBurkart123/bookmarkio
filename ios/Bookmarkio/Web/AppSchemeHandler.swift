@@ -1,0 +1,135 @@
+import Foundation
+import UniformTypeIdentifiers
+import WebKit
+
+/// Serves bookmarkio://app/ to the web views: the bundled pages from the app, and /api, /media, /v1 and /plugins.css
+/// from the signed-in server with the session attached. The desktop UI's relative requests work unchanged, nothing
+/// crosses origins, and the session token never enters JavaScript.
+@MainActor
+final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
+    static let scheme = "bookmarkio"
+    private let client: BookmarkioClient
+    private let root: URL
+    private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    init(client: BookmarkioClient) {
+        self.client = client
+        root = Bundle.main.resourceURL!.appending(path: "Web", directoryHint: .isDirectory)
+    }
+
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
+        let id = ObjectIdentifier(task)
+        let path = url.path(percentEncoded: true)
+        let forwarded = path.hasPrefix("/api/") || path.hasPrefix("/media/") || path.hasPrefix("/v1/") || path == "/plugins.css"
+        running[id] = Task { [weak self] in
+            guard let self else { return }
+            if forwarded { await self.forward(task, id: id, path: path, query: url.query(percentEncoded: true)) }
+            else { self.serveFile(task, id: id, path: path) }
+            self.running[id] = nil
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        let id = ObjectIdentifier(task)
+        running[id]?.cancel()
+        running[id] = nil
+    }
+
+    /// True while WebKit still wants the task; answering a stopped task raises an exception.
+    private func live(_ id: ObjectIdentifier) -> Bool { running[id] != nil && !Task.isCancelled }
+
+    private func serveFile(_ task: any WKURLSchemeTask, id: ObjectIdentifier, path: String) {
+        let relative = path == "/" || path.isEmpty ? "index.html" : String(path.dropFirst()).removingPercentEncoding ?? ""
+        let file = root.appending(path: relative).standardizedFileURL
+        guard file.path.hasPrefix(root.standardizedFileURL.path), let data = try? Data(contentsOf: file) else {
+            return respond(task, id: id, status: 404, headers: ["Content-Type": "text/plain"], body: Data("Not found".utf8))
+        }
+        let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        respond(task, id: id, status: 200, headers: ["Content-Type": type, "Cache-Control": "no-cache"], body: data)
+    }
+
+    private func forward(_ task: any WKURLSchemeTask, id: ObjectIdentifier, path: String, query: String?) async {
+        let incoming = task.request
+        var request = client.request(incoming.httpMethod ?? "GET", path)
+        if let query, var parts = request.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) {
+            parts.percentEncodedQuery = query
+            request.url = parts.url
+        }
+        for name in ["Content-Type", "Accept", "Range", "If-None-Match"] {
+            if let value = incoming.value(forHTTPHeaderField: name) { request.setValue(value, forHTTPHeaderField: name) }
+        }
+        request.httpBody = incoming.httpBody ?? incoming.httpBodyStream.map(Self.read)
+        if request.httpMethod == "GET" { request.httpBody = nil }
+
+        do {
+            if path == "/api/events" {
+                // The server's event stream stays open: each chunk goes on to the page as it arrives.
+                request.timeoutInterval = .infinity
+                let (bytes, response) = try await client.session.bytes(for: request)
+                guard live(id) else { return }
+                start(task, response)
+                var chunk = Data()
+                for try await byte in bytes {
+                    chunk.append(byte)
+                    if byte == 0x0A {
+                        guard live(id) else { return }
+                        task.didReceive(chunk)
+                        chunk.removeAll(keepingCapacity: true)
+                    }
+                }
+                guard live(id) else { return }
+                task.didFinish()
+            } else {
+                let (data, response) = try await client.session.data(for: request)
+                guard live(id) else { return }
+                start(task, response)
+                task.didReceive(data)
+                task.didFinish()
+            }
+        } catch {
+            guard live(id) else { return }
+            task.didFailWithError(error)
+        }
+    }
+
+    private func start(_ task: any WKURLSchemeTask, _ response: URLResponse) {
+        let http = response as? HTTPURLResponse
+        var headers: [String: String] = [:]
+        for (key, value) in http?.allHeaderFields ?? [:] {
+            guard let key = key as? String, let value = value as? String else { continue }
+            // WebKit would refuse cookies on this scheme anyway; the session is ours to send.
+            if key.lowercased() == "set-cookie" { continue }
+            headers[key] = value
+        }
+        let status = http?.statusCode ?? 200
+        if status == 401 { NotificationCenter.default.post(name: .bookmarkioSignedOut, object: nil) }
+        let out = HTTPURLResponse(url: task.request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        task.didReceive(out)
+    }
+
+    private func respond(_ task: any WKURLSchemeTask, id: ObjectIdentifier, status: Int, headers: [String: String], body: Data) {
+        guard running[id] != nil else { return }
+        task.didReceive(HTTPURLResponse(url: task.request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!)
+        task.didReceive(body)
+        task.didFinish()
+    }
+
+    private nonisolated static func read(_ stream: InputStream) -> Data {
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&buffer, maxLength: buffer.count)
+            if n <= 0 { break }
+            data.append(buffer, count: n)
+        }
+        return data
+    }
+}
+
+extension Notification.Name {
+    /// The server refused this account's session from inside a web view.
+    static let bookmarkioSignedOut = Notification.Name("bookmarkioSignedOut")
+}

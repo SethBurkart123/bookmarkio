@@ -1,0 +1,136 @@
+# Bookmarkio for iPhone and iPad
+
+A native SwiftUI app that signs in to a Bookmarkio sync server: the one the desktop app hosts (Settings → Devices →
+Host sync on this computer) or the standalone `bun sync-server/index.ts`. Both speak the same API
+([docs/sync-server.md](../docs/sync-server.md) on the `sync-server` branch), so the app connects to either the same way.
+
+## How it's built
+
+Two layers, so it feels like iOS and still looks and edits like Bookmarkio.
+
+- **Native for everything iOS has a component for.** Tabs (with the iOS 18 sidebar on iPad), navigation stacks with
+  large titles, lists with swipe actions and long-press menus, sheets, forms, search, pull to refresh, the share
+  sheet, Safari's in-app browser, haptics and Dynamic Type. Text is set in Inter, Bookmarkio's typeface, at iOS's
+  text-style sizes; the tint is Bookmarkio's brand blue.
+- **The desktop's own React views where the content is Bookmarkio's.** A page opens in the desktop editor (slash menu,
+  tables, to-dos, bookmark mentions, uploads, autosave) and a post renders through the same plugin views as desktop
+  (videos, threads, archived articles, transcripts, the note). They run in a `WKWebView` built from `ui/` by
+  [`web/build.ts`](web/build.ts), so every improvement to the desktop editor reaches the phone with no extra work.
+
+The web views load from `bookmarkio://app/`. The app's URL scheme handler
+([`AppSchemeHandler`](Bookmarkio/Web/AppSchemeHandler.swift)) serves the bundled files and forwards `/api`, `/media`
+and `/v1` to your server with the session attached. The desktop UI's relative requests work unchanged, nothing crosses
+origins, and the session token stays in the keychain, never in JavaScript. Live page editing (y-websocket on
+`/v1/collab/<page>`) goes through [`WebSocketRelay`](Bookmarkio/Web/WebSocketRelay.swift): the page's WebSocket is a
+stand-in that the app backs with a real `URLSessionWebSocketTask` carrying the session.
+
+Android later: the server API, the web views and this split carry over; only the native shell would be new.
+
+## Building
+
+Needs Xcode 26 (the app icon is an Icon Composer file), iOS 18 or later, and [Bun](https://bun.sh).
+
+```sh
+bun install          # once, at the repository root: the web views build from ui/
+open ios/Bookmarkio.xcodeproj
+```
+
+Pick your team under Signing for both targets (Bookmarkio and ShareExtension), then run. The "Build web views" phase
+runs `bun ios/web/build.ts` into the app bundle on every build.
+
+From the command line, for the simulator:
+
+```sh
+xcodebuild -project ios/Bookmarkio.xcodeproj -scheme Bookmarkio -destination 'platform=iOS Simulator,name=iPhone 17' build
+```
+
+The app and the share extension share the session through the keychain group `$(AppIdentifierPrefix)app.bookmarkio.shared`.
+
+### Working on the web views without a phone
+
+```sh
+bun ios/web/build.ts
+BOOKMARKIO_SERVER=http://127.0.0.1:4786 BOOKMARKIO_TOKEN=<token from POST /v1/login> bun ios/web/preview.ts
+# open http://127.0.0.1:4790/#/page/<page id>  or  /#/post/<bookmark id>, in a phone-sized window
+```
+
+## Connecting
+
+Type the server's address: the computer's name (`my-mac`), its Tailscale address (`100.101.102.103` or
+`my-mac.tailnet-name.ts.net`) or a full `https://` address. Without a port, 4786 is tried. Plain `http://` is only used
+for private addresses (home networks and Tailscale, which encrypts the connection itself); anything on the public
+internet needs HTTPS. A new server's first account becomes its admin; after that, the server's registration setting
+decides who may join (open, invite code, or closed).
+
+## Feature checklist against the desktop app
+
+✅ done · 🔶 done here, waiting on a server change that is in flight · ⬜ still to come
+
+**Connecting and accounts**
+
+- ✅ Connect to the desktop app's server or a standalone one, by name, LAN or Tailscale address
+- ✅ Sign in, create an account, invite codes, first account becomes admin
+- ✅ Signed out from elsewhere returns to sign-in
+- 🔶 Profile name and colour (your caret colour), devices list with sign-out (sync-server branch)
+- 🔶 Server admin: server name, who may join, invite codes, people and roles (sync-server branch)
+- ⬜ Find servers on the local network automatically (Bonjour), and a QR code from desktop Settings → Devices
+- ⬜ Change password, delete account, password reset (desktop and web have these)
+
+**Library**
+
+- ✅ Everything, Inbox, Archive; filter by platform and tag; sort by saved, posted, title, author
+- ✅ Infinite scroll, pull to refresh
+- ✅ Swipe to archive, delete or tag; long-press menu (open, share, copy link, archive, tags, delete)
+- ✅ Open a post as desktop draws it: videos and players, threads, archived article reader, transcript, note, backlinks
+- ✅ Add a link by hand with tags and a note
+- ✅ Tag editor
+- ⬜ Collections (platform folders) and authors as filters
+- ⬜ Table and grid views of the library (the list is the phone's view)
+- ⬜ Select many for bulk archive, tag or delete
+- ⬜ Tag colours and icons, renaming and deleting tags
+- ⬜ Suggested tags (auto-tag)
+- ⬜ Video clips to a page, saving a different video resolution
+- ⬜ Live library refresh from server events while a list is open (lists refresh on open and on pull)
+
+**Search**
+
+- ✅ Search posts and pages together, as the server ranks them
+- ✅ Browse by tag and platform from the search tab
+- ⬜ Video moments (jump to the matching part of a transcript) in results
+
+**Pages**
+
+- ✅ Pages and folders tree, new page, new folder, rename, move, delete
+- ✅ The desktop editor: blocks, slash menu, tables, to-dos, mentions of posts and pages, uploads, autosave
+- ✅ Formatting bar above the keyboard (bold, italic, heading, lists, to-do, quote, code, insert block)
+- ✅ Links to pages and posts inside a page open natively; web links open in Safari's sheet
+- ✅ Publish a page to the web with a link, custom address, take it down (works on today's server)
+- 🔶 Share a page with people on the server (edit, comment, view) and Shared with You (sync-server branch)
+- 🔶 Live editing with others' carets in their colours: the app relays the page's socket; the caret UI arrives with
+  the desktop editor's collaboration support, which the web views pick up as they are
+- ⬜ Graph view
+- ⬜ Opening a page someone shared with you in the editor (needs the shared editor to load `<owner>/<page>`)
+
+**Databases (pull request 5) and table blocks (pull request 6)**
+
+- 🔶 Both render in pages through the desktop editor once merged, since the app builds the editor from `ui/`.
+  Board, gallery and timeline views on a phone need a touch pass after that.
+- ⬜ Native database screens where iOS does better (a row as a native form, board as horizontal pages)
+
+**Capture**
+
+- ✅ Share sheet: "Save to Bookmarkio" from Safari or any app, with tags and a note
+- ⬜ Share sheet for images and files (desktop accepts files)
+- ⬜ Signing in to platforms to sync them (runs on the desktop; the phone shows the results)
+
+**Settings**
+
+- ✅ Account, server and its status, library counts, open on the web, sign out
+- ⬜ Platforms, search engines and models, storage, AI connections, keyboard and updates are the desktop's own
+  machine settings; the phone links to the web app for them rather than copying them
+
+**iOS extras**
+
+- ✅ iPad: sidebar tabs, landscape, multiple windows
+- ⬜ Home Screen widget (recent saves), Spotlight search of saved posts, Shortcuts actions
+- ⬜ Offline reading and offline edits (today the app needs to reach the server)

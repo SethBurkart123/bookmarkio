@@ -1,0 +1,151 @@
+import Foundation
+
+struct ServerError: LocalizedError {
+    let status: Int
+    let message: String
+    var errorDescription: String? { message }
+    var signedOut: Bool { status == 401 }
+}
+
+/// Talks to one Bookmarkio server as one signed-in account, with the session token as a Bearer header: the way the
+/// desktop app's sync talks to it, so the same server serves the desktop, the web app and this app.
+final class BookmarkioClient: @unchecked Sendable {
+    let server: URL
+    let email: String
+    private let token: String
+    let session: URLSession
+
+    init(server: URL, email: String, token: String) {
+        self.server = server
+        self.email = email
+        self.token = token
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 30
+        config.waitsForConnectivity = false
+        config.httpCookieStorage = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        session = URLSession(configuration: config)
+    }
+
+    // MARK: Before signing in
+
+    /// Finds the first address that answers as a Bookmarkio server.
+    static func probe(_ input: String) async throws -> (URL, ServerInfo) {
+        let candidates = ServerAddress.candidates(for: input)
+        guard !candidates.isEmpty else { throw ServerError(status: 0, message: "Enter your server's address, like my-mac:4786 or 100.101.102.103:4786.") }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 6
+        let session = URLSession(configuration: config)
+        var lastError: Error?
+        for url in candidates {
+            do {
+                // The sync server describes itself here; a server from before accounts only answers /api/runtime.
+                let (info, infoResponse) = try await session.data(from: url.appending(path: "v1/server"))
+                if (infoResponse as? HTTPURLResponse)?.statusCode == 200, let server = try? JSONDecoder().decode(ServerInfo.self, from: info) {
+                    return (url, server)
+                }
+                let (data, response) = try await session.data(from: url.appending(path: "api/runtime"))
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
+                let runtime = try JSONDecoder().decode(ServerRuntime.self, from: data)
+                if runtime.hosted { return (url, ServerInfo(name: nil, version: nil, registration: runtime.registrationOpen == false ? "closed" : "open", firstRun: nil, features: nil)) }
+                throw ServerError(status: 0, message: "That's the Bookmarkio app without sync hosting turned on. On that computer, open Settings, Devices and turn on Host sync on this computer.")
+            } catch let error as ServerError {
+                throw error
+            } catch {
+                lastError = error
+            }
+        }
+        if let url = lastError as? URLError, url.code == .notConnectedToInternet {
+            throw ServerError(status: 0, message: "This iPhone is offline.")
+        }
+        if candidates.allSatisfy({ $0.scheme == "https" }), let host = candidates.first?.host(), !ServerAddress.isLocal(host) {
+            throw ServerError(status: 0, message: "Couldn't reach \(host) over HTTPS. A server on the internet needs HTTPS; on your home network or Tailscale, use its local or Tailscale address.")
+        }
+        throw ServerError(status: 0, message: "Couldn't reach a Bookmarkio server at \(input.trimmingCharacters(in: .whitespaces)). Check the address, and that this iPhone is on the same network or tailnet.")
+    }
+
+    /// device names this sign-in in the server's list of devices, like "Ada's iPhone".
+    static func signIn(server: URL, email: String, password: String, register: Bool, name: String? = nil, invite: String? = nil, device: String) async throws -> SignedIn {
+        var request = URLRequest(url: server.appending(path: register ? "v1/register" : "v1/login"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body = ["email": email, "password": password, "device": device]
+        if register, let name, !name.isEmpty { body["name"] = name }
+        if register, let invite, !invite.isEmpty { body["invite"] = invite }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try check(data, response)
+        return try JSONDecoder().decode(SignedIn.self, from: data)
+    }
+
+    // MARK: Signed in
+
+    /// A request to the server with this account's session; path is the server path, like "/api/bookmarks".
+    func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil) -> URLRequest {
+        var parts = URLComponents(url: server, resolvingAgainstBaseURL: false)!
+        parts.path = (parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path) + path
+        if !query.isEmpty { parts.queryItems = query }
+        var request = URLRequest(url: parts.url!)
+        request.httpMethod = method
+        authorize(&request)
+        if method != "GET" {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body ?? Data("{}".utf8)
+        }
+        return request
+    }
+
+    func authorize(_ request: inout URLRequest) {
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        // The server refuses a request meant for another account, so a token left over from an old sign-in can't write here.
+        request.setValue(email.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))), forHTTPHeaderField: "X-Bookmarkio-Account")
+    }
+
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], as type: T.Type = T.self) async throws -> T {
+        try await send("GET", path, query: query)
+    }
+
+    func send<T: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [], json: [String: Any]? = nil, as type: T.Type = T.self) async throws -> T {
+        let body = try json.map { try JSONSerialization.data(withJSONObject: $0) }
+        let (data, response) = try await session.data(for: request(method, path, query: query, body: body))
+        try Self.check(data, response)
+        return try JSONDecoder().decode(T.self, from: data.isEmpty ? Data("{}".utf8) : data)
+    }
+
+    func perform(_ method: String, _ path: String, json: [String: Any]? = nil) async throws {
+        let body = try json.map { try JSONSerialization.data(withJSONObject: $0) }
+        let (data, response) = try await session.data(for: request(method, path, body: body))
+        try Self.check(data, response)
+    }
+
+    /// Bytes of a server file (a saved image's /media/<hash>), or of any other address the post points at.
+    func data(for reference: String) async throws -> Data {
+        if reference.hasPrefix("data:"), let comma = reference.firstIndex(of: ",") {
+            let payload = String(reference[reference.index(after: comma)...])
+            if reference[..<comma].hasSuffix(";base64"), let data = Data(base64Encoded: payload) { return data }
+            return Data((payload.removingPercentEncoding ?? payload).utf8)
+        }
+        let request: URLRequest
+        if reference.hasPrefix("/") {
+            request = self.request("GET", reference)
+        } else if let url = URL(string: reference) {
+            request = URLRequest(url: url)
+        } else {
+            throw ServerError(status: 0, message: "Unreadable address")
+        }
+        let (data, response) = try await session.data(for: request)
+        try Self.check(data, response)
+        return data
+    }
+
+    func signOut() async {
+        _ = try? await session.data(for: request("POST", "/v1/logout"))
+    }
+
+    static func check(_ data: Data, _ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse else { return }
+        guard !(200..<300).contains(http.statusCode) else { return }
+        let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+        throw ServerError(status: http.statusCode, message: message ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode).capitalized)
+    }
+}

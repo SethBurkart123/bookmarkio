@@ -1,0 +1,47 @@
+/* The desktop app's stylesheet, so pages and posts look the same on the phone, then the touches that make it sit inside an iOS screen. */
+@import "../../ui/index.css";
+@source "../../ui";
+@source ".";
+
+:root {
+  /* The native navigation bar is above the page, so the document starts closer to it than on desktop. */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  font-size: calc(16px * var(--ios-text-scale, 1));
+}
+
+html,
+body {
+  background: var(--background);
+  overscroll-behavior-y: none;
+}
+
+/* The page column on a phone: less air above the title, room for the formatting bar below. */
+[data-surface="page"] .max-w-180 {
+  padding-top: 1rem;
+  padding-inline: max(1.25rem, env(safe-area-inset-left));
+  padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+}
+[data-surface="page"] textarea[aria-label="Title"] {
+  font-size: 32px;
+}
+
+/* Hover-only affordances are always shown on touch. */
+@media (pointer: coarse) {
+  .notes-editor .ProseMirror {
+    font-size: 17px;
+  }
+}
+
+.ios-format-bar {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 60;
+  transform: translateY(var(--keyboard-offset, 0px));
+  padding-bottom: env(safe-area-inset-bottom);
+  background: color-mix(in srgb, var(--background) 82%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-top: 1px solid var(--border);
+}

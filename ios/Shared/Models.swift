@@ -1,0 +1,175 @@
+import Foundation
+
+// What the app reads from a Bookmarkio server. The server's own types are in src/contracts.ts; these decode only the
+// fields the native screens use, and every field the server may leave out is optional, so a newer server still decodes.
+
+/// GET /api/runtime: a server that answers with hosted == true speaks the sync API this app uses.
+struct ServerRuntime: Decodable {
+    let hosted: Bool
+    let authenticated: Bool?
+    let email: String?
+    let registrationOpen: Bool?
+    let passwordResetEnabled: Bool?
+}
+
+/// GET /v1/server (no sign-in needed): what the server is called and who may join. Older servers answer only /api/runtime.
+struct ServerInfo: Decodable {
+    let name: String?
+    let version: String?
+    let registration: String? // "open", "invite" or "closed"
+    let firstRun: Bool?
+    let features: [String]?
+
+    var registrationOpen: Bool { registration != "closed" }
+    var inviteRequired: Bool { registration == "invite" && firstRun != true }
+}
+
+/// POST /v1/login and /v1/register.
+struct SignedIn: Decodable {
+    let email: String
+    let token: String
+    let user: Profile?
+}
+
+/// A person on the server, with the name and colour their carets show in shared pages.
+struct Profile: Decodable, Hashable, Identifiable {
+    let id: String
+    let email: String
+    var name: String
+    var color: String
+    let role: String?
+
+    var isAdmin: Bool { role == "admin" }
+}
+
+struct SignedInDevice: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let createdAt: Double
+    let lastSeen: Double
+    let current: Bool
+}
+
+struct Attachment: Decodable, Hashable {
+    let type: String
+    let url: String
+    let poster: String?
+    let width: Double?
+    let height: Double?
+    let duration: Double?
+}
+
+struct Bookmark: Decodable, Identifiable, Hashable {
+    let id: String
+    let plugin: String
+    let url: String
+    let text: String?
+    let title: String?
+    let author: String?
+    let savedAt: String?
+    let createdAt: String?
+    var archived: Bool?
+    var tags: [String]
+    let collections: [String]?
+    let attachments: [Attachment]?
+    let note: String?
+    let hasArticle: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, plugin, url, text, title, author, savedAt, createdAt, archived, tags, collections, attachments, note, hasArticle
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        plugin = try c.decode(String.self, forKey: .plugin)
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        author = try c.decodeIfPresent(String.self, forKey: .author)
+        savedAt = try c.decodeIfPresent(String.self, forKey: .savedAt)
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived)
+        tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        collections = try c.decodeIfPresent([String].self, forKey: .collections)
+        attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments)
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+        hasArticle = try c.decodeIfPresent(Bool.self, forKey: .hasArticle)
+    }
+
+    /// The line a list shows first: the title, else the start of the text, as the desktop's table does.
+    var headline: String {
+        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }
+        let words = (text ?? "").split(whereSeparator: \.isWhitespace).prefix(12).joined(separator: " ")
+        return words.isEmpty ? host : words
+    }
+
+    /// The text under the headline, when the headline is the title.
+    var excerpt: String? {
+        guard let title, !title.isEmpty, let text else { return nil }
+        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return flat.isEmpty ? nil : flat
+    }
+
+    var host: String {
+        guard let host = URL(string: url)?.host() else { return url }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    var thumbnail: Attachment? {
+        attachments?.first { $0.type == "image" } ?? attachments?.first { $0.type == "video" && $0.poster != nil }
+    }
+
+    var savedDate: Date? { savedAt.flatMap(ISODate.parse) }
+}
+
+struct PageSummary: Decodable, Identifiable, Hashable {
+    let id: String
+    let parentId: String?
+    let kind: String?
+    var title: String
+    var icon: String?
+    let position: Double?
+    let createdAt: String?
+    let updatedAt: String?
+    let excerpt: String?
+
+    var isFolder: Bool { kind == "folder" }
+    var displayTitle: String { title.isEmpty ? "Untitled" : title }
+    var updatedDate: Date? { updatedAt.flatMap(ISODate.parse) }
+}
+
+struct Facets: Decodable {
+    struct Platform: Decodable, Hashable, Identifiable {
+        let id: String
+        let name: String
+        let count: Int
+        let collections: [Collection]
+    }
+    struct Collection: Decodable, Hashable {
+        let name: String
+        let count: Int
+    }
+    struct Tag: Decodable, Hashable, Identifiable {
+        let name: String
+        let count: Int
+        let color: String?
+        let icon: String?
+        var id: String { name }
+    }
+    let plugins: [Platform]
+    let tags: [Tag]
+}
+
+enum ISODate {
+    private static let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let plain = ISO8601DateFormatter()
+
+    static func parse(_ value: String) -> Date? {
+        fractional.date(from: value) ?? plain.date(from: value)
+    }
+}
