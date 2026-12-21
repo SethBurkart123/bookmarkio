@@ -100,3 +100,57 @@ test("every view keeps long, odd and empty content inside its cards, cells and b
   expect(report.errors).toEqual([]);
   for (const [view, problems] of Object.entries(report.out)) expect({ view, problems }).toEqual({ view, problems: [] });
 });
+
+test("the timeline zooms around the pointer with a pinch or a modifier and scroll, and with its keys, and never zooms the page", async () => {
+  const report = await withPage(async (page) => {
+    await page.addInitScript(() => localStorage.setItem("bookmarkest:welcomed", "1"));
+    await page.goto(`${base}/?page=${id}`);
+    await page.waitForSelector("[data-database]");
+    await page.locator("[data-database] button", { hasText: /^Timeline/ }).first().click({ timeout: 10_000 });
+    await page.waitForTimeout(800);
+    // Where today's line sits in the scrolling box, and how wide a day is (today's date on the scale is a day wide).
+    const read = () =>
+      page.evaluate(() => {
+        const box = [...document.querySelectorAll<HTMLElement>("[data-database] .overflow-x-auto")].find((e) => e.scrollWidth > e.clientWidth)!;
+        const today = box.querySelector(".bg-brand.w-px")!.getBoundingClientRect().left - box.getBoundingClientRect().left;
+        const day = box.querySelector(".rounded-full.bg-brand")!.getBoundingClientRect().width;
+        return { today: Math.round(today), width: day, half: box.clientWidth / 2 };
+      });
+    const wheel = (deltaY: number, at: number, modifier: "ctrlKey" | "metaKey" | "altKey") =>
+      page.evaluate(
+        ([deltaY, at, modifier]) => {
+          const box = [...document.querySelectorAll<HTMLElement>("[data-database] .overflow-x-auto")].find((e) => e.scrollWidth > e.clientWidth)!;
+          const b = box.getBoundingClientRect();
+          return box.dispatchEvent(new WheelEvent("wheel", { deltaY: deltaY as number, clientX: b.left + (at as number), clientY: b.top + 80, [modifier as string]: true, bubbles: true, cancelable: true }));
+        },
+        [deltaY, at, modifier] as const,
+      );
+    const start = await read();
+    const notPrevented: string[] = [];
+    for (let i = 0; i < 10; i++) if (await wheel(-6, start.today, "ctrlKey")) notPrevented.push("pinch");
+    await page.waitForTimeout(300);
+    const pinched = await read();
+    if (await wheel(120, start.today, "metaKey")) notPrevented.push("⌘ scroll");
+    if (await wheel(120, start.today, "altKey")) notPrevented.push("⌥ scroll");
+    await page.waitForTimeout(300);
+    const scrolled = await read();
+    await page.mouse.move(10, 10);
+    await page.keyboard.press("0");
+    await page.waitForTimeout(400);
+    const reset = await read();
+    await page.keyboard.press("=");
+    await page.waitForTimeout(400);
+    const zoomedIn = await read();
+    return { start, pinched, scrolled, reset, zoomedIn, notPrevented };
+  });
+  const { start, pinched, scrolled, reset, zoomedIn, notPrevented } = report;
+  expect(notPrevented).toEqual([]); // the page itself would have zoomed
+  expect(pinched.width).toBeGreaterThan(start.width * 1.4);
+  expect(Math.abs(pinched.today - start.today)).toBeLessThanOrEqual(2); // the day under the pointer stays put
+  expect(scrolled.width).toBeLessThan(pinched.width);
+  expect(Math.abs(scrolled.today - start.today)).toBeLessThanOrEqual(2);
+  expect(reset.width).toBeCloseTo(start.width, 1); // back to the view's own scale
+  expect(zoomedIn.width).toBeCloseTo(reset.width * 1.5, 1);
+  // The keys zoom around the middle of the box.
+  expect(Math.abs((zoomedIn.today - zoomedIn.half) / (reset.today - reset.half) - 1.5)).toBeLessThan(0.05);
+});

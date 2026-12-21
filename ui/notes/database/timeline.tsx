@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, ArrowRightIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsLeftIcon, ChevronsRightIcon, PlusIcon } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { DbView } from "../../../src/contracts.ts";
 import { valueOf, type DbColumn, type DbRow } from "../../../src/database.ts";
 import type { ViewProps } from "./database.tsx";
@@ -10,6 +10,7 @@ import { Button } from "@/components/fluid/button";
 import { DropdownContent, DropdownMenu, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
 import { cn } from "@/lib/utils";
+import { useAction } from "../../shortcuts.ts";
 
 // Days are counted from 1970-01-01 as whole numbers, so a bar's place and length are plain arithmetic.
 const DAY = 86_400_000;
@@ -34,7 +35,13 @@ const dayMonth = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "sh
 
 export type Zoom = NonNullable<NonNullable<DbView["timeline"]>["zoom"]>;
 const STEP = 100;
+/** Pixels a day takes at each scale; zooming moves smoothly between and past them. */
 const WIDTH: Record<Zoom, number> = { week: 72, month: 36, quarter: 12, year: 3 };
+const MIN_W = 1.25; // narrower and the months along the bottom run into each other
+const MAX_W = 160;
+/** The scale whose labels fit a day this wide: the switch sits halfway between two scales' widths, on a log scale. */
+const levelOf = (w: number): Zoom => (w >= 51 ? "week" : w >= 21 ? "month" : w >= 6 ? "quarter" : "year");
+const KEY_STEP = 1.5;
 /** How far either side of today the scale reaches at most, in days: a date in year 9999 would otherwise make it millions of pixels wide. */
 const REACH: Record<Zoom, number> = { week: 2 * 365, month: 4 * 365, quarter: 10 * 365, year: 60 * 365 };
 const ZOOMS: { value: Zoom; label: string }[] = [
@@ -63,7 +70,10 @@ type Drag = { key: string; mode: "move" | "start" | "end"; x: number; delta: num
 export function Timeline(props: ViewProps) {
   const { view, columns, changeView } = props;
   const spec = timelineSpec(view, columns);
-  const w = WIDTH[spec.zoom];
+  // The width of a day: the view's scale when it opens, then wherever pinching, Ctrl/⌘/⌥ + scroll or the zoom keys take it.
+  // Only picking a scale saves; zooming is like scrolling and stays with this visit.
+  const [w, setW] = useState(WIDTH[spec.zoom]);
+  const level = levelOf(w);
   const today = now();
   const scroller = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState({ left: 0, width: 800 });
@@ -86,8 +96,8 @@ export function Timeline(props: ViewProps) {
 
   // The days drawn: every bar and today, with room either side, from the first of a month.
   const pad = Math.ceil(viewport.width / w) + 7;
-  const lo = Math.max(today - REACH[spec.zoom], Math.min(today, ...dated.map((s) => s.from))) - pad;
-  const hi = Math.min(today + REACH[spec.zoom], Math.max(today, ...dated.map((s) => s.to))) + pad;
+  const lo = Math.max(today - REACH[level], Math.min(today, ...dated.map((s) => s.from))) - pad;
+  const hi = Math.min(today + REACH[level], Math.max(today, ...dated.map((s) => s.to))) + pad;
   const first = (() => {
     const d = dateOf(lo);
     return utcDay(d.getUTCFullYear(), d.getUTCMonth(), 1);
@@ -106,11 +116,114 @@ export function Timeline(props: ViewProps) {
     o.observe(el);
     return () => o.disconnect();
   }, []);
-  // Opens on today, and again when the scale changes.
+  // Opens on today.
   useLayoutEffect(() => {
     const el = scroller.current!;
     el.scrollLeft = x(today) - el.clientWidth / 3;
+  }, []);
+
+  // Zooming keeps the day under the pointer (or the middle, for keys and the menu) where it is: once the new width has drawn,
+  // the scroll moves so that day sits `px` from the left again.
+  const geometry = useRef({ first, w });
+  geometry.current = { first, w };
+  const anchor = useRef<{ day: number; px: number }>(undefined);
+  const animation = useRef(0);
+  const dayAt = (px: number) => geometry.current.first + (scroller.current!.scrollLeft + px) / geometry.current.w;
+  const clampW = (n: number) => Math.min(MAX_W, Math.max(MIN_W, n));
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    if (!a) return;
+    scroller.current!.scrollLeft = (a.day - first) * w - a.px;
+  }, [w]);
+  /** Straight to a width, for gestures, which already move a little each frame. */
+  const zoomBy = (factor: number, px: number) => {
+    cancelAnimationFrame(animation.current);
+    anchor.current = { day: dayAt(px), px };
+    setW((current) => clampW(current * factor));
+  };
+  /** Eases to a width over a few frames, for keys and the menu, which jump a whole step. */
+  const zoomTo = (target: number, px = scroller.current!.clientWidth / 2) => {
+    cancelAnimationFrame(animation.current);
+    anchor.current = { day: dayAt(px), px };
+    const from = Math.log(geometry.current.w);
+    const to = Math.log(clampW(target));
+    const started = performance.now();
+    const step = (t: number) => {
+      const k = Math.min(1, (t - started) / 160);
+      const eased = 1 - (1 - k) ** 3;
+      setW(Math.exp(from + (to - from) * eased));
+      if (k < 1) animation.current = requestAnimationFrame(step);
+    };
+    animation.current = requestAnimationFrame(step);
+  };
+  useEffect(() => () => cancelAnimationFrame(animation.current), []);
+
+  // The scale picked here or on another device: zoom to it around the middle.
+  const savedZoom = useRef(spec.zoom);
+  useEffect(() => {
+    if (savedZoom.current === spec.zoom) return;
+    savedZoom.current = spec.zoom;
+    zoomTo(WIDTH[spec.zoom]);
   }, [spec.zoom]);
+  const pickZoom = (zoom: Zoom) => {
+    zoomTo(WIDTH[zoom]);
+    if (zoom === spec.zoom) return;
+    savedZoom.current = zoom;
+    changeView({ timeline: { start: spec.start.id, end: spec.end?.id, table: spec.table, zoom } });
+  };
+  useAction("zoom-in", () => zoomTo(geometry.current.w * KEY_STEP));
+  useAction("zoom-out", () => zoomTo(geometry.current.w / KEY_STEP));
+  useAction("zoom-reset", () => zoomTo(WIDTH[spec.zoom]));
+
+  // Pinching a trackpad arrives as a wheel event with ctrlKey set (Safari sends gesture events instead); Ctrl, ⌘ or ⌥ with a
+  // mouse wheel zooms the same way. Listened to directly, as React's wheel listener can't stop the page from zooming.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current!;
+    const anchorPx = (clientX: number) => {
+      const box = scroller.current!.getBoundingClientRect();
+      return clientX >= box.left && clientX <= box.right ? clientX - box.left : box.width / 2;
+    };
+    let pending = 1;
+    let px = 0;
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      zoomBy(pending, px);
+      pending = 1;
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey || e.altKey)) return;
+      e.preventDefault();
+      // A pinch moves a few pixels an event, a mouse wheel a hundred: capped, so one notch is a modest step.
+      const delta = Math.max(-40, Math.min(40, (e.deltaY || e.deltaX) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)));
+      pending *= Math.exp(-delta * 0.01);
+      px = anchorPx(e.clientX);
+      frame ||= requestAnimationFrame(flush);
+    };
+    let scale = 1;
+    const onGestureStart = (e: Event) => {
+      e.preventDefault();
+      scale = 1;
+    };
+    const onGestureChange = (e: Event) => {
+      const g = e as Event & { scale: number; clientX: number };
+      e.preventDefault();
+      pending *= g.scale / scale;
+      scale = g.scale;
+      px = anchorPx(g.clientX);
+      frame ||= requestAnimationFrame(flush);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("gesturestart", onGestureStart);
+    el.addEventListener("gesturechange", onGestureChange);
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", onGestureStart);
+      el.removeEventListener("gesturechange", onGestureChange);
+    };
+  }, []);
   const scrollTo = (day: number, smooth = true) => scroller.current!.scrollTo({ left: x(day) - scroller.current!.clientWidth / 3, behavior: smooth ? "smooth" : "auto" });
   const page = (dir: 1 | -1) => scroller.current!.scrollBy({ left: dir * scroller.current!.clientWidth * 0.8, behavior: "smooth" });
 
@@ -125,19 +238,19 @@ export function Timeline(props: ViewProps) {
       const d = dateOf(day);
       const date = d.getUTCDate();
       const month = d.getUTCMonth();
-      if (spec.zoom === "year") {
+      if (level === "year") {
         if (date === 1 && month === 0) top.push({ at: day, label: String(d.getUTCFullYear()) });
         if (date === 1) bottom.push({ at: day, label: monthShort.format(d) });
       } else {
         if (date === 1) top.push({ at: day, label: monthName.format(d) });
-        if (spec.zoom === "quarter") {
+        if (level === "quarter") {
           if (d.getUTCDay() === 1) bottom.push({ at: day, label: String(date) });
         } else bottom.push({ at: day, label: String(date), strong: day === today, weekend: d.getUTCDay() === 0 || d.getUTCDay() === 6 });
       }
     }
-    if (!top.length || top[0]!.at > from) top.unshift({ at: from, label: spec.zoom === "year" ? String(dateOf(from).getUTCFullYear()) : monthName.format(dateOf(from)) });
+    if (!top.length || top[0]!.at > from) top.unshift({ at: from, label: level === "year" ? String(dateOf(from).getUTCFullYear()) : monthName.format(dateOf(from)) });
     return { top, bottom };
-  }, [first, hi, spec.zoom, today, shown.left, shown.width]);
+  }, [first, hi, w, level, today, shown.left, shown.width]);
 
   const editable = (c: DbColumn | undefined) => !!c && !c.builtin;
   const moved = (s: Span) => {
@@ -168,9 +281,9 @@ export function Timeline(props: ViewProps) {
   const tableShown = spec.table;
 
   return (
-    <div className="grid gap-2">
+    <div ref={root} className="grid gap-2">
       <div className="flex items-center gap-1 text-sm">
-        <span className="font-medium">{spec.zoom === "year" ? centre.getUTCFullYear() : monthName.format(centre)}</span>
+        <span className="font-medium">{level === "year" ? centre.getUTCFullYear() : monthName.format(centre)}</span>
         <div className="ms-auto flex items-center gap-1">
           {undated.length > 0 && (
             <DropdownMenu>
@@ -182,7 +295,7 @@ export function Timeline(props: ViewProps) {
               </DropdownContent>
             </DropdownMenu>
           )}
-          <Pick className="w-28" label="Scale" value={spec.zoom} options={ZOOMS} onChange={(zoom) => changeView({ timeline: { start: spec.start.id, end: spec.end?.id, table: spec.table, zoom } })} />
+          <Pick className="w-28" label="Scale" value={level} options={ZOOMS} onChange={pickZoom} />
           <Button variant="ghost" size="icon-compact" aria-label="Earlier" onClick={() => page(-1)}>
             <ChevronLeftIcon />
           </Button>
@@ -231,7 +344,7 @@ export function Timeline(props: ViewProps) {
           )}
           <div className="relative" style={{ width: days * w, height: HEAD + (spans.length + 1) * ROW, marginTop: tableShown ? 0 : -24 }}>
             {/* Weekends, shaded, and today's line, under everything. */}
-            {(spec.zoom === "week" || spec.zoom === "month") &&
+            {(level === "week" || level === "month") &&
               ticks.bottom.filter((t) => t.weekend).map((t) => <div key={t.at} className="absolute bottom-0 bg-muted/48" style={{ left: x(t.at), width: w, top: HEAD }} />)}
             <div className="absolute bottom-0 w-px bg-brand" style={{ left: x(today) + w / 2, top: HEAD - 8 }} />
             {/* The scale. */}
@@ -245,7 +358,7 @@ export function Timeline(props: ViewProps) {
                 <span
                   key={t.at}
                   className={cn("absolute bottom-1.5 text-center text-muted-foreground text-xs tabular-nums", t.strong && "rounded-full bg-brand font-medium text-white")}
-                  style={{ left: x(t.at) + (spec.zoom === "week" || spec.zoom === "month" ? 0 : 2), width: spec.zoom === "week" || spec.zoom === "month" ? w : undefined }}
+                  style={{ left: x(t.at) + (level === "week" || level === "month" ? 0 : 2), width: level === "week" || level === "month" ? w : undefined }}
                 >
                   {t.label}
                 </span>
