@@ -1,11 +1,12 @@
 import { z } from "zod";
-import type { Attachment, CollectionShare, DeviceSyncProgress, DeviceSyncState, SearchIndex } from "../contracts";
+import type { Attachment, CollectionShare, DeviceSyncProgress, DeviceSyncState, SearchIndex, SyncPerson, SyncServerInfo } from "../contracts";
+import { collab, deviceName, setRemote } from "../collab/desktop";
 import { notifyPage } from "../pages";
 import { db, emit, store, subscribe } from "../store";
 import { downloadAttachments, uploadAttachments } from "./blobs";
 import { Replica, type Change } from "./replica";
 
-type Session = { remote: string; email: string; token: string };
+type Session = { remote: string; email: string; token: string; live?: boolean; server?: string };
 const change = z.object({ entity: z.enum(["bookmark","page","tag","collection","view"]), id: z.string().min(1), field: z.string().min(1), value: z.json(), stamp: z.string().regex(/^\d{16}-[0-9a-f-]{36}$/) });
 const result = z.object({ cursor: z.number().int().nonnegative(), more: z.boolean(), changes: z.array(change).max(256) });
 const share = z.object({
@@ -26,13 +27,49 @@ const archiveFields = {
 const normalPoll = 15_000;
 const maxPushBytes = 7 * 1024 * 1024;
 
+/**
+ * Hosts where plain HTTP is fine: this computer, the local network, and Tailscale (whose WireGuard tunnel already
+ * encrypts everything end to end). Anywhere else on the internet needs HTTPS.
+ */
+export function privateHost(hostname: string) {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "localhost" || host.endsWith(".local") || host.endsWith(".ts.net") || host.endsWith(".internal") || host.endsWith(".lan") || host.endsWith(".home.arpa") || !host.includes(".") && !host.includes(":")) return true;
+  if (host === "::1" || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe80:/.test(host)) return true; // loopback, unique local (Tailscale's fd7a:115c:a1e0::/48), link-local
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)?.slice(1).map(Number);
+  if (!v4 || v4.some((n) => n > 255)) return false;
+  const [a, b] = v4 as [number, number];
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+}
+
 export function remoteAddress(input: string) {
-  const url = new URL(input);
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (url.username || url.password || url.search || url.hash || !(url.protocol === "https:" || local && url.protocol === "http:")) {
-    throw new Error("Use an HTTPS server address, or HTTP on localhost");
-  }
+  const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(input.trim()) ? input.trim() : (privateHost(input.trim().split(/[/:]/)[0]!) ? "http://" : "https://") + input.trim());
+  if (url.username || url.password || url.search || url.hash) throw new Error("Enter just the server's address, like http://my-mac.tailnet.ts.net:4786");
+  if (!(url.protocol === "https:" || (url.protocol === "http:" && privateHost(url.hostname))))
+    throw new Error("Use https:// for a server on the internet. Plain http:// works on your own network and over Tailscale");
   return url.href.replace(/\/+$/, "");
+}
+
+const serverInfo = z.object({
+  name: z.string(), version: z.string(), protocol: z.number(), registration: z.enum(["open", "invite", "closed"]),
+  firstRun: z.boolean(), features: z.array(z.string()),
+});
+const person = z.object({ id: z.string(), email: z.string(), name: z.string(), color: z.string(), role: z.enum(["admin", "member"]) });
+
+/** What a server says about itself. A server from before profiles has no such route: it reads as an older, open one. */
+export async function probe(input: string): Promise<SyncServerInfo & { remote: string }> {
+  const remote = remoteAddress(input);
+  let res: Response;
+  try {
+    res = await fetch(remote + "/v1/server", { redirect: "error", signal: AbortSignal.timeout(8000) });
+  } catch (e) {
+    const reason = (e as Error).name === "TimeoutError" ? "didn't answer within 8 seconds" : "couldn't be reached";
+    throw new Error(`${new URL(remote).host} ${reason}. Check the address, and that this computer is on the same network or Tailscale`);
+  }
+  if (res.status === 404) return { remote, name: new URL(remote).hostname, version: "", protocol: 1, registration: "open", firstRun: false, features: [] };
+  if (!res.ok) throw new Error(`That address answered, but not as a Bookmarkio sync server (${res.status})`);
+  const parsed = serverInfo.safeParse(await res.json().catch(() => null));
+  if (!parsed.success) throw new Error("That address answered, but not as a Bookmarkio sync server");
+  return { remote, ...parsed.data };
 }
 
 async function request(remote: string, path: string, init: RequestInit = {}, token?: string, signal?: AbortSignal) {
@@ -60,6 +97,7 @@ export async function requestReset(remote: string, email: string) {
 
 export class DeviceSync {
   private session = store.setting<Session | null>("deviceSync.session", null);
+  private profile = store.setting<SyncPerson | null>("deviceSync.profile", null);
   private lastSync = store.setting<number | null>("deviceSync.lastSync", null);
   private replica?: Replica;
   private progress: DeviceSyncProgress | null = null;
@@ -73,26 +111,44 @@ export class DeviceSync {
   private failures = 0;
 
   constructor(private index: SearchIndex) {
+    setRemote(() => this.session?.live ? { url: this.session.remote, token: this.session.token, binding: JSON.stringify([this.session.remote, this.session.email]) } : null);
     this.unsubscribe = subscribe(event => {
       if (["bookmark","page","page.deleted","account.deleted","tags"].includes(event.type) && this.session && !this.run && !this.failures) this.schedule(500);
     });
     if (this.session) this.schedule(0);
+    if (this.session && this.session.live === undefined) void this.upgrade().catch(() => {});
   }
 
   state(): DeviceSyncState {
     return { remote: this.session?.remote ?? null, email: this.session?.email ?? null,
       status: !this.session ? "disconnected" : this.run ? "syncing" : this.error ? "error" : "idle",
-      lastSync: this.lastSync, error: this.error, progress: this.progress && { ...this.progress } };
+      lastSync: this.lastSync, error: this.error, progress: this.progress && { ...this.progress },
+      user: this.session ? this.profile : null,
+      server: this.session ? { name: this.session.server ?? new URL(this.session.remote).hostname, live: !!this.session.live } : null };
+  }
+
+  /** A session from before live documents: asks the server once whether it has them now. */
+  private async upgrade() {
+    const session = this.session!;
+    const info = await probe(session.remote);
+    if (this.session !== session) return;
+    this.session = { ...session, live: info.protocol >= 2 && info.features.includes("collab"), server: info.name };
+    store.setSetting("deviceSync.session", this.session);
+    collab.remoteChanged();
+    if (this.session.live) await this.refreshProfile();
   }
 
   private local() {
     return this.replica ??= new Replica(db, (entity, id) => {
-      if (entity === "page") return notifyPage(id);
+      if (entity === "page") {
+        if (!db.query("SELECT 1 FROM pages WHERE id=?").get(id)) collab.forget(id);
+        return notifyPage(id);
+      }
       if (entity === "tag") { emit({ type: "tags" }); return; }
       const b = store.bookmark(id);
       emit({ type: "bookmark", id, accountId: b?.accountId ?? "" });
       void (b ? this.index.upsert(b) : this.index.remove(id)).catch(e => console.warn("Indexing synced bookmark:", e));
-    });
+    }, { active: () => !!this.session?.live, has: (page) => collab.has(page) });
   }
 
   private schedule(delay: number) {
@@ -114,15 +170,16 @@ export class DeviceSync {
     return request(session.remote, path, init, session.token, this.controller.signal);
   };
 
-  async connect(remote: string, email: string, password: string, register: boolean) {
+  async connect(remote: string, email: string, password: string, register: boolean, extra: { name?: string; invite?: string } = {}) {
     if (this.loginPending) throw new Error("A sign-in is already in progress");
-    remote = remoteAddress(remote);
+    const info = await probe(remote);
+    remote = info.remote;
     if (this.session && (this.session.remote !== remote || this.session.email !== email.trim().toLowerCase())) throw new Error("Disconnect before changing sync accounts");
     this.loginPending = true;
     const signal = this.controller.signal;
     try {
-      const res = await request(remote, register ? "/v1/register" : "/v1/login", post({email,password}), undefined, signal);
-      const auth = z.object({ token: z.string().min(1), email: z.email() }).parse(await res.json());
+      const res = await request(remote, register ? "/v1/register" : "/v1/login", post({ email, password, device: deviceName(), ...extra }), undefined, signal);
+      const auth = z.object({ token: z.string().min(1), email: z.email(), user: person.optional() }).parse(await res.json());
       signal.throwIfAborted();
       const binding = JSON.stringify([remote,auth.email]);
       if (store.setting<string | null>("deviceSync.binding", null) !== binding) {
@@ -134,8 +191,12 @@ export class DeviceSync {
         this.lastSync = null;
       }
       const previous = this.session;
-      this.session = { remote, ...auth };
+      const { user, ...login } = auth;
+      this.session = { remote, ...login, live: info.protocol >= 2 && info.features.includes("collab"), server: info.name };
       store.setSetting("deviceSync.session", this.session);
+      this.profile = user ?? null;
+      store.setSetting("deviceSync.profile", this.profile);
+      collab.remoteChanged();
       if (previous) void request(previous.remote, "/v1/logout", post({}), previous.token).catch(() => {});
       this.error = null;
       this.failures = 0;
@@ -148,6 +209,9 @@ export class DeviceSync {
     const previous = this.session;
     this.session = null;
     store.setSetting("deviceSync.session", null);
+    this.profile = null;
+    store.setSetting("deviceSync.profile", null);
+    collab.remoteChanged();
     this.controller.abort();
     this.due = Infinity;
     clearTimeout(this.timer);
@@ -184,6 +248,7 @@ export class DeviceSync {
 
   private async exchange(signal: AbortSignal, progress: DeviceSyncProgress) {
     const replica = this.local();
+    const documents = new Set<string>();
     while (replica.captureBatch()) {
       signal.throwIfAborted();
       await Bun.sleep(0);
@@ -223,13 +288,52 @@ export class DeviceSync {
       signal.throwIfAborted();
       progress.phase = "downloading_changes";
       replica.apply(sent, received, page.cursor);
+      for (const c of received) if (c.entity === "page" && c.field.startsWith("markdown:")) documents.add(c.id);
       progress.changesDone += sent.length + received.length;
-      if (!page.more && !replica.pending()) return;
+      if (!page.more && !replica.pending()) {
+        // Page text that moved on the server, and pages edited here that nobody has open: their documents sync now.
+        if (this.session?.live) await collab.syncDocuments(documents);
+        return;
+      }
       await Bun.sleep(0);
     }
   }
 
   async account() { return account.parse(await (await this.fetch("/v1/account")).json()); }
+
+  private async call(path: string, init?: RequestInit) {
+    const res = await this.fetch(path, init);
+    return res.status === 204 ? null : res.json();
+  }
+  async updateMe(patch: { name?: string; color?: string }) {
+    this.profile = person.parse(await this.call("/v1/me", { ...post(patch), method: "PATCH" }));
+    store.setSetting("deviceSync.profile", this.profile);
+    return this.profile;
+  }
+  /** Fetches the profile once for a session made before profiles, or after another device changed it. */
+  async refreshProfile() {
+    if (!this.session?.live) return this.profile;
+    this.profile = person.parse(await this.call("/v1/me"));
+    store.setSetting("deviceSync.profile", this.profile);
+    return this.profile;
+  }
+  devices() { return this.call("/v1/devices"); }
+  signOutDevice(id: string) { return this.call("/v1/devices/" + encodeURIComponent(id), { method: "DELETE" }); }
+  people() { return this.call("/v1/admin/users"); }
+  setRole(id: string, role: string) { return this.call("/v1/admin/users/" + encodeURIComponent(id), { ...post({ role }), method: "PATCH" }); }
+  removePerson(id: string) { return this.call("/v1/admin/users/" + encodeURIComponent(id), { method: "DELETE" }); }
+  invites() { return this.call("/v1/admin/invites"); }
+  invite(input: { maxUses?: number; days?: number }) { return this.call("/v1/admin/invites", post(input)); }
+  revokeInvite(id: string) { return this.call("/v1/admin/invites/" + encodeURIComponent(id), { method: "DELETE" }); }
+  serverSettings() { return this.call("/v1/admin/settings"); }
+  async updateServer(patch: { name?: string; registration?: string }) {
+    const settings = await this.call("/v1/admin/settings", { ...post(patch), method: "PATCH" });
+    if (this.session && settings?.name) {
+      this.session = { ...this.session, server: settings.name };
+      store.setSetting("deviceSync.session", this.session);
+    }
+    return settings;
+  }
   async changePassword(password: string, newPassword: string) {
     const { remote, email } = this.requireSession();
     await this.fetch("/v1/password", post({ password, newPassword }));

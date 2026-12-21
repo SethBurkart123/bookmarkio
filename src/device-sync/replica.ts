@@ -64,6 +64,8 @@ export class Replica {
   constructor(
     private db: Database,
     private changed?: (entity: Entity, id: string) => void,
+    /** When the server keeps pages as live documents, their text syncs as documents and not as change-log fields. */
+    private documents?: { active(): boolean; has(page: string): boolean },
   ) {
     db.transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS replica_state (device TEXT, clock INTEGER, cursor INTEGER);
@@ -231,6 +233,8 @@ export class Replica {
         if (entity === "tag" && field === "$alive" && this.db.query("SELECT 1 FROM pending_tag_deletions WHERE name=?").get(id)) continue;
         const value = JSON.stringify(now[field] ?? (field === "$alive" ? false : null));
         if (value === JSON.stringify(before[field] ?? null)) continue;
+        // A page with a document here syncs its text as that document; one never opened here still sends text the old way.
+        if (field === "markdown" && entity === "page" && this.documents?.active() && this.documents.has(id)) continue;
         if (field === "markdown" || field === "note") {
           const doc = textDocument(this.fields(entity, key), field);
           const next = String(now[field] ?? "");
@@ -357,6 +361,9 @@ export class Replica {
     const table = entity === "page" ? "pages" : "bookmarks";
     if (!f.$alive) return !!this.db.query(`DELETE FROM ${table} WHERE id=?`).run(id).changes;
     if (entity === "page") {
+      // A page with a document here keeps the document's text: the server's copy of it can trail a live edit.
+      const local = this.documents?.active() && this.documents.has(id) ? (this.document("pages", id) as unknown as Page | undefined) : undefined;
+      if (local) f.markdown = local.markdown;
       if (
         typeof f.markdown !== "string" ||
         typeof f.createdAt !== "string" ||

@@ -35,8 +35,10 @@ export type SyncServerOptions = {
   registration?: Registration;
   /** Shown in apps that connect, until an admin renames it. */
   name?: string;
-  /** Embedded in the desktop app: serves no web app and keeps quiet in the log. */
+  /** Embedded in the desktop app or a test: keeps quiet in the log. */
   embedded?: boolean;
+  /** Serves the web app at / (default true). */
+  web?: boolean;
 };
 
 class Failure extends Error {
@@ -383,7 +385,7 @@ const server = Bun.serve<CollabSocket["data"]>({
       const accountAlias = url.pathname.match(/^\/api\/device-sync\/(account|password|billing\/(?:checkout|portal))$/);
       const path = accountAlias ? "/v1/" + accountAlias[1] : url.pathname;
       const safe = req.method === "GET" || req.method === "HEAD";
-      if (req.method === "GET" && !options.embedded) {
+      if (req.method === "GET" && options.web !== false) {
         const asset = webAsset(path);
         if (asset) return asset;
       }

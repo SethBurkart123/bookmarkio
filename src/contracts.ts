@@ -545,6 +545,21 @@ export type DeviceSyncState = {
   progress?: DeviceSyncProgress | null;
   remote: string | null; email: string | null; status: "disconnected" | "idle" | "syncing" | "error";
   lastSync: number | null; error: string | null;
+  /** Who this device is signed in as, with the name and colour others see on carets. Absent on a server from before profiles. */
+  user?: SyncPerson | null;
+  /** The server's name, and whether pages sync as live documents there. */
+  server?: { name: string; live: boolean } | null;
+};
+/** Someone with an account on a sync server. */
+export type SyncPerson = { id: string; email: string; name: string; color: string; role: "admin" | "member" };
+/** What a sync server says about itself before anyone signs in. */
+export type SyncServerInfo = { name: string; version: string; protocol: number; registration: "open" | "invite" | "closed"; firstRun: boolean; features: string[] };
+export type SyncDevice = { id: string; name: string; createdAt: number; lastSeen: number; current: boolean };
+export type SyncInvite = { id: string; code?: string; hint: string; createdAt: number; expires: number; uses: number; maxUses: number };
+/** This computer serving sync to phones and other computers. addresses: how they reach it, best first. */
+export type Hosting = {
+  enabled: boolean; port: number; running: boolean; error: string | null;
+  addresses: { kind: "tailscale" | "tailscale-name" | "lan" | "local"; url: string; label: string }[];
 };
 /** A null limit is unlimited (self-hosted). */
 export type SyncAccount = {
@@ -581,7 +596,7 @@ export interface Api {
   "GET /api/capture/listen": { out: { listen: string | null } };
   "PUT /api/capture/listen": { in: { listen: string | null }; out: { listen: string | null } };
   "GET /api/device-sync": { out: DeviceSyncState };
-  "POST /api/device-sync/connect": { in: { remote: string; email: string; password: string; register: boolean }; out: DeviceSyncState };
+  "POST /api/device-sync/connect": { in: { remote: string; email: string; password: string; register: boolean; name?: string; invite?: string }; out: DeviceSyncState };
   "POST /api/device-sync/disconnect": {};
   "POST /api/device-sync/sync": { out: DeviceSyncState };
   "GET /api/device-sync/account": { out: SyncAccount };
@@ -592,6 +607,22 @@ export interface Api {
   /** Works signed out: the server emails a reset link that opens its web app. */
   "POST /api/device-sync/password-reset": { in: { remote: string; email: string } };
   "POST /api/device-sync/billing/:id": { out: { url: string } };
+  /** Asks a server about itself before signing in: its name and whether an account needs an invite. */
+  "POST /api/device-sync/probe": { in: { remote: string }; out: SyncServerInfo & { remote: string } };
+  "PATCH /api/device-sync/me": { in: { name?: string; color?: string }; out: SyncPerson };
+  "GET /api/device-sync/devices": { out: SyncDevice[] };
+  "DELETE /api/device-sync/devices/:id": {};
+  "GET /api/device-sync/people": { out: (SyncPerson & { createdAt: number | null; lastSeen: number | null })[] };
+  "PATCH /api/device-sync/people/:id": { in: { role: "admin" | "member" } };
+  "DELETE /api/device-sync/people/:id": {};
+  "GET /api/device-sync/invites": { out: SyncInvite[] };
+  "POST /api/device-sync/invites": { in: { maxUses?: number; days?: number }; out: SyncInvite };
+  "DELETE /api/device-sync/invites/:id": {};
+  "GET /api/device-sync/server": { out: { name: string; registration: "open" | "invite" | "closed"; registrationLocked: boolean } };
+  "PATCH /api/device-sync/server": { in: { name?: string; registration?: "open" | "invite" | "closed" }; out: { name: string; registration: "open" | "invite" | "closed"; registrationLocked: boolean } };
+  "GET /api/hosting": { out: Hosting };
+  /** Turns hosting on with the first account (this person, the server's admin), or off. */
+  "PUT /api/hosting": { in: { enabled: true; name: string; email: string; password: string } | { enabled: false }; out: Hosting };
   "GET /api/device-sync/shares": { out: CollectionShare[] };
   "POST /api/device-sync/shares": { in: ShareInput; out: CollectionShare };
   "PATCH /api/device-sync/shares/:id": { in: ShareOptions; out: CollectionShare };
