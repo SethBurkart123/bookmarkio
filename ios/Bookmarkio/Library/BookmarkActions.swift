@@ -17,9 +17,7 @@ enum BookmarkActions {
         return try await client.send("PATCH", "/api/bookmarks/" + escape(bookmark.id), json: ["addTags": add, "removeTags": remove])
     }
 
-    static func escape(_ id: String) -> String {
-        id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? id
-    }
+    static func escape(_ id: String) -> String { URLPath.segment(id) }
 }
 
 /// The long-press menu every list of posts shares.

@@ -67,7 +67,7 @@ struct SearchView: View {
                 ForEach(feed.items) { bookmark in
                     NavigationLink(value: Route.bookmark(bookmark)) { BookmarkRow(bookmark: bookmark) }
                         .contextMenu {
-                            BookmarkMenu(bookmark: bookmark, onArchive: {}, onTags: { tagging = bookmark }, onDelete: { deleting = bookmark })
+                            BookmarkMenu(bookmark: bookmark, onArchive: { toggleArchive(bookmark) }, onTags: { tagging = bookmark }, onDelete: { deleting = bookmark })
                         }
                         .onAppear {
                             if bookmark.id == feed.items.last?.id, let client { Task { try? await feed.more(query, client: client) } }
@@ -81,6 +81,21 @@ struct SearchView: View {
         .overlay {
             if feed.loadedOnce, feed.items.isEmpty, pages.isEmpty, !feed.loading {
                 ContentUnavailableView.search(text: text)
+            }
+        }
+    }
+
+    private func toggleArchive(_ bookmark: Bookmark) {
+        guard let client else { return }
+        let archived = !(bookmark.archived ?? false)
+        feed.update(bookmark.id) { $0.archived = archived }
+        Task {
+            do {
+                try await BookmarkActions.setArchived(archived, bookmark, client: client)
+                model.libraryVersion += 1
+            } catch {
+                feed.update(bookmark.id) { $0.archived = !archived }
+                model.report(error)
             }
         }
     }

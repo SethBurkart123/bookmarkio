@@ -94,6 +94,11 @@ struct PagesList: View {
             guard let client else { return }
             do { try await store.reload(client: client) } catch { model.report(error) }
         }
+        // A folder opened from search before the Pages tab has shown loads the tree itself.
+        .task {
+            guard !store.loaded, let client else { return }
+            do { try await store.reload(client: client) } catch { model.report(error) }
+        }
         .overlay {
             if items.isEmpty {
                 if !store.loaded {

@@ -34,7 +34,12 @@ enum ServerAddress {
 
     /// Addresses on a home network or a tailnet, where plain HTTP is the norm.
     static func isLocal(_ host: String) -> Bool {
-        let h = host.lowercased()
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        // An IPv6 literal: loopback, link-local, or unique local (Tailscale's fd7a:115c:a1e0::/48 is one).
+        if h.contains(":") {
+            let address = h.split(separator: "%").first.map(String.init) ?? h
+            return address == "::1" || address.hasPrefix("fe80:") || address.hasPrefix("fc") || address.hasPrefix("fd")
+        }
         if h == "localhost" || h.hasSuffix(".local") || h.hasSuffix(".lan") || h.hasSuffix(".home.arpa") || h.hasSuffix(".ts.net") || !h.contains(".") { return true }
         let parts = h.split(separator: ".").compactMap { Int($0) }
         guard parts.count == 4 else { return false }

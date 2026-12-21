@@ -64,7 +64,9 @@ struct WebSurface: UIViewRepresentable {
         context.coordinator.relay?.web = web
         controller?.web = web
         let encoded = route.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? route
-        web.load(URLRequest(url: URL(string: "\(AppSchemeHandler.scheme)://app/index.html#/\(encoded)")!))
+        let address = URL(string: "\(AppSchemeHandler.scheme)://app/index.html#/\(encoded)")!
+        context.coordinator.address = address
+        web.load(URLRequest(url: address))
         return web
     }
 
@@ -86,6 +88,8 @@ struct WebSurface: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         var onMessage: (WebMessage) -> Void = { _ in }
         var relay: WebSocketRelay?
+        /// The view's own address: the desktop's address handling drops the #route once loaded, so a reload uses this.
+        var address: URL?
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             if let body = message.body as? [String: Any], (body["type"] as? String)?.hasPrefix("ws-") == true {
@@ -110,7 +114,7 @@ struct WebSurface: UIViewRepresentable {
 
         /// A web view whose content process died comes back rather than staying blank.
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            webView.reload()
+            if let address { webView.load(URLRequest(url: address)) } else { webView.reload() }
         }
     }
 }

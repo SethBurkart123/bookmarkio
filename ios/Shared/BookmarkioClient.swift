@@ -7,6 +7,17 @@ struct ServerError: LocalizedError {
     var signedOut: Bool { status == 401 }
 }
 
+enum URLPath {
+    /// RFC 3986's unreserved characters, ASCII only: everything else in an id is percent-encoded, as
+    /// encodeURIComponent does on desktop (Foundation's .alphanumerics would let non-ASCII letters through).
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    /// One path segment or header value, percent-encoded.
+    static func segment(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? value
+    }
+}
+
 /// Talks to one Bookmarkio server as one signed-in account, with the session token as a Bearer header: the way the
 /// desktop app's sync talks to it, so the same server serves the desktop, the web app and this app.
 final class BookmarkioClient: @unchecked Sendable {
@@ -80,10 +91,12 @@ final class BookmarkioClient: @unchecked Sendable {
 
     // MARK: Signed in
 
-    /// A request to the server with this account's session; path is the server path, like "/api/bookmarks".
+    /// A request to the server with this account's session. path is the server path, already percent-encoded, like
+    /// "/api/bookmarks/" + URLPath.segment(id): it goes on the wire as it is, so an id is decoded once by the server.
     func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil) -> URLRequest {
         var parts = URLComponents(url: server, resolvingAgainstBaseURL: false)!
-        parts.path = (parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path) + path
+        let base = parts.percentEncodedPath
+        parts.percentEncodedPath = (base.hasSuffix("/") ? String(base.dropLast()) : base) + path
         if !query.isEmpty { parts.queryItems = query }
         var request = URLRequest(url: parts.url!)
         request.httpMethod = method
@@ -98,7 +111,7 @@ final class BookmarkioClient: @unchecked Sendable {
     func authorize(_ request: inout URLRequest) {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         // The server refuses a request meant for another account, so a token left over from an old sign-in can't write here.
-        request.setValue(email.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))), forHTTPHeaderField: "X-Bookmarkio-Account")
+        request.setValue(URLPath.segment(email), forHTTPHeaderField: "X-Bookmarkio-Account")
     }
 
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], as type: T.Type = T.self) async throws -> T {
