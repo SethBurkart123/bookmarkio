@@ -183,7 +183,7 @@ struct OpenRouteAction {
 }
 
 private struct OpenRouteKey: EnvironmentKey {
-    static let defaultValue = OpenRouteAction { _ in }
+    static var defaultValue: OpenRouteAction { OpenRouteAction { _ in } }
 }
 
 extension EnvironmentValues {
