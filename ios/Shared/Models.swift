@@ -160,6 +160,11 @@ struct Facets: Decodable {
         let name: String
         let count: Int
         let collections: [Collection]
+
+        /// Its collections, minus a lone one holding every post of the platform: it would only repeat the platform.
+        var ownCollections: [Collection] {
+            collections.count == 1 && collections[0].count == count ? [] : collections
+        }
     }
     struct Collection: Decodable, Hashable {
         let name: String

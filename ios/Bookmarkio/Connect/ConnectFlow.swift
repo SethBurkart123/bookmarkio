@@ -36,7 +36,7 @@ private struct Welcome: View {
                 .padding(.bottom, 28)
             Text("Bookmarkio")
                 .bookmarkioFont(.largeTitle, weight: .display)
-            Text("Your saved internet, archived and searchable, now on your iPhone.")
+            Text("Your saved internet, archived and searchable, now on your \(UIDevice.current.model).")
                 .bookmarkioFont(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -61,6 +61,7 @@ private struct Welcome: View {
                 .padding(.top, 14)
                 .padding(.bottom, 24)
         }
+        .frame(maxWidth: 480) // the phone's layout, centred on an iPad
         .toolbar(.hidden, for: .navigationBar)
     }
 }

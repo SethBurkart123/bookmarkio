@@ -5,7 +5,7 @@ struct SearchView: View {
     @State private var text = ""
     @State private var feed = BookmarkFeed()
     @State private var pages: [PageSummary] = []
-    @State private var path = NavigationPath()
+    @Binding var opened: Opened
     @State private var tagging: Bookmark?
     @State private var deleting: Bookmark?
     @Environment(AppModel.self) private var model
@@ -20,7 +20,7 @@ struct SearchView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
+        ListDetail(opened: $opened) {
             Group {
                 if text.trimmingCharacters(in: .whitespaces).isEmpty {
                     suggestions
@@ -29,9 +29,7 @@ struct SearchView: View {
                 }
             }
             .navigationTitle("Search")
-            .withRoutes()
         }
-        .environment(\.openRoute, OpenRouteAction { path.append($0) })
         .searchable(text: $text, placement: .automatic, prompt: "Posts, pages, transcripts")
         // An edit or delete made in a result's own screen bumps a version, so coming back shows the change.
         .task(id: Reload(text: text, library: model.libraryVersion, pages: model.pagesVersion)) {
@@ -64,11 +62,11 @@ struct SearchView: View {
     }
 
     private var results: some View {
-        List {
+        RouteList {
             if !pages.isEmpty {
                 Section("Pages") {
                     ForEach(pages.prefix(5)) { page in
-                        NavigationLink(value: page.isFolder ? Route.folder(page) : Route.page(id: page.id, title: page.title)) {
+                        NavigationLink(value: Route(page)) {
                             PageRow(page: page, children: 0)
                         }
                     }
@@ -113,7 +111,7 @@ struct SearchView: View {
 
     /// Before typing: the tags and platforms to jump to.
     private var suggestions: some View {
-        List {
+        RouteList {
             if let tags = model.facets?.tags, !tags.isEmpty {
                 Section("Tags") {
                     ForEach(tags.prefix(12)) { tag in

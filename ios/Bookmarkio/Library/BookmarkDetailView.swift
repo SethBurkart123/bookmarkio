@@ -15,6 +15,7 @@ struct BookmarkDetailView: View {
     @Environment(\.client) private var client
     @Environment(\.openRoute) private var openRoute
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDetail) private var closeDetail
 
     init(bookmark: Bookmark) {
         id = bookmark.id
@@ -60,6 +61,7 @@ struct BookmarkDetailView: View {
                     }
                 }
             }
+            .focusedSceneValue(\.openPost, bookmark.map { PostActions(id: $0.id, archived: $0.archived == true, archive: toggleArchive, tags: { tagging = true }, delete: { confirmingDelete = true }) })
             .task { await loadIfNeeded() }
             .sheet(item: $safari) { SafariView(url: $0).ignoresSafeArea() }
             .sheet(isPresented: $tagging) {
@@ -114,8 +116,13 @@ struct BookmarkDetailView: View {
             do {
                 try await BookmarkActions.delete(current, client: client)
                 model.libraryVersion += 1
-                dismiss()
+                close()
             } catch { model.report(error) }
         }
+    }
+
+    /// Beside a list the screen closes there; pushed, it goes back.
+    private func close() {
+        if let closeDetail { closeDetail() } else { dismiss() }
     }
 }

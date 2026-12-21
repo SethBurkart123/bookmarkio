@@ -211,6 +211,14 @@ extension BookmarkioClient {
         try await send("PATCH", "/api/pages/" + URLPath.segment(id), json: fields)
     }
 
+    /// Adds a mention of a post as the page's last line; the revision keeps an edit made meanwhile from being overwritten.
+    func mention(bookmark id: String, inPage page: String) async throws {
+        struct Document: Decodable { let markdown: String; let revision: Int }
+        let doc: Document = try await get("/api/pages/" + URLPath.segment(page))
+        let markdown = doc.markdown.trimmingCharacters(in: .newlines) + "\n\n[[bookmark:\(id)]]\n"
+        try await updatePage(id: page, ["markdown": markdown, "revision": doc.revision])
+    }
+
     /// Deletes the page and what is inside it; answers every id that went.
     @discardableResult
     func deletePage(id: String) async throws -> [String] {

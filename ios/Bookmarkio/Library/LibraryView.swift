@@ -14,15 +14,20 @@ enum Route: Hashable {
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.client) private var client
-    @State private var query = LibraryQuery()
+    @State private var query: LibraryQuery
     @State private var feed = BookmarkFeed()
-    @State private var path = NavigationPath()
+    @Binding var opened: Opened
     @State private var adding = false
     @State private var tagging: Bookmark?
     @State private var deleting: Bookmark?
 
+    init(query: LibraryQuery, opened: Binding<Opened>) {
+        _query = State(initialValue: query)
+        _opened = opened
+    }
+
     var body: some View {
-        NavigationStack(path: $path) {
+        ListDetail(opened: $opened) {
             BookmarkList(feed: feed, query: query, tagging: $tagging, deleting: $deleting)
                 .navigationTitle(query.title(platformName: { model.platformName($0) }))
                 .toolbarTitleDisplayMode(.large)
@@ -32,9 +37,7 @@ struct LibraryView: View {
                         Button("Add Bookmark", systemImage: "plus") { adding = true }
                     }
                 }
-                .withRoutes()
         }
-        .environment(\.openRoute, OpenRouteAction { path.append($0) })
         .task(id: Reload(query: query, version: model.libraryVersion)) { await reload() }
         .sheet(isPresented: $adding) { AddBookmarkSheet() }
         .sheet(item: $tagging) { bookmark in
@@ -60,6 +63,7 @@ struct LibraryView: View {
     private func delete(_ bookmark: Bookmark) {
         guard let client else { return }
         feed.remove(bookmark.id)
+        if case let .bookmark(open)? = opened.selection, open.id == bookmark.id { opened = Opened() }
         Task {
             // Every list reloads either way: Search and tag lists drop the post, or it comes back after a failed delete.
             do { try await BookmarkActions.delete(bookmark, client: client) } catch { model.report(error) }
@@ -131,11 +135,12 @@ struct BookmarkList: View {
     @Environment(\.client) private var client
 
     var body: some View {
-        List {
+        RouteList {
             ForEach(feed.items) { bookmark in
                 NavigationLink(value: Route.bookmark(bookmark)) {
                     BookmarkRow(bookmark: bookmark)
                 }
+                .draggable(DraggedPost(id: bookmark.id, url: bookmark.url))
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                     Button(bookmark.archived == true ? "Inbox" : "Archive", systemImage: bookmark.archived == true ? "tray.and.arrow.up" : "archivebox") { toggleArchive(bookmark) }
                         .tint(.indigo)
@@ -200,17 +205,106 @@ struct BookmarkList: View {
     }
 }
 
+extension Route {
+    /// A folder opens as its list, a page in the editor.
+    init(_ page: PageSummary) {
+        self = page.isFolder ? .folder(page) : .page(id: page.id, title: page.title)
+    }
+
+    /// The screen a route opens.
+    @MainActor @ViewBuilder var screen: some View {
+        switch self {
+        case let .bookmark(bookmark): BookmarkDetailView(bookmark: bookmark)
+        case let .bookmarkID(id, seconds): BookmarkDetailView(id: id, seconds: seconds)
+        case let .page(id, title): PageEditorView(id: id, title: title)
+        case let .folder(folder): PagesList(folder: folder)
+        case let .tag(name): FilteredLibrary(query: LibraryQuery(tag: name))
+        case let .platform(id): FilteredLibrary(query: LibraryQuery(plugin: id))
+        }
+    }
+
+    /// A post or page that a window of its own opens: "post/<id>" or "page/<id>", the address WebSurface shows.
+    init?(window: String) {
+        let parts = window.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return nil }
+        switch parts[0] {
+        case "post": self = .bookmarkID(parts[1])
+        case "page": self = .page(id: parts[1], title: "")
+        default: return nil
+        }
+    }
+}
+
 extension View {
     /// Where a tap on a post, a page or a folder goes, wherever it is in the app.
     func withRoutes() -> some View {
-        navigationDestination(for: Route.self) { route in
-            switch route {
-            case let .bookmark(bookmark): BookmarkDetailView(bookmark: bookmark)
-            case let .bookmarkID(id, seconds): BookmarkDetailView(id: id, seconds: seconds)
-            case let .page(id, title): PageEditorView(id: id, title: title)
-            case let .folder(folder): PagesList(folder: folder)
-            case let .tag(name): FilteredLibrary(query: LibraryQuery(tag: name))
-            case let .platform(id): FilteredLibrary(query: LibraryQuery(plugin: id))
+        navigationDestination(for: Route.self) { $0.screen }
+    }
+}
+
+/// What a list has open: the row picked in it, and what was opened from there.
+struct Opened: Hashable {
+    var selection: Route?
+    var path: [Route] = []
+
+    /// Both as one stack, for a narrow screen.
+    var stack: [Route] {
+        get { (selection.map { [$0] } ?? []) + path }
+        set { self = Opened(selection: newValue.first, path: Array(newValue.dropFirst())) }
+    }
+}
+
+extension EnvironmentValues {
+    /// On a wide screen, the row a list has open beside it: lists select their rows with it.
+    @Entry var routeSelection: Binding<Route?>? = nil
+    /// On a wide screen, closes what is open beside the list (a deleted post or page); a pushed screen dismisses instead.
+    @Entry var closeDetail: CloseAction? = nil
+}
+
+struct CloseAction {
+    let close: () -> Void
+    func callAsFunction() { close() }
+}
+
+/// A List whose rows, on a wide screen, open beside it as its selection.
+struct RouteList<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.routeSelection) private var selection
+
+    var body: some View {
+        List(selection: selection) { content }
+    }
+}
+
+/// A list and what it opens: side by side on a wide screen, pushed over the list on a narrow one.
+struct ListDetail<Content: View>: View {
+    @Binding var opened: Opened
+    @ViewBuilder let list: Content
+    @Environment(\.horizontalSizeClass) private var width
+
+    var body: some View {
+        if width == .compact {
+            NavigationStack(path: $opened.stack) { list.withRoutes() }
+                .environment(\.openRoute, OpenRouteAction { opened.stack.append($0) })
+        } else {
+            NavigationSplitView {
+                list
+                    .toolbar(removing: .sidebarToggle) // the tabs' sidebar has the one button
+                    .environment(\.routeSelection, Binding { opened.selection } set: { opened = Opened(selection: $0) })
+                    .environment(\.openRoute, OpenRouteAction { opened = Opened(selection: $0) })
+            } detail: {
+                NavigationStack(path: $opened.path) {
+                    Group {
+                        if let selection = opened.selection {
+                            selection.screen.id(selection) // another row is another screen, not this one updated
+                        } else {
+                            ContentUnavailableView("Nothing Open", systemImage: "sidebar.left")
+                        }
+                    }
+                    .withRoutes()
+                }
+                .environment(\.openRoute, OpenRouteAction { opened.path.append($0) })
+                .environment(\.closeDetail, CloseAction { opened = Opened() })
             }
         }
     }

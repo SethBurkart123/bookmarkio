@@ -30,7 +30,7 @@ struct LibraryQuery: Hashable {
 
     func title(platformName: (String) -> String) -> String {
         if let tag { return tag }
-        if let plugin { return platformName(plugin) }
+        if let plugin { return plugin.split(separator: "/", maxSplits: 1).dropFirst().first.map(String.init) ?? platformName(plugin) } // a collection: "<platform>/<name>"
         switch status {
         case .all: return "Library"
         case .inbox: return "Inbox"

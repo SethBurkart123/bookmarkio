@@ -78,7 +78,7 @@ struct PlatformBadge: View {
         default: Self.palette[Int(plugin.unicodeScalars.reduce(UInt(0)) { $0 &* 31 &+ UInt($1.value) } % UInt(Self.palette.count))]
         }
     }
-    private var symbol: String? {
+    static func symbol(_ plugin: String) -> String? {
         switch plugin {
         case "web": "link"
         case "youtube", "vimeo", "tiktok": "play.fill"
@@ -94,7 +94,7 @@ struct PlatformBadge: View {
             .fill(color.opacity(plugin == "x" ? 1 : 0.9))
             .frame(width: size, height: size)
             .overlay {
-                if let symbol {
+                if let symbol = Self.symbol(plugin) {
                     Image(systemName: symbol).font(.system(size: size * 0.5, weight: .bold))
                 } else {
                     Text(name.prefix(1).uppercased()).font(.system(size: size * 0.55, weight: .bold, design: .rounded))

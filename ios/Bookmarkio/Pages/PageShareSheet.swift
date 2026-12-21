@@ -32,7 +32,7 @@ struct PageShareSheet: View {
             }
             .navigationTitle(title.isEmpty ? "Untitled" : title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) } }
         }
         .presentationDetents([.medium, .large])
     }

@@ -14,6 +14,7 @@ struct PageEditorView: View {
     @Environment(\.client) private var client
     @Environment(\.openRoute) private var openRoute
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeDetail) private var closeDetail
 
     init(id: String, title: String) {
         self.id = id
@@ -55,7 +56,7 @@ struct PageEditorView: View {
             title = text
             self.icon = icon
         case let .openPage(id?) where id != self.id: openRoute(.page(id: id, title: ""))
-        case .openPage(nil): dismiss() // deleted elsewhere
+        case .openPage(nil): close() // deleted elsewhere
         case let .openPost(id, seconds): openRoute(.bookmarkID(id, seconds: seconds))
         case let .openURL(url): safari = url
         case let .error(text, unreachable): model.report(unreachable ? URLError(.cannotConnectToHost) as Error : ServerError(status: 0, message: text))
@@ -69,8 +70,13 @@ struct PageEditorView: View {
             do {
                 try await client.deletePage(id: address.id)
                 model.pagesVersion += 1
-                dismiss()
+                close()
             } catch { model.report(error) }
         }
+    }
+
+    /// Beside a list the screen closes there; pushed, it goes back.
+    private func close() {
+        if let closeDetail { closeDetail() } else { dismiss() }
     }
 }

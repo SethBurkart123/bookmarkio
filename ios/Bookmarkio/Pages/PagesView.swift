@@ -1,19 +1,6 @@
 import SwiftUI
 
-/// Pages and folders, as the desktop's notes tree: a folder opens as its own list, a page in the editor.
-struct PagesView: View {
-    @State private var path = NavigationPath()
-
-    var body: some View {
-        NavigationStack(path: $path) {
-            PagesList(folder: nil)
-                .withRoutes()
-        }
-        .environment(\.openRoute, OpenRouteAction { path.append($0) })
-    }
-}
-
-/// One level of the tree.
+/// One level of the desktop's notes tree: a folder opens as its own list, a page in the editor.
 struct PagesList: View {
     let folder: PageSummary?
     @Environment(PagesStore.self) private var store
@@ -30,7 +17,7 @@ struct PagesList: View {
 
     var body: some View {
         let items = store.children(of: folder?.id)
-        List {
+        RouteList {
             if folder == nil, !store.shared.isEmpty {
                 Section("Shared with You") {
                     ForEach(store.shared) { shared in
@@ -49,14 +36,17 @@ struct PagesList: View {
             }
             Section {
                 ForEach(items) { page in
-                    NavigationLink(value: page.isFolder ? Route.folder(page) : Route.page(id: page.id, title: page.title)) {
+                    NavigationLink(value: Route(page)) {
                         PageRow(page: page, children: page.isFolder ? store.count(in: page.id) : 0)
                     }
+                    .draggable(page.id)
+                    .modifier(DropOnPage(page: page))
                     .swipeActions(edge: .trailing) {
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = page }
                         Button("Move", systemImage: "folder") { moving = page }.tint(.indigo)
                     }
                     .contextMenu {
+                        if !page.isFolder { NewWindowButton(route: "page/\(page.id)") }
                         Button("Rename", systemImage: "pencil") { newTitle = page.title; renaming = page }
                         Button("Move", systemImage: "folder") { moving = page }
                         Divider()
@@ -196,6 +186,37 @@ struct PageRow: View {
     }
 }
 
+/// A folder takes the pages dropped on it; a page takes posts, as mentions at its end.
+private struct DropOnPage: ViewModifier {
+    let page: PageSummary
+    @Environment(PagesStore.self) private var store
+    @Environment(AppModel.self) private var model
+    @Environment(\.client) private var client
+
+    func body(content: Content) -> some View {
+        if page.isFolder {
+            content.dropDestination(for: String.self) { ids, _ in
+                let moving = store.pages.filter { ids.contains($0.id) && store.folders(excluding: $0).contains(page) }
+                act { for dropped in moving { try await store.move(dropped, to: page.id, client: $0) } }
+                return !moving.isEmpty
+            }
+        } else {
+            content.dropDestination(for: DraggedPost.self) { posts, _ in
+                act { for post in posts { try await $0.mention(bookmark: post.id, inPage: page.id) } }
+                return true
+            }
+        }
+    }
+
+    private func act(_ work: @escaping (BookmarkioClient) async throws -> Void) {
+        guard let client else { return }
+        Task {
+            do { try await work(client) } catch { model.report(error) }
+            model.pagesVersion += 1
+        }
+    }
+}
+
 /// Where to move a page: the top level or any folder not inside it.
 private struct MoveSheet: View {
     let page: PageSummary
@@ -220,7 +241,7 @@ private struct MoveSheet: View {
             .bookmarkioFont(.body)
             .navigationTitle("Move “\(page.displayTitle)”")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) } }
         }
         .presentationDetents([.medium, .large])
     }

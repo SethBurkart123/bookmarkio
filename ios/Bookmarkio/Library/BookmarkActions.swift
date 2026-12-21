@@ -31,10 +31,35 @@ struct BookmarkMenu: View {
             ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
             Button("Copy Link", systemImage: "link") { UIPasteboard.general.url = url }
         }
+        NewWindowButton(route: "post/\(bookmark.id)")
         Divider()
         Button(bookmark.archived == true ? "Move to Inbox" : "Archive", systemImage: bookmark.archived == true ? "tray.and.arrow.up" : "archivebox", action: onArchive)
         Button("Tags", systemImage: "tag", action: onTags)
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+    }
+}
+
+/// Opens a post or page ("post/<id>", "page/<id>") in a window of its own, where the device has windows.
+struct NewWindowButton: View {
+    let route: String
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+
+    var body: some View {
+        if supportsMultipleWindows {
+            Button("Open in New Window", systemImage: "macwindow.badge.plus") { openWindow(value: route) }
+        }
+    }
+}
+
+/// A post picked up from a list: its link for other apps, its id for a page it is dropped on.
+struct DraggedPost: Codable, Transferable {
+    let id: String
+    let url: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: \.url)
+        CodableRepresentation(contentType: .json)
     }
 }
