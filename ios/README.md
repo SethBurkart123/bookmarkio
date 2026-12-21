@@ -147,6 +147,7 @@ decides who may join (open, invite code, or closed).
 
 **iOS extras**
 
-- ✅ iPad: sidebar tabs, landscape, multiple windows
+- ✅ iPad: a sidebar with Inbox, Archive, tags, platforms and their collections; list and post side by side; menu-bar
+  shortcuts; drag a page onto a folder or a post onto a page; a post or page in its own window
 - ⬜ Home Screen widget (recent saves), Spotlight search of saved posts, Shortcuts actions
 - ⬜ Offline reading and offline edits (today the app needs to reach the server)

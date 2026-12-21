@@ -87,6 +87,23 @@ What iPad users expect, beyond the sidebar `TabView(.sidebarAdaptable)` already 
 - **Checks:** iPad landscape and portrait, Stage Manager with two windows, a hardware keyboard (⌘ shows the shortcut
   list), and iPhone unchanged.
 
+**Landed.** All of the above: `ListDetail`, `RouteList` and `Opened` in `Library/LibraryView.swift`, the sidebar tabs,
+menu bar and windows in `App/BookmarkioApp.swift`, and `DropOnPage` in `Pages/PagesView.swift`. Rows and toolbar
+buttons keep iOS's own pointer hover, and ↑/↓ come with `List(selection:)`. Also:
+
+- Posts and pages open in about 0.8 s instead of 3.2 s. WebKit spent about 2.5 s starting a process for each new web
+  view; `WebSurface` now keeps a spare one started.
+- The extra sidebar tabs exist only on regular width: an iPhone's tab bar ignores `.defaultVisibility(.hidden, for:
+  .tabBar)`, and an iPad's only honours it with `.tabViewCustomization`.
+- The menu bar sees the open post through a focused value that compares by id and archived state. With closures it
+  never compared equal, and the post screen redrew in a loop.
+- Text that said "iPhone" names the device's model, and the sign-out dialog points at its button.
+- Not checked, because the simulator driver can't do them: ⌘ shortcuts and the menu bar, ↑/↓, Esc, drag and drop, and
+  Stage Manager with two windows side by side. Mentioning a post was checked against the server: it appends
+  `[[bookmark:<id>]]` and a stale revision is refused. The demo library has no collections, so the Platforms section
+  showed none.
+- Screenshots: `ios/screenshots/1/` on `ios-app-screenshots`.
+
 ## Batch 2: library power features
 
 - **Select many:** an Edit button and two-finger swipe to select in every bookmark list, with a bottom bar for
