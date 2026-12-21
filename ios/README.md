@@ -46,6 +46,11 @@ xcodebuild -project ios/Bookmarkio.xcodeproj -scheme Bookmarkio -destination 'pl
 
 The app and the share extension share the session through the keychain group `$(AppIdentifierPrefix)app.bookmarkio.shared`.
 
+### A demo library
+
+`bun ios/scripts/seed-demo.ts` fills a throwaway server with sample posts, long and odd titles, tags and pages, and
+prints a session token. It signs in as demo@example.com unless `BOOKMARKIO_EMAIL` and `BOOKMARKIO_PASSWORD` say otherwise.
+
 ### Working on the web views without a phone
 
 ```sh
