@@ -404,3 +404,10 @@ test("a source's collection names its platform, and a property can't take a buil
   expect((await save({ ...db, properties: [{ id: "status", name: "Status", type: "select" }] })).status).toBe(400);
   expect((await save({ ...db, sources: [{ id: "s", kind: "library", filters: [{ plugin: "web", collection: "Big" }] }], properties: [{ id: "st", name: "Status", type: "select" }] })).status).toBe(200);
 });
+
+test("a hand-added bookmark id saves only when it is short enough to sync", async () => {
+  const made: Page = (await call("POST", "/api/pages", { kind: "database", title: "Long ids" })).json;
+  const save = (id: string) => call("PATCH", `/api/pages/${made.id}`, { database: { ...made.database!, items: [id] }, databaseRevision: made.databaseRevision });
+  expect((await save("web:" + "a".repeat(8100))).status).toBe(400);
+  expect((await save("web:" + "a".repeat(7900))).status).toBe(200);
+});

@@ -336,14 +336,17 @@ const LibraryFilter = z.strictObject({
   authorHas: z.string().optional(), posted: z.string().optional(), saved: z.string().optional(), media: z.enum(["image", "video", "audio", "other"]).optional(),
   status: z.enum(["inbox", "archive"]).optional(),
 }).refine((f) => !f.collection || f.plugin, "A collection filter names its platform too"); // collections are named per platform
+/** A bookmark named in a database. Device Sync sends it as bookmark:["<plugin>","<external id>"], a little longer than the id
+ * written as JSON, and the relay takes a bookmark id of at most 8,192 characters: an id that saves here also syncs. */
+const BookmarkRef = z.string().min(1).refine((id) => JSON.stringify(id).length <= 8000, "That bookmark id is too long to sync");
 /** A whole database, as the app saves it after every change; keys are strict so a misspelt one fails instead of vanishing. */
 const DatabaseSchema = z.strictObject({
   sources: z.array(z.discriminatedUnion("kind", [
     z.strictObject({ id: Key, kind: z.literal("library"), filters: z.array(LibraryFilter).max(100), q: z.string().max(1000).optional(), limit: z.number().int().min(1).max(5000).optional() }),
     z.strictObject({ id: Key, kind: z.literal("database"), database: Key, view: Key.optional() }),
   ])).max(50),
-  items: z.array(z.string().min(1).max(10000)).max(20000), // the bound the sync server takes, so an id that saves here also syncs
-  removed: z.array(z.string().min(1).max(10000)).max(20000).optional(),
+  items: z.array(BookmarkRef).max(20000),
+  removed: z.array(BookmarkRef).max(20000).optional(),
   properties: z.array(z.strictObject({
     // A property's id is its column's, so it can't be a built-in column's (status, tags, …), which would hide its values.
     id: Key.refine((id) => !BUILTIN.some((c) => c.id === id), "That id is a built-in column's"),

@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { Database as PageDatabase, Page } from "../src/contracts";
 import { Replica, type Change } from "../src/device-sync/replica";
+import { isDatabase } from "../sync-server/page-model";
 
 function device() {
   const db = new Database(":memory:");
@@ -23,7 +24,12 @@ function device() {
     change(p.database!);
     save(p);
   };
-  return { replica, page, save, edit };
+  const bookmark = (externalId: string) => {
+    const id = `web:${externalId}`;
+    db.query("INSERT INTO bookmarks VALUES (?,?,?,?,?)").run(id, "web", "web", now, JSON.stringify({ id, accountId: "web", plugin: "web", externalId, url: "https://example.com/", text: "", savedAt: now, tags: [], collections: [], attachments: [], meta: {} }));
+    return id;
+  };
+  return { replica, page, save, edit, bookmark };
 }
 
 /** The relay as it stores fields: the later stamp wins, and an exchange returns what changed since the device's cursor. */
@@ -111,4 +117,17 @@ test("a copy that already holds this device's edit replaces it, so a later undo 
   exchange(one);
   expect(one.page().database!.values["page:a"]!.s).toBe("Todo");
   expect(two.page().database!.values["page:a"]!.s).toBe("Todo");
+});
+
+test("the longest bookmark id a database saves still fits the relay's limits once it is written as the wire's id", () => {
+  const one = device();
+  // The longest the app takes: written as JSON, 8,000 characters.
+  const id = one.bookmark("a".repeat(8000 - JSON.stringify("web:").length));
+  expect(JSON.stringify(id).length).toBe(8000);
+  one.save({ ...start, database: { ...database(), items: [id], values: { [`bookmark:${id}`]: { s: "Todo" } } } });
+  const sent = one.replica.outbound().find((c) => c.entity === "page" && c.field === "database")!;
+  const db = sent.value as PageDatabase;
+  expect(db.items[0]).not.toBe(id); // the wire's own id
+  expect(db.items[0]!.length).toBeLessThanOrEqual(8192); // a bookmark change's id on the relay
+  expect(isDatabase(db)).toBe(true);
 });

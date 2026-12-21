@@ -67,7 +67,8 @@ export function timelineSpec(view: DbView, columns: DbColumn[]) {
   return { start, end: end?.id === start.id ? undefined : end, zoom: view.timeline?.zoom ?? "month", table: view.timeline?.table ?? true };
 }
 
-type Span = { row: DbRow; from: number; to: number };
+// flip: the row's start date is after its end date, so the bar's left edge is its end date.
+type Span = { row: DbRow; from: number; to: number; flip?: boolean };
 type Drag = { key: string; mode: "move" | "start" | "end"; x: number; delta: number };
 
 /** Each row as a bar across the days from its start to its end, beside a column of names; bars of the database's own dates drag
@@ -92,7 +93,7 @@ export function Timeline(props: ViewProps) {
         const from = dayOf(valueOf(row, spec.start.id));
         if (from === undefined) return { row };
         const to = spec.end ? (dayOf(valueOf(row, spec.end.id)) ?? from) : from;
-        return { row, from: Math.min(from, to), to: Math.max(from, to) };
+        return { row, from: Math.min(from, to), to: Math.max(from, to), flip: from > to };
       }),
     [props.rows, count, spec.start.id, spec.end?.id],
   );
@@ -265,8 +266,10 @@ export function Timeline(props: ViewProps) {
   const editable = (c: DbColumn | undefined) => !!c && !c.builtin;
   // Moving the whole bar shifts both dates, so it needs both editable; each end resizes on its own date alone, so with a
   // read-only end (like Added) the start can still be dragged.
-  const can = (mode: Drag["mode"]) =>
-    mode === "move" ? editable(spec.start) && (!spec.end || editable(spec.end)) : !!spec.end && editable(mode === "start" ? spec.start : spec.end);
+  // The bar's left edge is the start date, or the end date when the row has them the wrong way round.
+  const edgeOf = (s: Span, mode: "start" | "end") => ((mode === "start") !== !!s.flip ? spec.start : spec.end);
+  const can = (mode: Drag["mode"], s?: Span) =>
+    mode === "move" ? editable(spec.start) && (!spec.end || editable(spec.end)) : !!spec.end && editable(s ? edgeOf(s, mode) : mode === "start" ? spec.start : spec.end);
   const moved = (s: Span) => {
     if (!drag || drag.key !== s.row.key) return s;
     const d = drag.delta;
@@ -275,7 +278,7 @@ export function Timeline(props: ViewProps) {
     return { ...s, to: Math.max(s.to + d, s.from) };
   };
   const startDrag = (e: ReactPointerEvent, s: Span, mode: Drag["mode"]) => {
-    if (e.button !== 0 || !can(mode)) return;
+    if (e.button !== 0 || !can(mode, s)) return;
     e.stopPropagation();
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     setDrag({ key: s.row.key, mode, x: e.clientX, delta: 0 });
@@ -286,8 +289,14 @@ export function Timeline(props: ViewProps) {
     const next = moved(s);
     setDrag(undefined);
     if (!drag.delta) return props.open(s.row);
-    if (next.from !== s.from || (!spec.end && next.to !== s.to)) props.setValue(s.row, spec.start, isoOf(spec.end ? next.from : next.from));
-    if (spec.end && editable(spec.end) && next.to !== s.to) props.setValue(s.row, spec.end, isoOf(next.to));
+    if (!spec.end) {
+      if (next.from !== s.from) props.setValue(s.row, spec.start, isoOf(next.from));
+      return;
+    }
+    // Each date takes the edge it sits on: the left one, or the right one when the row's start is after its end.
+    const [start, end, wasStart, wasEnd] = s.flip ? [next.to, next.from, s.to, s.from] : [next.from, next.to, s.from, s.to];
+    if (start !== wasStart && editable(spec.start)) props.setValue(s.row, spec.start, isoOf(start));
+    if (end !== wasEnd && editable(spec.end)) props.setValue(s.row, spec.end, isoOf(end));
   };
 
   const centre = dateOf(first + Math.floor((viewport.left + viewport.width / 2) / w));
@@ -412,7 +421,7 @@ export function Timeline(props: ViewProps) {
                     <span className="pointer-events-none truncate">{rowName(s.row)}</span>
                     {spec.end && (
                       <>
-                        {(["start", "end"] as const).filter(can).map((edge) => (
+                        {(["start", "end"] as const).filter((edge) => can(edge, original)).map((edge) => (
                           <span
                             key={edge}
                             className={cn("absolute inset-y-0 w-2 cursor-ew-resize", edge === "start" ? "-start-1" : "-end-1")}
