@@ -79,7 +79,7 @@ export function Option({ column, value, ctx, className }: { column: DbColumn; va
   }
   if (column.id === "tags") return <TagPill name={value} style={ctx.tags.find((t) => t.name === value)} />;
   return (
-    <Badge color={optionColor(column, value, ctx) ?? "gray"} className={className}>
+    <Badge color={optionColor(column, value, ctx) ?? "gray"} className={cn("min-w-0 max-w-full", className)} title={optionLabel(column, value, ctx)}>
       <span className="truncate">{optionLabel(column, value, ctx)}</span>
     </Badge>
   );
@@ -93,6 +93,7 @@ const day = (value: unknown) => {
   return Number.isNaN(Date.parse(String(value))) ? String(value) : date(String(value));
 };
 const host = (url: string) => URL.parse(url)?.hostname.replace(/^www\./, "") ?? url;
+const MULTI_SHOWN = 3;
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
 /** A value as a cell, a card line or a tooltip shows it; nothing for an empty one. onToggle makes a checkbox clickable. */
@@ -103,18 +104,24 @@ export function Value({ column, value, ctx, onToggle }: { column: DbColumn; valu
   switch (column.type) {
     case "select":
       return <Option column={column} value={String(value)} ctx={ctx} />;
-    case "multi":
+    case "multi": {
+      // A few chips and a count for the rest: a row of twenty would shrink every chip to a dot. The first gives way to a long name.
+      const list = [...new Set([value].flat().map((v) => String(v)))];
       return (
-        <span className="flex min-w-0 gap-1 overflow-hidden">
-          {[value].flat().map((v) => String(v)).map((v) => (
-            <Option key={v} column={column} value={v} ctx={ctx} />
+        <span className="flex min-w-0 items-center gap-1 overflow-hidden" title={list.map((v) => optionLabel(column, v, ctx)).join(", ")}>
+          {list.slice(0, MULTI_SHOWN).map((v, i) => (
+            <span key={v} className={cn("flex", i ? "min-w-0 max-w-40 shrink-0" : "min-w-12 shrink")}>
+              <Option column={column} value={v} ctx={ctx} />
+            </span>
           ))}
+          {list.length > MULTI_SHOWN && <span className="shrink-0 text-muted-foreground text-xs tabular-nums">+{list.length - MULTI_SHOWN}</span>}
         </span>
       );
+    }
     case "date":
-      return <span className="tabular-nums">{day(value)}</span>;
+      return <span className="truncate tabular-nums">{day(value)}</span>;
     case "number":
-      return <span className="tabular-nums">{typeof value === "number" ? number.format(value) : String(value)}</span>;
+      return <span className="min-w-0 truncate tabular-nums">{typeof value === "number" ? number.format(value) : String(value)}</span>;
     case "url":
       return (
         <a href={String(value)} target="_blank" rel="noreferrer" className="truncate underline decoration-border underline-offset-4 hover:decoration-foreground/40" onClick={(e) => e.stopPropagation()}>

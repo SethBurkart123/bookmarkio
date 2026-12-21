@@ -4,7 +4,7 @@ import type { DbView } from "../../../src/contracts.ts";
 import { valueOf, type DbColumn, type DbRow } from "../../../src/database.ts";
 import type { ViewProps } from "./database.tsx";
 import { BUTTON, Pick } from "./settings.tsx";
-import { RowColors, RowTitle, TINTED } from "./table.tsx";
+import { RowColors, RowTitle, rowName, TINTED } from "./table.tsx";
 import { Button } from "@/components/fluid/button";
 import { DropdownContent, DropdownMenu, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
@@ -33,6 +33,8 @@ const dayMonth = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "sh
 
 export type Zoom = NonNullable<NonNullable<DbView["timeline"]>["zoom"]>;
 const WIDTH: Record<Zoom, number> = { week: 72, month: 36, quarter: 12, year: 3 };
+/** How far either side of today the scale reaches at most, in days: a date in year 9999 would otherwise make it millions of pixels wide. */
+const REACH: Record<Zoom, number> = { week: 2 * 365, month: 4 * 365, quarter: 10 * 365, year: 60 * 365 };
 const ZOOMS: { value: Zoom; label: string }[] = [
   { value: "week", label: "Week" },
   { value: "month", label: "Month" },
@@ -80,14 +82,17 @@ export function Timeline(props: ViewProps) {
 
   // The days drawn: every bar and today, with room either side, from the first of a month.
   const pad = Math.ceil(viewport.width / w) + 7;
-  const lo = Math.min(today, ...dated.map((s) => s.from)) - pad;
-  const hi = Math.max(today, ...dated.map((s) => s.to)) + pad;
+  const lo = Math.max(today - REACH[spec.zoom], Math.min(today, ...dated.map((s) => s.from))) - pad;
+  const hi = Math.min(today + REACH[spec.zoom], Math.max(today, ...dated.map((s) => s.to))) + pad;
   const first = (() => {
     const d = dateOf(lo);
     return utcDay(d.getUTCFullYear(), d.getUTCMonth(), 1);
   })();
   const days = hi - first + 1;
   const x = (day: number) => (day - first) * w;
+  // A bar reaching past the scale is drawn to its edge.
+  const clampDay = (day: number) => Math.min(Math.max(day, first), hi);
+  const shown = { left: Math.floor(viewport.left / (w * 31)) * w * 31, width: viewport.width };
 
   useLayoutEffect(() => {
     const el = scroller.current!;
@@ -109,7 +114,10 @@ export function Timeline(props: ViewProps) {
   const ticks = useMemo(() => {
     const top: { at: number; label: string }[] = [];
     const bottom: { at: number; label: string; strong?: boolean; weekend?: boolean }[] = [];
-    for (let day = first; day <= hi; day++) {
+    // Only the days around what's on screen: a scale years long would otherwise draw thousands of labels.
+    const from = Math.max(first, first + Math.floor(shown.left / w) - 62);
+    const to = Math.min(hi, from + Math.ceil(shown.width / w) + 124);
+    for (let day = from; day <= to; day++) {
       const d = dateOf(day);
       const date = d.getUTCDate();
       const month = d.getUTCMonth();
@@ -123,9 +131,9 @@ export function Timeline(props: ViewProps) {
         } else bottom.push({ at: day, label: String(date), strong: day === today, weekend: d.getUTCDay() === 0 || d.getUTCDay() === 6 });
       }
     }
-    if (!top.length || top[0]!.at > first) top.unshift({ at: first, label: spec.zoom === "year" ? String(dateOf(first).getUTCFullYear()) : monthName.format(dateOf(first)) });
+    if (!top.length || top[0]!.at > from) top.unshift({ at: from, label: spec.zoom === "year" ? String(dateOf(from).getUTCFullYear()) : monthName.format(dateOf(from)) });
     return { top, bottom };
-  }, [first, hi, spec.zoom, today]);
+  }, [first, hi, spec.zoom, today, shown.left, shown.width]);
 
   const editable = (c: DbColumn | undefined) => !!c && !c.builtin;
   const moved = (s: Span) => {
@@ -165,7 +173,7 @@ export function Timeline(props: ViewProps) {
               <DropdownTrigger render={<Button variant="ghost" size="compact" className={cn(BUTTON, "text-muted-foreground")} />}>No date ({undated.length})</DropdownTrigger>
               <DropdownContent align="end" className="max-h-80 w-64 overflow-y-auto">
                 {undated.map((row, i) => (
-                  <MenuItem key={row.key} index={i} label={String(valueOf(row, "title") || "Untitled")} onSelect={() => props.open(row)} />
+                  <MenuItem key={row.key} index={i} label={rowName(row)} onSelect={() => props.open(row)} />
                 ))}
               </DropdownContent>
             </DropdownMenu>
@@ -242,8 +250,8 @@ export function Timeline(props: ViewProps) {
             {spans.map((original, i) => {
               if (!("from" in original)) return null;
               const s = moved(original);
-              const left = x(s.from);
-              const width = (s.to - s.from + 1) * w;
+              const left = x(clampDay(s.from));
+              const width = (clampDay(s.to) - clampDay(s.from) + 1) * w;
               const top = HEAD + i * ROW + 4;
               const active = drag?.key === s.row.key;
               return (
@@ -261,7 +269,7 @@ export function Timeline(props: ViewProps) {
                     onPointerMove={onMove}
                     onPointerUp={() => (drag ? endDrag(original) : props.open(original.row))}
                   >
-                    <span className="pointer-events-none truncate">{String(valueOf(s.row, "title") || "Untitled")}</span>
+                    <span className="pointer-events-none truncate">{rowName(s.row)}</span>
                     {editable(spec.start) && spec.end && editable(spec.end) && (
                       <>
                         {(["start", "end"] as const).map((edge) => (
@@ -290,18 +298,18 @@ export function Timeline(props: ViewProps) {
         <div className="pointer-events-none absolute inset-x-0 top-0">
           {spans.map((original, i) => {
             if (!("from" in original)) return null;
-            const left = x(original.from);
-            const width = (original.to - original.from + 1) * w;
+            const left = x(clampDay(original.from));
+            const width = (clampDay(original.to) - clampDay(original.from) + 1) * w;
             const off = left + width < viewport.left ? "before" : left > viewport.left + viewport.width ? "after" : undefined;
             if (!off) return null;
             return (
               <button
                 key={original.row.key}
                 type="button"
-                aria-label={`Go to ${String(valueOf(original.row, "title"))}`}
+                aria-label={`Go to ${rowName(original.row)}`}
                 className={cn("pointer-events-auto absolute z-10 flex size-6 items-center justify-center rounded-md border bg-background text-muted-foreground shadow-xs hover:text-foreground", off === "before" ? "start-1" : "end-1")}
                 style={{ top: HEAD + i * ROW + 6 }}
-                onClick={() => scrollTo(original.from)}
+                onClick={() => scrollTo(clampDay(original.from))}
               >
                 {off === "before" ? <ArrowLeftIcon className="size-3.5" /> : <ArrowRightIcon className="size-3.5" />}
               </button>

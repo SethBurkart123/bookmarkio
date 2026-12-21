@@ -12,6 +12,9 @@ import { DataTable, rowActionsColumn, useDataTable, type ColumnDef, type DataTab
 import { MenuItem } from "@/components/fluid/menu-item";
 import { cn } from "@/lib/utils";
 
+/** A row's name as shown: blank or whitespace-only names read "Untitled". */
+export const rowName = (row: DbRow) => String(valueOf(row, "title") ?? "").trim() || "Untitled";
+
 /** A row's name with what it is: the post's platform (and picture), or the page's icon. */
 export function RowTitle({ row, ctx, className, lines = 1 }: { row: DbRow; ctx: Context; className?: string; lines?: 1 | 2 | "wrap" }) {
   // The table's text fitting reaches the name itself: one line, two, or all of it.
@@ -21,7 +24,7 @@ export function RowTitle({ row, ctx, className, lines = 1 }: { row: DbRow; ctx: 
     return (
       <span className={cn("flex min-w-0 gap-2", align, className)}>
         <PageIcon page={row.page} />
-        <span className={cn("min-w-0 font-medium", fit)}>{String(valueOf(row, "title"))}</span>
+        <span className={cn("min-w-0 font-medium", fit)}>{rowName(row)}</span>
       </span>
     );
   const b = row.bookmark;
@@ -29,7 +32,7 @@ export function RowTitle({ row, ctx, className, lines = 1 }: { row: DbRow; ctx: 
   return (
     <span className={cn("flex min-w-0 gap-2", align, className)}>
       <PlatformIcon plugin={plugin} post={b} />
-      <span className={cn("min-w-0 font-medium", fit)}>{String(valueOf(row, "title"))}</span>
+      <span className={cn("min-w-0 font-medium", fit)}>{rowName(row)}</span>
     </span>
   );
 }

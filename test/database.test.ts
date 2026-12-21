@@ -7,6 +7,7 @@ import { databaseRows, pages } from "../src/pages";
 import { isDatabase } from "../sync-server/page-model";
 import { serve, type Deps } from "../src/server";
 import { store } from "../src/store";
+import { HOSTILE_BOOKMARKS, HOSTILE_TITLES, hostileDatabase } from "./fixtures/hostile-database";
 
 const mark = (n: number, over: Partial<Bookmark> = {}): Bookmark => ({
   id: `db-test:${n}`,
@@ -326,4 +327,29 @@ test("an unsaved draft is made again on a newer copy: only what it changed, keep
   expect(out.views.map((v) => v.id)).toEqual([...base.views.map((v) => v.id), "v2"]);
   // A draft that already arrived changes nothing.
   expect(rebase(base, draft, draft)).toEqual(draft);
+});
+
+test("a database of long, odd and empty content saves, and every view's filters, sort, groups and charts run over it", () => {
+  for (const b of HOSTILE_BOOKMARKS) store.saveBookmark(b, { account: b.accountId, plugin: b.plugin, collection: "Added" });
+  const made = pages.create({ kind: "database", title: "Stress" });
+  const kids = HOSTILE_TITLES.map((title) => pages.create({ parentId: made.id, title }));
+  const db = hostileDatabase(kids.map((k) => k.id));
+  expect(isDatabase(db)).toBe(true);
+  pages.update(made.id, { database: db, databaseRevision: made.databaseRevision });
+  const saved = pages.get(made.id).database!;
+  const rows: DbRow[] = [
+    ...HOSTILE_BOOKMARKS.map((b): DbRow => ({ key: `bookmark:${b.id}`, kind: "bookmark", bookmark: b as never, values: rowValues(saved, `bookmark:${b.id}`) })),
+    ...kids.map((k): DbRow => ({ key: `page:${k.id}`, kind: "page", page: k as never, values: rowValues(saved, `page:${k.id}`) })),
+  ];
+  const cols = columns(saved);
+  for (const view of saved.views) {
+    const shown = viewRows(rows, { ...view, filters: [{ id: "sel", value: { kind: "options", values: [saved.properties[0]!.options![0]!.value] } }], sort: cols.map((c) => ({ id: c.id, desc: false })) }, "ب");
+    expect(Array.isArray(shown)).toBe(true);
+    for (const c of cols) expect(() => groupRows(rows, c)).not.toThrow();
+    if (view.chart) expect(() => chartData(rows, cols.find((c) => c.id === view.chart!.x)!, view.chart!.y)).not.toThrow();
+  }
+  for (const c of cols) for (const type of ["text", "number", "select", "multi", "date", "checkbox", "url"] as const) for (const r of rows) expect(() => convertValue(valueOf(r, c.id), type)).not.toThrow();
+  for (const k of kids) pages.delete(k.id);
+  pages.delete(made.id);
+  for (const b of HOSTILE_BOOKMARKS) store.deleteBookmark(b);
 });

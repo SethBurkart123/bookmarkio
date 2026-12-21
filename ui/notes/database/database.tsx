@@ -150,7 +150,8 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
 
   // The chips row edits the view's filters through a table that has no rows of its own.
   const filterColumns = useMemo<ColumnDef<DbRow>[]>(
-    () => columns.map((c) => ({ id: c.id, accessorFn: (r: DbRow) => valueOf(r, c.id), enableColumnFilter: true, meta: { label: c.name, filter: filterKind(c, all, ctx) } })),
+    // A pill names its property in at most 32 letters, so a long name can't stretch the row.
+    () => columns.map((c) => ({ id: c.id, accessorFn: (r: DbRow) => valueOf(r, c.id), enableColumnFilter: true, meta: { label: short(c.name), filter: filterKind(c, all, ctx) } })),
     [columns, all, ctx],
   );
   const bar = useDataTable<DbRow>({
@@ -251,11 +252,12 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
                 key={v.id}
                 type="button"
                 data-active={v.id === view.id || undefined}
-                className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-muted-foreground text-sm hover:bg-accent hover:text-foreground data-active:bg-accent data-active:font-medium data-active:text-foreground"
+                title={v.name}
+                className="flex h-7 max-w-48 shrink-0 items-center gap-1.5 rounded-md px-2 text-muted-foreground text-sm hover:bg-accent hover:text-foreground data-active:bg-accent data-active:font-medium data-active:text-foreground"
                 onClick={() => setCurrent(v.id)}
               >
-                <Icon className="size-4" />
-                {v.name}
+                <Icon className="size-4 shrink-0" />
+                <span className="truncate">{v.name || "Untitled"}</span>
               </button>
             );
           })}
@@ -324,15 +326,17 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
 const NONE: DbRow[] = [];
 const COLORS = ["blue", "green", "orange", "purple", "pink", "teal", "yellow", "red", "gray"] as const;
 
+const short = (name: string, max = 32) => (name.length > max ? `${name.slice(0, max - 1).trimEnd()}…` : name);
+
 /** "Sort Name ↑, Added ↓ ×" among the pills, shaped as a filter chip: the value opens the sort panel, × clears this view's sort. */
 function SortChip(props: ViewProps) {
   const { view, columns, changeView } = props;
   const size = useSize("compact");
   const shape = useShape();
   const part = "inline-flex h-full cursor-pointer items-center rounded-[5px] outline-none hover:bg-active aria-expanded:bg-active focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)]";
-  const label = (view.sort ?? []).map((s) => `${columns.find((c) => c.id === s.id)?.name ?? s.id} ${s.desc ? "↓" : "↑"}`).join(", ");
+  const label = (view.sort ?? []).map((s) => `${short(columns.find((c) => c.id === s.id)?.name ?? s.id, 24)} ${s.desc ? "↓" : "↑"}`).join(", ");
   return (
-    <span className={cn("inline-flex max-w-full items-center border border-border p-0.5 text-muted-foreground", size.control, size.text, shape.input)}>
+    <span className={cn("inline-flex max-w-80 items-center border border-border p-0.5 text-muted-foreground", size.control, size.text, shape.input)}>
       <span className="whitespace-nowrap pl-1.5 text-foreground">Sort</span>
       <Popover.Root>
         <Popover.Trigger render={<button type="button" aria-label={`Sorted by ${label}`} className={cn(part, "min-w-0 px-1")} />}>
