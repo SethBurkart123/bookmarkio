@@ -565,15 +565,15 @@ export type CollectionShare = Required<ShareOptions> & {
 // ---- page sharing (on the sync server) ----
 
 /** full manages sharing; edit changes the page; view reads it. "none" on a subpage removes someone a parent page invited. */
-export type ShareRole = "full" | "edit" | "view";
+export type ShareRole = "full" | "edit" | "comment" | "view";
 export type PageRef = { id: string; title: string; icon?: string };
 /** inheritedFrom: the page above whose invite gives this role; overrides: the page above whose invite this page's role replaces. */
-export type SharePerson = { email: string; role: ShareRole | "none"; inheritedFrom?: PageRef; overrides?: PageRef & { role: ShareRole }; pending: boolean; you: boolean };
+export type SharePerson = { email: string; name?: string; color?: string; role: ShareRole | "none"; inheritedFrom?: PageRef; overrides?: PageRef & { role: ShareRole }; pending: boolean; you: boolean };
 /** What the Share panel shows for one page, as the person looking sees it. */
 export type PageAccessPanel = {
   page: PageRef & { private: boolean; privateFrom?: PageRef };
   you: { email: string; role: ShareRole; owner: boolean };
-  owner: { email: string };
+  owner: { email: string; name?: string; color?: string };
   ownerId: number;
   canManage: boolean;
   canInvite: boolean;

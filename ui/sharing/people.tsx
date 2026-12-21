@@ -5,10 +5,11 @@ import { DropdownContent, DropdownMenu, DropdownSeparator, DropdownSub, Dropdown
 import { MenuItem } from "@/components/fluid/menu-item";
 import { cn } from "@/lib/utils";
 
-export const ROLE_LABEL: Record<ShareRole, string> = { full: "Full access", edit: "Can edit", view: "Can view" };
+export const ROLE_LABEL: Record<ShareRole, string> = { full: "Full access", edit: "Can edit", comment: "Can comment", view: "Can view" };
 export const ROLE_HELP: Record<ShareRole, string> = {
   full: "Edit, share and change who has access",
   edit: "Edit this page and the pages inside it",
+  comment: "Read and comment",
   view: "Read only",
 };
 export const pageName = (p?: PageRef) => (p ? (p.icon ? p.icon + " " : "") + (p.title || "Untitled") : "");
@@ -21,11 +22,31 @@ export function hueOf(email: string) {
   return HUES[h % HUES.length]!;
 }
 
-export function Avatar({ email, className }: { email: string; className?: string }) {
+/** A person's initial on their colour: the one their account chose (the same as their caret on a shared page), or one picked from their email. */
+export function Avatar({ email, name, color, className }: { email: string; name?: string; color?: string; className?: string }) {
+  const own = color && /^#[0-9a-f]{6}$/i.test(color) ? color : undefined;
   return (
-    <span aria-hidden className={cn("grid size-8 shrink-0 place-items-center rounded-full font-semibold text-sm text-white uppercase", hueOf(email), className)}>
-      {email.trim()[0] ?? "?"}
+    <span aria-hidden style={own ? { backgroundColor: own } : undefined} className={cn("grid size-8 shrink-0 place-items-center rounded-full font-semibold text-sm text-white uppercase", !own && hueOf(email), className)}>
+      {(name || email).trim()[0] ?? "?"}
     </span>
+  );
+}
+
+/** A name of the account's own, or none when it would only repeat the email. */
+const nameOf = (email: string, name?: string) => (name?.trim() && name.trim().toLowerCase() !== email.split("@")[0] ? name.trim() : undefined);
+
+/** The name, or the email when there's no name; under it, the email beside what decides their access. */
+function Who({ email, name, you, detail }: { email: string; name?: string; you: boolean; detail?: string }) {
+  const named = nameOf(email, name);
+  const second = [named && email, detail].filter(Boolean).join(" · ");
+  return (
+    <div className="min-w-0 flex-1">
+      <p className="truncate text-sm" title={email}>
+        {named ?? email}
+        {you && <span className="text-muted-foreground"> (You)</span>}
+      </p>
+      {second && <p className="truncate text-muted-foreground text-xs" title={second}>{second}</p>}
+    </div>
   );
 }
 
@@ -50,6 +71,7 @@ export function MenuButton({ label, disabled, className, ...props }: { label: st
 }
 
 /** The roles someone may hand out, best first; nobody gives more than they have. */
+// Can comment waits for comments in the editor; until then it would read the same as Can view.
 export const rolesUpTo = (mine: ShareRole): ShareRole[] => (["full", "edit", "view"] as const).filter((r) => (mine === "full" ? true : mine === "edit" ? r !== "full" : r === "view"));
 
 /** Pick a role; with onRemove, a Remove row under them; with a note, a line about what changing it does. */
@@ -81,18 +103,12 @@ export function PersonRow({ person, panel, onRole, onRemove, onInherit, busy }: 
       ? "Removed from this page"
       : person.inheritedFrom
         ? "From " + pageName(person.inheritedFrom)
-        : person.overrides && `Set here · ${ROLE_LABEL[person.overrides.role].toLowerCase()} on ${pageName(person.overrides)}`,
+        : person.overrides && `Changed here from ${ROLE_LABEL[person.overrides.role]}`,
   ].filter(Boolean).join(" · ") || undefined;
   return (
     <li className="flex min-h-11 items-center gap-3 py-1">
-      <Avatar email={person.email} className={cn(person.pending && "opacity-60")} />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm" title={person.email}>
-          {person.email}
-          {person.you && <span className="text-muted-foreground"> (You)</span>}
-        </p>
-        {detail && <p className="truncate text-muted-foreground text-xs" title={detail}>{detail}</p>}
-      </div>
+      <Avatar email={person.email} name={person.name} color={person.color} className={cn(person.pending && "opacity-60")} />
+      <Who email={person.email} name={person.name} you={person.you} detail={detail} />
       {editable ? (
         <RoleMenu
           value={person.role}
@@ -114,14 +130,8 @@ export function PersonRow({ person, panel, onRole, onRemove, onInherit, busy }: 
 export function OwnerRow({ panel }: { panel: PageAccessPanel }) {
   return (
     <li className="flex min-h-11 items-center gap-3 py-1">
-      <Avatar email={panel.owner.email} />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm" title={panel.owner.email}>
-          {panel.owner.email}
-          {panel.you.owner && <span className="text-muted-foreground"> (You)</span>}
-        </p>
-        <p className="text-muted-foreground text-xs">Owner</p>
-      </div>
+      <Avatar email={panel.owner.email} name={panel.owner.name} color={panel.owner.color} />
+      <Who email={panel.owner.email} name={panel.owner.name} you={panel.you.owner} detail="Owner" />
       <MenuButton label="Full access" disabled />
     </li>
   );

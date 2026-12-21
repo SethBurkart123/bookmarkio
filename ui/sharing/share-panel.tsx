@@ -209,7 +209,7 @@ function ShareTab({ panel, busy, change }: { panel: PageAccessPanel; busy: boole
       ) : (
         <p className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-muted-foreground text-sm">
           <UsersIcon className="size-4 shrink-0" />
-          You {panel.you.role === "edit" ? "can edit" : "can view"} this page. People with full access can share it.
+          You {panel.you.role === "edit" ? "can edit" : panel.you.role === "comment" ? "can comment on" : "can view"} this page. People with full access can share it.
         </p>
       )}
       {people.length > 4 && <h3 className="-mb-2 font-medium text-muted-foreground text-xs">{people.length + 1} people have access</h3>}
