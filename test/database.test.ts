@@ -232,6 +232,9 @@ test("changing a property's type carries each value over or drops it, and a choi
   expect(convertValue(["a", "b"], "text")).toBe("a, b");
   expect(convertValue(true, "select")).toBeUndefined();
   expect(convertValue("2026-03-17", "date")).toBe("2026-03-17");
+  expect(convertValue("03/17/2026", "date")).toBe("2026-03-17");
+  expect(convertValue("2026-03-17T09:00:00Z", "date")).toBe("2026-03-17");
+  expect(convertValue("not a date", "date")).toBeUndefined();
 });
 
 test("a database takes timeline views and every chart type", async () => {
@@ -306,6 +309,8 @@ test("a database arriving from elsewhere is checked for its shape before anythin
   expect(bad({ colors: [{ id: "c", property: "p", value: null, color: "red" }] })).toBe(false);
   expect(bad({ chart: "pie" })).toBe(false);
   expect(bad({ timeline: { zoom: "month" } })).toBe(false);
+  expect(bad({ layout: "bogus" })).toBe(false);
+  expect(bad({ chart: { type: "radar", x: "p" } })).toBe(false);
   expect(isDatabase({ ...full, sources: [{ id: "s", kind: "library", filters: "x" }] })).toBe(false);
   expect(isDatabase({ ...full, sources: [{ id: "s", kind: "library", filters: [{ tag: 3 }] }] })).toBe(false);
   expect(isDatabase({ ...full, properties: [{ id: "p", name: "S", type: "select", options: "x" }] })).toBe(false);

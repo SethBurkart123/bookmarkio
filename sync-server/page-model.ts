@@ -138,10 +138,10 @@ export function isDatabase(value: unknown): boolean {
       ? list(s.filters, 100, libraryFilter) && maybe(s.q, str) && maybe(s.limit, num)
       : s.kind === "database" && text(s.database) && maybe(s.view, str));
   const property = (p: unknown) =>
-    object(p) && text(p.id) && str(p.name) && typeof p.type === "string" &&
+    object(p) && text(p.id) && str(p.name) && oneOf("text", "number", "select", "multi", "date", "checkbox", "url")(p.type) &&
     maybe(p.options, (o) => list(o, 500, (x) => object(x) && str(x.value) && maybe(x.color, str)));
   const view = (v: unknown) =>
-    object(v) && text(v.id) && str(v.name) && typeof v.layout === "string" &&
+    object(v) && text(v.id) && str(v.name) && oneOf("table", "board", "gallery", "list", "chart", "timeline")(v.layout) &&
     maybe(v.filters, (f) => list(f, 200, (x) => object(x) && str(x.id) && filterValue(x.value))) &&
     maybe(v.sort, (f) => list(f, 200, (x) => object(x) && str(x.id) && typeof x.desc === "boolean")) &&
     maybe(v.group, str) &&
@@ -149,9 +149,9 @@ export function isDatabase(value: unknown): boolean {
     maybe(v.widths, (w) => record(w, num)) &&
     maybe(v.lines, (l) => record(l, oneOf(1, 2, "wrap"))) &&
     maybe(v.colors, (c) => list(c, 200, (x) => object(x) && str(x.id) && str(x.property) && filterValue(x.value) && str(x.color))) &&
-    maybe(v.preview, str) && maybe(v.size, str) &&
-    maybe(v.chart, (c) => object(c) && str(c.type) && str(c.x) && maybe(c.y, (y) => object(y) && str(y.property) && str(y.agg))) &&
-    maybe(v.timeline, (t) => object(t) && str(t.start) && maybe(t.end, str) && maybe(t.zoom, str) && maybe(t.table, (b) => typeof b === "boolean"));
+    maybe(v.preview, oneOf("content", "none")) && maybe(v.size, oneOf("small", "medium", "large")) &&
+    maybe(v.chart, (c) => object(c) && oneOf("bar", "hbar", "line", "area", "pie", "donut")(c.type) && str(c.x) && maybe(c.y, (y) => object(y) && str(y.property) && oneOf("sum", "avg", "min", "max")(y.agg))) &&
+    maybe(v.timeline, (t) => object(t) && str(t.start) && maybe(t.end, str) && maybe(t.zoom, oneOf("week", "month", "quarter", "year")) && maybe(t.table, (b) => typeof b === "boolean"));
   if (!object(value)) return false;
   const { sources, items, removed, properties, values, views } = value;
   return (

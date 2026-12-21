@@ -235,7 +235,16 @@ export function convertValue(value: unknown, to: DbPropertyType): unknown {
       return list.length && Number.isFinite(n) ? n : undefined;
     }
     case "checkbox": return typeof value === "boolean" ? value : list[0] === "true" ? true : undefined;
-    case "date": return list[0] && !Number.isNaN(new Date(list[0]).getTime()) ? list[0] : undefined;
+    case "date": {
+      // Stored as a calendar day (YYYY-MM-DD), the form the date editor and date filters read.
+      const t = list[0];
+      if (!t) return undefined;
+      if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
+      const d = new Date(t);
+      if (Number.isNaN(d.getTime())) return undefined;
+      const pad = (n: number) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
   }
 }
 

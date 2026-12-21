@@ -25,7 +25,7 @@ function library(s: Extract<DbSource, { kind: "library" }>) {
     const read = async (offset: number): Promise<RenderedBookmark[]> => {
       const size = Math.min(PAGE, limit - offset);
       const got = await api("GET /api/bookmarks", { query: { ...params, offset, limit: size } });
-      return got.length < size || offset + size >= limit || s.q ? got : [...got, ...(await read(offset + size))];
+      return got.length < size || offset + size >= limit ? got : [...got, ...(await read(offset + size))];
     };
     found = read(0).catch((e) => {
       cache.delete(key);
