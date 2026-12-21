@@ -284,7 +284,20 @@ export function rebase(base: Database, draft: Database, current: Database): Data
     for (const n of now) {
       const w = was.find((x) => x.id === n.id);
       if (w && same(w, n)) continue;
-      out = out.some((x) => x.id === n.id) ? out.map((x) => (x.id === n.id ? n : x)) : [...out, n];
+      // An entry that both sides have takes only the fields this draft changed, so a field changed elsewhere stays.
+      const merge = (x: T): T => {
+        if (!w) return n;
+        const next = { ...x } as Record<string, unknown>;
+        for (const k of new Set([...Object.keys(w), ...Object.keys(n)])) {
+          const a = (w as Record<string, unknown>)[k];
+          const b = (n as Record<string, unknown>)[k];
+          if (same(a, b)) continue;
+          if (b === undefined) delete next[k];
+          else next[k] = b;
+        }
+        return next as T;
+      };
+      out = out.some((x) => x.id === n.id) ? out.map((x) => (x.id === n.id ? merge(x) : x)) : [...out, n];
     }
     return out;
   };

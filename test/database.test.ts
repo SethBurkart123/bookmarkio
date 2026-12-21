@@ -331,6 +331,10 @@ test("an unsaved draft is made again on a newer copy: only what it changed, keep
   expect(out.views.map((v) => v.id)).toEqual([...base.views.map((v) => v.id), "v2"]);
   // A draft that already arrived changes nothing.
   expect(rebase(base, draft, draft)).toEqual(draft);
+  // Within one view, only the fields the draft changed: a sort set elsewhere stays beside the draft's new width.
+  const v = base.views[0]!;
+  const merged = rebase(base, { ...base, views: [{ ...v, widths: { title: 300 } }] }, { ...base, views: [{ ...v, sort: [{ id: "title", desc: true }] }] });
+  expect(merged.views[0]).toMatchObject({ widths: { title: 300 }, sort: [{ id: "title", desc: true }] });
 });
 
 test("a database of long, odd and empty content saves, and every view's filters, sort, groups and charts run over it", () => {

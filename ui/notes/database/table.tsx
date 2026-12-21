@@ -193,6 +193,13 @@ function Table(props: ViewProps & { groupValue?: { column: DbColumn; key: string
     },
     onColumnSizingChange: (next) => setSizing((old) => (typeof next === "function" ? next(old) : next)),
   });
+  // A column's text fitting chosen from its menu is saved with the view, so it is there when the view opens again.
+  const chosen = (table as { columnLines?: Record<string, 1 | 2 | "wrap"> }).columnLines;
+  useEffect(() => {
+    if (!chosen) return;
+    const next = { ...view.lines, ...chosen };
+    if (JSON.stringify(next) !== JSON.stringify(view.lines ?? {})) changeView({ lines: next });
+  }, [chosen]);
   // A drag of a column's edge is saved once it ends, not at every pixel.
   const resizing = table.getState().columnSizingInfo.isResizingColumn;
   const last = useRef<string | false>(false);

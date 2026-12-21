@@ -188,7 +188,8 @@ export function PageView({ id, onGone }: { id: string; onGone?: () => void }) {
               }}
             />
           </div>
-          {parent?.kind === "database" && <RowProperties pageId={id} databaseId={parent.id} />}
+          {/* A value set here is content too: the page is no longer the blank one this view made. */}
+          {parent?.kind === "database" && <RowProperties pageId={id} databaseId={parent.id} onEdit={() => made.current === id && (made.current = undefined)} />}
           {database ? (
             <div className="mt-6">
               <Database id={id} />

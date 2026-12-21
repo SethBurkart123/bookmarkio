@@ -95,14 +95,15 @@ function AddOption({ options, onPick }: { options: string[]; onPick(v: string): 
 }
 
 /** A database page's values for its database's own properties, under its title: what a row's cells say, edited here too. */
-export function RowProperties({ pageId, databaseId }: { pageId: string; databaseId: string }) {
+export function RowProperties({ pageId, databaseId, onEdit }: { pageId: string; databaseId: string; onEdit?(): void }) {
   const db = useDatabasePage(databaseId);
   const properties = db?.database?.properties ?? [];
   if (!db?.database || !properties.length) return null;
   const key = rowKey("page", pageId);
   const values = db.database.values[key] ?? {};
   const set = (p: DbProperty, v: unknown) =>
-    updateDatabase(databaseId, (d) => ({ ...d, values: { ...d.values, [key]: { ...d.values[key], [p.id]: (Array.isArray(v) && !v.length ? null : v) as never } } }));
+    (onEdit?.(),
+    updateDatabase(databaseId, (d) => ({ ...d, values: { ...d.values, [key]: { ...d.values[key], [p.id]: (Array.isArray(v) && !v.length ? null : v) as never } } })));
   const addOption = (p: DbProperty, v: string) =>
     updateDatabase(databaseId, (d) => ({ ...d, properties: d.properties.map((x) => (x.id === p.id ? { ...x, options: [...(x.options ?? []), { value: v, color: nextColor(x.options?.length ?? 0) }] } : x)) }));
   return (
