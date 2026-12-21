@@ -7,6 +7,7 @@ export type { Bookmark, RenderedBookmark } from "../src/contracts.ts";
 export { api } from "./api.ts";
 export { holdClipTime, takeClipTime } from "./clip-time.ts";
 export { Transcript } from "./clip.tsx";
+export { Button } from "./components/fluid/button";
 export { ToastProvider } from "./components/ui/toast";
 export { Spinner } from "./components/ui/spinner";
 export { FluidProvider } from "./lib/fluid-provider";

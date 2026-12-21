@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { exposed, post } from "../bridge.ts";
 import type { Bookmark, RenderedBookmark } from "../../../ui/embed.ts";
-import { Backlinks, Note, Players, PluginView, Reader, Spinner, Transcript, api, flush } from "../../../ui/embed.ts";
+import { Backlinks, Button, Note, Players, PluginView, Reader, Spinner, Transcript, api, flush } from "../../../ui/embed.ts";
 
 /**
  * An opened bookmark: the post or its archived article as the desktop draws it, its transcript and players, then the
@@ -11,17 +11,22 @@ export function PostSurface({ id }: { id: string }) {
   const [b, setB] = useState<RenderedBookmark | null>();
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const [reloading, setReloading] = useState(false);
+  const [failed, setFailed] = useState(false);
   const current = useRef(id);
   current.current = id;
 
-  const load = () =>
-    api("GET /api/bookmarks/:id", { id, query: { view: "detail" } }).then(
+  const load = () => {
+    setFailed(false);
+    return api("GET /api/bookmarks/:id", { id, query: { view: "detail" } }).then(
       (next) => current.current === id && setB(next),
       (e: Error) => {
-        if (e.message.startsWith("Unknown bookmark")) setB(null);
-        else throw e;
+        if (e.message.startsWith("Unknown bookmark")) return setB(null);
+        // The app shows the error; this view offers Retry in place of a spinner that would never finish.
+        if (current.current === id) setFailed(true);
+        throw e;
       },
     );
+  };
   useEffect(() => {
     exposed.flush = () => flush(`note:${id}`);
     void load();
@@ -40,6 +45,15 @@ export function PostSurface({ id }: { id: string }) {
   };
 
   if (b === null) return <p className="p-6 text-muted-foreground">This post was removed with its account.</p>;
+  if (!b && failed)
+    return (
+      <div className="grid justify-items-center gap-3 p-6 pt-24 text-center">
+        <p className="text-muted-foreground text-sm">This post didn't load.</p>
+        <Button variant="secondary" size="compact" onClick={() => void load()}>
+          Retry
+        </Button>
+      </div>
+    );
   if (!b) return <Spinner className="m-auto mt-24 size-5 text-muted-foreground" />;
   return (
     <div data-surface="post" className="mx-auto grid w-full max-w-240 gap-8 px-5 pt-4 pb-[calc(3rem+env(safe-area-inset-bottom))]">

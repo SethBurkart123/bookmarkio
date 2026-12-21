@@ -55,8 +55,9 @@ struct SearchView: View {
                 feed.remove(bookmark.id)
                 Task {
                         guard let client else { return }
-                        // A delete the server didn't take puts the post back: the list reloads as it stands.
-                        do { try await BookmarkActions.delete(bookmark, client: client) } catch { model.report(error); model.libraryVersion += 1 }
+                        // Every list reloads either way: the other lists drop the post, or it comes back after a failed delete.
+                        do { try await BookmarkActions.delete(bookmark, client: client) } catch { model.report(error) }
+                        model.libraryVersion += 1
                     }
             }
         }

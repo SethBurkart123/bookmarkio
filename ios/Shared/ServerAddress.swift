@@ -41,8 +41,10 @@ enum ServerAddress {
             return address == "::1" || address.hasPrefix("fe80:") || address.hasPrefix("fc") || address.hasPrefix("fd")
         }
         if h == "localhost" || h.hasSuffix(".local") || h.hasSuffix(".lan") || h.hasSuffix(".home.arpa") || h.hasSuffix(".ts.net") || !h.contains(".") { return true }
-        let parts = h.split(separator: ".").compactMap { Int($0) }
-        guard parts.count == 4 else { return false }
+        // An IPv4 literal only: four labels, every one digits 0 to 255, so 10.1.2.3.example.com is a public name.
+        let labels = h.split(separator: ".", omittingEmptySubsequences: false)
+        let parts = labels.compactMap { label in label.allSatisfy { $0.isASCII && $0.isNumber } ? Int(label) : nil }.filter { $0 <= 255 }
+        guard labels.count == 4, parts.count == 4 else { return false }
         switch (parts[0], parts[1]) {
         case (10, _), (127, _), (192, 168): return true
         case (172, 16...31): return true
