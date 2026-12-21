@@ -272,3 +272,36 @@ test("opening a page on an app whose copy of its text is behind takes the newer 
   expect(a.text()).toBe("Item one, then item two");
   await until(async () => (await call(two.url, "/api/pages/" + page.id)).markdown === "Item one, then item two");
 }, 60_000);
+
+test("signing in to the same server at another address keeps edits made while signed out, and the server's", async () => {
+  const server = await start(["sync-server/index.ts"], { HOST: "127.0.0.1", PORT: "0", SYNC_DATABASE: join(dir, "sync6.sqlite") });
+  const [one, two] = await Promise.all([app("addr-one"), app("addr-two")]);
+  const login = { remote: server.url, email: "rui@example.test", password: "temporary-login-123" };
+  await call(one.url, "/api/device-sync/connect", { ...login, register: true });
+  await call(two.url, "/api/device-sync/connect", { ...login, register: false });
+  const page = await call(one.url, "/api/pages", { title: "Moves", markdown: "Start" });
+  await call(one.url, "/api/device-sync/sync", {});
+  await call(two.url, "/api/device-sync/sync", {});
+  const a = editor(one.url, page.id);
+  await a.synced;
+  type(a.doc, " here", 0);
+  await Bun.sleep(300);
+  a.provider.destroy();
+
+  await call(one.url, "/api/device-sync/disconnect", {});
+  const b = editor(two.url, page.id); // the server's copy moves on meanwhile
+  await b.synced;
+  type(b.doc, "From two", 1);
+  const offline = editor(one.url, page.id); // and so does one's, signed out
+  await offline.synced;
+  type(offline.doc, " and there", 0);
+  await Bun.sleep(1000);
+  offline.provider.destroy();
+
+  await call(one.url, "/api/device-sync/connect", { ...login, remote: server.url.replace("127.0.0.1", "localhost"), register: false });
+  const expected = "Start here and there\n\nFrom two";
+  await until(async () => {
+    await call(one.url, "/api/device-sync/sync", {}).catch(() => {});
+    return (await call(one.url, "/api/pages/" + page.id)).markdown === expected && b.text() === expected;
+  }, 40_000);
+}, 90_000);

@@ -91,3 +91,17 @@ test("the servers read and write every block the editor has: tables with blocks 
   setDocMarkdown(again, out);
   expect(docMarkdown(again)).toBe(out);
 });
+
+test("on a hosted service the first sign-up is not made an admin", async () => {
+  const { Database } = await import("bun:sqlite");
+  const { userStore } = await import("../sync-server/users");
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, hash TEXT NOT NULL); CREATE TABLE sessions (digest TEXT PRIMARY KEY, owner INTEGER NOT NULL, expires INTEGER NOT NULL); CREATE TABLE changes (seq INTEGER PRIMARY KEY, owner INTEGER)");
+  process.env.SYNC_BILLING = "enabled";
+  try {
+    expect(userStore(db, { registration: "open" }).admit(undefined)).toBe("member");
+  } finally {
+    delete process.env.SYNC_BILLING;
+  }
+  expect(userStore(db, { registration: "open" }).admit(undefined)).toBe("admin");
+});

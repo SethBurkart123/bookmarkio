@@ -85,7 +85,8 @@ export function userStore(db: Database, options: { registration?: Registration; 
 
     /** Called inside the registration transaction: checks the invite when one is needed and returns the new user's role. */
     admit(invite: unknown): Role {
-      if (!userCount()) {
+      // A hosted service's first sign-up is a customer like any other: its admins are named with SYNC_ADMIN_EMAIL.
+      if (!userCount() && process.env.SYNC_BILLING !== "enabled") {
         if (options.setupToken && invite !== options.setupToken) throw new WriteError(403, "This server is still being set up on its computer");
         return "admin";
       }

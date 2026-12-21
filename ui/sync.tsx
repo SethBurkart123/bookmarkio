@@ -147,7 +147,7 @@ function Join({ onDone }: { onDone(): void }) {
     const email = e.currentTarget.form!.elements.namedItem("email") as HTMLInputElement;
     if (!email.reportValidity()) return;
     setBusy("reset");
-    api("POST /api/device-sync/password-reset", { body: { remote: address.trim(), email: email.value.trim() } })
+    api("POST /api/device-sync/password-reset", { body: { remote: found?.remote ?? address.trim(), email: email.value.trim() } })
       .then(() => toastManager.add({ type: "success", title: "Check your email", description: "If that account exists, a reset link is on its way." }), fail)
       .finally(() => setBusy(undefined));
   };

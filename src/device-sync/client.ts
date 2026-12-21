@@ -186,8 +186,9 @@ export class DeviceSync {
       const binding = JSON.stringify([remote,auth.email]);
       if (store.setting<string | null>("deviceSync.binding", null) !== binding) {
         db.transaction(() => {
-          this.local().reset();
+          // Before the replica forgets what it last exchanged: that text is what a server's copy is merged against.
           collab.rebind(); // documents here are news to this server or account
+          this.local().reset();
           store.setSetting("deviceSync.binding", binding);
           store.setSetting("deviceSync.lastSync", null);
         })();

@@ -31,6 +31,12 @@ type Upstream = { peer: Peer; socket?: WebSocket; retry?: Timer; attempts: numbe
 type Open = { page: string; room: Room; idle?: Timer; markdown?: Timer; upstream?: Upstream };
 type State = { seed: number | null; /** The text both this device and the server last agreed on, for merging a first state the server lacks. */ seedText: string | null; synced: string | null; dirty: number; base: string | null };
 const status = (e: unknown) => (e as { status?: number }).status;
+/** Two copies of a page that share an editor's history began as one document, so they merge without doubling. */
+function sharesHistory(doc: Y.Doc, stateVector: Uint8Array) {
+  const theirs = Y.decodeStateVector(stateVector);
+  for (const client of Y.decodeStateVector(Y.encodeStateVector(doc)).keys()) if (theirs.has(client)) return true;
+  return false;
+}
 
 export function localCollab(
   db: Database,
@@ -274,6 +280,11 @@ export function localCollab(
         ...(seed !== undefined ? { seed, update: toBase64(Y.encodeStateAsUpdate(doc)) } : {}),
       });
       if (rooms.get(page) !== live) return syncOnce(page); // a room opened or closed meanwhile: go again with it
+      if (reply.conflict && sharesHistory(doc, fromBase64(reply.stateVector))) {
+        // The same document by another road (this server at a new address, say): Yjs merges it as it is.
+        mark(page, { seed: null, seedText: null, synced: remote.binding });
+        return syncOnce(page);
+      }
       if (reply.conflict) {
         const mine = safeMarkdown(doc);
         const fresh = new Y.Doc({ gc: true });
@@ -394,10 +405,8 @@ export function localCollab(
      */
     rebind() {
       for (const { page } of db.query<{ page: string }, []>("SELECT page FROM collab_local").all()) {
-        const doc = rooms.get(page)?.room.doc ?? store.load(page);
-        const text = doc ? safeMarkdown(doc) : undefined;
-        mark(page, { synced: null, seed: UNKNOWN_LINEAGE, seedText: text ?? null, dirty: 1 });
-        if (doc && !rooms.has(page)) doc.destroy();
+        // Merged against what this device last exchanged, so edits not sent yet survive; with no such text, this copy wins.
+        mark(page, { synced: null, seed: UNKNOWN_LINEAGE, seedText: deps.syncedText(page) ?? null, dirty: 1 });
       }
     },
 
