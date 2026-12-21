@@ -495,12 +495,13 @@ const bookmarkMenu = menu({
   },
 });
 
-export const references: Extensions = [
+/** The editor's views of the reference nodes in the shared schema; it passes these to schemaExtensions. */
+export const referenceViews: Extensions = [
   reference(bookmarkMention, Mention, openPost),
   reference(bookmarkEmbed, Embed, openPost),
   reference(pageLink, PageLink, openPage),
   reference(pageMention, PageMention, openPage),
   creatorMention,
-  bookmarkMenu,
-  switchDisplay,
 ];
+/** The "@" and "[[" menus and the display switcher, which add no node. */
+export const referenceTools: Extensions = [bookmarkMenu, switchDisplay];

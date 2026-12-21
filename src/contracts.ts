@@ -631,9 +631,14 @@ export type DeviceSyncState = {
   server?: { name: string; live: boolean } | null;
 };
 /** Someone with an account on a sync server. */
-export type SyncPerson = { id: string; email: string; name: string; color: string; role: "admin" | "member" };
+export type SyncPerson = { id: string; email: string; name: string; color: string; role: SyncRole };
+export type SyncRole = "admin" | "member";
+export type SyncRegistration = "open" | "invite" | "closed";
+/** Someone on a sync server as its admins see them. */
+export type SyncPersonDetail = SyncPerson & { createdAt: number | null; lastSeen: number | null };
+export type SyncServerSettings = { name: string; registration: SyncRegistration; registrationLocked: boolean };
 /** What a sync server says about itself before anyone signs in. */
-export type SyncServerInfo = { name: string; version: string; protocol: number; registration: "open" | "invite" | "closed"; firstRun: boolean; features: string[] };
+export type SyncServerInfo = { name: string; version: string; protocol: number; registration: SyncRegistration; firstRun: boolean; features: string[] };
 export type SyncDevice = { id: string; name: string; createdAt: number; lastSeen: number; current: boolean };
 export type SyncInvite = { id: string; code?: string; hint: string; createdAt: number; expires: number; uses: number; maxUses: number };
 /** This computer serving sync to phones and other computers. addresses: how they reach it, best first. */
@@ -694,17 +699,17 @@ export interface Api {
   /** Pages people on the sync server shared with this account. Open one as the page `<owner.id>/<page>`. */
   "GET /api/device-sync/shared": { out: { owner: SyncPerson; page: string; role: "edit" | "comment" | "view"; title: string }[] };
   "DELETE /api/device-sync/devices/:id": {};
-  "GET /api/device-sync/people": { out: (SyncPerson & { createdAt: number | null; lastSeen: number | null })[] };
-  "PATCH /api/device-sync/people/:id": { in: { role: "admin" | "member" } };
+  "GET /api/device-sync/people": { out: SyncPersonDetail[] };
+  "PATCH /api/device-sync/people/:id": { in: { role: SyncRole } };
   "DELETE /api/device-sync/people/:id": {};
   "GET /api/device-sync/invites": { out: SyncInvite[] };
   "POST /api/device-sync/invites": { in: { maxUses?: number; days?: number }; out: SyncInvite };
   "DELETE /api/device-sync/invites/:id": {};
-  "GET /api/device-sync/server": { out: { name: string; registration: "open" | "invite" | "closed"; registrationLocked: boolean } };
-  "PATCH /api/device-sync/server": { in: { name?: string; registration?: "open" | "invite" | "closed" }; out: { name: string; registration: "open" | "invite" | "closed"; registrationLocked: boolean } };
+  "GET /api/device-sync/server": { out: SyncServerSettings };
+  "PATCH /api/device-sync/server": { in: { name?: string; registration?: SyncRegistration }; out: SyncServerSettings };
   /** The name and colour others see on this person's caret: the sync account's, or this computer's own until one is set up. */
-  "GET /api/me": { out: { id: string; name: string; color: string; email?: string; role?: "admin" | "member" } };
-  "PATCH /api/me": { in: { name?: string; color?: string }; out: { id: string; name: string; color: string; email?: string; role?: "admin" | "member" } };
+  "GET /api/me": { out: { id: string; name: string; color: string; email?: string; role?: SyncRole } };
+  "PATCH /api/me": { in: { name?: string; color?: string }; out: { id: string; name: string; color: string; email?: string; role?: SyncRole } };
   "GET /api/hosting": { out: Hosting };
   /** Turns hosting on with the first account (this person, the server's admin), or off. */
   "PUT /api/hosting": { in: { enabled: true; name: string; email: string; password: string } | { enabled: false }; out: Hosting };

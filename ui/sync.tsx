@@ -2,7 +2,7 @@
 // the people on the server (admins), and this computer's own server when it hosts one.
 import { CheckIcon, LaptopIcon, MonitorSmartphoneIcon, PaletteIcon, PlusIcon, RouterIcon, ServerIcon, ShieldIcon, SmartphoneIcon, TicketIcon, UserRoundIcon, UsersIcon, WifiIcon } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { DeviceSyncState, Hosting, SyncDevice, SyncInvite, SyncPerson, SyncServerInfo } from "../src/contracts.ts";
+import type { DeviceSyncState, Hosting, SyncDevice, SyncInvite, SyncPerson, SyncRegistration, SyncRole, SyncServerInfo, SyncServerSettings } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
 import { Confirm, Section, SettingRow } from "./controls.tsx";
 import { CopyButton } from "./integrations.tsx";
@@ -335,7 +335,7 @@ export function People({ sync, me }: { sync: DeviceSyncState; me: SyncPerson }) 
   const [people, setPeople] = useState<Person[]>([]);
   const [invites, setInvites] = useState<SyncInvite[]>([]);
   const [fresh, setFresh] = useState<SyncInvite>();
-  const [settings, setSettings] = useState<{ name: string; registration: "open" | "invite" | "closed"; registrationLocked: boolean }>();
+  const [settings, setSettings] = useState<SyncServerSettings>();
   const [inviting, setInviting] = useState(false);
   const load = () =>
     Promise.all([
@@ -370,7 +370,7 @@ export function People({ sync, me }: { sync: DeviceSyncState; me: SyncPerson }) 
             </>
           ) : (
             <>
-              <Select size="compact" value={p.role} onValueChange={(role) => role && role !== p.role && void api("PATCH /api/device-sync/people/:id", { id: p.id, body: { role: role as "admin" | "member" } }).then(load, fail)}>
+              <Select size="compact" value={p.role} onValueChange={(role) => role && role !== p.role && void api("PATCH /api/device-sync/people/:id", { id: p.id, body: { role: role as SyncRole } }).then(load, fail)}>
                 <SelectTrigger aria-label={`${p.name}'s role`} className="w-32" />
                 <SelectContent>
                   <SelectItem value="member" index={0}>Member</SelectItem>
@@ -389,7 +389,7 @@ export function People({ sync, me }: { sync: DeviceSyncState; me: SyncPerson }) 
       ))}
       {settings && (
         <SettingRow icon={<UsersIcon />} label="Who can create an account">
-          <Select size="compact" value={settings.registration} disabled={settings.registrationLocked} onValueChange={(registration) => registration && void api("PATCH /api/device-sync/server", { body: { registration: registration as "open" | "invite" | "closed" } }).then(setSettings, fail)}>
+          <Select size="compact" value={settings.registration} disabled={settings.registrationLocked} onValueChange={(registration) => registration && void api("PATCH /api/device-sync/server", { body: { registration: registration as SyncRegistration } }).then(setSettings, fail)}>
             <SelectTrigger aria-label="Who can create an account" className="w-56" />
             <SelectContent>
               {(Object.keys(REGISTRATION) as (keyof typeof REGISTRATION)[]).map((value, i) => (

@@ -166,9 +166,12 @@ export const starterKit = StarterKit.configure({
 /** Plain notes break lines with a single newline: breaks are written back that way, not as "  \n". A heading is one line in markdown: a break inside one is written as a space. */
 export const hardBreak = HardBreak.extend({ renderMarkdown: (_node, _helpers, ctx) => (ctx.parentType === "heading" ? " " : "\n") });
 
-/** The schema without the editor's views: what a server needs to read and write a page. */
-export function schemaExtensions(): Extensions {
-  return [
+/**
+ * Every node and mark a page can hold: the one list the servers and the editor share. views are the editor's versions
+ * of some of them (the same node with a view added), swapped in by name; an editor adds its menus and tools beside it.
+ */
+export function schemaExtensions(views: Extensions = []): Extensions {
+  const schema: Extensions = [
     starterKit,
     hardBreak,
     TaskList,
@@ -182,4 +185,8 @@ export function schemaExtensions(): Extensions {
     creatorMention,
     databaseEmbed,
   ];
+  const swap = new Map(views.map((view) => [view.name, view]));
+  for (const name of swap.keys())
+    if (!schema.some((e) => e.name === name)) throw new Error(`${name} is not in the page schema: add it here so servers can read it`);
+  return schema.map((e) => swap.get(e.name) ?? e);
 }

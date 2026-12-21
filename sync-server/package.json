@@ -1,11 +1,9 @@
 {
   "name": "bookmarkio-sync-server",
   "private": true,
+  "description": "Runs from a checkout of the whole repository after `bun install` at its root: live pages share the editor's schema in src/collab, whose packages are installed there.",
   "scripts": {
     "build:ui": "bun build-ui.ts",
-    "start": "bun index.ts"
-  },
-  "dependencies": {
-    "yjs": "^13.6.33"
+    "start": "cd .. && bun sync-server/index.ts"
   }
 }

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
+import { CLOSE } from "../../src/collab/close.ts";
 import { api } from "../api.ts";
 import { runtime } from "../runtime.ts";
 
@@ -10,7 +11,6 @@ export type Person = { id: string; name: string; color: string };
 export type Live = { page: string; doc: Y.Doc; provider: WebsocketProvider; me: Person; typing(): void };
 /** Someone else in the page: one per window, so the same account on two devices shows twice. */
 export type Presence = { clientId: number; user: Person; typing: boolean; active: boolean };
-const RELOAD = 4409;
 const TYPING_MS = 2500;
 const fallback: Person = { id: "local", name: "You", color: "#2563eb" };
 
@@ -112,7 +112,7 @@ export function useLive(page: string | undefined): Live | undefined {
     current.add(live);
     let replaced = false;
     const closed = (event: CloseEvent | null) => {
-      if (event?.code !== RELOAD) return;
+      if (event?.code !== CLOSE.reload) return;
       replaced = true;
       live.provider.disconnect(); // this copy is replaced: no reconnecting it
       setGeneration((n) => n + 1);

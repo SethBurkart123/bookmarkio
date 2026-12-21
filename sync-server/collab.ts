@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { ServerWebSocket } from "bun";
 import * as Y from "yjs";
 import { docMarkdown, mergeText, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
+import { CLOSE } from "../src/collab/close";
 import { Room, type Peer, type PresenceUser } from "../src/collab/room";
 import { DocStore, fromBase64, toBase64 } from "../src/collab/store";
 import { WriteError } from "./writes";
@@ -264,11 +265,11 @@ export function collabService(
 
     /** Closes user's connections to owner's page, after their access changed: they reconnect with what they have now. */
     revoke(owner: number, page: string, user: number) {
-      for (const socket of sockets((d) => d.owner === owner && d.page === page && d.user === user)) socket.close(4403, "Access changed");
+      for (const socket of sockets((d) => d.owner === owner && d.page === page && d.user === user)) socket.close(CLOSE.accessChanged, "Access changed");
     },
     /** Closes every live connection made with these sign-ins, or by this person, after a sign-out or a deleted account. */
     signOut(where: { sessions?: Set<string>; user?: number }) {
-      for (const socket of sockets((d) => d.user === where.user || !!where.sessions?.has(d.session))) socket.close(4401, "Signed out");
+      for (const socket of sockets((d) => d.user === where.user || !!where.sessions?.has(d.session))) socket.close(CLOSE.signedOut, "Signed out");
     },
 
     /** Drops an account's documents (account deletion) and its connections everywhere. */
@@ -276,7 +277,7 @@ export function collabService(
       this.signOut({ user: owner });
       for (const [key, entry] of rooms) {
         if (entry.owner !== owner) continue;
-        for (const peer of [...entry.room.peers]) (peer as SocketData["peer"])?.socket?.close(4410, "Account deleted");
+        for (const peer of [...entry.room.peers]) (peer as SocketData["peer"])?.socket?.close(CLOSE.accountDeleted, "Account deleted");
         clearTimeout(entry.idle);
         clearTimeout(entry.markdown);
         entry.room.destroy();

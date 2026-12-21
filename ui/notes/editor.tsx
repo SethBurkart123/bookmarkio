@@ -1,7 +1,6 @@
 import { openClip } from "../clip-time";
 import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { Placeholder, UndoRedo } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
 import { TextSelection } from "@tiptap/pm/state";
@@ -12,17 +11,16 @@ import { BubbleMenu } from "@tiptap/react/menus";
 import { Bold, Code, Italic, Link, Strikethrough } from "lucide-react";
 import { Marked, type marked } from "marked";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { hardBreak, starterKit } from "../../src/collab/schema.ts";
+import { schemaExtensions } from "../../src/collab/schema.ts";
 import { caret, selection, type Live } from "./live.ts";
 import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "../lib/utils.ts";
 import { cleanHTML, pasteMarkdown } from "./clipboard.ts";
-import { raw } from "./raw.ts";
-import { references } from "./references.tsx";
-import { DatabaseEmbed } from "./database/embed.tsx";
+import { referenceTools } from "./references.tsx";
 import { pasteAs } from "./paste.tsx";
 import { slash } from "./slash.tsx";
-import { tables } from "./tables.ts";
+import { cellClicks } from "./tables.ts";
+import { pageViews } from "./views.ts";
 import { uploads } from "./upload.tsx";
 
 /**
@@ -54,9 +52,8 @@ export function Editor(props: {
     autofocus: props.autoFocus ? "end" : false,
     editable: props.editable !== false,
     extensions: [
-      // The schema is shared with the servers (src/collab/schema.ts); what follows adds views, menus and behaviour.
-      starterKit,
-      hardBreak,
+      // The schema the servers read too (src/collab/schema.ts), with this editor's views; what follows adds menus and behaviour.
+      ...schemaExtensions(pageViews),
       // A live page's history is Yjs's (each person undoes their own edits); a bookmark note keeps ProseMirror's.
       ...(props.live
         ? [
@@ -64,16 +61,12 @@ export function Editor(props: {
             CollaborationCaret.configure({ provider: props.live.provider, user: props.live.me, render: caret, selectionRender: selection }),
           ]
         : [UndoRedo]),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      ...tables,
+      cellClicks,
       Placeholder.configure({ placeholder: () => latest.current.placeholder ?? "Write, or press / for commands" }),
       // Its own Marked, as the extension registers tokenizers on it; typed as the global, but an instance has all it uses.
       Markdown.configure({ marked: new Marked({ breaks: true }) as unknown as typeof marked }),
-      ...raw,
       slash(() => (latest.current.compact ? undefined : latest.current.pageId)),
-      ...references,
-      DatabaseEmbed,
+      ...referenceTools,
       uploads,
       pasteAs,
       pasteMarkdown,
