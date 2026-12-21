@@ -48,7 +48,7 @@ final class AppModel {
         }
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
         if let url = error as? URLError, [.cannotConnectToHost, .cannotFindHost, .timedOut, .notConnectedToInternet, .networkConnectionLost].contains(url.code) {
-            alert = ("Can't reach your server", "Check that \(client.map { ServerAddress.display($0.server) } ?? "it") is running and that this iPhone is on the same network or tailnet.")
+            alert = ("Can't reach your server", "Check that \(client.map { ServerAddress.display($0.server) } ?? "it") is running and that this \(UIDevice.current.model) is on the same network or tailnet.")
             return
         }
         alert = ("Something went wrong", error.localizedDescription)

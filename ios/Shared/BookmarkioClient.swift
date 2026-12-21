@@ -75,12 +75,12 @@ final class BookmarkioClient: @unchecked Sendable {
             }
         }
         if let url = lastError as? URLError, url.code == .notConnectedToInternet {
-            throw ServerError(status: 0, message: "This iPhone is offline.")
+            throw ServerError(status: 0, message: "This device is offline.")
         }
         if candidates.allSatisfy({ $0.scheme == "https" }), let host = candidates.first?.host(), !ServerAddress.isLocal(host) {
             throw ServerError(status: 0, message: "Couldn't reach \(host) over HTTPS. A server on the internet needs HTTPS; on your home network or Tailscale, use its local or Tailscale address.")
         }
-        throw ServerError(status: 0, message: "Couldn't reach a Bookmarkio server at \(input.trimmingCharacters(in: .whitespaces)). Check the address, and that this iPhone is on the same network or tailnet.")
+        throw ServerError(status: 0, message: "Couldn't reach a Bookmarkio server at \(input.trimmingCharacters(in: .whitespaces)). Check the address, and that this device is on the same network or tailnet.")
     }
 
     /// device names this sign-in in the server's list of devices, like "Ada's iPhone".

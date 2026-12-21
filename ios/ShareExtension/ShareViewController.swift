@@ -76,7 +76,7 @@ final class ShareModel {
             } catch let error as ServerError where error.signedOut {
                 state = .failed("Your session ended. Open Bookmarkio and sign in again.")
             } catch let error as URLError {
-                state = .failed(error.code == .notConnectedToInternet ? "This iPhone is offline." : "Couldn't reach \(ServerAddress.display(session.server)). Check that this iPhone is on the same network or tailnet.")
+                state = .failed(error.code == .notConnectedToInternet ? "This \(UIDevice.current.model) is offline." : "Couldn't reach \(ServerAddress.display(session.server)). Check that this \(UIDevice.current.model) is on the same network or tailnet.")
             } catch {
                 state = .failed(error.localizedDescription)
             }

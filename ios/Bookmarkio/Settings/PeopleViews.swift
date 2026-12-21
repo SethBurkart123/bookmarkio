@@ -109,7 +109,7 @@ struct DevicesView: View {
                     Image(systemName: symbol(for: device.name)).frame(width: 28).foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(device.name).bookmarkioFont(.body, weight: .medium)
-                        Text(device.current ? "This iPhone" : "Last seen \(Date(timeIntervalSince1970: device.lastSeen / 1000).formatted(.relative(presentation: .named)))")
+                        Text(device.current ? "This \(UIDevice.current.model)" : "Last seen \(Date(timeIntervalSince1970: device.lastSeen / 1000).formatted(.relative(presentation: .named)))")
                             .bookmarkioFont(.footnote)
                             .foregroundStyle(.secondary)
                     }

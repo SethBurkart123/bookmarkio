@@ -44,7 +44,7 @@ struct SettingsView: View {
                         }
                         Button("Open Bookmarkio on the Web", systemImage: "safari") { safari = client.server }
                     } footer: {
-                        Text(reachable == false ? "This iPhone can't reach the server right now. Check that it's on the same network or tailnet." : "Changes sync with your other devices through this server.")
+                        Text(reachable == false ? "This \(UIDevice.current.model) can't reach the server right now. Check that it's on the same network or tailnet." : "Changes sync with your other devices through this server.")
                     }
 
                     if let facets = model.facets {
@@ -60,11 +60,16 @@ struct SettingsView: View {
                             Label("Text Size and Appearance", systemImage: "textformat.size")
                         }
                     } footer: {
-                        Text("Bookmarkio follows your iPhone's text size and light or dark appearance.")
+                        Text("Bookmarkio follows your \(UIDevice.current.model)'s text size and light or dark appearance.")
                     }
 
                     Section {
                         Button("Sign Out", role: .destructive) { confirmingSignOut = true }
+                            .confirmationDialog("Sign out of \(ServerAddress.display(client.server))?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
+                                Button("Sign Out", role: .destructive) { model.signOut() }
+                            } message: {
+                                Text("Your library stays on the server.")
+                            }
                     }
                 }
                 Section {
@@ -76,11 +81,6 @@ struct SettingsView: View {
             .task { await check() }
             .refreshable { await check() }
             .sheet(item: $safari) { SafariView(url: $0).ignoresSafeArea() }
-            .confirmationDialog("Sign out of \(client.map { ServerAddress.display($0.server) } ?? "this server")?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
-                Button("Sign Out", role: .destructive) { model.signOut() }
-            } message: {
-                Text("Your library stays on the server.")
-            }
         }
     }
 
