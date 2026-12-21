@@ -147,6 +147,15 @@ describe("blocks in cells", () => {
     roundTrip(doc(table(row(head(p(text("L"))), { type: "tableHeader", attrs: { align: "right" }, content: [p(text("R"))] }), row(cell(list("x")), { type: "tableCell", attrs: { align: "right" }, content: [p(text("9"))] }))));
   });
 
+  test("a widened table keeps its width, even with one line per cell", () => {
+    const wide = { ...table(row(head(p(text("A")))), row(cell(p(text("1"))))), attrs: { width: 1100 } };
+    const md = roundTrip(doc(wide));
+    expect(md.startsWith('<table width="1100">\n')).toBe(true);
+    roundTrip(doc({ ...nameNotes([cell(list("x")), cell(p(text("y")))]), attrs: { width: 960 } }));
+    const inner = { ...table(row(cell(list("in")))), attrs: { width: 700 } };
+    roundTrip(doc(nameNotes([cell(inner), cell(p(text("out")))])));
+  });
+
   test("text around the table, and two tables in a row", () => {
     const rich = nameNotes([cell(p(text("Cat"))), cell(list("one"))]);
     roundTrip(doc(p(text("before")), rich, p(text("between")), rich, rich, p(text("after"))));
@@ -176,7 +185,7 @@ describe("hostile content", () => {
   });
 
   test("HTML this form does not cover is kept as written", () => {
-    for (const html of ["<table><tr><td>a</td></tr></table>", "<table>\n<tr>\n<td>\n\nopen", "<table>\n<tr>\n<td>a</td>\n</tr>\n<div>x</div>\n</table>", '<table>\n<tr>\n<td style="color: red">\n\n- a\n\n</td>\n</tr>\n</table>', '<table>\n<tr>\n<td class="x" align="left">a</td>\n</tr>\n</table>', '<table>\n<tr>\n<td align="justify">a</td>\n</tr>\n</table>']) {
+    for (const html of ["<table><tr><td>a</td></tr></table>", "<table>\n<tr>\n<td>\n\nopen", "<table>\n<tr>\n<td>a</td>\n</tr>\n<div>x</div>\n</table>", '<table>\n<tr>\n<td style="color: red">\n\n- a\n\n</td>\n</tr>\n</table>', '<table>\n<tr>\n<td class="x" align="left">a</td>\n</tr>\n</table>', '<table>\n<tr>\n<td align="justify">a</td>\n</tr>\n</table>', '<table width="50%">\n<tr>\n<td>a</td>\n</tr>\n</table>', '<table class="x">\n<tr>\n<td>a</td>\n</tr>\n</table>']) {
       const d = parse(html);
       expect(d.content!.some((n) => n.type === "table")).toBe(false);
       expect(serialize(d).replace(/\s+/g, "")).toBe(html.replace(/\s+/g, ""));

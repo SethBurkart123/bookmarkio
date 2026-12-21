@@ -109,7 +109,7 @@ export function PageView({ id }: { id: string }) {
   const icon = page?.icon;
 
   return (
-    <div className="h-full min-w-0 overflow-y-auto overscroll-contain">
+    <div className="@container h-full min-w-0 overflow-y-auto overscroll-contain">
       {page && (
         <div
           ref={column}
