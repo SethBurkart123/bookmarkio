@@ -218,8 +218,11 @@ addEventListener(
   },
 );
 
-// The desktop's events for "show this page" and "open this post" become pushes in the app's navigation.
-addEventListener("bookmarkest:open-page", (e) => post({ type: "open-page", id: (e as CustomEvent<string | undefined>).detail ?? null }));
+// The desktop's events for "show this page" and "open this post" become pushes in the app's navigation. A database's
+// page row "peeks" beside it on desktop; the phone has no side panel, so it opens in full.
+for (const name of ["bookmarkest:open-page", "bookmarkest:peek-page"]) {
+  addEventListener(name, (e) => post({ type: "open-page", id: (e as CustomEvent<string | undefined>).detail ?? null }));
+}
 // A timestamp citation's moment goes along, since the post opens in a view of its own (main.tsx hands it to the transcript).
 addEventListener("bookmarkest:open-post", (e) => {
   const id = (e as CustomEvent<string>).detail;
