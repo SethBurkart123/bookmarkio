@@ -131,3 +131,35 @@ test("the longest bookmark id a database saves still fits the relay's limits onc
   expect(db.items[0]!.length).toBeLessThanOrEqual(8192); // a bookmark change's id on the relay
   expect(isDatabase(db)).toBe(true);
 });
+
+test("the relay takes a database holding the longest bookmark id the app saves, with the bookmark itself", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(join(tmpdir(), "bookmarkio-database-ids-"));
+  const relay = Bun.spawn([process.execPath, "sync-server/index.ts"], {
+    env: { ...process.env, HOST: "127.0.0.1", PORT: "0", SYNC_DATABASE: join(dir, "relay.db"), SYNC_PUBLIC_ORIGIN: "https://library.example", SYNC_REGISTRATION: "open" },
+    stdout: "pipe", stderr: "inherit",
+  });
+  try {
+    const line = await relay.stdout.getReader().read();
+    const base = new TextDecoder().decode(line.value).match(/http:\/\/127\.0\.0\.1:\d+/)![0];
+    const post = (path: string, data: unknown, headers: Record<string, string> = {}) =>
+      fetch(base + path, { method: "POST", headers: { origin: "https://library.example", "content-type": "application/json", ...headers }, body: JSON.stringify(data) });
+    const account = { email: "ids@example.org", password: "temporary-test-password" };
+    expect((await post("/web/register", account)).status).toBe(200);
+    const { token } = await (await post("/v1/login", account)).json();
+
+    const one = device();
+    const id = one.bookmark("a".repeat(8000 - JSON.stringify("web:").length));
+    one.save({ ...start, database: { ...database(), items: [id], removed: [id], values: { [`bookmark:${id}`]: { s: "Todo" } } } });
+    const changes = one.replica.outbound(1000);
+    expect(changes.some((c) => c.entity === "bookmark")).toBe(true);
+    const res = await post("/v1/exchange", { cursor: 0, changes }, { authorization: "Bearer " + token });
+    expect(res.status).toBe(200);
+  } finally {
+    relay.kill();
+    await relay.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
