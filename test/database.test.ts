@@ -269,6 +269,31 @@ test("a database arriving from elsewhere is checked for its shape before anythin
   expect(isDatabase({ ...ok, views: [] })).toBe(false);
   expect(isDatabase({ ...ok, values: { "page:a": { p: { nested: true } } } })).toBe(false);
   expect(isDatabase(null)).toBe(false);
+  const view = ok.views[0]!;
+  const full: Database = {
+    ...ok,
+    sources: [{ id: "s", kind: "library", filters: [{ tag: "reading" }, { tag: "done", not: true }], q: "x", limit: 20 }, { id: "d", kind: "database", database: "other" }],
+    properties: [{ id: "p", name: "Status", type: "select", options: [{ value: "Doing", color: "blue" }] }],
+    views: [{
+      ...view, filters: [{ id: "p", value: { kind: "options", values: ["Doing"] } }], sort: [{ id: "saved", desc: true }],
+      widths: { title: 200 }, lines: { title: "wrap" }, colors: [{ id: "c", property: "p", value: { kind: "text", query: "a" }, color: "red" }],
+      chart: { type: "pie", x: "p" }, timeline: { start: "saved", zoom: "month", table: true }, hidden: ["tags"],
+    }],
+  };
+  expect(isDatabase(full)).toBe(true);
+  const bad = (patch: Record<string, unknown>) => isDatabase({ ...full, views: [{ ...full.views[0], ...patch }] });
+  expect(bad({ filters: "x" })).toBe(false);
+  expect(bad({ filters: [{ id: "p", value: { kind: "options", values: "Doing" } }] })).toBe(false);
+  expect(bad({ sort: [{ id: "p", desc: "yes" }] })).toBe(false);
+  expect(bad({ hidden: "tags" })).toBe(false);
+  expect(bad({ widths: { title: "wide" } })).toBe(false);
+  expect(bad({ lines: { title: 3 } })).toBe(false);
+  expect(bad({ colors: [{ id: "c", property: "p", value: null, color: "red" }] })).toBe(false);
+  expect(bad({ chart: "pie" })).toBe(false);
+  expect(bad({ timeline: { zoom: "month" } })).toBe(false);
+  expect(isDatabase({ ...full, sources: [{ id: "s", kind: "library", filters: "x" }] })).toBe(false);
+  expect(isDatabase({ ...full, sources: [{ id: "s", kind: "library", filters: [{ tag: 3 }] }] })).toBe(false);
+  expect(isDatabase({ ...full, properties: [{ id: "p", name: "S", type: "select", options: "x" }] })).toBe(false);
 });
 
 test("an unsaved draft is made again on a newer copy: only what it changed, keeping what was saved meanwhile", () => {

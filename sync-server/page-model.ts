@@ -117,17 +117,50 @@ export function pageGraph(list: Page[], bookmarks?: (ids: string[]) => { id: str
 export function isDatabase(value: unknown): boolean {
   const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
   const text = (v: unknown, max = 1000) => typeof v === "string" && v.length > 0 && v.length <= max;
+  const str = (v: unknown) => typeof v === "string" && v.length <= 10000;
+  const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+  const maybe = (v: unknown, check: (x: unknown) => boolean) => v === undefined || check(v);
   const list = (v: unknown, max: number, each: (x: unknown) => boolean) => Array.isArray(v) && v.length <= max && v.every(each);
+  const strings = (v: unknown) => list(v, 5000, str);
+  const record = (v: unknown, each: (x: unknown) => boolean) => object(v) && Object.values(v).every(each);
+  const oneOf = (...allowed: unknown[]) => (v: unknown) => allowed.includes(v);
+  const filterValue = (f: unknown) =>
+    object(f) &&
+    (f.kind === "text" ? str(f.query) && maybe(f.op, str)
+      : f.kind === "options" ? strings(f.values) && maybe(f.op, str)
+      : f.kind === "number" ? maybe(f.min, num) && maybe(f.max, num)
+      : f.kind === "date" && maybe(f.op, str) && maybe(f.from, str) && maybe(f.to, str));
+  const libraryFilter = (f: unknown) =>
+    object(f) && Object.entries(f).every(([k, v]) => (k === "not" ? typeof v === "boolean" : v === undefined || str(v)));
+  const source = (s: unknown) =>
+    object(s) && text(s.id) &&
+    (s.kind === "library"
+      ? list(s.filters, 100, libraryFilter) && maybe(s.q, str) && maybe(s.limit, num)
+      : s.kind === "database" && text(s.database) && maybe(s.view, str));
+  const property = (p: unknown) =>
+    object(p) && text(p.id) && str(p.name) && typeof p.type === "string" &&
+    maybe(p.options, (o) => list(o, 500, (x) => object(x) && str(x.value) && maybe(x.color, str)));
+  const view = (v: unknown) =>
+    object(v) && text(v.id) && str(v.name) && typeof v.layout === "string" &&
+    maybe(v.filters, (f) => list(f, 200, (x) => object(x) && str(x.id) && filterValue(x.value))) &&
+    maybe(v.sort, (f) => list(f, 200, (x) => object(x) && str(x.id) && typeof x.desc === "boolean")) &&
+    maybe(v.group, str) &&
+    maybe(v.hiddenGroups, strings) && maybe(v.collapsed, strings) && maybe(v.hidden, strings) && maybe(v.order, strings) &&
+    maybe(v.widths, (w) => record(w, num)) &&
+    maybe(v.lines, (l) => record(l, oneOf(1, 2, "wrap"))) &&
+    maybe(v.colors, (c) => list(c, 200, (x) => object(x) && str(x.id) && str(x.property) && filterValue(x.value) && str(x.color))) &&
+    maybe(v.preview, str) && maybe(v.size, str) &&
+    maybe(v.chart, (c) => object(c) && str(c.type) && str(c.x) && maybe(c.y, (y) => object(y) && str(y.property) && str(y.agg))) &&
+    maybe(v.timeline, (t) => object(t) && str(t.start) && maybe(t.end, str) && maybe(t.zoom, str) && maybe(t.table, (b) => typeof b === "boolean"));
   if (!object(value)) return false;
   const { sources, items, removed, properties, values, views } = value;
   return (
-    list(sources, 50, (s) => object(s) && text(s.id) && (s.kind === "library" ? Array.isArray(s.filters) : s.kind === "database" && text(s.database))) &&
+    list(sources, 50, source) &&
     list(items, 20000, (i) => text(i)) &&
-    (removed === undefined || list(removed, 20000, (i) => text(i))) &&
-    list(properties, 200, (p) => object(p) && text(p.id) && typeof p.name === "string" && typeof p.type === "string" && (p.options === undefined || list(p.options, 500, object))) &&
-    object(values) &&
-    Object.values(values).every((row) => object(row) && Object.values(row).every((v) => v === null || ["string", "number", "boolean"].includes(typeof v) || list(v, 500, (x) => typeof x === "string"))) &&
-    list(views, 50, (v) => object(v) && text(v.id) && typeof v.name === "string" && typeof v.layout === "string") &&
+    maybe(removed, (r) => list(r, 20000, (i) => text(i))) &&
+    list(properties, 200, property) &&
+    record(values, (row) => record(row, (v) => v === null || ["string", "number", "boolean"].includes(typeof v) || list(v, 500, (x) => typeof x === "string"))) &&
+    list(views, 50, view) &&
     (views as unknown[]).length > 0
   );
 }
