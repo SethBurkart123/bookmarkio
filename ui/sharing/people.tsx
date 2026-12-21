@@ -196,12 +196,13 @@ export function GeneralAccess({ panel, busy, onChange }: { panel: PageAccessPane
         {open && panel.canManage && (
           <DropdownMenu size="compact">
             <DropdownTrigger render={<MenuButton label={g.expired ? "Expired" : ROLE_LABEL[g.role]} disabled={busy} className={cn(g.expired && "text-destructive")} />} />
-            <DropdownContent align="end" className="w-72" checkedIndex={g.role === "edit" ? 0 : 1}>
-              <MenuItem index={0} label={ROLE_LABEL.edit} description="Signed-in people with the link can edit" checked={g.role === "edit"} onSelect={() => g.role !== "edit" && onChange({ role: "edit" })} />
-              <MenuItem index={1} label={ROLE_LABEL.view} description="Anyone with the link can read it" checked={g.role === "view"} onSelect={() => g.role !== "view" && onChange({ role: "view" })} />
+            {/* Editing by link waits for the editor to open pages by link, so Can edit shows only on a link that already has it, to turn it down. */}
+            <DropdownContent align="end" className="w-72" checkedIndex={0}>
+              {g.role === "edit" && <MenuItem index={0} label={ROLE_LABEL.edit} description="Signed-in people with the link can edit" checked onSelect={() => {}} />}
+              <MenuItem index={g.role === "edit" ? 1 : 0} label={ROLE_LABEL.view} description="Anyone with the link can read it" checked={g.role === "view"} onSelect={() => g.role !== "view" && onChange({ role: "view" })} />
               <DropdownSeparator />
               <DropdownSub>
-                <DropdownSubTrigger index={2} label="Link expires" description={expiryText(g.expiresAt, g.expired)} />
+                <DropdownSubTrigger index={g.role === "edit" ? 2 : 1} label="Link expires" description={expiryText(g.expiresAt, g.expired)} />
                 <DropdownSubContent className="w-44">
                   {EXPIRY.map((e, i) => (
                     <MenuItem key={e.value} index={i} label={e.label} icon={e.value === "never" && g.expiresAt === null ? CheckIcon : undefined} onSelect={() => onChange({ expires: e.value })} />
