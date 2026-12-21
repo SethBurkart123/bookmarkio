@@ -220,6 +220,16 @@ describe("links", () => {
     expect((await request(`/p/${token()}/child/blob/${"0".repeat(64)}`)).status).toBe(404);
   });
 
+  test("a parent's view link never edits a subpage that has its own editable link", async () => {
+    const own = (await ok(access("child", "general"), "PATCH", { audience: "link", role: "edit" })).general.link;
+    const ownToken = own.match(/\/p\/([\w-]+)/)![1]!;
+    const doc = (t: string) => `/v1/docs/${users.owner!.id}/child/markdown?link=${t}`;
+    expect((await request(doc(token()), "GET", undefined, "carol")).status).toBe(200); // the parent's link still reads it
+    expect((await html(`/p/${token()}/child`, "carol")).text).toContain("View only");
+    expect((await html(`/p/${ownToken}`, "carol")).text).toContain("Can edit");
+    await ok(access("child", "general"), "PATCH", { inherit: true });
+  });
+
   test("a subpage can close itself to the link, and open again", async () => {
     await ok(access("child", "general"), "PATCH", { audience: "invited" });
     expect((await html(`/p/${token()}/child`)).status).toBe(404);
@@ -276,6 +286,13 @@ describe("links", () => {
     const restored = await ok(access("root", "restore"), "POST", { page: "child" });
     expect(restored.overrides.find((o: { page: { id: string } }) => o.page.id === "child")).toBeUndefined();
     expect((await request(access("root", "restore"), "POST", { page: "other" }, "owner")).status).toBe(404);
+    // Someone with full access above, removed from the subpage, can't clear the subpage to get back in.
+    await ok(access("root", "members"), "PATCH", { email: "carol@example.test", role: "full" });
+    await ok(access("child", "members"), "PATCH", { email: "carol@example.test", role: "remove" });
+    expect((await request(access("root", "restore", String(users.owner!.id)), "POST", { page: "child" }, "carol")).status).toBe(404);
+    expect((await request(access("child", "", String(users.owner!.id)), "GET", undefined, "carol")).status).toBe(404);
+    await ok(access("child", "members"), "PATCH", { email: "carol@example.test", role: "inherit" });
+    await ok(access("root", "members"), "PATCH", { email: "carol@example.test", role: "remove" });
     // A subpage made private keeps what it set, but nobody but the owner hears of it.
     await ok(access("grandchild", "general"), "PATCH", { audience: "invited" });
     await sync("owner", "page", "child", { private: true });

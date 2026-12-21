@@ -134,7 +134,9 @@ export function pageAccess(db: Database) {
     if (!pages.some((p) => p.id === own.page)) return null;
     const nearest = generalGrant(owner, pages)!; // own is on the chain, so some page sets it
     if (nearest.row.audience !== "link" || expired(nearest.row)) return null;
-    return nearest.row.role;
+    // A page below that sets its own link takes a parent's link no further than either allows: the parent's address
+    // never edits where only the page's own address may, and resetting that address can't widen it.
+    return nearest.row.token === token || RANK[nearest.row.role] <= RANK[own.role] ? nearest.row.role : own.role;
   }
 
   /** The role a viewer has on a page, or null. The owner has full access to any live page, private ones included. */
@@ -368,6 +370,8 @@ export function pageAccess(db: Database) {
   const restoreSubpage = db.transaction((owner: number, id: string, viewer: Viewer & { userId: number }, sub: unknown) => {
     require(owner, id, viewer, "full");
     if (typeof sub !== "string" || !chain(owner, sub)?.some((p) => p.id === id) || sub === id) throw new WriteError(404, "Subpage unavailable");
+    // Clearing a subpage's own settings can hand back access it took away, so it takes full access to that page too.
+    if (role(owner, sub, viewer) !== "full") throw new WriteError(404, "Subpage unavailable");
     db.query("DELETE FROM page_grants WHERE owner=? AND page=?").run(owner, sub);
     db.query("DELETE FROM page_links WHERE owner=? AND page=?").run(owner, sub);
     db.query("DELETE FROM page_share_settings WHERE owner=? AND page=?").run(owner, sub);
@@ -421,7 +425,11 @@ export function pageAccess(db: Database) {
     for (const table of ["page_grants", "page_links", "page_share_settings"]) db.query(`DELETE FROM ${table} WHERE owner=? AND page=?`).run(owner, id);
   }
 
-  return { leave, forgetOwner, info, chain, children, role, require, describe, invite, setMember, setGeneral, resetLink, setEditorsCanShare, restoreSubpage,
+  /** Owners with a link that expired between two times, whose live pages need checking again. */
+  const expiredBetween = (from: number, to: number) =>
+    db.query<{ owner: number }, [number, number]>("SELECT DISTINCT owner FROM page_links WHERE expiresAt>? AND expiresAt<=?").all(from, to).map((r) => r.owner);
+
+  return { expiredBetween, leave, forgetOwner, info, chain, children, role, require, describe, invite, setMember, setGeneral, resetLink, setEditorsCanShare, restoreSubpage,
     sharedWith, descendants, forgetPage, byToken: (t: string) => generalByToken.get(t) };
 }
 export type PageAccess = ReturnType<typeof pageAccess>;

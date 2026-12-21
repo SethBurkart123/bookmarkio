@@ -141,6 +141,13 @@ function recheckSoon(owner: number) {
   });
   rechecks.add(owner);
 }
+// A link that expires drops its readers and editors from live pages within half a minute, as a change would.
+let expiryChecked = Date.now();
+timers.push(setInterval(() => {
+  const now = Date.now();
+  for (const owner of pageAccess.sharing.expiredBetween(expiryChecked, now)) recheck(owner);
+  expiryChecked = now;
+}, 30_000));
 function writeChange(owner: number, c: Change) {
   const result = write.run(owner,c.entity,c.id,c.field,JSON.stringify(c.value),c.stamp);
   if (result.changes && c.entity === "page" && (c.field === "private" || c.field === "parentId" || c.field === "$alive")) recheckSoon(owner);
