@@ -63,3 +63,31 @@ test("a server from before roles with several accounts promotes nobody until the
   }
   expect(db.query("SELECT email FROM users WHERE role='admin'").all()).toEqual([{ email: "owner@example.com" }]);
 });
+
+test("the servers read and write every block the editor has: tables with blocks in cells, database embeds, raw HTML", async () => {
+  const Y = await import("yjs");
+  const { docMarkdown, setDocMarkdown } = await import("../src/collab/markdown");
+  const page = [
+    "| Day | Plan |",
+    "| --- | --- |",
+    "| Mon | Tram |",
+    "",
+    "<table>\n<tr>\n<td>\n\n- a list\n- in a cell\n\n</td>\n<td>\n\nPlain\n\n</td>\n</tr>\n</table>",
+    "",
+    "![[page:db-1|board]]",
+    "",
+    "<div>kept as written</div>",
+  ].join("\n");
+  const doc = new Y.Doc();
+  setDocMarkdown(doc, page);
+  const out = docMarkdown(doc);
+  expect(out).toContain("| Mon | Tram |");
+  expect(out).toContain("- a list");
+  expect(out).toContain("<table>");
+  expect(out).toContain("![[page:db-1|board]]");
+  expect(out).toContain("<div>kept as written</div>");
+  // And it reads back to the same text.
+  const again = new Y.Doc();
+  setDocMarkdown(again, out);
+  expect(docMarkdown(again)).toBe(out);
+});

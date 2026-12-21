@@ -1,4 +1,5 @@
-import { Node, type Editor as Tiptap, type Range } from "@tiptap/core";
+import type { Editor as Tiptap, Range } from "@tiptap/core";
+import { databaseEmbed } from "../../../src/collab/schema.ts";
 import type { Transaction } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { EllipsisIcon, ExternalLinkIcon, LayersIcon, Table2Icon, Trash2Icon } from "lucide-react";
@@ -11,16 +12,6 @@ import { useDatabasePage } from "./store.ts";
 import { Button } from "@/components/fluid/button";
 import { DropdownContent, DropdownMenu, DropdownSeparator, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem as Item } from "@/components/fluid/menu-item";
-
-const encode = (id: string) => id.replace(/[\s\]%|]/g, encodeURIComponent);
-const decode = (id: string) => {
-  try {
-    return decodeURIComponent(id);
-  } catch {
-    return id;
-  }
-};
-const PATTERN = /^!\[\[page:([^\]\s|]+)(?:\|([^\]\s|]+))?\]\][^\S\n]*(?:\n+|$)/;
 
 /** The block's own menu: show every view or only one, open the database, remove the block. */
 function Menu({ id, view, set, remove }: { id: string; view?: string; set(view?: string): void; remove(): void }) {
@@ -71,31 +62,9 @@ function Embed({ node, updateAttributes, deleteNode }: ReactNodeViewProps) {
   );
 }
 
-/** A database shown in a document, written `![[page:<id>]]`, or `![[page:<id>|<view id>]]` for one of its views, alone on its line. */
-export const DatabaseEmbed = Node.create({
-  name: "databaseEmbed",
-  group: "block",
-  atom: true,
-  draggable: true,
-  selectable: true,
-  addAttributes: () => ({
-    id: { default: "", parseHTML: (el) => el.getAttribute("data-database-embed"), renderHTML: (a) => ({ "data-database-embed": a.id }) },
-    view: { default: null, parseHTML: (el) => el.getAttribute("data-view"), renderHTML: (a) => (a.view ? { "data-view": a.view } : {}) },
-  }),
-  parseHTML: () => [{ tag: "div[data-database-embed]" }],
-  renderHTML: ({ HTMLAttributes }) => ["div", HTMLAttributes],
+/** A database shown in a document: the shared node (src/collab/schema.ts) with its view. */
+export const DatabaseEmbed = databaseEmbed.extend({
   addNodeView: () => ReactNodeViewRenderer(Embed, { stopEvent: () => true }),
-  markdownTokenizer: {
-    name: "databaseEmbed",
-    level: "block",
-    start: (src: string) => src.search(/^!\[\[page:/m),
-    tokenize: (src: string) => {
-      const m = PATTERN.exec(src);
-      return m ? { type: "databaseEmbed", raw: m[0], id: m[1], view: m[2] } : undefined;
-    },
-  },
-  parseMarkdown: (token) => ({ type: "databaseEmbed", attrs: { id: decode(token.id), view: token.view ? decode(token.view) : null } }),
-  renderMarkdown: (node) => `![[page:${encode(node.attrs?.id ?? "")}${node.attrs?.view ? `|${encode(node.attrs.view)}` : ""}]]`,
 });
 
 /** Inserts at range, followed through any edit made while the database is created. */

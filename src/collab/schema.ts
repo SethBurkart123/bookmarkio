@@ -4,7 +4,7 @@
 import { Extension, Node, type Extensions } from "@tiptap/core";
 import { HardBreak } from "@tiptap/extension-hard-break";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
-import { Table, TableCell, TableHeader, TableRow, renderTableToMarkdown } from "@tiptap/extension-table";
+import { tableSchema } from "./tables";
 import { StarterKit } from "@tiptap/starter-kit";
 import { encode } from "../../sync-server/page-model";
 
@@ -123,8 +123,32 @@ export const raw = [
   Extension.create({ name: "raw-def", markdownTokenName: "def", parseMarkdown: RawBlock.config.parseMarkdown }),
 ];
 
-// The stock renderer pads a table with blank lines the block join already adds.
-export const TableNode = Table.extend({ renderMarkdown: (node, h) => renderTableToMarkdown(node, h).trim() });
+const DATABASE_EMBED = /^!\[\[page:([^\]\s|]+)(?:\|([^\]\s|]+))?\]\][^\S\n]*(?:\n+|$)/;
+/** A database shown in a document, written `![[page:<id>]]`, or `![[page:<id>|<view id>]]` for one of its views, alone on its line. The editor adds its view. */
+export const databaseEmbed = Node.create({
+  name: "databaseEmbed",
+  group: "block",
+  atom: true,
+  draggable: true,
+  selectable: true,
+  addAttributes: () => ({
+    id: { default: "", parseHTML: (el) => el.getAttribute("data-database-embed"), renderHTML: (a) => ({ "data-database-embed": a.id }) },
+    view: { default: null, parseHTML: (el) => el.getAttribute("data-view"), renderHTML: (a) => (a.view ? { "data-view": a.view } : {}) },
+  }),
+  parseHTML: () => [{ tag: "div[data-database-embed]" }],
+  renderHTML: ({ HTMLAttributes }) => ["div", HTMLAttributes],
+  markdownTokenizer: {
+    name: "databaseEmbed",
+    level: "block",
+    start: (src: string) => src.search(/^!\[\[page:/m),
+    tokenize: (src: string) => {
+      const m = DATABASE_EMBED.exec(src);
+      return m ? { type: "databaseEmbed", raw: m[0], id: m[1], view: m[2] } : undefined;
+    },
+  },
+  parseMarkdown: (token) => ({ type: "databaseEmbed", attrs: { id: decode(token.id), view: token.view ? decode(token.view) : null } }),
+  renderMarkdown: (node) => `![[page:${encode(node.attrs?.id ?? "")}${node.attrs?.view ? `|${encode(node.attrs.view)}` : ""}]]`,
+});
 
 /**
  * Every node and mark a page can hold, with how each reads and writes markdown. starterKit is the editor's
@@ -149,15 +173,13 @@ export function schemaExtensions(): Extensions {
     hardBreak,
     TaskList,
     TaskItem.configure({ nested: true }),
-    TableNode,
-    TableRow,
-    TableHeader,
-    TableCell,
+    ...tableSchema,
     ...raw,
     bookmarkMention,
     bookmarkEmbed,
     pageLink,
     pageMention,
     creatorMention,
+    databaseEmbed,
   ];
 }
