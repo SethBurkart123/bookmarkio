@@ -2,7 +2,7 @@
 
 A native SwiftUI app that signs in to a Bookmarkio sync server: the one the desktop app hosts (Settings → Devices →
 Host sync on this computer) or the standalone `bun sync-server/index.ts`. Both speak the same API
-([docs/sync-server.md](../docs/sync-server.md) on the `sync-server` branch), so the app connects to either the same way.
+([docs/sync-server.md](../docs/sync-server.md) in pull request 9), so the app connects to either the same way.
 
 ## How it's built
 
@@ -76,8 +76,8 @@ decides who may join (open, invite code, or closed).
 - ✅ Connect to the desktop app's server or a standalone one, by name, LAN or Tailscale address
 - ✅ Sign in, create an account, invite codes, first account becomes admin
 - ✅ Signed out from elsewhere returns to sign-in
-- 🔶 Profile name and colour (your caret colour), devices list with sign-out (sync-server branch)
-- 🔶 Server admin: server name, who may join, invite codes, people and roles (sync-server branch)
+- 🔶 Profile name and colour (your caret colour), devices list with sign-out (pull request 9)
+- 🔶 Server admin: server name, who may join, invite codes, people and roles (pull request 9)
 - ⬜ Find servers on the local network automatically (Bonjour), and a QR code from desktop Settings → Devices
 - ⬜ Change password, delete account, password reset (desktop and web have these)
 
@@ -110,7 +110,7 @@ decides who may join (open, invite code, or closed).
 - ✅ Formatting bar above the keyboard (bold, italic, heading, lists, to-do, quote, code, insert block)
 - ✅ Links to pages and posts inside a page open natively; web links open in Safari's sheet
 - ✅ Publish a page to the web with a link, custom address, take it down (works on today's server)
-- 🔶 Share a page with people on the server (edit, comment, view) and Shared with You (sync-server branch)
+- 🔶 Share a page with people on the server (edit, comment, view) and Shared with You (pull request 9)
 - 🔶 Live editing with others' carets in their colours: the app relays the page's socket; the caret UI arrives with
   the desktop editor's collaboration support, which the web views pick up as they are
 - ⬜ Graph view

@@ -93,6 +93,8 @@ final class WebSocketRelay: NSObject {
     }
 
     private func emit(_ id: Int, _ event: String, _ detail: [String: Any] = [:]) {
+        // 4401: the server ended this session (docs/sync-server.md); the app goes back to sign-in as for any 401.
+        if event == "close", detail["code"] as? Int == 4401 { NotificationCenter.default.post(name: .bookmarkioSignedOut, object: nil) }
         web?.callAsyncJavaScript("window.bookmarkio?.socket?.(id, event, detail)", arguments: ["id": id, "event": event, "detail": detail], in: nil, in: .page, completionHandler: nil)
     }
 }
