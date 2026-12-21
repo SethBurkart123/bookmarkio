@@ -3,7 +3,7 @@ import SwiftUI
 /// Pages a post or page can push onto any navigation stack in the app.
 enum Route: Hashable {
     case bookmark(Bookmark)
-    case bookmarkID(String)
+    case bookmarkID(String, seconds: Int? = nil)
     case page(id: String, title: String)
     case folder(PageSummary)
     case tag(String)
@@ -207,7 +207,7 @@ extension View {
         navigationDestination(for: Route.self) { route in
             switch route {
             case let .bookmark(bookmark): BookmarkDetailView(bookmark: bookmark)
-            case let .bookmarkID(id): BookmarkDetailView(id: id)
+            case let .bookmarkID(id, seconds): BookmarkDetailView(id: id, seconds: seconds)
             case let .page(id, title): PageEditorView(id: id, title: title)
             case let .folder(folder): PagesList(folder: folder)
             case let .tag(name): FilteredLibrary(query: LibraryQuery(tag: name))

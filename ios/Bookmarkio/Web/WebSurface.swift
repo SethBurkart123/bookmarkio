@@ -7,7 +7,8 @@ import WebKit
 enum WebMessage {
     case ready
     case openPage(String?)
-    case openPost(String)
+    /// A post to open, with the moment a timestamp citation points to in its video.
+    case openPost(String, seconds: Int?)
     case openURL(URL)
     case title(String, icon: String?)
     case error(String, unreachable: Bool)
@@ -19,7 +20,7 @@ enum WebMessage {
         case "open-page": self = .openPage(dict["id"] as? String)
         case "open-post":
             guard let id = dict["id"] as? String else { return nil }
-            self = .openPost(id)
+            self = .openPost(id, seconds: (dict["seconds"] as? NSNumber)?.intValue)
         case "open-url":
             // Safari's sheet takes only web addresses; anything else would raise.
             guard let url = (dict["url"] as? String).flatMap(URL.init(string:)), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil else { return nil }
@@ -41,8 +42,19 @@ struct WebSurface: UIViewRepresentable {
     /// Set by the surface so the screen can call into the page (formatting, reloading after a native edit).
     var controller: WebSurfaceController?
     @Environment(\.client) private var client
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// How much larger than the default the reader's text size is, for the page's --ios-text-scale.
+    static func textScale(_ size: DynamicTypeSize) -> Double {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        return UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traits) / 17
+    }
+
+    private static func textScaleScript(_ scale: Double) -> String {
+        "document.documentElement.style.setProperty('--ios-text-scale', '\(scale)')"
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -54,6 +66,10 @@ struct WebSurface: UIViewRepresentable {
             context.coordinator.relay = WebSocketRelay(client: client)
         }
         config.userContentController.add(WeakMessageHandler(context.coordinator), name: "bookmarkio")
+        // Posts and pages follow the reader's text size, as the native lists do.
+        let scale = Self.textScale(dynamicTypeSize)
+        context.coordinator.textScale = scale
+        config.userContentController.addUserScript(WKUserScript(source: Self.textScaleScript(scale), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.dataDetectorTypes = []
@@ -89,6 +105,13 @@ struct WebSurface: UIViewRepresentable {
         context.coordinator.onMessage = onMessage
         context.coordinator.onClosed = onClosed
         controller?.web = web
+        let scale = Self.textScale(dynamicTypeSize)
+        if scale != context.coordinator.textScale {
+            context.coordinator.textScale = scale
+            web.configuration.userContentController.removeAllUserScripts()
+            web.configuration.userContentController.addUserScript(WKUserScript(source: Self.textScaleScript(scale), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            web.evaluateJavaScript(Self.textScaleScript(scale))
+        }
     }
 
     /// Unsaved typing is sent before the view goes: the web view is kept alive until its save answers.
@@ -105,6 +128,7 @@ struct WebSurface: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         var onMessage: (WebMessage) -> Void = { _ in }
         var onClosed: () -> Void = {}
+        var textScale: Double = 1
         var relay: WebSocketRelay?
         /// The view's own address: the desktop's address handling drops the #route once loaded, so a reload uses this.
         var address: URL?

@@ -1,3 +1,4 @@
+import { takeClipTime } from "../../ui/clip-time.ts";
 /**
  * The page's side of the bridge to the iOS app. Messages go up through WKScriptMessageHandler ("bookmarkio"); the app
  * calls down through window.bookmarkio. Requests need nothing special: the page is served from the app's own scheme,
@@ -6,7 +7,7 @@
 export type Message =
   | { type: "ready" }
   | { type: "open-page"; id: string | null }
-  | { type: "open-post"; id: string }
+  | { type: "open-post"; id: string; seconds?: number }
   | { type: "open-url"; url: string }
   | { type: "title"; title: string; icon?: string | null }
   | { type: "error"; message: string; unreachable: boolean }
@@ -216,4 +217,8 @@ addEventListener(
 
 // The desktop's events for "show this page" and "open this post" become pushes in the app's navigation.
 addEventListener("bookmarkest:open-page", (e) => post({ type: "open-page", id: (e as CustomEvent<string | undefined>).detail ?? null }));
-addEventListener("bookmarkest:open-post", (e) => post({ type: "open-post", id: (e as CustomEvent<string>).detail }));
+// A timestamp citation's moment goes along, since the post opens in a view of its own (main.tsx hands it to the transcript).
+addEventListener("bookmarkest:open-post", (e) => {
+  const id = (e as CustomEvent<string>).detail;
+  post({ type: "open-post", id, seconds: takeClipTime(id) });
+});

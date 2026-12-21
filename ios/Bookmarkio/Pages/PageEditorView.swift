@@ -50,7 +50,7 @@ struct PageEditorView: View {
             self.icon = icon
         case let .openPage(id?) where id != self.id: openRoute(.page(id: id, title: ""))
         case .openPage(nil): dismiss() // deleted elsewhere
-        case let .openPost(id): openRoute(.bookmarkID(id))
+        case let .openPost(id, seconds): openRoute(.bookmarkID(id, seconds: seconds))
         case let .openURL(url): safari = url
         case let .error(text, unreachable): model.report(unreachable ? URLError(.cannotConnectToHost) as Error : ServerError(status: 0, message: text))
         default: break

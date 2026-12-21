@@ -46,6 +46,8 @@ struct RootView: View {
 struct MainTabs: View {
     @Environment(AppModel.self) private var model
     @Environment(\.client) private var client
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var wasInBackground = false
     @State private var tab: AppTab = .library
     /// Shared by every tab: a folder can open from search as well as from Pages.
     @State private var pages = PagesStore()
@@ -68,6 +70,15 @@ struct MainTabs: View {
         .tabViewStyle(.sidebarAdaptable)
         .environment(pages)
         .task { await model.loadFacets() }
+        // Coming back to the app shows what changed meanwhile: a link saved from the share sheet, an edit on desktop.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { wasInBackground = true }
+            if phase == .active, wasInBackground {
+                wasInBackground = false
+                model.libraryVersion += 1
+                model.pagesVersion += 1
+            }
+        }
         // The page tree reloads here, above every tab, so a folder opened from Search refreshes after an edit too.
         .task(id: model.pagesVersion) {
             guard let client else { return }

@@ -24,13 +24,13 @@ body {
   padding-bottom: calc(6rem + env(safe-area-inset-bottom));
 }
 [data-surface="page"] textarea[aria-label="Title"] {
-  font-size: 32px;
+  font-size: calc(32px * var(--ios-text-scale, 1));
 }
 
 /* Hover-only affordances are always shown on touch. */
 @media (pointer: coarse) {
   .notes-editor .ProseMirror {
-    font-size: 17px;
+    font-size: calc(17px * var(--ios-text-scale, 1));
   }
 }
 

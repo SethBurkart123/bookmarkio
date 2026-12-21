@@ -4,6 +4,8 @@ import SwiftUI
 /// native bar with Share and a menu for the rest.
 struct BookmarkDetailView: View {
     private let id: String
+    /// Where the transcript starts, when a timestamp citation opened this post.
+    private var seconds: Int?
     @State private var bookmark: Bookmark?
     @State private var safari: URL?
     @State private var tagging = false
@@ -19,12 +21,13 @@ struct BookmarkDetailView: View {
         _bookmark = State(initialValue: bookmark)
     }
 
-    init(id: String) {
+    init(id: String, seconds: Int? = nil) {
         self.id = id
+        self.seconds = seconds
     }
 
     var body: some View {
-        WebSurface(route: "post/\(id)", onMessage: handle, controller: controller)
+        WebSurface(route: "post/\(id)" + (seconds.map { "?t=\($0)" } ?? ""), onMessage: handle, controller: controller)
             .ignoresSafeArea(.container, edges: .bottom)
             .navigationTitle(bookmark.map { model.platformName($0.plugin) } ?? "")
             .navigationBarTitleDisplayMode(.inline)
@@ -78,7 +81,7 @@ struct BookmarkDetailView: View {
     private func handle(_ message: WebMessage) {
         switch message {
         case let .openPage(id?): openRoute(.page(id: id, title: ""))
-        case let .openPost(id) where id != self.id: openRoute(.bookmarkID(id))
+        case let .openPost(id, seconds) where id != self.id: openRoute(.bookmarkID(id, seconds: seconds))
         case let .openURL(url): safari = url
         case let .error(text, unreachable): model.report(unreachable ? URLError(.cannotConnectToHost) as Error : ServerError(status: 0, message: text))
         default: break
