@@ -177,14 +177,7 @@ struct Facets: Decodable {
 }
 
 enum ISODate {
-    private static let fractional: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-    private static let plain = ISO8601DateFormatter()
-
     static func parse(_ value: String) -> Date? {
-        fractional.date(from: value) ?? plain.date(from: value)
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value)) ?? (try? Date.ISO8601FormatStyle().parse(value))
     }
 }
