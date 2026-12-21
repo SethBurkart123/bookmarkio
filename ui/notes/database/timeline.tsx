@@ -210,7 +210,8 @@ export function Timeline(props: ViewProps) {
             </button>
           </div>
         )}
-        <div ref={scroller} className="relative min-w-0 flex-1 overflow-x-auto" onScroll={(e) => setViewport({ left: e.currentTarget.scrollLeft, width: e.currentTarget.clientWidth })}>
+        <div className="relative min-w-0 flex-1">
+        <div ref={scroller} className="relative overflow-x-auto" onScroll={(e) => setViewport({ left: e.currentTarget.scrollLeft, width: e.currentTarget.clientWidth })}>
           {!tableShown && (
             <Button variant="ghost" size="icon-xs" aria-label="Show the names" className="sticky start-1 top-1 z-20 bg-background" onClick={() => changeView({ timeline: { start: spec.start.id, end: spec.end?.id, zoom: spec.zoom, table: true } })}>
               <ChevronsRightIcon />
@@ -244,7 +245,6 @@ export function Timeline(props: ViewProps) {
               const left = x(s.from);
               const width = (s.to - s.from + 1) * w;
               const top = HEAD + i * ROW + 4;
-              const off = left + width < viewport.left ? "before" : left > viewport.left + viewport.width ? "after" : undefined;
               const active = drag?.key === s.row.key;
               return (
                 <div key={s.row.key}>
@@ -281,21 +281,33 @@ export function Timeline(props: ViewProps) {
                       </span>
                     )}
                   </div>
-                  {off && (
-                    <button
-                      type="button"
-                      aria-label={`Go to ${String(valueOf(s.row, "title"))}`}
-                      className="absolute z-10 flex size-6 items-center justify-center rounded-md border bg-background text-muted-foreground shadow-xs hover:text-foreground"
-                      style={{ top: top + 2, left: off === "before" ? viewport.left + 4 : viewport.left + viewport.width - 28 }}
-                      onClick={() => scrollTo(s.from)}
-                    >
-                      {off === "before" ? <ArrowLeftIcon className="size-3.5" /> : <ArrowRightIcon className="size-3.5" />}
-                    </button>
-                  )}
                 </div>
               );
             })}
           </div>
+        </div>
+        {/* Arrows to bars out of sight sit in a layer that doesn't scroll, pinned to the visible edges, so they never trail the scroll. */}
+        <div className="pointer-events-none absolute inset-x-0 top-0">
+          {spans.map((original, i) => {
+            if (!("from" in original)) return null;
+            const left = x(original.from);
+            const width = (original.to - original.from + 1) * w;
+            const off = left + width < viewport.left ? "before" : left > viewport.left + viewport.width ? "after" : undefined;
+            if (!off) return null;
+            return (
+              <button
+                key={original.row.key}
+                type="button"
+                aria-label={`Go to ${String(valueOf(original.row, "title"))}`}
+                className={cn("pointer-events-auto absolute z-10 flex size-6 items-center justify-center rounded-md border bg-background text-muted-foreground shadow-xs hover:text-foreground", off === "before" ? "start-1" : "end-1")}
+                style={{ top: HEAD + i * ROW + 6 }}
+                onClick={() => scrollTo(original.from)}
+              >
+                {off === "before" ? <ArrowLeftIcon className="size-3.5" /> : <ArrowRightIcon className="size-3.5" />}
+              </button>
+            );
+          })}
+        </div>
         </div>
       </div>
     </div>
