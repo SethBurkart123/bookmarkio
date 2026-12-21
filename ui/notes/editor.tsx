@@ -40,6 +40,8 @@ export function Editor(props: {
   placeholder?: string;
   className?: string;
   autoFocus?: boolean;
+  /** False shows the page without letting it change (someone else's page shared view-only). */
+  editable?: boolean;
 }) {
   // The editor is created once; this ref lets it read the latest props.
   const latest = useRef(props);
@@ -49,6 +51,7 @@ export function Editor(props: {
     injectCSS: false,
     immediatelyRender: true,
     autofocus: props.autoFocus ? "end" : false,
+    editable: props.editable !== false,
     extensions: [
       // The schema is shared with the servers (src/collab/schema.ts); what follows adds views, menus and behaviour.
       starterKit,
@@ -98,6 +101,10 @@ export function Editor(props: {
   useEffect(() => {
     if (props.live) editor.commands.updateUser(props.live.me);
   }, [editor, props.live?.me.name, props.live?.me.color]);
+
+  useEffect(() => {
+    editor.setEditable(props.editable !== false, false);
+  }, [editor, props.editable]);
 
   useLayoutEffect(() => {
     if (props.live) return; // the shared document is the content

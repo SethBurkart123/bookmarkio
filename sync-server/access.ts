@@ -52,7 +52,7 @@ export function pageAccessStore(db: Database, users: Users) {
       return { ...person, role };
     },
     removeMember(user: number, owner: number, page: string, member: number) {
-      if (user !== member) requireOwner(user, owner, page);
+      if (user !== member) requireOwner(user, owner, page); // anyone may leave a page they were added to
       db.query("DELETE FROM page_members WHERE owner=? AND page=? AND user=?").run(owner, page, member);
     },
     /** Pages other people have added this user to. */

@@ -7,6 +7,7 @@ import type { PresenceUser } from "./room";
 
 export type Profile = PresenceUser & { email?: string; role?: "admin" | "member" };
 let remote: () => Remote | null = () => null;
+let syncedText: (page: string) => string | undefined = () => undefined;
 
 const readPage = (id: string): Page | undefined => {
   const row = db.query<{ doc: string }, [string]>("SELECT doc FROM pages WHERE id=?").get(id);
@@ -46,6 +47,7 @@ export const collab = localCollab(db, {
     db.query("INSERT OR REPLACE INTO pages (id, doc) VALUES (?, ?)").run(id, JSON.stringify(next));
     notify(id);
   },
+  syncedText: (page) => syncedText(page),
   remote: () => remote(),
   me: profile,
 });
@@ -59,4 +61,8 @@ export function onPageWritten(fn: (id: string) => void) {
 export function setRemote(source: () => Remote | null) {
   remote = source;
   collab.remoteChanged();
+}
+/** The sync client registers where a page's last exchanged text is, for merging text edited here into a server's copy. */
+export function setSyncedText(source: (page: string) => string | undefined) {
+  syncedText = source;
 }

@@ -35,6 +35,7 @@ const app = (name: string) =>
     BOOKMARKEST_PLUGINS: resolve("plugins"),
     BOOKMARKEST_PORT: "0",
     BOOKMARKIO_SYNC_PORT: "0",
+    BOOKMARKIO_COLLAB_IDLE_MS: "300", // pages nobody has open unload quickly, so background sync is what carries them
     NODE_ENV: "production",
   });
 async function call(base: string, path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {
@@ -153,3 +154,99 @@ test("a page edited offline on two apps merges once both reconnect", async () =>
   const expected = "Shared line + one\n\nFrom two";
   await until(async () => (await call(one.url, "/api/pages/" + page.id)).markdown === expected && (await call(two.url, "/api/pages/" + page.id)).markdown === expected);
 }, 60_000);
+
+/** A sync server that can be stopped outright and started again on the same address and data. */
+async function restartable(file: string) {
+  const first = await start(["sync-server/index.ts"], { HOST: "127.0.0.1", PORT: "0", SYNC_DATABASE: join(dir, file) });
+  const port = new URL(first.url).port;
+  let current = first.child;
+  return {
+    url: first.url,
+    async stop() {
+      current.kill("SIGKILL");
+      await current.exited;
+    },
+    async start() {
+      current = (await start(["sync-server/index.ts"], { HOST: "127.0.0.1", PORT: port, SYNC_DATABASE: join(dir, file) })).child;
+    },
+  };
+}
+
+test("live editing carries on through the sync server going away and coming back", async () => {
+  const server = await restartable("sync3.sqlite");
+  const [one, two] = await Promise.all([app("drop-one"), app("drop-two")]);
+  const login = { remote: server.url, email: "lin@example.test", password: "temporary-login-123" };
+  await call(one.url, "/api/device-sync/connect", { ...login, register: true });
+  await call(two.url, "/api/device-sync/connect", { ...login, register: false });
+  const page = await call(one.url, "/api/pages", { title: "Draft", markdown: "Start" });
+  await call(one.url, "/api/device-sync/sync", {});
+  await call(two.url, "/api/device-sync/sync", {});
+  const a = editor(one.url, page.id), b = editor(two.url, page.id);
+  await Promise.all([a.synced, b.synced]);
+  type(a.doc, " live", 0);
+  await until(() => b.text() === "Start live");
+
+  await server.stop(); // connections drop for real
+  type(a.doc, " / one offline", 0);
+  type(b.doc, "Two offline", 1);
+  await Bun.sleep(500);
+  expect(a.text()).not.toContain("Two offline");
+  await server.start(); // the apps reconnect on their own, and the open editors merge
+  await until(() => a.text() === b.text() && a.text().includes("one offline") && a.text().includes("Two offline"), 40_000);
+  type(b.doc, " and back", 1);
+  await until(() => a.text().endsWith("Two offline and back"));
+}, 90_000);
+
+test("pages nobody has open sync in the background, and two first copies made apart merge by text", async () => {
+  const server = await restartable("sync4.sqlite");
+  const [one, two] = await Promise.all([app("bg-one"), app("bg-two")]);
+  const login = { remote: server.url, email: "kai@example.test", password: "temporary-login-123" };
+  await call(one.url, "/api/device-sync/connect", { ...login, register: true });
+  await call(two.url, "/api/device-sync/connect", { ...login, register: false });
+  const page = await call(one.url, "/api/pages", { title: "List", markdown: "Milk" });
+  await call(one.url, "/api/device-sync/sync", {});
+  await call(two.url, "/api/device-sync/sync", {});
+  expect((await call(two.url, "/api/pages/" + page.id)).markdown).toBe("Milk");
+
+  await server.stop();
+  // Neither app has a document for this page yet. Each makes one while apart, from different text: two's page was
+  // edited as text (as an MCP tool would) before anyone opened it there.
+  const before = await call(two.url, "/api/pages/" + page.id);
+  await call(two.url, "/api/pages/" + page.id, { markdown: "Milk\n\nEggs", revision: before.revision }, "PATCH");
+  const a = editor(one.url, page.id), b = editor(two.url, page.id);
+  await Promise.all([a.synced, b.synced]);
+  type(a.doc, " and bread", 0);
+  type(b.doc, "Coffee", 2);
+  await Bun.sleep(200);
+  a.provider.destroy();
+  b.provider.destroy();
+  await Bun.sleep(1000); // both rooms unload: what's left is on disk
+
+  await server.start();
+  for (let i = 0; i < 3; i++) {
+    await call(one.url, "/api/device-sync/sync", {}).catch(() => {});
+    await call(two.url, "/api/device-sync/sync", {}).catch(() => {});
+  }
+  const expected = "Milk and bread\n\nEggs\n\nCoffee";
+  await until(async () => {
+    await call(one.url, "/api/device-sync/sync", {}).catch(() => {});
+    await call(two.url, "/api/device-sync/sync", {}).catch(() => {});
+    const [x, y] = [(await call(one.url, "/api/pages/" + page.id)).markdown, (await call(two.url, "/api/pages/" + page.id)).markdown];
+    return x === expected && y === expected;
+  }, 40_000);
+  // And a fresh editor opens on the merged page with nothing doubled.
+  const c = editor(one.url, page.id);
+  await c.synced;
+  expect(c.text()).toBe(expected);
+}, 90_000);
+
+test("an older sync server that asks for a sign-in on /v1/server still connects the old way", async () => {
+  const old = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ error: "Sign in" }, { status: 401 }) });
+  try {
+    const [desk] = await Promise.all([app("probe")]);
+    const info = await call(desk.url, "/api/device-sync/probe", { remote: `http://127.0.0.1:${old.port}` });
+    expect(info.protocol).toBe(1);
+  } finally {
+    old.stop(true);
+  }
+}, 30_000);

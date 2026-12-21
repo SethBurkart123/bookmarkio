@@ -39,6 +39,9 @@ export function createHosting(onStarted: (url: string) => void) {
   let name: string | undefined;
   const saved = () => store.setting<Saved>("hosting", { enabled: false, port: HOSTING_PORT });
 
+  // Only this app may make the first account: someone else on the network can't claim the server while it starts.
+  const setupToken = crypto.randomUUID();
+
   async function start() {
     if (server) return;
     const { port } = saved();
@@ -52,6 +55,7 @@ export function createHosting(onStarted: (url: string) => void) {
         registration: "invite",
         name: hostname().replace(/\.local$/, ""),
         embedded: true,
+        setupToken,
       });
       error = null;
       void tailscaleName().then((n) => (name = n));
@@ -108,7 +112,7 @@ export function createHosting(onStarted: (url: string) => void) {
         const res = await fetch(local() + "/v1/register", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...account, device: "Setup" }),
+          body: JSON.stringify({ ...account, device: "Setup", invite: setupToken }),
         });
         if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "Couldn't create the account");
         // That sign-in only made the account and names the server after its owner; the app signs in next as itself.

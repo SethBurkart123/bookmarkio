@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Attachment, CollectionShare, DeviceSyncProgress, DeviceSyncState, SearchIndex, SyncPerson, SyncServerInfo } from "../contracts";
-import { collab, deviceName, setRemote } from "../collab/desktop";
+import { collab, deviceName, setRemote, setSyncedText } from "../collab/desktop";
 import { notifyPage } from "../pages";
 import { db, emit, store, subscribe } from "../store";
 import { downloadAttachments, uploadAttachments } from "./blobs";
@@ -65,7 +65,7 @@ export async function probe(input: string): Promise<SyncServerInfo & { remote: s
     const reason = (e as Error).name === "TimeoutError" ? "didn't answer within 8 seconds" : "couldn't be reached";
     throw new Error(`${new URL(remote).host} ${reason}. Check the address, and that this computer is on the same network or Tailscale`);
   }
-  if (res.status === 404) return { remote, name: new URL(remote).hostname, version: "", protocol: 1, registration: "open", firstRun: false, features: [] };
+  if (res.status === 404 || res.status === 401 || res.status === 405) return { remote, name: new URL(remote).hostname, version: "", protocol: 1, registration: "open", firstRun: false, features: [] };
   if (!res.ok) throw new Error(`That address answered, but not as a Bookmarkio sync server (${res.status})`);
   const parsed = serverInfo.safeParse(await res.json().catch(() => null));
   if (!parsed.success) throw new Error("That address answered, but not as a Bookmarkio sync server");
@@ -112,6 +112,7 @@ export class DeviceSync {
   private failures = 0;
 
   constructor(private index: SearchIndex) {
+    setSyncedText((page) => this.local().syncedText(page));
     setRemote(() => this.session?.live ? { url: this.session.remote, token: this.session.token, binding: JSON.stringify([this.session.remote, this.session.email]) } : null);
     this.unsubscribe = subscribe(event => {
       if (["bookmark","page","page.deleted","account.deleted","tags"].includes(event.type) && this.session && !this.run && !this.failures) this.schedule(500);
@@ -186,6 +187,7 @@ export class DeviceSync {
       if (store.setting<string | null>("deviceSync.binding", null) !== binding) {
         db.transaction(() => {
           this.local().reset();
+          collab.rebind(); // documents here are news to this server or account
           store.setSetting("deviceSync.binding", binding);
           store.setSetting("deviceSync.lastSync", null);
         })();
@@ -299,6 +301,8 @@ export class DeviceSync {
       if (!page.more && !replica.pending()) {
         // Page text that moved on the server, and pages edited here that nobody has open: their documents sync now.
         if (this.session?.live) await collab.syncDocuments(documents);
+        // An older server sends page text only as text: pages with a document here merge it in.
+        else for (const id of documents) if (collab.has(id)) await collab.markdownChanged(id).catch(e => console.warn("Merging synced text into a page's document:", e));
         return;
       }
       await Bun.sleep(0);

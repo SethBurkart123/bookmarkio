@@ -157,6 +157,13 @@ export class Replica {
     return id;
   }
 
+  /** A page's text as this device last exchanged it, when it has. */
+  syncedText(id: string): string | undefined {
+    const row = this.db.query<{ doc: string }, [string]>("SELECT doc FROM replica_shadow WHERE entity='page' AND id=?").get(id);
+    const markdown = row ? (JSON.parse(row.doc) as Fields).markdown : undefined;
+    return typeof markdown === "string" ? this.references(markdown, false) : undefined;
+  }
+
   private references(text: string, outbound: boolean) {
     return text.replace(/(\[\[bookmark:)([^\]|]+)(?=\||\]\])/g, (all, prefix, token: string) => {
       let id;

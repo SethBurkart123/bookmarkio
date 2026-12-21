@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
-import { docMarkdown, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
+import { docMarkdown, seedId, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
 import { toBase64 } from "../src/collab/store";
 import { editText, textDocument } from "../sync-server/text";
 import { createSyncServer, type SyncServer } from "../sync-server/server";
@@ -288,7 +288,7 @@ describe("background sync and older apps", () => {
     const local = new Y.Doc();
     Y.applyUpdate(local, seedUpdate("page-5", ""));
     setDocMarkdown(local, "Written on a plane");
-    const res = await post("/v1/docs/page-5/sync", { update: toBase64(Y.encodeStateAsUpdate(local)), stateVector: toBase64(Y.encodeStateVector(local)), seed: Bun.hash.murmur32v3(JSON.stringify(["page-seed", "page-5", ""])) }, ada.token);
+    const res = await post("/v1/docs/page-5/sync", { update: toBase64(Y.encodeStateAsUpdate(local)), stateVector: toBase64(Y.encodeStateVector(local)), seed: seedId("page-5", "") }, ada.token);
     expect(res.body.conflict).toBe(false);
     expect((await post("/v1/docs/page-5/sync", {}, ada.token)).status).toBe(200);
     const a = client(ada.token, "page-5");
@@ -299,7 +299,7 @@ describe("background sync and older apps", () => {
   test("a device's own first copy that started from other text is sent back to start from the server's", async () => {
     const local = new Y.Doc();
     Y.applyUpdate(local, seedUpdate("page-5", "Something else entirely"));
-    const res = await post("/v1/docs/page-5/sync", { update: toBase64(Y.encodeStateAsUpdate(local)), seed: Bun.hash.murmur32v3(JSON.stringify(["page-seed", "page-5", "Something else entirely"])) }, ada.token);
+    const res = await post("/v1/docs/page-5/sync", { update: toBase64(Y.encodeStateAsUpdate(local)), seed: seedId("page-5", "Something else entirely") }, ada.token);
     expect(res.body.conflict).toBe(true);
     const server = new Y.Doc();
     Y.applyUpdate(server, Buffer.from(res.body.update, "base64"));

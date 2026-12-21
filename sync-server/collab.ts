@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { ServerWebSocket } from "bun";
 import * as Y from "yjs";
-import { docMarkdown, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
+import { docMarkdown, mergeText, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
 import { Room, type Peer, type PresenceUser } from "../src/collab/room";
 import { DocStore, fromBase64, toBase64 } from "../src/collab/store";
 import { WriteError } from "./writes";
@@ -12,28 +12,35 @@ const IDLE_MS = 30_000;
 const MARKDOWN_DELAY_MS = 800;
 const LEGACY = "legacy";
 
-export type CollabSocket = ServerWebSocket<{ key: string; owner: number; page: string; user: number; peer?: Peer }>;
+export type SocketData = { key: string; owner: number; page: string; user: number; session: string; peer?: Peer & { socket?: CollabSocket } };
+export type CollabSocket = ServerWebSocket<SocketData>;
 type Open = { room: Room; owner: number; page: string; idle?: Timer; markdown?: Timer };
 
 /**
  * Pages' live documents on the sync server. A page is keyed by its owner and id: everyone editing it, from any
- * device or account with access, joins one room. Markdown stays a derived copy, written into the change log as the
- * page's `markdown:<relay>` text field, which older apps and every server read path already understand.
+ * device or account with access, joins one room. Markdown stays a copy, kept in the change log as the page's
+ * `markdown:<relay>` text field, which older apps and every server read path already understand. The two are kept
+ * together by a three-way merge against the last text they agreed on, so an edit on either side never erases one
+ * on the other.
  */
 export function collabService(
   db: Database,
   deps: {
-    /** The page's markdown as the change log holds it, or undefined for a page that has none. */
+    /** The page's markdown as the change log holds it, or undefined for a page that has none (or no longer exists). */
     legacyText(owner: number, page: string): string | undefined;
-    /** Writes markdown into the change log when it differs from what is there. */
+    /** Writes markdown into the change log (a no-op for a deleted page). */
     writeLegacy(owner: number, page: string, markdown: string): void;
   },
 ) {
   const store = new DocStore(db);
+  db.exec("CREATE TABLE IF NOT EXISTS collab_bridge (key TEXT PRIMARY KEY, base TEXT NOT NULL)");
+  const baseOf = (key: string) => db.query<{ base: string }, [string]>("SELECT base FROM collab_bridge WHERE key=?").get(key)?.base;
+  const setBase = (key: string, base: string) => db.query("INSERT OR REPLACE INTO collab_bridge VALUES (?,?)").run(key, base);
   const rooms = new Map<string, Open>();
   const keyOf = (owner: number, page: string) => `${owner}/${page}`;
 
-  function open(owner: number, page: string): Open {
+  /** A page's room: its stored document, or a first state made from the change log's text the same way everywhere. */
+  function open(owner: number, page: string, first?: Uint8Array): Open {
     const key = keyOf(owner, page);
     let entry = rooms.get(key);
     if (entry) {
@@ -42,10 +49,12 @@ export function collabService(
     }
     let doc = store.load(key);
     if (!doc) {
-      // An existing page becomes a document the same way on every device and server, so their first states merge.
       doc = new Y.Doc({ gc: true });
-      Y.applyUpdate(doc, seedUpdate(page, deps.legacyText(owner, page) ?? ""));
+      const legacy = deps.legacyText(owner, page);
+      // A device's own first state is taken as it is; otherwise the page's text becomes one, as every device makes it.
+      Y.applyUpdate(doc, first ?? seedUpdate(page, legacy ?? ""));
       store.save(key, doc);
+      setBase(key, legacy ?? safeMarkdown(doc) ?? "");
     }
     const created: Open = {
       owner,
@@ -59,20 +68,39 @@ export function collabService(
       }),
     };
     rooms.set(key, created);
+    if (first) reconcile(created);
     return created;
+  }
+
+  function safeMarkdown(doc: Y.Doc) {
+    try {
+      return docMarkdown(doc);
+    } catch (e) {
+      console.error("A page's document could not be written as markdown:", e);
+    }
   }
 
   function scheduleMarkdown(entry: Open) {
     clearTimeout(entry.markdown);
-    entry.markdown = setTimeout(() => writeMarkdown(entry), MARKDOWN_DELAY_MS);
+    entry.markdown = setTimeout(() => reconcile(entry), MARKDOWN_DELAY_MS);
   }
-  function writeMarkdown(entry: Open) {
+
+  /** Brings the document and the change log's text together: each side's edits since they last agreed, merged. */
+  function reconcile(entry: Open) {
     clearTimeout(entry.markdown);
     entry.markdown = undefined;
+    const key = keyOf(entry.owner, entry.page);
+    const live = safeMarkdown(entry.room.doc);
+    if (live === undefined) return;
+    const legacy = deps.legacyText(entry.owner, entry.page);
+    const base = baseOf(key) ?? legacy ?? live;
+    const merged = mergeText(base, live, legacy ?? base);
     try {
-      deps.writeLegacy(entry.owner, entry.page, docMarkdown(entry.room.doc));
+      if (merged !== live) setDocMarkdown(entry.room.doc, merged, LEGACY);
+      if (merged !== legacy) deps.writeLegacy(entry.owner, entry.page, merged);
+      setBase(key, merged);
     } catch (e) {
-      console.error("Writing a page's markdown failed:", e);
+      console.error("Bringing a page's text together failed:", e);
     }
   }
 
@@ -84,11 +112,21 @@ export function collabService(
   function close(entry: Open) {
     const key = keyOf(entry.owner, entry.page);
     if (rooms.get(key) !== entry || entry.room.peers.size) return;
-    if (entry.markdown) writeMarkdown(entry);
+    if (entry.markdown) reconcile(entry);
     store.compact(key, entry.room.doc);
     entry.room.destroy();
     rooms.delete(key);
   }
+
+  const sockets = (where: (data: SocketData) => boolean) => {
+    const found: CollabSocket[] = [];
+    for (const entry of rooms.values())
+      for (const peer of entry.room.peers) {
+        const socket = (peer as SocketData["peer"])?.socket;
+        if (socket && where(socket.data)) found.push(socket);
+      }
+    return found;
+  };
 
   const queued = new Set<string>();
   let draining: Timer | undefined;
@@ -99,7 +137,7 @@ export function collabService(
 
     /**
      * A page's markdown changed in the change log by something other than this service: an older app's edit or the
-     * hosted REST API. The document takes the new text, changing only what differs. Runs after the write's transaction.
+     * hosted REST API. The document takes that edit, merged with anything typed since. Runs after the write's transaction.
      */
     legacyChanged(owner: number, page: string) {
       queued.add(keyOf(owner, page));
@@ -107,11 +145,11 @@ export function collabService(
         draining = undefined;
         for (const key of [...queued]) {
           queued.delete(key);
-          const [owner, page] = [Number(key.slice(0, key.indexOf("/"))), key.slice(key.indexOf("/") + 1)];
+          const slash = key.indexOf("/");
+          const [owner, page] = [Number(key.slice(0, slash)), key.slice(slash + 1)];
           if (!rooms.has(key) && !store.has(key)) continue; // its document is made from this text when first opened
           const entry = open(owner, page);
-          const text = deps.legacyText(owner, page);
-          if (text !== undefined && text !== docMarkdown(entry.room.doc)) setDocMarkdown(entry.room.doc, text, LEGACY);
+          reconcile(entry);
           if (!entry.room.peers.size) park(entry);
         }
       }, 0);
@@ -119,10 +157,12 @@ export function collabService(
 
     /**
      * Background sync for a page nobody has open on that device: the client sends what it has and its state vector,
-     * and gets back what it lacks. A client whose document was made on its own (seed) before it ever reached this
-     * server is told to start from the server's copy when the two began from different text, so nothing doubles.
+     * and gets back what it lacks. `seed` is the id of a first state the device made itself: the server takes that
+     * state when it has no document yet, and otherwise answers `conflict` unless its document began from the same
+     * one, so the device can merge by text instead of doubling the page. `peek` asks for the document only if there
+     * is one.
      */
-    sync(owner: number, page: string, data: { update?: unknown; stateVector?: unknown; seed?: unknown }, canEdit: boolean) {
+    sync(owner: number, page: string, data: { update?: unknown; stateVector?: unknown; seed?: unknown; peek?: unknown }, canEdit: boolean) {
       let update: Uint8Array | undefined, vector: Uint8Array | undefined;
       try {
         update = data.update === undefined ? undefined : fromBase64(data.update);
@@ -131,12 +171,27 @@ export function collabService(
         throw new WriteError(400, "Invalid document update");
       }
       if ((update?.byteLength ?? 0) > 32 * 1024 * 1024) throw new WriteError(413, "Document update exceeds 32 MiB");
-      const entry = open(owner, page);
+      const key = keyOf(owner, page);
+      const exists = rooms.has(key) || store.has(key);
+      if (!exists && data.peek === true) return { missing: true };
+      let first: Uint8Array | undefined;
+      if (!exists && typeof data.seed === "number" && update?.byteLength) {
+        if (!canEdit) throw new WriteError(403, "You can view this page but not edit it");
+        try {
+          const check = new Y.Doc();
+          Y.applyUpdate(check, update);
+          check.destroy();
+        } catch {
+          throw new WriteError(400, "Invalid document update");
+        }
+        first = update;
+      }
+      const entry = open(owner, page, first);
       const { doc } = entry.room;
       try {
-        if (typeof data.seed === "number" && !Y.decodeStateVector(Y.encodeStateVector(doc)).has(data.seed))
+        if (!first && typeof data.seed === "number" && !Y.decodeStateVector(Y.encodeStateVector(doc)).has(data.seed))
           return { conflict: true, update: toBase64(Y.encodeStateAsUpdate(doc)), stateVector: toBase64(Y.encodeStateVector(doc)) };
-        if (update && update.byteLength) {
+        if (!first && update && update.byteLength > 2) {
           if (!canEdit) throw new WriteError(403, "You can view this page but not edit it");
           try {
             Y.applyUpdate(doc, update, "http");
@@ -150,7 +205,7 @@ export function collabService(
         } catch {
           throw new WriteError(400, "Invalid state vector");
         }
-        if (entry.markdown) writeMarkdown(entry); // a background sync is a natural moment for search to catch up
+        if (entry.markdown) reconcile(entry); // a background sync is a natural moment for search to catch up
         return { conflict: false, update: toBase64(missing), stateVector: toBase64(Y.encodeStateVector(doc)) };
       } finally {
         if (!entry.room.peers.size) park(entry);
@@ -160,11 +215,11 @@ export function collabService(
     markdown(owner: number, page: string) {
       const key = keyOf(owner, page);
       const live = rooms.get(key);
-      if (live) return docMarkdown(live.room.doc);
+      if (live) return safeMarkdown(live.room.doc);
       const doc = store.load(key);
       if (!doc) return;
       try {
-        return docMarkdown(doc);
+        return safeMarkdown(doc);
       } finally {
         doc.destroy();
       }
@@ -176,10 +231,10 @@ export function collabService(
       sendPings: true,
       open(ws: CollabSocket) {
         const entry = open(ws.data.owner, ws.data.page);
-        const peer = ws.data.peer as Peer & { socket?: CollabSocket };
+        const peer = ws.data.peer!;
         peer.send = (data) => void ws.sendBinary(data);
         peer.socket = ws;
-        entry.room.join(ws.data.peer!);
+        entry.room.join(peer);
       },
       message(ws: CollabSocket, message: string | Buffer) {
         const entry = rooms.get(ws.data.key);
@@ -195,39 +250,39 @@ export function collabService(
       },
     },
 
-    /** What Bun's upgrade needs to put this person in this page's room. */
-    socketData(owner: number, page: string, user: number, presence: PresenceUser, readOnly: boolean) {
-      const peer: Peer = { send() {}, readOnly, user: presence };
-      return { key: keyOf(owner, page), owner, page, user, peer };
+    /** What Bun's upgrade needs to put this person, signed in with this session, in this page's room. */
+    socketData(owner: number, page: string, user: number, session: string, presence: PresenceUser, readOnly: boolean): SocketData {
+      return { key: keyOf(owner, page), owner, page, user, session, peer: { send() {}, readOnly, user: presence } };
     },
 
-    /** Closes user's connections to owner's page, after their access is removed. */
+    /** Closes user's connections to owner's page, after their access changed: they reconnect with what they have now. */
     revoke(owner: number, page: string, user: number) {
-      const entry = rooms.get(keyOf(owner, page));
-      if (!entry) return;
-      for (const peer of [...entry.room.peers]) {
-        const socket = (peer as Peer & { socket?: CollabSocket }).socket;
-        if (socket?.data.user === user) socket.close(4403, "Access removed");
-      }
+      for (const socket of sockets((d) => d.owner === owner && d.page === page && d.user === user)) socket.close(4403, "Access changed");
+    },
+    /** Closes every live connection made with these sign-ins, or by this person, after a sign-out or a deleted account. */
+    signOut(where: { sessions?: Set<string>; user?: number }) {
+      for (const socket of sockets((d) => d.user === where.user || !!where.sessions?.has(d.session))) socket.close(4401, "Signed out");
     },
 
-    /** Drops an account's documents (account deletion). */
+    /** Drops an account's documents (account deletion) and its connections everywhere. */
     forget(owner: number) {
+      this.signOut({ user: owner });
       for (const [key, entry] of rooms) {
         if (entry.owner !== owner) continue;
-        for (const peer of [...entry.room.peers]) (peer as Peer & { socket?: CollabSocket }).socket?.close(4410, "Account deleted");
+        for (const peer of [...entry.room.peers]) (peer as SocketData["peer"])?.socket?.close(4410, "Account deleted");
         clearTimeout(entry.idle);
         clearTimeout(entry.markdown);
         entry.room.destroy();
         rooms.delete(key);
       }
       store.deletePrefix(`${owner}/`);
+      db.query("DELETE FROM collab_bridge WHERE substr(key,1,?)=?").run(`${owner}/`.length, `${owner}/`);
     },
 
     /** Writes pending markdown and compacts every open document, before the server stops. */
     flush() {
       for (const entry of rooms.values()) {
-        if (entry.markdown) writeMarkdown(entry);
+        if (entry.markdown) reconcile(entry);
         store.compact(keyOf(entry.owner, entry.page), entry.room.doc);
       }
     },

@@ -181,7 +181,7 @@ export const pages = {
     const flag = patch.private === undefined ? page.private : patch.private || undefined;
     const saved = save({ ...page, title, markdown, parentId, icon, position, private: flag, updatedAt: new Date().toISOString(), revision: revision + 1 });
     // The page's live document takes the new text too, changing only what differs, so anyone editing it keeps typing.
-    if (markdown !== page.markdown && (collab.has(id) || collab.rooms.has(id))) void collab.applyMarkdown(id, markdown).catch((e) => console.warn("Applying markdown to a page's document:", e));
+    if (markdown !== page.markdown && collab.has(id)) void collab.markdownChanged(id).catch((e) => console.warn("Merging markdown into a page's document:", e));
     return saved;
   },
 

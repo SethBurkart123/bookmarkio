@@ -39,7 +39,7 @@ function SharedPageView({ address }: { address: string }) {
           {info.owner}'s page{info.role === "view" ? " · view only" : ""}
         </p>
         <h1 className="font-bold text-[40px] text-foreground leading-[1.15] tracking-tight">{info.title || "Untitled"}</h1>
-        <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} placeholder="Write, or press / for commands" />}</div>
+        <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} editable={!!info && info.role !== "view"} placeholder="Write, or press / for commands" />}</div>
       </div>
     </div>
   );

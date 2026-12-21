@@ -61,7 +61,9 @@ export function useLive(page: string | undefined): Live | undefined {
   useEffect(() => {
     if (!live) return;
     const closed = (event: CloseEvent | null) => {
-      if (event?.code === RELOAD) setGeneration((n) => n + 1);
+      if (event?.code !== RELOAD) return;
+      live.provider.disconnect(); // this copy is replaced: no reconnecting it
+      setGeneration((n) => n + 1);
     };
     live.provider.on("connection-close", closed);
     return () => {

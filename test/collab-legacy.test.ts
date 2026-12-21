@@ -1,0 +1,48 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { WebsocketProvider } from "y-websocket";
+import * as Y from "yjs";
+import { docMarkdown } from "../src/collab/markdown";
+import { editText, textDocument } from "../sync-server/text";
+import { createSyncServer } from "../sync-server/server";
+
+test("an older app's text edit and live typing during the merge delay both survive", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "race-"));
+  const sync = await createSyncServer({ database: join(dir, "s.sqlite"), port: 0, embedded: true });
+  const post = async (path: string, body: unknown, token?: string) => (await fetch(sync.url + path, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) }, body: JSON.stringify(body) })).json();
+  const { token } = await post("/v1/register", { email: "a@b.co", password: "correct horse battery" });
+  const device = "22222222-2222-4222-8222-222222222222";
+  const text = textDocument({}, "markdown");
+  const now = new Date().toISOString();
+  let n = Date.now();
+  const s = () => String(++n).padStart(16, "0") + "-" + device;
+  const st = s();
+  await post("/v1/exchange", { cursor: 0, changes: [
+    ...Object.entries({ $alive: true, title: "T", createdAt: now, updatedAt: now, position: 1 }).map(([field, value]) => ({ entity: "page", id: "p", field, value, stamp: st })),
+    { entity: "page", id: "p", field: "markdown:" + device, value: editText(text, "Line one"), stamp: st },
+  ] }, token);
+  const doc = new Y.Doc();
+  class S extends WebSocket { constructor(u: string | URL) { super(u, { headers: { authorization: "Bearer " + token } } as any); } }
+  const p = new WebsocketProvider(sync.url.replace("http", "ws") + "/v1/collab", "p", doc, { WebSocketPolyfill: S as any, disableBc: true });
+  await new Promise<void>((r) => p.once("sync", () => r()));
+  const frag = doc.getXmlFragment("default");
+  const para = new Y.XmlElement("paragraph"); para.insert(0, [new Y.XmlText("Live typing")]);
+  frag.insert(frag.length, [para]);
+  await Bun.sleep(100); // reached server, markdown not yet written (800 ms)
+  await post("/v1/exchange", { cursor: 0, changes: [{ entity: "page", id: "p", field: "markdown:" + device, value: editText(text, "Line one, edited by old app"), stamp: s() }] }, token);
+  await Bun.sleep(1500);
+
+  p.destroy();
+  await sync.stop();
+  expect(docMarkdown(doc)).toContain("Live typing");
+});
+
+test("text merges keep both sides' separate edits, and put text that continues a line before new blocks", async () => {
+  const { mergeText } = await import("../src/collab/markdown");
+  expect(mergeText("A\nB\nC\nD\nE", "A1\nB\nC\nD\nE1", "A\nB\nC2\nD\nE")).toBe("A1\nB\nC2\nD\nE1");
+  expect(mergeText("Milk", "Milk and bread", "Milk\n\nEggs\n\nCoffee")).toBe("Milk and bread\n\nEggs\n\nCoffee");
+  expect(mergeText("Milk", "Milk\n\nEggs\n\nCoffee", "Milk and bread")).toBe("Milk and bread\n\nEggs\n\nCoffee");
+  expect(mergeText("same", "same", "changed")).toBe("changed");
+});

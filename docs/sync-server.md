@@ -135,28 +135,47 @@ socket. Viewers' updates are dropped. Close code 4403 means access was removed.
 **Background (a page that is not open):** a request/response exchange of the same updates, base64 encoded:
 
 ```http
-POST /v1/docs/<page>/sync  { update?, stateVector?, seed? }
+POST /v1/docs/<page>/sync  { update?, stateVector?, seed?, peek? }
 → { conflict: false, update, stateVector }
 → { conflict: true,  update, stateVector }   (see seeds)
+→ { missing: true }                           (peek only: the server has no document for the page yet)
 GET  /v1/docs/<page>/markdown → { markdown }
 ```
 
 Send what you have (`update`, typically `Y.encodeStateAsUpdate(doc, serverStateVector)` or the whole state) and your
 `stateVector`; apply the `update` you get back. The change log tells you which pages changed: any incoming change to a
-page's `markdown:*` field means its document moved on the server.
+page's `markdown:*` field means its document moved on the server. `{ peek: true }` asks for the server's document
+without creating one: the desktop app opens a page that way first, and only makes a document of its own when the
+server has none or can't be reached within 3 seconds. One request per page at a time; a client that runs them in
+parallel can make two first states.
 
 **Seeds.** The desktop app keeps every page locally and may turn a page into a document while offline. Every device
 and the server make a page's first state the same way (`seedUpdate(pageId, markdown)` in `src/collab/markdown.ts`,
-with a fixed client id from a hash of the page and its text), so first states made apart merge without doubling.
-A device that made its own first state sends `seed` (that client id) on its first sync; if the server's document began
-from other text, it answers `conflict: true` with its document, and the device starts from the server's copy and
-reapplies its own text as an edit. Clients that never work offline (web, iOS) never seed: they always start from the
-server's document.
+with a fixed client id from `seedId(pageId, markdown)`), so first states made apart from the same text merge without
+doubling. A device that made its own first state sends `seed` (that client id) with its whole state on its first sync:
+
+- The server has no document for the page: it takes the device's document as the page's, and merges any text the
+  change log holds that the device lacks.
+- The server's document contains that first state: an ordinary exchange.
+- Otherwise it answers `conflict: true` with its document. The device starts from the server's copy and merges its own
+  text into it with a three-way text merge (`mergeText(base, ours, theirs)`), where `base` is the text the device last
+  exchanged with the server. Neither side's edits are lost or doubled; open editors reload (close code 4409).
+
+`seed: 0` means "a document whose history this server has never seen" (a device that signed in to another server or
+account). Clients that never work offline (web, iOS) never seed: they peek, then start from the server's document,
+and keep it.
 
 **Markdown stays available.** Search, excerpts, links, public shares, MCP tools and apps from before page documents
 read markdown. The server writes each document's markdown into the change log (`page.markdown:<relay>`, a Yjs text
-field) within about a second of an edit, and a markdown edit from an older app or the REST API is applied to the live
-document as a structural diff, so carets elsewhere on the page stay put.
+field) within about a second of an edit. A markdown edit from an older app or the REST API is merged with the live
+document by a three-way text merge against the last text both agreed on, then applied as a structural diff, so
+neither side's edits are lost and carets elsewhere on the page stay put. The desktop app keeps its own pages table in
+step with each document the same way.
+
+**Known limits.** Bookmark references inside a page (`bookmark:[…]` links) hold the device's own bookmark id in a
+document, where the change log translates them per device; a reference made on one desktop opens on another only once
+both have synced that bookmark under the same id. Text merges work line by line, then character by character inside a
+changed line; when one side deletes a line the other edited, what the editing side typed is kept.
 
 ## Sharing pages with people on the server
 
