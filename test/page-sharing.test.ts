@@ -176,6 +176,14 @@ describe("links", () => {
     expect((await html(`/p/${token()}/grandchild`)).status).toBe(200);
   });
 
+  test("someone invited to a subpage alone never gets the address of a link set above it", async () => {
+    const asBob = await ok(access("child", "", String(users.owner!.id)), "GET", undefined, "bob");
+    expect(asBob.general.audience).toBe("link");
+    expect(asBob.general.link).toBeUndefined();
+    expect(JSON.stringify(asBob)).not.toContain(token());
+    expect((await ok(access("child"))).general.link).toContain(token()); // the owner still sees it
+  });
+
   test("a link can't be walked to a page outside its tree, a private page or another library", async () => {
     expect((await html(`/p/${token()}/other`)).status).toBe(404);
     expect((await html(`/p/${token()}/secret`)).status).toBe(404);
@@ -241,6 +249,18 @@ describe("links", () => {
     const restored = await ok(access("root", "restore"), "POST", { page: "child" });
     expect(restored.overrides.find((o: { page: { id: string } }) => o.page.id === "child")).toBeUndefined();
     expect((await request(access("root", "restore"), "POST", { page: "other" }, "owner")).status).toBe(404);
+    // A subpage made private keeps what it set, but nobody but the owner hears of it.
+    await ok(access("grandchild", "general"), "PATCH", { audience: "invited" });
+    await sync("owner", "page", "child", { private: true });
+    const asOwner = await ok(access("root"));
+    expect(asOwner.overrides.map((o: { page: { id: string } }) => o.page.id)).toContain("grandchild");
+    await ok(access("root", "members"), "PATCH", { email: "carol@example.test", role: "full" });
+    const asCarol = await ok(access("root", "", String(users.owner!.id)), "GET", undefined, "carol");
+    expect(JSON.stringify(asCarol.overrides)).not.toContain("grandchild");
+    expect(JSON.stringify(asCarol)).not.toContain("Lunch spots");
+    await sync("owner", "page", "child", { private: false });
+    await ok(access("root", "members"), "PATCH", { email: "carol@example.test", role: "remove" });
+    await ok(access("grandchild", "general"), "PATCH", { inherit: true });
   });
 });
 
@@ -254,10 +274,11 @@ describe("publishing", () => {
     expect(top.text).toContain("Restricted page");
     expect(top.headers.get("x-robots-tag")).toContain("noindex");
     expect((await html("/s/trip/page/child")).status).toBe(404);
-    await ok("/v1/shares/" + share.id, "PATCH", { subpages: true, indexing: true });
+    await ok("/v1/shares/" + share.id, "PATCH", { subpages: true, indexing: true, description: "Our spring plans" });
     const again = await html("/s/trip");
     expect(again.headers.get("x-robots-tag")).toBeNull();
     expect(again.text).toContain(`href="${base}/s/trip/page/child"`);
+    expect(again.text).toContain('<meta name="description" content="Our spring plans">');
     expect((await html("/s/trip/page/child")).text).toContain("Morning walk");
     expect((await html("/s/trip/page/secret")).status).toBe(404);
     expect((await html("/s/trip/page/other")).status).toBe(404);

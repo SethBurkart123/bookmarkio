@@ -192,6 +192,7 @@ export type SharedPageView = {
   base: string; // where this page's images are served
   canonical: string;
   access: string; // "View only", "Can edit"…
+  description?: string; // for link previews; otherwise the start of the page
   edit?: string; // where an editor continues in the app
   published?: boolean;
 };
@@ -212,7 +213,7 @@ const crumb = (c: SharedCrumb) => {
 export function renderSharedPage(view: SharedPageView): string {
   const { data } = view;
   const title = view.title || "Untitled";
-  const description = clip((data.markdown ?? "").replace(/\[\[[^\]]*\]\]|\]\([^)]*\)|[#>*_`![\]]/g, "").replace(/\s+/g, " ").trim(), 200);
+  const description = view.description || clip((data.markdown ?? "").replace(/\[\[[^\]]*\]\]|\]\([^)]*\)|[#>*_`![\]]/g, "").replace(/\s+/g, " ").trim(), 200);
   const trail = [...view.crumbs, { title, icon: view.icon }];
   const bar = `<header class="sharebar"><nav class="crumbs" aria-label="Pages">${trail.map(crumb).join('<span class="sep" aria-hidden="true">/</span>')}</nav>
 ${view.access ? `<span class="access">${esc(view.access)}</span>` : ""}${view.edit ? `<a class="edit" href="${esc(view.edit)}">Edit in Bookmarkio</a>` : ""}</header>`;

@@ -188,11 +188,13 @@ export function pageAccess(db: Database) {
   }
 
   /** Grants and links set on pages under this one, which a change here doesn't reach. */
-  function overridesUnder(owner: number, id: string) {
+  function overridesUnder(owner: number, id: string, viewer: Viewer) {
     const out: { page: PageInfo; people: number; general: boolean }[] = [];
     const todo = [id];
     for (let at = todo.shift(); at !== undefined && out.length < 200; at = todo.shift()) {
       for (const { id: child } of childrenOf.all(owner, at)) {
+        // A page the viewer can't open (a private one, or one closed to them) is left out with everything under it.
+        if (!role(owner, child, { userId: viewer.userId, email: viewer.email })) continue;
         const people = membersAt.all(owner, child).length;
         const general = !!generalAt.get(owner, child);
         if (people || general) out.push({ page: info(owner, child)!, people, general });
@@ -251,11 +253,13 @@ export function pageAccess(db: Database) {
         // This page sets its own general access, and has a parent it could follow instead.
         canInherit: general?.from.id === id && pages.length > 1,
         // Only people who can see the link's setting get its address.
-        token: link && link.audience === "link" && (canManage || !expired(link)) ? link.token : undefined,
+        // The address of a link set on a page above opens that page too, so it goes only to someone who can open
+        // that page without the link: never to a person invited to this page alone.
+        token: link && link.audience === "link" && (canManage || !expired(link)) && role(owner, general!.from.id, { userId: viewer.userId, email: viewer.email }) ? link.token : undefined,
         linkPage: general?.from.id,
       },
       editorsCanShare: { value: editors.value, inheritedFrom: editors.from && editors.from.id !== id ? pageRef(editors.from) : undefined },
-      overrides: canManage ? overridesUnder(owner, id).map((o) => ({ page: pageRef(o.page), people: o.people, general: o.general })) : [],
+      overrides: canManage ? overridesUnder(owner, id, viewer).map((o) => ({ page: pageRef(o.page), people: o.people, general: o.general })) : [],
     };
   }
 

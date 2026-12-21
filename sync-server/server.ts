@@ -307,7 +307,7 @@ async function publicShare(req: Request, path: string) {
     };
     if (!published(id)) throw new Failure(404, "Page unavailable");
     const href = (target: string) => (target === top ? base : base + "/page/" + segment(target));
-    const res = await sharing.render(req, share.owner, id, published, top, href, sub ? sub[3] : route[3], { published: true, title: share.title, notes: !!share.includeNotes });
+    const res = await sharing.render(req, share.owner, id, published, top, href, sub ? sub[3] : route[3], { published: true, title: share.title, description: share.description, notes: !!share.includeNotes });
     if (!res) throw new Failure(404, "Page unavailable");
     if (share.indexing && res.headers.get("content-type")?.startsWith("text/html")) res.headers.delete("x-robots-tag");
     return res;
@@ -548,7 +548,8 @@ const server = Bun.serve<CollabSocket["data"]>({
         if (req.method === "POST" && !members[2]) return json(pageAccess.addMember(owner, owner, page, await body(req)));
         if (req.method === "DELETE" && members[2]) {
           pageAccess.removeMember(owner, owner, page, Number(members[2]));
-          collab.revoke(owner, page, Number(members[2]));
+          // Removing someone here can take subpages from them too, so every open page of this library is checked.
+          collab.recheck(owner, (p, user) => pageAccess.pageAccess(user, owner, p));
           return new Response(null, { status: 204 });
         }
       }

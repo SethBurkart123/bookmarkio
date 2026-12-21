@@ -102,7 +102,7 @@ export function pageSharing(db: Database, access: PageAccess, opts: {
    * and `href` gives the address of any page this reader can open.
    */
   function render(req: Request, owner: number, id: string, roleOf: (id: string) => Role | null, top: string, href: (id: string) => string,
-    blob?: string, extra?: { published?: boolean; title?: string; notes?: boolean }) {
+    blob?: string, extra?: { published?: boolean; title?: string; description?: string; notes?: boolean }) {
     const role = roleOf(id);
     if (!role) return;
     const pages = access.chain(owner, id)!;
@@ -120,6 +120,7 @@ export function pageSharing(db: Database, access: PageAccess, opts: {
     const data = projection?.data ?? { kind: "page" as const, title: page.title, items: [], markdown: "" };
     return new Response(req.method === "HEAD" ? null : renderSharedPage({
       title: (id === top && extra?.title) || page.title, icon: page.icon, crumbs, data,
+      description: (id === top && extra?.description?.trim()) || undefined,
       children: access.children(owner, id, roleOf).map((c) => ({ title: c.title, icon: c.icon, href: href(c.id) })),
       base: href(id), canonical: href(id), access: extra?.published ? "" : ACCESS[role], published: extra?.published,
     }), { headers: htmlHeaders() });
