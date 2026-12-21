@@ -119,7 +119,7 @@ export function IconButton({ label, children, ...props }: { label: string; child
  * A quiet delete button that asks first; window.confirm is not reliable inside the desktop webview.
  * If onConfirm returns a promise, the dialog stays open with a spinner until it settles.
  */
-export function Confirm({ label, action, question, description, onConfirm }: { label: string; action?: ActionId; question: string; description?: string; onConfirm(): void | Promise<unknown> }) {
+export function Confirm({ label, action, question, description, onConfirm, text }: { label: string; action?: ActionId; question: string; description?: string; onConfirm(): void | Promise<unknown>; /** A worded button in place of the bin icon. */ text?: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const confirm = () => {
@@ -129,13 +129,11 @@ export function Confirm({ label, action, question, description, onConfirm }: { l
       setOpen(false);
     });
   };
-  const trigger: ReactElement = <Button variant="ghost" size="icon-compact" className="hover:text-destructive-foreground" aria-label={label} />;
+  const trigger: ReactElement = text ? <Button variant="ghost" size="compact" className="hover:text-destructive-foreground" /> : <Button variant="ghost" size="icon-compact" className="hover:text-destructive-foreground" aria-label={label} />;
   return (
     <AlertDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
       <Tooltip content={label} shortcut={useCaps(action, true)}>
-        <AlertDialogTrigger render={trigger}>
-          <Trash2Icon />
-        </AlertDialogTrigger>
+        <AlertDialogTrigger render={trigger}>{text ?? <Trash2Icon />}</AlertDialogTrigger>
       </Tooltip>
       <ConfirmPopup question={question} description={description} busy={busy}>
         <Button variant="destructive" loading={busy} onClick={confirm}>

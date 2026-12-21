@@ -111,8 +111,11 @@ export function createHosting(onStarted: (url: string) => void) {
           body: JSON.stringify({ ...account, device: "Setup" }),
         });
         if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "Couldn't create the account");
-        // That sign-in only made the account; the app signs in next as itself.
+        // That sign-in only made the account and names the server after its owner; the app signs in next as itself.
         const { token } = (await res.json()) as { token: string };
+        const first = account.name.trim().split(/\s+/)[0];
+        const kind = process.platform === "darwin" ? "Mac" : process.platform === "win32" ? "PC" : "computer";
+        await fetch(local() + "/v1/admin/settings", { method: "PATCH", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ name: `${first}'s ${kind}` }) });
         await fetch(local() + "/v1/logout", { method: "POST", headers: { authorization: "Bearer " + token } });
       }
       return { remote: local(), register: false };

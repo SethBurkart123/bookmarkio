@@ -98,6 +98,7 @@ export async function requestReset(remote: string, email: string) {
 export class DeviceSync {
   private session = store.setting<Session | null>("deviceSync.session", null);
   private profile = store.setting<SyncPerson | null>("deviceSync.profile", null);
+  private profileAt = 0;
   private lastSync = store.setting<number | null>("deviceSync.lastSync", null);
   private replica?: Replica;
   private progress: DeviceSyncProgress | null = null;
@@ -234,6 +235,11 @@ export class DeviceSync {
       this.failures = 0;
       const now = Date.now();
       if (!this.lastSync || now - store.setting("deviceSync.lastSync", 0) >= 60_000) store.setSetting("deviceSync.lastSync", now);
+      // A name or colour changed on another device reaches this one's carets within a few minutes.
+      if (this.session?.live && now - this.profileAt > 5 * 60_000) {
+        this.profileAt = now;
+        void this.refreshProfile().catch(() => {});
+      }
       this.lastSync = now;
     }).catch(e => {
       if (!signal.aborted) { this.error = e instanceof Error ? e.message : String(e); this.failures++; }
