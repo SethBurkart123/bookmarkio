@@ -34,14 +34,14 @@ export function userStore(db: Database, options: { registration?: Registration; 
     db.exec(`CREATE TABLE IF NOT EXISTS server_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS invites (digest TEXT PRIMARY KEY, hint TEXT NOT NULL, createdBy INTEGER REFERENCES users ON DELETE SET NULL,
         createdAt INTEGER NOT NULL, expires INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, maxUses INTEGER NOT NULL)`);
-    // SYNC_ADMIN_EMAIL names an admin. Otherwise a server from before roles gets one: whoever wrote to it first (ids are
-    // random, so not the smallest id). Not on a hosted service, whose accounts are strangers to each other.
+    // SYNC_ADMIN_EMAIL names an admin. A server from before roles with exactly one account makes that account its admin;
+    // with more, nobody is chosen by guesswork (who wrote first says nothing about who runs the server): the operator names
+    // one with SYNC_ADMIN_EMAIL. Never on a hosted service, whose accounts are strangers to each other.
     if (process.env.SYNC_ADMIN_EMAIL) db.query("UPDATE users SET role='admin' WHERE email=?").run(process.env.SYNC_ADMIN_EMAIL.trim().toLowerCase());
     if (process.env.SYNC_BILLING !== "enabled" && !db.query("SELECT 1 FROM users WHERE role='admin'").get()) {
-      const first =
-        db.query<{ owner: number }, []>("SELECT owner FROM changes ORDER BY seq LIMIT 1").get()?.owner ??
-        db.query<{ id: number }, []>("SELECT id FROM users ORDER BY rowid LIMIT 1").get()?.id;
-      if (first !== undefined) db.query("UPDATE users SET role='admin' WHERE id=?").run(first);
+      const only = db.query<{ id: number }, []>("SELECT id FROM users LIMIT 2").all();
+      if (only.length === 1) db.query("UPDATE users SET role='admin' WHERE id=?").run(only[0]!.id);
+      else if (only.length > 1) console.warn("This sync server has accounts but no admin. Set SYNC_ADMIN_EMAIL to the address of the account that runs it.");
     }
   }).immediate();
 

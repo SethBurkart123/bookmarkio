@@ -46,3 +46,20 @@ test("text merges keep both sides' separate edits, and put text that continues a
   expect(mergeText("Milk", "Milk\n\nEggs\n\nCoffee", "Milk and bread")).toBe("Milk and bread\n\nEggs\n\nCoffee");
   expect(mergeText("same", "same", "changed")).toBe("changed");
 });
+
+test("a server from before roles with several accounts promotes nobody until the operator names an admin", async () => {
+  const { Database } = await import("bun:sqlite");
+  const { userStore } = await import("../sync-server/users");
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, hash TEXT NOT NULL); CREATE TABLE sessions (digest TEXT PRIMARY KEY, owner INTEGER NOT NULL, expires INTEGER NOT NULL); CREATE TABLE changes (seq INTEGER PRIMARY KEY, owner INTEGER)");
+  db.exec("INSERT INTO users VALUES (7,'mallory@example.com','x'),(9,'owner@example.com','x'); INSERT INTO changes (owner) VALUES (7)");
+  userStore(db, {});
+  expect(db.query("SELECT count(*) n FROM users WHERE role='admin'").get()).toEqual({ n: 0 });
+  process.env.SYNC_ADMIN_EMAIL = "owner@example.com";
+  try {
+    userStore(db, {});
+  } finally {
+    delete process.env.SYNC_ADMIN_EMAIL;
+  }
+  expect(db.query("SELECT email FROM users WHERE role='admin'").all()).toEqual([{ email: "owner@example.com" }]);
+});
