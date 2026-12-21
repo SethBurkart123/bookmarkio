@@ -103,7 +103,8 @@ export function flush(key: string, keepalive = false): Promise<unknown> {
 async function send(key: string, d: Draft, keepalive: boolean) {
   const body = { ...d.body };
   if (!Object.keys(body).length || d.held) return;
-  const json = JSON.stringify({ ...body, expectedNote: body.note !== undefined ? d.base.note : undefined, revision: d.pageRevision });
+  // A revision guards a page's text against an edit made elsewhere; a live page's text changes all the time, and a title edit needs no guard.
+  const json = JSON.stringify({ ...body, expectedNote: body.note !== undefined ? d.base.note : undefined, revision: body.markdown !== undefined ? d.pageRevision : undefined });
   // Browsers refuse keepalive bodies over 64 KB; a bigger one goes as an ordinary request and localStorage covers it.
   const res = await fetch(d.url, { method: "PATCH", headers: { ...accountHeaders, "content-type": "application/json" }, body: json, keepalive: keepalive && json.length < 60_000 });
   const value = await res.json().catch(() => ({}));

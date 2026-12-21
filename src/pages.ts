@@ -8,6 +8,7 @@ import type { Bookmark, Grant, Page, PageGraph, PageSummary } from "./contracts"
 import { body } from "./server/index";
 import { json } from "./server/mcp";
 import { db, emit, store } from "./store";
+import { collab, onPageWritten } from "./collab/desktop";
 
 db.run("CREATE TABLE IF NOT EXISTS pages (id TEXT PRIMARY KEY, doc TEXT NOT NULL)");
 
@@ -124,6 +125,7 @@ export function notifyPage(id: string) {
   if (row) emit({ type: "page", page: summaries([JSON.parse(row.doc)])[0]! });
   else emit({ type: "page.deleted", ids: [id] });
 }
+onPageWritten(notifyPage);
 
 export const pages = {
   list(q: { q?: string; bookmark?: string; page?: string } = {}, who?: Who): PageSummary[] {
@@ -177,7 +179,10 @@ export const pages = {
     // A connection's edit always names the revision it read, so its private-<n> references resolve against what it saw.
     const markdown = patch.markdown === undefined ? page.markdown : limited(who) ? unmask(patch.markdown, page.markdown) : patch.markdown;
     const flag = patch.private === undefined ? page.private : patch.private || undefined;
-    return save({ ...page, title, markdown, parentId, icon, position, private: flag, updatedAt: new Date().toISOString(), revision: revision + 1 });
+    const saved = save({ ...page, title, markdown, parentId, icon, position, private: flag, updatedAt: new Date().toISOString(), revision: revision + 1 });
+    // The page's live document takes the new text too, changing only what differs, so anyone editing it keeps typing.
+    if (markdown !== page.markdown && collab.has(id)) void collab.markdownChanged(id).catch((e) => console.warn("Merging markdown into a page's document:", e));
+    return saved;
   },
 
   /** Removes the page and every page under it; returns all their ids. */
@@ -186,6 +191,7 @@ export const pages = {
     check(existing, who, "delete", id);
     const ids = subtree(existing, who, "delete", id);
     db.query("DELETE FROM pages WHERE id IN (SELECT value FROM json_each(?))").run(JSON.stringify(ids)); // one statement, so all or nothing
+    for (const removed of ids) collab.forget(removed);
     emit({ type: "page.deleted", ids });
     return ids;
   },

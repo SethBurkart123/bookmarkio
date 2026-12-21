@@ -6,6 +6,8 @@ import { api } from "../api.ts";
 import { navigate } from "../url.ts";
 import { Backlinks } from "./backlinks.tsx";
 import { Editor, focusEnd } from "./editor.tsx";
+import { useLive } from "./live.ts";
+import { PresenceBar } from "./presence.tsx";
 import { created, NEW, openPage, usePages } from "./pages.ts";
 import { draft, flush, loaded, pending, revision } from "./save.ts";
 import { cn } from "@/lib/utils";
@@ -14,6 +16,36 @@ const EMOJI = "📄 📝 📌 📎 📚 📖 🔖 🗂️ 🗒️ 📅 ✅ ⭐ �
 
 /** A page in the main panel: icon, title and document (`Pane` opens a referenced bookmark beside it). */
 export function PageView({ id }: { id: string }) {
+  return id.includes("/") ? <SharedPageView address={id} /> : <OwnPageView id={id} />;
+}
+
+/** A page someone on the sync server shared with this person, addressed `<owner>/<page>`: its live document only. */
+function SharedPageView({ address }: { address: string }) {
+  const [info, setInfo] = useState<{ title: string; owner: string; role: string }>();
+  useEffect(() => {
+    void api("GET /api/device-sync/shared").then((list) => {
+      const found = list.find((s) => `${s.owner.id}/${s.page}` === address);
+      if (found) setInfo({ title: found.title, owner: found.owner.name, role: found.role });
+      else openPage();
+    }, () => openPage());
+  }, [address]);
+  const live = useLive(info ? address : undefined);
+  if (!info) return null;
+  return (
+    <div className="h-full min-w-0 overflow-y-auto overscroll-contain">
+      {live && <PresenceBar live={live} className="sticky top-0 z-10 float-right me-4 mt-3 h-9 rounded-full bg-background/80 px-1.5 backdrop-blur-sm" />}
+      <div className="mx-auto min-h-full max-w-180 px-6 pt-14 pb-32 sm:px-12 sm:pt-16">
+        <p className="mb-2 text-muted-foreground text-sm">
+          {info.owner}'s page{info.role === "view" ? " · view only" : ""}
+        </p>
+        <h1 className="font-bold text-[40px] text-foreground leading-[1.15] tracking-tight">{info.title || "Untitled"}</h1>
+        <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} editable={!!info && info.role !== "view"} placeholder="Write, or press / for commands" />}</div>
+      </div>
+    </div>
+  );
+}
+
+function OwnPageView({ id }: { id: string }) {
   const pages = usePages();
   const [page, setPage] = useState<Page>();
   const [title, setTitle] = useState("");
@@ -27,6 +59,8 @@ export function PageView({ id }: { id: string }) {
   const text = useRef({ title: "", markdown: "" }); // what this view has typed
   const typed = useRef<Record<string, string>>({}); // what was typed into a NEW page before the server made it
   const key = `page:${id}`;
+  // A made page's text is a live document, shared with this person's other devices and anyone they share it with.
+  const live = useLive(id !== NEW && page?.id === id && !page.kind ? id : undefined);
 
   // fresh: this view has nothing yet, so unsaved edits are laid over the server's copy. Otherwise a copy that
   // started loading before an edit, or arrives while one is unsaved, is dropped: the edits win.
@@ -50,7 +84,10 @@ export function PageView({ id }: { id: string }) {
   const adopt = (p: Page) => {
     made.current = p.id;
     loaded(`page:${p.id}`, { title: p.title, markdown: p.markdown }, p.revision ?? 0);
-    if (Object.keys(typed.current).length) save(p.id, typed.current);
+    if (Object.keys(typed.current).length) {
+      save(p.id, typed.current);
+      void flush(`page:${p.id}`); // before the live document opens, so it starts from what was typed
+    }
     setPage({ ...p, ...pending(`page:${p.id}`) });
     setKnown(p.updatedAt);
     navigate({ page: p.id }, "replace");
@@ -100,6 +137,7 @@ export function PageView({ id }: { id: string }) {
   const save = (at: string, patch: Record<string, string>) => draft(`page:${at}`, `/api/pages/${encodeURIComponent(at)}`, patch);
   const change = (field: "title" | "markdown", value: string) => {
     text.current[field] = value.trim();
+    if (field === "markdown" && live) return; // the live document saves itself
     const at = id === NEW ? created?.id : id;
     if (at) save(at, { [field]: value });
     else typed.current[field] = value;
@@ -110,6 +148,7 @@ export function PageView({ id }: { id: string }) {
 
   return (
     <div className="h-full min-w-0 overflow-y-auto overscroll-contain">
+      {live && <PresenceBar live={live} className="sticky top-0 z-10 float-right me-4 mt-3 h-9 rounded-full bg-background/80 px-1.5 backdrop-blur-sm" />}
       {page && (
         <div
           ref={column}
@@ -183,6 +222,8 @@ export function PageView({ id }: { id: string }) {
           </div>
           <div className="mt-4">
             <Editor
+              key={live?.doc.guid ?? "draft"}
+              live={live}
               value={page.markdown}
               docKey={`${page.id}:${page.updatedAt}`}
               onChange={(md) => change("markdown", md)}

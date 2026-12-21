@@ -21,7 +21,7 @@ export const nameFromEmail = (email: string) =>
 /** Ids travel as strings: a 48-bit integer is exact in JavaScript, but not in every client. */
 export const userId = (owner: number) => String(owner);
 
-export function userStore(db: Database, options: { registration?: Registration; name?: string }) {
+export function userStore(db: Database, options: { registration?: Registration; name?: string; setupToken?: string }) {
   db.transaction(() => {
     const has = (table: string, column: string) => !!db.query(`SELECT 1 FROM pragma_table_info('${table}') WHERE name=?`).get(column);
     if (!has("users", "name")) db.exec("ALTER TABLE users ADD COLUMN name TEXT");
@@ -34,8 +34,10 @@ export function userStore(db: Database, options: { registration?: Registration; 
     db.exec(`CREATE TABLE IF NOT EXISTS server_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS invites (digest TEXT PRIMARY KEY, hint TEXT NOT NULL, createdBy INTEGER REFERENCES users ON DELETE SET NULL,
         createdAt INTEGER NOT NULL, expires INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, maxUses INTEGER NOT NULL)`);
-    // A server from before roles has one admin: whoever wrote to it first (ids are random, so not the smallest id).
-    if (!db.query("SELECT 1 FROM users WHERE role='admin'").get()) {
+    // SYNC_ADMIN_EMAIL names an admin. Otherwise a server from before roles gets one: whoever wrote to it first (ids are
+    // random, so not the smallest id). Not on a hosted service, whose accounts are strangers to each other.
+    if (process.env.SYNC_ADMIN_EMAIL) db.query("UPDATE users SET role='admin' WHERE email=?").run(process.env.SYNC_ADMIN_EMAIL.trim().toLowerCase());
+    if (process.env.SYNC_BILLING !== "enabled" && !db.query("SELECT 1 FROM users WHERE role='admin'").get()) {
       const first =
         db.query<{ owner: number }, []>("SELECT owner FROM changes ORDER BY seq LIMIT 1").get()?.owner ??
         db.query<{ id: number }, []>("SELECT id FROM users ORDER BY rowid LIMIT 1").get()?.id;
@@ -83,7 +85,10 @@ export function userStore(db: Database, options: { registration?: Registration; 
 
     /** Called inside the registration transaction: checks the invite when one is needed and returns the new user's role. */
     admit(invite: unknown): Role {
-      if (!userCount()) return "admin";
+      if (!userCount()) {
+        if (options.setupToken && invite !== options.setupToken) throw new WriteError(403, "This server is still being set up on its computer");
+        return "admin";
+      }
       const mode = registration();
       if (mode === "closed") throw new WriteError(403, "This server isn't taking new accounts");
       if (mode === "open" && (invite === undefined || invite === "")) return "member";
@@ -152,10 +157,13 @@ export function userStore(db: Database, options: { registration?: Registration; 
         .all(owner, Date.now())
         .map((s) => ({ id: s.digest.slice(0, 16), name: s.device || "Unknown device", createdAt: s.createdAt ?? 0, lastSeen: s.lastSeen ?? 0, current: s.digest === currentKey }));
     },
-    signOutDevice(owner: number, id: string) {
+    /** Returns the session's key, so its live connections can close too. */
+    signOutDevice(owner: number, id: string): string {
       if (!/^[0-9a-f]{16}$/.test(id)) throw new WriteError(400, "Invalid device");
-      const gone = db.query("DELETE FROM sessions WHERE owner=? AND substr(digest,1,16)=?").run(owner, id);
-      if (!gone.changes) throw new WriteError(404, "That device is already signed out");
+      const found = db.query<{ digest: string }, [number, string]>("SELECT digest FROM sessions WHERE owner=? AND substr(digest,1,16)=?").get(owner, id);
+      if (!found) throw new WriteError(404, "That device is already signed out");
+      db.query("DELETE FROM sessions WHERE digest=?").run(found.digest);
+      return found.digest;
     },
 
     createInvite(owner: number, data: { maxUses?: unknown; days?: unknown }) {

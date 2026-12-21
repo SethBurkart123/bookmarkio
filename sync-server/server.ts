@@ -36,8 +36,12 @@ export type SyncServerOptions = {
   registration?: Registration;
   /** Shown in apps that connect, until an admin renames it. */
   name?: string;
-  /** Embedded in the desktop app: serves no web app and keeps quiet in the log. */
+  /** Embedded in the desktop app or a test: keeps quiet in the log. */
   embedded?: boolean;
+  /** Serves the web app at / (default true). */
+  web?: boolean;
+  /** When set, the first account can only be made with this as its invite: the desktop app sets it while it hosts, so nobody else on the network gets there first. */
+  setupToken?: string;
 };
 
 class Failure extends Error {
@@ -82,7 +86,7 @@ const timers: Timer[] = [];
 const blobDirectory = (owner: number) => join(options.blobs || db.filename + ".blobs", String(owner));
 const accounts = accountStore(db, blobDirectory);
 const billing = createBilling(db);
-const users = userStore(db, { registration: options.registration, name: options.name });
+const users = userStore(db, { registration: options.registration, name: options.name, setupToken: options.setupToken });
 const pageAccess = pageAccessStore(db, users);
 
 const textFields = db.query<{ field: string; value: string; stamp: string }, [number, string]>(
@@ -437,7 +441,7 @@ const server = Bun.serve<CollabSocket["data"]>({
       const accountAlias = url.pathname.match(/^\/api\/device-sync\/(account|password|billing\/(?:checkout|portal))$/);
       const path = accountAlias ? "/v1/" + accountAlias[1] : url.pathname;
       const safe = req.method === "GET" || req.method === "HEAD";
-      if (req.method === "GET" && !options.embedded) {
+      if (req.method === "GET" && options.web !== false) {
         const asset = webAsset(path);
         if (asset) return asset;
       }
@@ -469,7 +473,7 @@ const server = Bun.serve<CollabSocket["data"]>({
           throw new Failure(415, "Expected application/json");
       }
       // A browser's WebSocket carries the cookie to any page that opens one, so a cookie socket must come from this app.
-      if (socket && !bearer && path.startsWith("/api/") && req.headers.get("origin") !== browserOrigin(req))
+      if (socket && !bearer && req.headers.get("origin") !== browserOrigin(req))
         throw new Failure(403, "Request must come from this app");
       if (resetRoute && req.method === "POST") {
         limitAttempts(server.requestIP(req)?.address || "local");
@@ -511,7 +515,7 @@ const server = Bun.serve<CollabSocket["data"]>({
         const { owner: pageOwner, page } = pageAddress(live[1]!, owner);
         const role = access(owner, pageOwner, page, url.searchParams.get("link"));
         const { id, name, color } = users.profile(owner);
-        const data = collab.socketData(pageOwner, page, owner, { id, name, color }, !canEdit(role), url.searchParams.get("link") ?? undefined);
+        const data = collab.socketData(pageOwner, page, owner, key, { id, name, color }, !canEdit(role), url.searchParams.get("link") ?? undefined);
         if (server.upgrade(req, { data })) return undefined as unknown as Response;
         throw new Failure(400, "WebSocket upgrade failed");
       }
@@ -535,7 +539,7 @@ const server = Bun.serve<CollabSocket["data"]>({
       if ((path === "/v1/devices" || path === "/api/devices") && req.method === "GET") return json(users.devices(owner, key));
       const device = /^\/(?:v1|api)\/devices\/([0-9a-f]{16})$/.exec(path);
       if (device && req.method === "DELETE") {
-        users.signOutDevice(owner, device[1]!);
+        collab.signOut({ sessions: new Set([users.signOutDevice(owner, device[1]!)]) });
         return new Response(null, { status: 204 });
       }
       if (path.startsWith("/v1/admin/") || path.startsWith("/api/admin/")) {
@@ -562,17 +566,23 @@ const server = Bun.serve<CollabSocket["data"]>({
         if (invite && req.method === "DELETE") { users.revokeInvite(invite[1]!); return new Response(null, { status: 204 }); }
         throw new Failure(404, "Route unavailable");
       }
-      // Page members: other people on this server who may open one of your pages.
-      const members = /^\/(?:v1|api)\/pages\/([^/]+)\/members(?:\/(\d+))?$/.exec(path);
+      // Page members: other people on this server who may open one of your pages (or leave one of theirs: <owner>/<page>).
+      const members = /^\/(?:v1|api)\/pages\/(?:(\d+)\/)?([^/]+)\/members(?:\/(\d+))?$/.exec(path);
       if (members) {
         let page = "";
-        try { page = decodeURIComponent(members[1]!); } catch { bad("Invalid page ID"); }
-        if (req.method === "GET" && !members[2]) return json(pageAccess.members(owner, owner, page));
-        if (req.method === "POST" && !members[2]) return json(pageAccess.addMember(owner, owner, page, await body(req)));
-        if (req.method === "DELETE" && members[2]) {
-          pageAccess.removeMember(owner, owner, page, Number(members[2]));
+        try { page = decodeURIComponent(members[2]!); } catch { bad("Invalid page ID"); }
+        const pageOwner = members[1] ? Number(members[1]) : owner;
+        if (req.method === "GET" && !members[3]) return json(pageAccess.members(owner, pageOwner, page));
+        if (req.method === "POST" && !members[3]) {
+          const added = pageAccess.addMember(owner, pageOwner, page, await body(req));
+          if (added.id) collab.revoke(pageOwner, page, Number(added.id)); // an open socket reconnects with the new role
+          recheck(pageOwner); // a lower role here reaches the subpages too
+          return json(added);
+        }
+        if (req.method === "DELETE" && members[3]) {
+          pageAccess.removeMember(owner, pageOwner, page, Number(members[3]));
           // Removing someone here can take subpages from them too, so every open page of this library is checked.
-          recheck(owner);
+          recheck(pageOwner);
           return new Response(null, { status: 204 });
         }
       }
@@ -590,7 +600,10 @@ const server = Bun.serve<CollabSocket["data"]>({
         if (req.method === "POST" && path === "/v1/billing/portal") return await billing.session(owner,"portal");
         if ((req.method === "DELETE" && path === "/v1/account") || (req.method === "POST" && path === "/v1/password")) {
           const data = await body(req);
-          if (path === "/v1/password") await accounts.change(owner,data.password,data.newPassword);
+          if (path === "/v1/password") {
+            await accounts.change(owner,data.password,data.newPassword);
+            collab.signOut({ user: owner });
+          }
           else {
             if (users.isAdmin(owner) && users.users().filter((u) => u.role === "admin").length === 1 && users.userCount() > 1)
               throw new Failure(409, "Make someone else an admin before deleting the only admin account");
@@ -609,6 +622,7 @@ const server = Bun.serve<CollabSocket["data"]>({
       }
       if (req.method === "POST" && path === "/web/logout") {
         db.query("DELETE FROM sessions WHERE digest=?").run(digest(token));
+        collab.signOut({ sessions: new Set([key]) });
         return new Response(null, {status: 204, headers: {"Set-Cookie": sessionCookie(req, ""), "Cache-Control": "no-store"}});
       }
       if (req.method === "POST" && ["/v1/library/bookmarks", "/v1/library/pages"].includes(path)) {
@@ -629,6 +643,7 @@ const server = Bun.serve<CollabSocket["data"]>({
       }
       if (req.method === "POST" && path === "/v1/logout") {
         db.query("DELETE FROM sessions WHERE digest=?").run(digest(token!));
+        collab.signOut({ sessions: new Set([key]) });
         return new Response(null, { status: 204 });
       }
       if (req.method === "POST" && path === "/v1/exchange") {

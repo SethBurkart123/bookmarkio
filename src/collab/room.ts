@@ -29,7 +29,12 @@ export class Room {
 
   constructor(
     readonly doc: Y.Doc,
-    private hooks: { update?(update: Uint8Array, origin: unknown): void; empty?(): void } = {},
+    private hooks: {
+      update?(update: Uint8Array, origin: unknown): void;
+      /** Nobody is left but background peers (a relay up to a server, which stays while anyone is here). */
+      empty?(): void;
+      background?(peer: Peer): boolean;
+    } = {},
   ) {
     this.awareness = new Awareness(doc);
     this.awareness.setLocalState(null); // the room itself is nobody
@@ -121,7 +126,7 @@ export class Room {
     const ids = [...(this.clients.get(peer) ?? [])];
     this.clients.delete(peer);
     if (ids.length) removeAwarenessStates(this.awareness, ids, null);
-    if (!this.peers.size) this.hooks.empty?.();
+    if (!this.hooks.background?.(peer) && [...this.peers].every((p) => this.hooks.background?.(p))) this.hooks.empty?.();
   }
 
   destroy() {
