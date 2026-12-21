@@ -527,9 +527,10 @@ const server = Bun.serve<CollabSocket["data"]>({
           const target = Number(person[1]);
           if (target === owner) throw new Failure(400, "Delete your own account from your account settings");
           if (!db.query("SELECT 1 FROM users WHERE id=?").get(target)) throw new Failure(404, "No such person");
+          const email = pageAccess.emailOf(target);
           await accounts.erase(target, billing.close);
           collab.forget(target);
-          pageAccess.forget(target);
+          pageAccess.forget(target, email);
           return new Response(null, { status: 204 });
         }
         if (rest === "invites" && req.method === "GET") return json(users.invites());
@@ -569,9 +570,10 @@ const server = Bun.serve<CollabSocket["data"]>({
           else {
             if (users.isAdmin(owner) && users.users().filter((u) => u.role === "admin").length === 1 && users.userCount() > 1)
               throw new Failure(409, "Make someone else an admin before deleting the only admin account");
+            const email = pageAccess.emailOf(owner);
             await accounts.remove(owner,data.password,billing.close);
             collab.forget(owner);
-            pageAccess.forget(owner);
+            pageAccess.forget(owner, email);
           }
           return new Response(null,{status:204,headers:{"Set-Cookie":sessionCookie(req,"")}});
         }

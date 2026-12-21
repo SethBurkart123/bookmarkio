@@ -405,7 +405,7 @@ export function pageAccess(db: Database) {
   /** An account going away: everything it shared, and every invite to its email. */
   function forgetOwner(owner: number, email: string) {
     for (const table of ["page_grants", "page_links", "page_share_settings"]) db.query(`DELETE FROM ${table} WHERE owner=?`).run(owner);
-    db.query("DELETE FROM page_grants WHERE email=?").run(email);
+    if (email) db.query("DELETE FROM page_grants WHERE email=?").run(email);
   }
 
   /** Forget everything set on pages that no longer exist. */

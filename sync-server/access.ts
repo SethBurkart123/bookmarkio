@@ -16,6 +16,7 @@ export function pageAccessStore(db: Database, users: Users) {
   const alive = db.query<{ value: string }, [number, string]>("SELECT value FROM changes WHERE owner=? AND entity='page' AND id=? AND field='$alive'");
   const exists = (owner: number, page: string) => alive.get(owner, page)?.value === "true";
   const viewer = (user: number, link?: string) => ({ userId: user, email: users.profile(user).email, link });
+  const emailOf = (user: number) => db.query<{ email: string }, [number]>("SELECT email FROM users WHERE id=?").get(user)?.email ?? "";
 
   /** The strongest role user has on owner's page, or null. A page not yet synced is its owner's to start. */
   function pageAccess(user: number, owner: number, page: string, link?: string): PageRole | null {
@@ -55,9 +56,11 @@ export function pageAccessStore(db: Database, users: Users) {
       const v = viewer(user);
       return sharing.sharedWith({ ...v, email: v.email }).map((s) => ({ owner: s.owner, page: s.page.id, role: s.role }));
     },
-    forget(owner: number) {
-      sharing.forgetOwner(owner, users.profile(owner).email);
+    /** An account is going away: what it shared, and every invite to its email. Call it while the account still exists. */
+    forget(owner: number, email = emailOf(owner)) {
+      sharing.forgetOwner(owner, email);
     },
+    emailOf,
   };
 }
 export type PageAccess = ReturnType<typeof pageAccessStore>;
