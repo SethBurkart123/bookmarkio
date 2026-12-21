@@ -147,17 +147,18 @@ struct PagesList: View {
     private func rename(_ page: PageSummary) {
         guard let client else { return }
         let title = newTitle.trimmingCharacters(in: .whitespaces)
-        Task { do { try await store.rename(page, to: title, client: client) } catch { model.report(error) } }
+        Task { do { try await store.rename(page, to: title, client: client); model.pagesVersion += 1 } catch { model.report(error) } }
     }
 
     private func delete(_ page: PageSummary) {
         guard let client else { return }
-        Task { do { try await store.delete(page, client: client) } catch { model.report(error) } }
+        // Search keeps its own page results, and reloads them when the pages version moves.
+        Task { do { try await store.delete(page, client: client); model.pagesVersion += 1 } catch { model.report(error) } }
     }
 
     private func move(_ page: PageSummary, to target: String?) {
         guard let client else { return }
-        Task { do { try await store.move(page, to: target, client: client) } catch { model.report(error) } }
+        Task { do { try await store.move(page, to: target, client: client); model.pagesVersion += 1 } catch { model.report(error) } }
     }
 }
 

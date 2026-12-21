@@ -192,13 +192,10 @@ struct BookmarkList: View {
         }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         Task {
-            do {
-                try await BookmarkActions.setArchived(archived, bookmark, client: client)
-            } catch {
-                model.report(error)
-                // The server didn't move it: show the list as the server has it.
-                try? await feed.reload(query, client: client)
-            }
+            // Every list reloads either way: other lists (Search, a second window) pick up the change, and after a failed
+            // write this one shows the post where the server still has it.
+            do { try await BookmarkActions.setArchived(archived, bookmark, client: client) } catch { model.report(error) }
+            model.libraryVersion += 1
         }
     }
 }
