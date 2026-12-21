@@ -9,11 +9,15 @@ import WebKit
 final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "bookmarkio"
     private let client: BookmarkioClient
+    /// This web view's own connections. Its event stream stays open as long as the page and WebKit never stops it, so
+    /// on the app's shared session each page left one of the few connections per server taken for good.
+    private let session: URLSession
     private let root: URL
     private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     init(client: BookmarkioClient) {
         self.client = client
+        session = URLSession(configuration: client.session.configuration)
         root = Bundle.main.resourceURL!.appending(path: "Web", directoryHint: .isDirectory)
     }
 
@@ -28,6 +32,13 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
             else { self.serveFile(task, id: id, path: path) }
             self.running[id] = nil
         }
+    }
+
+    /// Ends every request of this web view, when its page goes; none of them is answered after.
+    func close() {
+        for task in running.values { task.cancel() }
+        running.removeAll()
+        session.invalidateAndCancel()
     }
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
@@ -68,7 +79,7 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
                 // video starts playing from its first chunk rather than after the whole range has downloaded.
                 let events = path == "/api/events"
                 if events { request.timeoutInterval = .infinity }
-                let (bytes, response) = try await client.session.bytes(for: request)
+                let (bytes, response) = try await session.bytes(for: request)
                 guard live(id) else { return }
                 start(task, response)
                 var chunk = Data()
@@ -85,7 +96,7 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
                 if !chunk.isEmpty { task.didReceive(chunk) }
                 task.didFinish()
             } else {
-                let (data, response) = try await client.session.data(for: request)
+                let (data, response) = try await session.data(for: request)
                 guard live(id) else { return }
                 start(task, response)
                 task.didReceive(data)

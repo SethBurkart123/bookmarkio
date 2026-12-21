@@ -62,7 +62,9 @@ struct WebSurface: UIViewRepresentable {
             // Each server and account keeps its own storage: the editor keeps unsaved drafts in localStorage under the
             // email alone, and every web view has the same bookmarkio://app origin.
             config.websiteDataStore = WKWebsiteDataStore(forIdentifier: Self.storeID(client))
-            config.setURLSchemeHandler(AppSchemeHandler(client: client), forURLScheme: AppSchemeHandler.scheme)
+            let handler = AppSchemeHandler(client: client)
+            config.setURLSchemeHandler(handler, forURLScheme: AppSchemeHandler.scheme)
+            context.coordinator.handler = handler
             context.coordinator.relay = WebSocketRelay(client: client)
         }
         config.userContentController.add(WeakMessageHandler(context.coordinator), name: "bookmarkio")
@@ -120,9 +122,10 @@ struct WebSurface: UIViewRepresentable {
     /// Unsaved typing is sent before the view goes: the web view is kept alive until its save answers.
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: "bookmarkio")
-        let relay = coordinator.relay, closed = coordinator.onClosed
+        let relay = coordinator.relay, handler = coordinator.handler, closed = coordinator.onClosed
         web.callAsyncJavaScript("await window.bookmarkio?.flush?.()", arguments: [:], in: nil, in: .page) { _ in
             relay?.closeAll()
+            handler?.close()
             closed()
             _ = web
         }
@@ -133,6 +136,7 @@ struct WebSurface: UIViewRepresentable {
         var onClosed: () -> Void = {}
         var textScale: Double = 1
         var relay: WebSocketRelay?
+        var handler: AppSchemeHandler?
         /// The view's own address: the desktop's address handling drops the #route once loaded, so a reload uses this.
         var address: URL?
 
