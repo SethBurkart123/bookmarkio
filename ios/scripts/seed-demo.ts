@@ -67,6 +67,8 @@ const tracker = await page({ kind: "database", title: "Reading tracker", icon: "
   properties: [{ id: "status", name: "Status", type: "select", options: [{ value: "To read" }, { value: "Reading" }, { value: "Done" }] }, { id: "rating", name: "Rating", type: "number" }],
   views: [{ id: "table", name: "Table", layout: "table" }, { id: "board", name: "Board", layout: "board", group: "status" }],
 } });
+// A page inside the database is one of its rows, with the database's properties above its text.
+await page({ parentId: tracker.id, title: "Notes on the CRDT paper", icon: "📝", markdown: "Merge rules matter more than the data type.\n" });
 await page({ title: "Weekly review", icon: "🗓️", markdown: `What I read this week.\n\n![[page:${tracker.id}]]\n\nNext week: finish the CRDT paper.\n` });
 const sub = await page({ kind: "folder", parentId: folder.id, title: "Archive" });
 await page({ parentId: sub.id, title: "Old notes", markdown: "Nothing much." });
