@@ -50,8 +50,8 @@ struct BookmarkRow: View {
                     .padding(.top, 2)
                 }
             }
-            if let thumbnail = bookmark.thumbnail {
-                RemoteImage(reference: thumbnail.poster ?? thumbnail.url)
+            if let thumbnail = bookmark.thumbnail, let reference = bookmark.thumbnailReference {
+                RemoteImage(reference: reference)
                     .frame(width: 68, height: 68)
                     .clipShape(.rect(cornerRadius: 10, style: .continuous))
                     .overlay {

@@ -53,6 +53,8 @@ struct SignedInDevice: Decodable, Identifiable, Hashable {
 struct Attachment: Decodable, Hashable {
     let type: String
     let url: String
+    /// The server's saved copy (a SHA-256), when it has one: served at /media/<path> even after the original is gone.
+    let path: String?
     let poster: String?
     let width: Double?
     let height: Double?
@@ -120,6 +122,13 @@ struct Bookmark: Decodable, Identifiable, Hashable {
     var host: String {
         guard let host = URL(string: url)?.host() else { return url }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// What a list row shows for the post: the server's saved image first, as desktop does, then the original.
+    var thumbnailReference: String? {
+        guard let thumbnail else { return nil }
+        if thumbnail.type == "image", let path = thumbnail.path, path.count == 64, path.allSatisfy(\.isHexDigit) { return "/media/" + path }
+        return thumbnail.poster ?? thumbnail.url
     }
 
     var thumbnail: Attachment? {

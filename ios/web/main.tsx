@@ -20,6 +20,9 @@ function Surface() {
   return <p className="p-6 text-muted-foreground text-sm">Nothing to show.</p>;
 }
 
+// ui/url.ts dropped the #route while loading. Put it back, so a reload (Discard on a held draft reloads) shows the same page.
+if (route && location.hash !== route) history.replaceState(history.state, "", location.pathname + location.search + route);
+
 createRoot(document.getElementById("root")!).render(
   <CSPProvider disableStyleElements>
     <FluidProvider>
