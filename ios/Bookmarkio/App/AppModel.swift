@@ -5,6 +5,8 @@ import SwiftUI
 final class AppModel {
     private(set) var client: BookmarkioClient?
     var facets: Facets?
+    /// Each platform's mark by id, as desktop draws it: its logo, else its site's favicon.
+    private(set) var icons: [String: UIImage] = [:]
     var alert: (title: String, message: String)?
     /// Bumped after any change to bookmarks made here, so every list showing them reloads.
     var libraryVersion = 0
@@ -33,6 +35,23 @@ final class AppModel {
         guard let client else { return }
         let next = try? await client.facets()
         if let next { facets = next }
+        await loadIcons()
+    }
+
+    private func loadIcons() async {
+        guard let client, let shown = facets?.plugins, let plugins = try? await client.plugins() else { return }
+        for plugin in plugins where icons[plugin.id] == nil && shown.contains(where: { $0.id == plugin.id }) {
+            guard let page = plugin.iconPage, let host = page.host() else { continue }
+            var image = UIImage.logo(host: host)
+            if image == nil, let favicon = URL(string: "/favicon.ico", relativeTo: page), let (data, _) = try? await URLSession.shared.data(from: favicon) {
+                image = UIImage(data: data)
+            }
+            // One size for logos and favicons alike; a favicon keeps its colours rather than taking the sidebar's tint.
+            icons[plugin.id] = image.map { image in
+                UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { _ in image.draw(in: CGRect(x: 0, y: 0, width: 20, height: 20)) }
+                    .withRenderingMode(image.renderingMode == .alwaysTemplate ? .alwaysTemplate : .alwaysOriginal)
+            }
+        }
     }
 
     func platformName(_ id: String) -> String {

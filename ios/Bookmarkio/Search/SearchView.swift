@@ -117,7 +117,7 @@ struct SearchView: View {
                     ForEach(tags.prefix(12)) { tag in
                         NavigationLink(value: Route.tag(tag.name)) {
                             HStack {
-                                Label(tag.name, systemImage: "tag")
+                                Label { Text(tag.name) } icon: { tag.mark }
                                 Spacer()
                                 Text("\(tag.count)").foregroundStyle(.secondary).monospacedDigit()
                             }

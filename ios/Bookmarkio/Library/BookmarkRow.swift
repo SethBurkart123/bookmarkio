@@ -77,12 +77,15 @@ struct BookmarkRow: View {
 /// A tag as the desktop shows it: a quiet pill.
 struct TagChip: View {
     let name: String
+    @Environment(AppModel.self) private var model
+
     var body: some View {
+        let tint = model.facets?.tags.first { $0.name == name }?.tint.map(Color.init) ?? .secondary
         Text(name)
             .lineLimit(1)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(.quaternary, in: .capsule)
-            .foregroundStyle(.secondary)
+            .background(tint.opacity(0.15), in: .capsule)
+            .foregroundStyle(tint)
     }
 }

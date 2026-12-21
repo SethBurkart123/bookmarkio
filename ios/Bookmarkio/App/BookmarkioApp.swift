@@ -73,11 +73,11 @@ struct MainTabs: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            library("Library", "books.vertical", LibraryQuery())
+            library("Library", Image(systemName: "books.vertical"), LibraryQuery())
             // The rest of the desktop's sidebar lives in the iPad's. A phone's tab bar ignores defaultVisibility, so it never gets them.
             if width == .regular {
-                library("Inbox", "tray", LibraryQuery(status: .inbox)).customizationID("inbox").defaultVisibility(.hidden, for: .tabBar)
-                library("Archive", "archivebox", LibraryQuery(status: .archive)).customizationID("archive").defaultVisibility(.hidden, for: .tabBar)
+                library("Inbox", Image(systemName: "tray"), LibraryQuery(status: .inbox)).customizationID("inbox").defaultVisibility(.hidden, for: .tabBar)
+                library("Archive", Image(systemName: "archivebox"), LibraryQuery(status: .archive)).customizationID("archive").defaultVisibility(.hidden, for: .tabBar)
             }
             Tab("Pages", systemImage: "doc.text", value: AppTab.pages) {
                 ListDetail(opened: opened(.pages)) { PagesList(folder: nil) }
@@ -85,16 +85,16 @@ struct MainTabs: View {
             if width == .regular, let facets = model.facets {
                 TabSection("Tags") {
                     ForEach(facets.tags.filter { $0.count > 0 }) { tag in
-                        library(tag.name, "tag", LibraryQuery(tag: tag.name))
+                        library(tag.name, tag.mark, LibraryQuery(tag: tag.name))
                     }
                 }
                 .customizationID("tags")
                 .defaultVisibility(.hidden, for: .tabBar)
                 TabSection("Platforms") {
                     ForEach(facets.plugins) { platform in
-                        library(platform.name, PlatformBadge.symbol(platform.id) ?? "square.grid.2x2", LibraryQuery(plugin: platform.id))
+                        library(platform.name, model.icons[platform.id].map { Image(uiImage: $0.inSymbolColumn) } ?? Image(systemName: platform.id == "web" ? "globe" : "square.grid.2x2"), LibraryQuery(plugin: platform.id))
                         ForEach(platform.ownCollections, id: \.name) { collection in
-                            library(collection.name, "list.bullet", LibraryQuery(plugin: "\(platform.id)/\(collection.name)"))
+                            library(collection.name, Image(systemName: "list.bullet"), LibraryQuery(plugin: "\(platform.id)/\(collection.name)"))
                         }
                     }
                 }
@@ -112,6 +112,16 @@ struct MainTabs: View {
         .tabViewCustomization($customization)
         .onChange(of: width) {
             if width == .compact, case let .library(query) = tab, query != LibraryQuery() { tab = .library(LibraryQuery()) }
+        }
+        .background {
+            if width == .regular {
+                SidebarMenu(actions: [
+                    UIAction(title: "New Page", image: UIImage(systemName: "doc.badge.plus")) { _ in perform(.newPage) },
+                    UIAction(title: "New Folder", image: UIImage(systemName: "folder.badge.plus")) { _ in perform(.newFolder) },
+                    UIAction(title: "Add Link", image: UIImage(systemName: "link.badge.plus")) { _ in perform(.addLink) },
+                    UIAction(title: "Refresh", image: UIImage(systemName: "arrow.clockwise")) { _ in perform(.refresh) },
+                ])
+            }
         }
         .environment(pages)
         .focusedSceneValue(\.appCommand, $command)
@@ -146,9 +156,11 @@ struct MainTabs: View {
         }
     }
 
-    private func library(_ name: String, _ symbol: String, _ query: LibraryQuery) -> some TabContent<AppTab> {
-        Tab(name, systemImage: symbol, value: AppTab.library(query)) {
+    private func library(_ name: String, _ icon: Image, _ query: LibraryQuery) -> some TabContent<AppTab> {
+        Tab(value: AppTab.library(query)) {
             LibraryView(query: query, opened: opened(.library(query)))
+        } label: {
+            Label { Text(name) } icon: { icon }
         }
     }
 

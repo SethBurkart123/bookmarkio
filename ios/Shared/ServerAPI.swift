@@ -195,6 +195,10 @@ extension BookmarkioClient {
         try await get("/api/facets")
     }
 
+    func plugins() async throws -> [PluginInfo] {
+        try await get("/api/plugins")
+    }
+
     // Your pages
 
     func pages(matching text: String? = nil) async throws -> [PageSummary] {

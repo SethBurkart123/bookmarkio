@@ -181,6 +181,20 @@ struct Facets: Decodable {
     let tags: [Tag]
 }
 
+struct PluginInfo: Decodable {
+    let id: String
+    let site: URL?
+    let loginUrl: URL?
+
+    /// The page its icon comes from: its home page, else its login page; nil for the plain web.
+    var iconPage: URL? {
+        guard let page = site ?? loginUrl else { return nil }
+        // A login page on another host (YouTube's is accounts.google.com) names the site it returns to in a query value.
+        let returnTo = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems?.compactMap(\.value).first { $0.hasPrefix("http") }
+        return returnTo.flatMap(URL.init(string:)) ?? page
+    }
+}
+
 enum ISODate {
     static func parse(_ value: String) -> Date? {
         (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value)) ?? (try? Date.ISO8601FormatStyle().parse(value))
