@@ -1,6 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { Input } from "@/components/fluid/input";
-import { SizeProvider, typeClass } from "@/lib/size-context";
+import { SizeProvider, typeClass, useSize } from "@/lib/size-context";
+import { useShape } from "@/lib/shape-context";
 import {
   ArrowUpDownIcon,
   ChartColumnIcon,
@@ -14,6 +15,7 @@ import {
   SearchIcon,
   SlidersHorizontalIcon,
   Table2Icon,
+  XIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -126,6 +128,11 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
   const { rows: all = NONE, loading, failed } = useRows(id, db);
   const [search, setSearch] = useState("");
   const [searching, setSearching] = useState(false);
+  // Search, like the sort and filters, belongs to the view it was typed in.
+  useEffect(() => {
+    setSearch("");
+    setSearching(false);
+  }, [view?.id]);
   const alive = useRef(false);
   useEffect(() => {
     alive.current = true;
@@ -299,7 +306,14 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
           <NewButton {...props} />
         </div>
       </div>
-      <DataTableFilterChips table={bar} size="compact" />
+      {/* This view's own sort and filters, as pills: each view keeps its own, so switching views shows the next one's. */}
+      {(!!view.sort?.length || !!view.filters?.length) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 py-0.5">
+          {!!view.sort?.length && <SortChip {...props} />}
+          {!!view.sort?.length && !!view.filters?.length && <span aria-hidden className="h-4 w-px shrink-0 bg-border" />}
+          <DataTableFilterChips table={bar} size="compact" />
+        </div>
+      )}
       {failed && <p className="text-muted-foreground text-xs">A source couldn't be read; its bookmarks are left out until it can.</p>}
       <div className="min-w-0">
         <Body key={view.id} {...props} />
@@ -309,6 +323,37 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
 }
 const NONE: DbRow[] = [];
 const COLORS = ["blue", "green", "orange", "purple", "pink", "teal", "yellow", "red", "gray"] as const;
+
+/** "Sort Name ↑, Added ↓ ×" among the pills, shaped as a filter chip: the value opens the sort panel, × clears this view's sort. */
+function SortChip(props: ViewProps) {
+  const { view, columns, changeView } = props;
+  const size = useSize("compact");
+  const shape = useShape();
+  const part = "inline-flex h-full cursor-pointer items-center rounded-[5px] outline-none hover:bg-active aria-expanded:bg-active focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)]";
+  const label = (view.sort ?? []).map((s) => `${columns.find((c) => c.id === s.id)?.name ?? s.id} ${s.desc ? "↓" : "↑"}`).join(", ");
+  return (
+    <span className={cn("inline-flex max-w-full items-center border border-border p-0.5 text-muted-foreground", size.control, size.text, shape.input)}>
+      <span className="whitespace-nowrap pl-1.5 text-foreground">Sort</span>
+      <Popover.Root>
+        <Popover.Trigger render={<button type="button" aria-label={`Sorted by ${label}`} className={cn(part, "min-w-0 px-1")} />}>
+          <span className="truncate">{label}</span>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Positioner sideOffset={6} align="start" className="z-50">
+            <Popover.Popup className={cn("w-72 rounded-xl border bg-popover p-2 text-popover-foreground shadow-lg outline-none", typeClass("body", "compact"))}>
+              <SizeProvider size="compact">
+                <SortPanel {...props} />
+              </SizeProvider>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+      <button type="button" aria-label="Remove sort" title="Remove sort" onClick={() => changeView({ sort: undefined })} className={cn(part, "w-6 justify-center hover:text-foreground")}>
+        <XIcon size={size.icon} strokeWidth={1.5} />
+      </button>
+    </span>
+  );
+}
 
 /** A toolbar button that opens a panel under it. */
 export function Panel({ label, icon: Icon, active, wide, children }: { label: string; icon: LucideIcon; active?: boolean; wide?: boolean; children: ReactNode }) {
