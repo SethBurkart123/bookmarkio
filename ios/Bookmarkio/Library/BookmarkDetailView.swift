@@ -29,7 +29,18 @@ struct BookmarkDetailView: View {
             .navigationTitle(bookmark.map { model.platformName($0.plugin) } ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let bookmark, let url = URL(string: bookmark.url) {
+                if let bookmark, bookmark.webURL == nil {
+                    // A saved file: no web address to open or share.
+                    ToolbarItem(placement: .primaryAction) {
+                        Menu("More", systemImage: "ellipsis") {
+                            Button(bookmark.archived == true ? "Move to Inbox" : "Archive", systemImage: bookmark.archived == true ? "tray.and.arrow.up" : "archivebox", action: toggleArchive)
+                            Button("Tags", systemImage: "tag") { tagging = true }
+                            Divider()
+                            Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+                        }
+                    }
+                }
+                if let bookmark, let url = bookmark.webURL {
                     ToolbarItem(placement: .primaryAction) {
                         ShareLink(item: url, subject: Text(bookmark.headline))
                     }

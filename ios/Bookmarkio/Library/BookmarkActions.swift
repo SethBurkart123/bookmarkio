@@ -28,7 +28,7 @@ struct BookmarkMenu: View {
     let onDelete: () -> Void
 
     var body: some View {
-        if let url = URL(string: bookmark.url) {
+        if let url = bookmark.webURL {
             Button("Open Original", systemImage: "safari") { UIApplication.shared.open(url) }
             ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
             Button("Copy Link", systemImage: "link") { UIPasteboard.general.url = url }

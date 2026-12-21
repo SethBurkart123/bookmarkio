@@ -20,7 +20,8 @@ enum WebMessage {
             guard let id = dict["id"] as? String else { return nil }
             self = .openPost(id)
         case "open-url":
-            guard let url = (dict["url"] as? String).flatMap(URL.init(string:)) else { return nil }
+            // Safari's sheet takes only web addresses; anything else would raise.
+            guard let url = (dict["url"] as? String).flatMap(URL.init(string:)), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil else { return nil }
             self = .openURL(url)
         case "title": self = .title(dict["title"] as? String ?? "", icon: dict["icon"] as? String)
         case "error": self = .error(dict["message"] as? String ?? "", unreachable: dict["unreachable"] as? Bool ?? false)

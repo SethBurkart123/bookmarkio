@@ -111,6 +111,12 @@ struct Bookmark: Decodable, Identifiable, Hashable {
         return flat.isEmpty ? nil : flat
     }
 
+    /// The post's address on the web. A file saved to the library has a server path (/media/...) instead, and none.
+    var webURL: URL? {
+        guard let url = URL(string: url), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host() != nil else { return nil }
+        return url
+    }
+
     var host: String {
         guard let host = URL(string: url)?.host() else { return url }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
