@@ -1,0 +1,336 @@
+import { Popover } from "@base-ui/react/popover";
+import {
+  ArrowUpDownIcon,
+  ChartColumnIcon,
+  ChevronDownIcon,
+  FilePlusIcon,
+  KanbanIcon,
+  LayoutGridIcon,
+  ListIcon,
+  PlusIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  Table2Icon,
+  type LucideIcon,
+} from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { rowKey, type Database as Db, type DbLayout, type DbView, type Facets } from "../../../src/contracts.ts";
+import { columns as allColumns, DEFAULT_SHOWN, valueOf, viewRows, type DbColumn, type DbRow } from "../../../src/database.ts";
+import { api } from "../../api.ts";
+import type { Plugin } from "../../feed.tsx";
+import { AddBookmark } from "./add.tsx";
+import { Board, Gallery, List } from "./cards.tsx";
+import { Chart } from "./chart.tsx";
+import { useRows } from "./rows.ts";
+import { Settings, SortPanel } from "./settings.tsx";
+import { updateDatabase, useDatabasePage } from "./store.ts";
+import { DatabaseTable } from "./table.tsx";
+import { choices, type Context } from "./values.tsx";
+import { useDataTable, DataTableFilterChips, DataTableFilters, type ColumnDef } from "@/components/fluid/data-table";
+import { Button } from "@/components/fluid/button";
+import { DropdownContent, DropdownMenu, DropdownTrigger } from "@/components/fluid/dropdown";
+import { MenuItem } from "@/components/fluid/menu-item";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
+
+export const LAYOUTS: { id: DbLayout; label: string; icon: LucideIcon }[] = [
+  { id: "table", label: "Table", icon: Table2Icon },
+  { id: "board", label: "Board", icon: KanbanIcon },
+  { id: "gallery", label: "Gallery", icon: LayoutGridIcon },
+  { id: "list", label: "List", icon: ListIcon },
+  { id: "chart", label: "Chart", icon: ChartColumnIcon },
+];
+export const layoutIcon = (layout: DbLayout) => LAYOUTS.find((l) => l.id === layout)!.icon;
+
+// The platforms and tags every database shows, read once and again when tags change.
+let plugins: Promise<Plugin[]> | undefined;
+let facets: Promise<Facets["tags"]> | undefined;
+addEventListener("bookmarkest:tags", () => (facets = undefined));
+function useContext(): Context {
+  const [ctx, setCtx] = useState<Context>({ plugins: [], tags: [] });
+  useEffect(() => {
+    let live = true;
+    const read = () => {
+      plugins ??= api("GET /api/plugins").catch(() => []);
+      facets ??= api("GET /api/facets").then((f) => f.tags, () => []);
+      void Promise.all([plugins, facets]).then(([p, t]) => live && setCtx({ plugins: p, tags: t }));
+    };
+    read();
+    addEventListener("bookmarkest:tags", read);
+    return () => {
+      live = false;
+      removeEventListener("bookmarkest:tags", read);
+    };
+  }, []);
+  return ctx;
+}
+
+/** What every view gets: the database, its rows as the view shows them, and the ways to change either. */
+export type ViewProps = {
+  id: string;
+  db: Db;
+  view: DbView;
+  rows: DbRow[]; // filtered and sorted
+  all: DbRow[];
+  columns: DbColumn[];
+  shown: DbColumn[]; // the properties the view shows, in its order
+  ctx: Context;
+  loading: boolean;
+  change(fn: (db: Db) => Db): void;
+  changeView(patch: Partial<DbView>): void;
+  setValue(row: DbRow, column: DbColumn, value: unknown): void;
+  open(row: DbRow): void;
+  newPage(values?: Record<string, unknown>): void;
+  remove(rows: DbRow[]): void;
+};
+
+/** The properties a view shows, in its order: its own pick, else Name, Platform, Tags, Added, then the database's own. */
+export function shownColumns(columns: DbColumn[], view: DbView): DbColumn[] {
+  const order = view.order ?? [];
+  const sorted = [...order.flatMap((id) => columns.filter((c) => c.id === id)), ...columns.filter((c) => !order.includes(c.id))];
+  const hidden = view.hidden ?? columns.filter((c) => c.builtin && !DEFAULT_SHOWN.includes(c.id)).map((c) => c.id);
+  return sorted.filter((c) => c.id === "title" || !hidden.includes(c.id));
+}
+
+/** A bookmark row opens its post beside the page; a page row opens beside it too ("peek"), with a way to open it in full. */
+export const openRow = (row: DbRow) =>
+  row.kind === "bookmark"
+    ? dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: row.bookmark.id }))
+    : dispatchEvent(new CustomEvent("bookmarkest:peek-page", { detail: row.page.id }));
+
+/** How a column filters in the chips row: by its options, its text, its numbers or its days. */
+function filterKind(c: DbColumn, rows: DbRow[], ctx: Context): NonNullable<NonNullable<ColumnDef<DbRow>["meta"]>["filter"]> {
+  if (c.type === "select" || c.type === "multi" || c.type === "checkbox")
+    return { type: "options", options: choices(c, rows, ctx).map((o) => ({ value: o.value, label: o.label })) };
+  if (c.type === "number") return "number";
+  if (c.type === "date") return "date";
+  return { type: "text" };
+}
+
+/**
+ * A database: its views as tabs, the shown view's filters, sort and search, and the view itself. On its own page it fills
+ * the page; in a document it is a block. With `only`, it shows that one view (a linked view in another page).
+ */
+export function Database({ id, only }: { id: string; only?: string }) {
+  const page = useDatabasePage(id);
+  const db = page?.database;
+  const ctx = useContext();
+  const [current, setCurrent] = useState(only);
+  const view = db?.views.find((v) => v.id === (only ?? current)) ?? db?.views[0];
+  const { rows: all = NONE, loading, failed } = useRows(id, db);
+  const [search, setSearch] = useState("");
+  const [searching, setSearching] = useState(false);
+  // A database of pages alone has no use for a post's platform, author or link: those columns come once it has bookmarks.
+  const bookmarks = !!db && (db.sources.length > 0 || db.items.length > 0 || all.some((r) => r.kind === "bookmark"));
+  const columns = useMemo(() => (db ? allColumns(db).filter((c) => bookmarks || !c.bookmarkOnly) : []), [db?.properties, bookmarks]);
+  const rows = useMemo(() => (view ? viewRows(all, view, search) : []), [all, view, search]);
+
+  const change = (fn: (db: Db) => Db) => updateDatabase(id, fn);
+  const changeView = (patch: Partial<DbView>) => view && change((d) => ({ ...d, views: d.views.map((v) => (v.id === view.id ? { ...v, ...patch } : v)) }));
+
+  // The chips row edits the view's filters through a table that has no rows of its own.
+  const filterColumns = useMemo<ColumnDef<DbRow>[]>(
+    () => columns.map((c) => ({ id: c.id, accessorFn: (r: DbRow) => valueOf(r, c.id), enableColumnFilter: true, meta: { label: c.name, filter: filterKind(c, all, ctx) } })),
+    [columns, all, ctx],
+  );
+  const bar = useDataTable<DbRow>({
+    data: NONE,
+    columns: filterColumns,
+    manualFiltering: true,
+    state: { columnFilters: (view?.filters ?? []) as never },
+    onColumnFiltersChange: (next) => {
+      const filters = typeof next === "function" ? next((view?.filters ?? []) as never) : next;
+      changeView({ filters: filters as DbView["filters"] });
+    },
+  });
+
+  if (page === null) return <p className="py-6 text-muted-foreground text-sm">This database was deleted.</p>;
+  if (!db || !view || !page)
+    return (
+      <div className="grid gap-2 py-2">
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-40 w-full" />
+      </div>
+    );
+
+  const setValue = (row: DbRow, column: DbColumn, value: unknown) => {
+    if (column.id === "tags" && row.kind === "bookmark") {
+      void api("PATCH /api/bookmarks/:id", { id: row.bookmark.id, body: { tags: value as string[] } });
+      return;
+    }
+    if (column.id === "title" && row.kind === "page") {
+      void api("PATCH /api/pages/:id", { id: row.page.id, body: { title: String(value ?? "") } });
+      return;
+    }
+    if (column.builtin) return;
+    // A new option typed into a select or multi becomes one of the property's options.
+    const typed = column.type === "select" || column.type === "multi" ? [value].flat().filter((v): v is string => typeof v === "string" && !!v) : [];
+    change((d) => ({
+      ...d,
+      properties: d.properties.map((p) =>
+        p.id === column.id && typed.some((v) => !p.options?.some((o) => o.value === v))
+          ? { ...p, options: [...(p.options ?? []), ...typed.filter((v) => !p.options?.some((o) => o.value === v)).map((v, i) => ({ value: v, color: COLORS[((p.options?.length ?? 0) + i) % COLORS.length] }))] }
+          : p,
+      ),
+      values: { ...d.values, [row.key]: { ...d.values[row.key], [column.id]: value === undefined || (Array.isArray(value) && !value.length) ? null : (value as never) } },
+    }));
+  };
+  const newPage = (values?: Record<string, unknown>) =>
+    void api("POST /api/pages", { body: { parentId: id } }).then((p) => {
+      if (values && Object.keys(values).length) change((d) => ({ ...d, values: { ...d.values, [rowKey("page", p.id)]: values as never } }));
+      dispatchEvent(new CustomEvent("bookmarkest:peek-page", { detail: p.id }));
+    });
+  const remove = (list: DbRow[]) => {
+    const pages = list.flatMap((r) => (r.kind === "page" ? [r.page.id] : []));
+    const marks = list.flatMap((r) => (r.kind === "bookmark" ? [r] : []));
+    if (marks.length)
+      change((d) => {
+        const gone = new Set(marks.map((r) => r.bookmark.id));
+        const sourced = marks.filter((r) => !r.manual).map((r) => r.bookmark.id);
+        const values = Object.fromEntries(Object.entries(d.values).filter(([k]) => !list.some((r) => r.key === k)));
+        return { ...d, items: d.items.filter((b) => !gone.has(b)), removed: [...new Set([...(d.removed ?? []), ...sourced])], values };
+      });
+    for (const p of pages) void api("DELETE /api/pages/:id", { id: p }).catch(() => {});
+  };
+  const props: ViewProps = {
+    id,
+    db,
+    view,
+    rows,
+    all,
+    columns,
+    shown: shownColumns(columns, view),
+    ctx,
+    loading,
+    change,
+    changeView,
+    setValue,
+    open: openRow,
+    newPage,
+    remove,
+  };
+  const addView = (layout: DbLayout) => {
+    const made: DbView = { id: crypto.randomUUID(), name: LAYOUTS.find((l) => l.id === layout)!.label, layout };
+    if (layout === "chart") made.chart = { type: "bar", x: columns.find((c) => c.type === "select" || c.type === "multi")?.id ?? "platform" };
+    change((d) => ({ ...d, views: [...d.views, made] }));
+    setCurrent(made.id);
+  };
+
+  const Body = { table: DatabaseTable, board: Board, gallery: Gallery, list: List, chart: Chart }[view.layout];
+  return (
+    <div className="database grid min-w-0 gap-1" data-database={id}>
+      <div className="flex min-w-0 items-center gap-1 border-b pb-1">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+          {(only ? [view] : db.views).map((v) => {
+            const Icon = layoutIcon(v.layout);
+            return (
+              <button
+                key={v.id}
+                type="button"
+                data-active={v.id === view.id || undefined}
+                className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-muted-foreground text-sm hover:bg-accent hover:text-foreground data-active:bg-accent data-active:font-medium data-active:text-foreground"
+                onClick={() => setCurrent(v.id)}
+              >
+                <Icon className="size-4" />
+                {v.name}
+              </button>
+            );
+          })}
+          {!only && (
+            <DropdownMenu>
+              <DropdownTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Add a view" title="Add a view" className="text-muted-foreground" />}>
+                <PlusIcon />
+              </DropdownTrigger>
+              <DropdownContent align="start" className="w-44">
+                {LAYOUTS.map((l, i) => (
+                  <MenuItem key={l.id} index={i} icon={l.icon} label={l.label} onSelect={() => addView(l.id)} />
+                ))}
+              </DropdownContent>
+            </DropdownMenu>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <DataTableFilters table={bar} size="compact" />
+          <Panel label="Sort" icon={ArrowUpDownIcon} active={!!view.sort?.length}>
+            <SortPanel {...props} />
+          </Panel>
+          {searching || search ? (
+            <input
+              autoFocus
+              value={search}
+              placeholder="Search…"
+              aria-label="Search this view"
+              className="h-7 w-40 rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onChange={(e) => setSearch(e.target.value)}
+              onBlur={() => setSearching(false)}
+              onKeyDown={(e) => e.key === "Escape" && (setSearch(""), setSearching(false))}
+            />
+          ) : (
+            <Button variant="ghost" size="icon-compact" aria-label="Search this view" title="Search" className="text-muted-foreground" onClick={() => setSearching(true)}>
+              <SearchIcon />
+            </Button>
+          )}
+          <Panel label="View settings" icon={SlidersHorizontalIcon} wide>
+            <Settings {...props} onDeleted={() => setCurrent(undefined)} onDuplicated={setCurrent} />
+          </Panel>
+          <NewButton {...props} />
+        </div>
+      </div>
+      <DataTableFilterChips table={bar} size="compact" />
+      {failed && <p className="text-muted-foreground text-xs">A source couldn't be read; its bookmarks are left out until it can.</p>}
+      <div className="min-w-0">
+        <Body {...props} />
+      </div>
+    </div>
+  );
+}
+const NONE: DbRow[] = [];
+const COLORS = ["blue", "green", "orange", "purple", "pink", "teal", "yellow", "red", "gray"] as const;
+
+/** A toolbar button that opens a panel under it. */
+export function Panel({ label, icon: Icon, active, wide, children }: { label: string; icon: LucideIcon; active?: boolean; wide?: boolean; children: ReactNode }) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger
+        render={<Button variant="ghost" size="icon-compact" aria-label={label} title={label} className={cn("text-muted-foreground", active && "text-brand")} />}
+      >
+        <Icon />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner sideOffset={6} align="end" className="z-50">
+          <Popover.Popup
+            className={cn(
+              "max-h-[min(36rem,var(--available-height))] overflow-y-auto overscroll-contain rounded-xl border bg-popover p-2 text-popover-foreground text-sm shadow-lg outline-none",
+              wide ? "w-80" : "w-72",
+            )}
+          >
+            {children}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+/** New: a page in the database (opened beside it), or, from its menu, a bookmark from the library. */
+function NewButton(props: ViewProps) {
+  const [adding, setAdding] = useState(false);
+  return (
+    <div className="ms-1 flex">
+      <Button size="xs" className="rounded-e-none" onClick={() => props.newPage()}>
+        New
+      </Button>
+      <DropdownMenu>
+        <DropdownTrigger render={<Button size="xs" aria-label="More to add" className="rounded-s-none border-s border-foreground/10 px-1" />}>
+          <ChevronDownIcon />
+        </DropdownTrigger>
+        <DropdownContent align="end" className="w-52">
+          <MenuItem index={0} icon={FilePlusIcon} label="New page" onSelect={() => props.newPage()} />
+          <MenuItem index={1} icon={PlusIcon} label="Add a bookmark…" onSelect={() => setAdding(true)} />
+        </DropdownContent>
+      </DropdownMenu>
+      <AddBookmark open={adding} onOpenChange={setAdding} db={props.db} onAdd={(ids) => props.change((d) => ({ ...d, items: [...d.items, ...ids.filter((i) => !d.items.includes(i))], removed: d.removed?.filter((r) => !ids.includes(r)) }))} />
+    </div>
+  );
+}
+

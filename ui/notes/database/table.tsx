@@ -1,0 +1,218 @@
+import { ChevronRightIcon, ExternalLinkIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ColumnOrderState, ColumnSizingState, SortingState, VisibilityState } from "@tanstack/react-table";
+import { colorOf, groupRows, valueOf, type DbColumn, type DbRow } from "../../../src/database.ts";
+import { card } from "../../card.ts";
+import { PlatformIcon } from "../../filters.tsx";
+import { PageIcon } from "../backlinks.tsx";
+import { openPage } from "../pages.ts";
+import type { ViewProps } from "./database.tsx";
+import { choices, columnIcon, GroupLabel, Value, type Context } from "./values.tsx";
+import { DataTable, rowActionsColumn, useDataTable, type ColumnDef, type DataTableEditor } from "@/components/fluid/data-table";
+import { MenuItem } from "@/components/fluid/menu-item";
+import { cn } from "@/lib/utils";
+
+/** A row's name with what it is: the post's platform (and picture), or the page's icon. */
+export function RowTitle({ row, ctx, className }: { row: DbRow; ctx: Context; className?: string }) {
+  if (row.kind === "page")
+    return (
+      <span className={cn("flex min-w-0 items-center gap-2", className)}>
+        <PageIcon page={row.page} />
+        <span className="min-w-0 truncate font-medium">{String(valueOf(row, "title"))}</span>
+      </span>
+    );
+  const b = row.bookmark;
+  const plugin = ctx.plugins.find((p) => p.id === b.plugin) ?? { id: b.plugin, name: b.plugin };
+  return (
+    <span className={cn("flex min-w-0 items-center gap-2", className)}>
+      <PlatformIcon plugin={plugin} post={b} />
+      <span className="min-w-0 truncate font-medium">{String(valueOf(row, "title"))}</span>
+    </span>
+  );
+}
+
+/** How a column's cells edit: the database's own properties by their type, and a bookmark's tags. */
+function editorOf(c: DbColumn, rows: DbRow[], ctx: Context): DataTableEditor | undefined {
+  if (c.id === "tags") return { type: "tags", options: ctx.tags.map((t) => t.name), creatable: true };
+  if (c.builtin) return undefined;
+  switch (c.type) {
+    case "text": return { type: "text" };
+    case "url": return { type: "text", link: true, placeholder: "https://" };
+    case "number": return { type: "number" };
+    case "date": return { type: "date" };
+    case "select": return { type: "select", options: choices(c, rows, ctx).map((o) => ({ value: o.value, label: o.label, color: o.color })) };
+    case "multi": return { type: "tags", options: choices(c, rows, ctx).map((o) => o.value), creatable: true };
+  }
+}
+
+/** The rows matching a conditional colour, tinted: the table has no hook per row and the app's policy allows no style
+ * element, so each drawn row gets its colour set on it after every render. */
+export function RowColors({ id, rows, view }: Pick<ViewProps, "id" | "rows" | "view">) {
+  useLayoutEffect(() => {
+    const roots = document.querySelectorAll(`[data-database="${CSS.escape(id)}"]`);
+    const colors = new Map(rows.map((r) => [r.key, colorOf(r, view.colors)]));
+    const paint = () => {
+      for (const root of roots)
+        for (const el of root.querySelectorAll<HTMLElement>("[data-row-id]")) {
+          const color = colors.get(el.dataset.rowId!);
+          if (color) el.style.setProperty("--row-tint", `var(--tag-${color})`);
+          else el.style.removeProperty("--row-tint");
+        }
+    };
+    paint();
+    // Rows drawn later (scrolled into view, a group unfolded) get theirs as they come.
+    const watch = new MutationObserver(paint);
+    for (const root of roots) watch.observe(root, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [id, rows, view.colors]);
+  return null;
+}
+
+const TINT =
+  "[&_tr[data-row-id]>td]:bg-[color-mix(in_oklab,var(--row-tint,transparent)_16%,transparent)] [&_[data-card]]:bg-[color-mix(in_oklab,var(--row-tint,transparent)_16%,var(--color-card))]";
+export const TINTED = TINT;
+
+/** The table layout: one table, or one per group under its heading (a row with several values shows under each). */
+export function DatabaseTable(props: ViewProps) {
+  const { view, columns, changeView } = props;
+  const group = view.group ? columns.find((c) => c.id === view.group) : undefined;
+  const groups = useMemo(() => groupRows(props.rows, group, view.hiddenGroups), [props.rows, group, view.hiddenGroups]);
+  const collapsed = new Set(view.collapsed ?? []);
+  const fold = (key: string) => changeView({ collapsed: collapsed.has(key) ? [...collapsed].filter((k) => k !== key) : [...collapsed, key] });
+  return (
+    <div className={TINT}>
+      <RowColors {...props} />
+      {!group ? (
+        <Table {...props} rows={props.rows} />
+      ) : (
+        groups.map(({ key, rows }) => (
+          <section key={key} className="mt-4 first:mt-1">
+            <button type="button" className="flex items-center gap-1.5 rounded-md px-1 py-1 text-sm hover:bg-accent" onClick={() => fold(key)} aria-expanded={!collapsed.has(key)}>
+              <ChevronRightIcon className={cn("size-4 text-muted-foreground transition-transform", !collapsed.has(key) && "rotate-90")} />
+              <GroupLabel column={group} value={key} ctx={props.ctx} />
+              <span className="text-muted-foreground tabular-nums">{rows.length}</span>
+            </button>
+            {!collapsed.has(key) && <Table {...props} rows={rows} groupValue={{ column: group, key }} />}
+          </section>
+        ))
+      )}
+    </div>
+  );
+}
+
+/** The value a new page in a group starts with, so it lands in that group. */
+export function groupStart(column: DbColumn, key: string): Record<string, unknown> | undefined {
+  if (column.builtin || !key) return undefined;
+  const value = column.type === "multi" ? [key] : column.type === "checkbox" ? key === "true" : column.type === "number" ? Number(key) : key;
+  return { [column.id]: value };
+}
+
+function Table(props: ViewProps & { groupValue?: { column: DbColumn; key: string } }) {
+  const { view, columns, shown, ctx, all, rows, changeView, setValue } = props;
+  const visible = new Set(shown.map((c) => c.id));
+  const defs = useMemo<ColumnDef<DbRow>[]>(
+    () => [
+      ...columns.map(
+        (c): ColumnDef<DbRow> => ({
+          id: c.id,
+          header: c.name,
+          accessorFn: (r) => valueOf(r, c.id),
+          size: c.id === "title" ? 320 : c.type === "checkbox" ? 90 : c.type === "date" ? 130 : 180,
+          enableHiding: c.id !== "title",
+          sortingFn: "auto",
+          meta: {
+            label: c.name,
+            icon: columnIcon(c),
+            lines: 1,
+            editor: editorOf(c, all, ctx),
+            className: c.type === "number" ? "text-right tabular-nums" : undefined,
+          },
+          cell: ({ row, getValue }) =>
+            c.id === "title" ? (
+              <RowTitle row={row.original} ctx={ctx} />
+            ) : (
+              <Value column={c} value={getValue()} ctx={ctx} onToggle={c.type === "checkbox" && !c.builtin ? (v) => setValue(row.original, c, v) : undefined} />
+            ),
+        }),
+      ),
+      rowActionsColumn<DbRow>((row) => (
+        <>
+          {row.original.kind === "page" ? (
+            <MenuItem index={0} icon={ExternalLinkIcon} label="Open as page" onSelect={() => openPage((row.original as Extract<DbRow, { kind: "page" }>).page.id)} />
+          ) : (
+            <MenuItem index={0} icon={ExternalLinkIcon} label="Open link" onSelect={() => open((row.original as Extract<DbRow, { kind: "bookmark" }>).bookmark.url, "_blank", "noreferrer")} />
+          )}
+          <MenuItem
+            index={1}
+            icon={Trash2Icon}
+            destructive
+            label={row.original.kind === "page" ? "Delete page" : "Remove from database"}
+            onSelect={() => props.remove([row.original])}
+          />
+        </>
+      )),
+    ],
+    [columns, all, ctx],
+  );
+  const columnVisibility: VisibilityState = Object.fromEntries(columns.map((c) => [c.id, visible.has(c.id)]));
+  const sorting: SortingState = view.sort ?? [];
+  // Every column, the shown ones first in the view's order: the table keeps hidden ones in its order too, and a partial order it would complete.
+  const order: ColumnOrderState = ["title", ...shown.map((c) => c.id).filter((id) => id !== "title"), ...columns.filter((c) => !visible.has(c.id)).map((c) => c.id), "actions"];
+  const [sizing, setSizing] = useState<ColumnSizingState>(view.widths ?? {});
+  const table = useDataTable<DbRow>({
+    data: rows,
+    columns: defs,
+    getRowId: (r) => r.key,
+    // The rows come filtered and sorted (by the view, the same rules the AI connection reads); the table only draws them.
+    manualSorting: true,
+    manualFiltering: true,
+    manualPagination: true,
+    enableSortingRemoval: true,
+    enableColumnPinning: false,
+    initialState: { columnSizing: view.widths ?? {} },
+    state: { columnVisibility, sorting, columnOrder: order, columnSizing: sizing },
+    onSortingChange: (next) => changeView({ sort: typeof next === "function" ? next(sorting) : next }),
+    onColumnVisibilityChange: (next) => {
+      const now = typeof next === "function" ? next(columnVisibility) : next;
+      changeView({ hidden: columns.filter((c) => now[c.id] === false).map((c) => c.id) });
+    },
+    onColumnOrderChange: (next) => {
+      const now = (typeof next === "function" ? next(order) : next).filter((id) => id !== "actions");
+      if (now.join() !== order.filter((id) => id !== "actions").join()) changeView({ order: now });
+    },
+    onColumnSizingChange: (next) => setSizing((old) => (typeof next === "function" ? next(old) : next)),
+  });
+  // A drag of a column's edge is saved once it ends, not at every pixel.
+  const resizing = table.getState().columnSizingInfo.isResizingColumn;
+  const last = useRef<string | false>(false);
+  useEffect(() => {
+    if (!resizing && last.current) changeView({ widths: { ...view.widths, ...sizing } });
+    last.current = resizing;
+  }, [resizing]);
+  return (
+    <div>
+      <DataTable
+        table={table}
+        size="compact"
+        resizeColumns
+        reorderColumns
+        loading={props.loading && rows.length === 0}
+        loadingRows={4}
+        empty={{ title: props.all.length ? "No rows match" : "Nothing here yet", description: props.all.length ? "Change the filters or the search to see more." : "Add a page with New, a bookmark from its menu, or a source in the settings." }}
+        onRowClick={(row) => props.open(row.original)}
+        onCellEdit={({ row, columnId, value }) => {
+          const c = columns.find((x) => x.id === columnId);
+          if (c) setValue(row.original, c, value instanceof Date ? value.toISOString().slice(0, 10) : value);
+        }}
+      />
+      <button
+        type="button"
+        className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-muted-foreground text-sm hover:bg-accent hover:text-foreground"
+        onClick={() => props.newPage(props.groupValue && groupStart(props.groupValue.column, props.groupValue.key))}
+      >
+        <PlusIcon className="size-4" />
+        New page
+      </button>
+    </div>
+  );
+}

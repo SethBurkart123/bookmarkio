@@ -1,5 +1,5 @@
 import { decode, excerpt, refs } from "./page-model";
-import type { Page, PageSummary } from "../src/contracts";
+import type { Database as PageDatabase, Page, PageSummary } from "../src/contracts";
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { textDocument } from "./text";
 
@@ -69,7 +69,7 @@ export function createLibrary(db: Database) {
         id,
         revision,
         title: string(f.title),
-        kind: f.kind === "folder" ? "folder" : undefined,
+        kind: f.kind === "folder" || f.kind === "database" ? f.kind : undefined,
         icon: string(f.icon) || undefined,
         parentId: string(f.parentId) || undefined,
         private: f.private === true || undefined,
@@ -79,7 +79,7 @@ export function createLibrary(db: Database) {
       };
       return {
         summary,
-        detail: { ...summary, markdown },
+        detail: { ...summary, markdown, ...(f.kind === "database" && f.database && typeof f.database === "object" ? { database: f.database as PageDatabase } : {}) },
         body: [f.title, markdown].join("\n"),
         sort: string(f.updatedAt),
         transcript: [],

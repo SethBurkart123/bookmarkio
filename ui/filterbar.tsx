@@ -14,7 +14,7 @@ const SEND_AFTER = 250; // ms after the last change, so typing an author asks on
 const scopeOf = (f: Single) => (f.plugin && !f.author ? (f.collection ? `${f.plugin}/${f.collection}` : f.plugin) : undefined);
 
 /** The address's filters as chips: one per field, as many values as it has. */
-function toChips(filters: Single[]): ColumnFiltersState {
+export function toChips(filters: Single[]): ColumnFiltersState {
   const chips: ColumnFiltersState = [];
   const options = (id: string, valueOf: (f: Single) => string | undefined) => {
     const set = filters.filter(valueOf);
@@ -35,7 +35,7 @@ function toChips(filters: Single[]): ColumnFiltersState {
 }
 
 /** The chips as the address's filters; a chip with no value yet has none. */
-function toFilters(chips: ColumnFiltersState, old: Single[]): Single[] {
+export function toFilters(chips: ColumnFiltersState, old: Single[]): Single[] {
   return chips.flatMap(({ id, value }): Single[] => {
     const chip = value as Chip;
     if (chip.kind === "options")
@@ -82,8 +82,22 @@ export function useFilterBar(facets?: Facets) {
     return () => clearTimeout(timer);
   }, [held, at]);
 
-  const columns = useMemo(
-    () => [
+  const columns = useMemo(() => libraryFilterColumns(facets), [facets]);
+  return useDataTable<unknown>({
+    data: NONE,
+    columns,
+    manualFiltering: true,
+    state: { columnFilters },
+    onColumnFiltersChange: (next) => {
+      const chips = typeof next === "function" ? next(columnFilters) : next;
+      setHeld({ at, chips, send: toFilters(chips, filters) });
+    },
+  });
+}
+
+/** The library's filter fields, as columns of a table with no rows whose chips set them. */
+export function libraryFilterColumns(facets?: Facets) {
+  return [
       field("platform", "Platform", {
         type: "options",
         options: (facets?.plugins ?? []).flatMap((p) => [
@@ -97,18 +111,6 @@ export function useFilterBar(facets?: Facets) {
       field("saved", "Saved", "date"),
       field("media", "Media", { type: "options", ops: ["is"], options: [{ value: "image", label: "Image" }, { value: "video", label: "Video" }] }),
       field("status", "Status", { type: "options", ops: ["is"], options: [{ value: "inbox", label: "Inbox" }, { value: "archive", label: "Archived" }] }),
-    ],
-    [facets],
-  );
-  return useDataTable<unknown>({
-    data: NONE,
-    columns,
-    manualFiltering: true,
-    state: { columnFilters },
-    onColumnFiltersChange: (next) => {
-      const chips = typeof next === "function" ? next(columnFilters) : next;
-      setHeld({ at, chips, send: toFilters(chips, filters) });
-    },
-  });
+  ];
 }
 const NONE: unknown[] = [];

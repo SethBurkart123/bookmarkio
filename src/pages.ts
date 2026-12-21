@@ -4,7 +4,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import type { Bookmark, Grant, Page, PageGraph, PageSummary } from "./contracts";
+import { rowKey, TAG_COLORS, type Bookmark, type Database, type DbSource, type Grant, type Page, type PageGraph, type PageSummary } from "./contracts";
+import { filterRows, libraryQuery, newDatabase, sortRows, valueOf, columns as dbColumns, type DbRow } from "./database";
 import { body } from "./server/index";
 import { json } from "./server/mcp";
 import { db, emit, store } from "./store";
@@ -98,7 +99,7 @@ const label = (b: Bookmark) => b.title || b.text.split(/\s+/).slice(0, 8).join("
 /** Summaries of these pages; one lookup names every page and bookmark their excerpts reference. */
 function summaries(list: Page[], who?: Who): PageSummary[] {
   // shortcut: an excerpt reads only the first 2000 characters, so a start of mostly embeds can come out short; widen if one does.
-  const heads = list.map(({ markdown, ...page }) => ({ page, head: markdown.slice(0, 2000) }));
+  const heads = list.map(({ markdown, database: _, ...page }) => ({ page, head: markdown.slice(0, 2000) }));
   const ids = { page: new Set<string>(), bookmark: new Set<string>() };
   for (const { head } of heads) for (const [, , kind, token = ""] of head.matchAll(REF)) if (kind !== "creator") ids[kind as "page" | "bookmark"].add(decode(token));
   const names = new Map<string, string>();
@@ -146,16 +147,18 @@ export const pages = {
     return page;
   },
 
-  create(input: { parentId?: string; kind?: "folder"; title?: string; icon?: string; markdown?: string }, who?: Who): Page {
+  create(input: { parentId?: string; kind?: "folder" | "database"; title?: string; icon?: string; markdown?: string; database?: Database }, who?: Who): Page {
     const existing = all();
     check(existing, who, "create", input.parentId, unknownParent);
-    if (input.kind && input.markdown) throw invalid("A folder has no document");
+    if (input.kind === "folder" && input.markdown) throw invalid("A folder has no document");
+    if (input.database && input.kind !== "database") throw invalid("Only a database has a database");
     const now = new Date().toISOString();
     const { parentId, kind, title = "", icon, markdown = "" } = input;
-    return save({ id: crypto.randomUUID(), parentId, kind, title, icon, markdown, position: last(existing, parentId), createdAt: now, updatedAt: now, revision: 1 });
+    const database = kind === "database" ? (input.database ?? newDatabase()) : undefined;
+    return save({ id: crypto.randomUUID(), parentId, kind, title, icon, markdown, ...(database && { database }), position: last(existing, parentId), createdAt: now, updatedAt: now, revision: 1 });
   },
 
-  update(id: string, patch: { title?: string; icon?: string | null; markdown?: string; parentId?: string | null; position?: number; private?: boolean; revision?: number }, who?: Who): Page {
+  update(id: string, patch: { title?: string; icon?: string | null; markdown?: string; database?: Database; parentId?: string | null; position?: number; private?: boolean; revision?: number }, who?: Who): Page {
     const existing = all();
     check(existing, who, "edit", id);
     const page = existing.find((p) => p.id === id)!; // as stored: the caller's view may leave out its parent
@@ -163,7 +166,8 @@ export const pages = {
     if (patch.revision !== undefined && patch.revision !== revision)
       throw new HTTPException(409, { message: `Page changed since revision ${patch.revision}; it is at revision ${revision}. Read it again and reapply the edit.` });
     if (limited(who) && patch.private !== undefined) throw outside();
-    if (page.kind && patch.markdown !== undefined) throw invalid("A folder has no document");
+    if (page.kind === "folder" && patch.markdown !== undefined) throw invalid("A folder has no document");
+    if (patch.database && page.kind !== "database") throw invalid("Only a database has a database");
     const parentId = patch.parentId === undefined ? page.parentId : (patch.parentId ?? undefined);
     let position = patch.position ?? page.position;
     if (parentId !== page.parentId) {
@@ -177,7 +181,10 @@ export const pages = {
     // A connection's edit always names the revision it read, so its private-<n> references resolve against what it saw.
     const markdown = patch.markdown === undefined ? page.markdown : limited(who) ? unmask(patch.markdown, page.markdown) : patch.markdown;
     const flag = patch.private === undefined ? page.private : patch.private || undefined;
-    return save({ ...page, title, markdown, parentId, icon, position, private: flag, updatedAt: new Date().toISOString(), revision: revision + 1 });
+    const database = patch.database ?? page.database;
+    // The revision guards the title and document; a database saved on its own (a cell, a filter) leaves it, so an edit in flight still lands.
+    const only = Object.keys(patch).every((k) => k === "database" || k === "revision");
+    return save({ ...page, title, markdown, ...(database && { database }), parentId, icon, position, private: flag, updatedAt: new Date().toISOString(), revision: only ? revision : revision + 1 });
   },
 
   /** Removes the page and every page under it; returns all their ids. */
@@ -191,14 +198,105 @@ export const pages = {
   },
 };
 
+/** The bookmarks a library source brings, newest saved first; search goes through the app's index, so the caller supplies it. */
+export type FindBookmarks = (source: Extract<DbSource, { kind: "library" }>) => Promise<Bookmark[]>;
+export const findBookmarks = (search: (q: string) => Promise<string[]>): FindBookmarks => async (s) => {
+  const ids = s.q ? await search(s.q) : undefined;
+  return store.bookmarks({ ...libraryQuery(s.filters), ids, sort: "saved", limit: s.limit ?? 500 });
+};
+
+/** A database's rows as the app builds them: its sources' bookmarks (another database's as its view filters them), the ones added by hand, its own pages. */
+export async function databaseRows(id: string, who: Who, find: FindBookmarks, depth = 0): Promise<DbRow[]> {
+  const page = pages.get(id, who);
+  const db = page.database;
+  if (!db) throw invalid("Not a database");
+  const marks = readsBookmarks(who);
+  const lists = !marks
+    ? []
+    : await Promise.all(
+        db.sources.map(async (s) => {
+          if (s.kind === "library") return find(s);
+          if (depth >= 4) return [];
+          const other = (() => {
+            try {
+              return pages.get(s.database, who);
+            } catch {
+              return undefined;
+            }
+          })();
+          if (!other?.database) return [];
+          const view = other.database.views.find((v) => v.id === s.view) ?? other.database.views[0]!;
+          return filterRows(await databaseRows(other.id, who, find, depth + 1), view).flatMap((r) => (r.kind === "bookmark" ? [r.bookmark] : []));
+        }),
+      );
+  const removed = new Set(db.removed ?? []);
+  const seen = new Set<string>();
+  const sourced = lists.flat().filter((b) => !removed.has(b.id) && !seen.has(b.id) && seen.add(b.id));
+  const added = marks ? store.bookmarks({ ids: db.items.filter((i) => !seen.has(i)) }) : [];
+  const values = (key: string) => db.values[key] ?? {};
+  const kids = pages.list({}, who).filter((p) => p.parentId === id && p.kind !== "folder");
+  return [
+    ...sourced.map((b): DbRow => ({ key: rowKey("bookmark", b.id), kind: "bookmark", bookmark: b, values: values(rowKey("bookmark", b.id)) })),
+    ...added.map((b): DbRow => ({ key: rowKey("bookmark", b.id), kind: "bookmark", bookmark: b, values: values(rowKey("bookmark", b.id)), manual: true })),
+    ...kids.map((p): DbRow => ({ key: rowKey("page", p.id), kind: "page", page: p, values: values(rowKey("page", p.id)) })),
+  ];
+}
+
 const Title = z.string().max(500);
+const Key = z.string().min(1).max(200);
+const FilterValue = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("text"), query: z.string().max(1000), op: z.enum(["is", "is not", "contains", "does not contain", "starts with", "ends with", "is empty", "is not empty"]).optional() }),
+  z.strictObject({ kind: z.literal("options"), values: z.array(z.string().max(1000)).max(500), op: z.enum(["is", "is not"]).optional() }),
+  z.strictObject({ kind: z.literal("number"), min: z.number().optional(), max: z.number().optional() }),
+  z.strictObject({ kind: z.literal("date"), op: z.enum(["between", "from", "to"]).optional(), from: z.string().max(10).optional(), to: z.string().max(10).optional() }),
+]);
+const Color = z.enum(TAG_COLORS);
+const LibraryFilter = z.strictObject({
+  plugin: z.string().optional(), collection: z.string().optional(), tag: z.string().optional(), author: z.string().optional(), not: z.boolean().optional(),
+  authorHas: z.string().optional(), posted: z.string().optional(), saved: z.string().optional(), media: z.enum(["image", "video", "audio", "other"]).optional(),
+  status: z.enum(["inbox", "archive"]).optional(),
+});
+/** A whole database, as the app saves it after every change; keys are strict so a misspelt one fails instead of vanishing. */
+const DatabaseSchema = z.strictObject({
+  sources: z.array(z.discriminatedUnion("kind", [
+    z.strictObject({ id: Key, kind: z.literal("library"), filters: z.array(LibraryFilter).max(100), q: z.string().max(1000).optional(), limit: z.number().int().min(1).max(5000).optional() }),
+    z.strictObject({ id: Key, kind: z.literal("database"), database: Key, view: Key.optional() }),
+  ])).max(50),
+  items: z.array(z.string().min(1)).max(20000),
+  removed: z.array(z.string().min(1)).max(20000).optional(),
+  properties: z.array(z.strictObject({
+    id: Key, name: z.string().max(200), type: z.enum(["text", "number", "select", "multi", "date", "checkbox", "url"]),
+    options: z.array(z.strictObject({ value: z.string().min(1).max(200), color: Color.optional() })).max(500).optional(),
+  })).max(200),
+  values: z.record(z.string(), z.record(z.string(), z.union([z.string().max(100000), z.number(), z.boolean(), z.array(z.string().max(1000)).max(500), z.null()]))),
+  views: z.array(z.strictObject({
+    id: Key, name: z.string().max(200), layout: z.enum(["table", "board", "gallery", "list", "chart"]),
+    filters: z.array(z.strictObject({ id: Key, value: FilterValue })).max(100).optional(),
+    sort: z.array(z.strictObject({ id: Key, desc: z.boolean() })).max(20).optional(),
+    group: Key.optional(),
+    hiddenGroups: z.array(z.string().max(1000)).max(500).optional(),
+    collapsed: z.array(z.string().max(1000)).max(500).optional(),
+    hidden: z.array(Key).max(300).optional(),
+    order: z.array(Key).max(300).optional(),
+    widths: z.record(z.string(), z.number().min(0).max(5000)).optional(),
+    lines: z.record(z.string(), z.union([z.literal(1), z.literal(2), z.literal("wrap")])).optional(),
+    colors: z.array(z.strictObject({ id: Key, property: Key, value: FilterValue, color: Color })).max(50).optional(),
+    preview: z.enum(["content", "none"]).optional(),
+    size: z.enum(["small", "medium", "large"]).optional(),
+    chart: z.strictObject({
+      type: z.enum(["bar", "line", "donut"]), x: Key,
+      y: z.strictObject({ property: Key, agg: z.enum(["sum", "avg", "min", "max"]) }).optional(),
+    }).optional(),
+  })).min(1).max(50),
+});
 const Icon = z.string().max(32); // one emoji, ZWJ sequences included
 // Strict: an autosave with a misspelt key must fail, not report success for an edit that was dropped.
-const Create = z.strictObject({ parentId: z.string().min(1).optional(), kind: z.literal("folder").optional(), title: Title.optional(), icon: Icon.optional(), markdown: z.string().optional() });
+const Create = z.strictObject({ parentId: z.string().min(1).optional(), kind: z.enum(["folder", "database"]).optional(), title: Title.optional(), icon: Icon.optional(), markdown: z.string().optional(), database: DatabaseSchema.optional() });
 const Patch = z.strictObject({
   title: Title.optional(),
   icon: Icon.nullable().optional(),
   markdown: z.string().optional(),
+  database: DatabaseSchema.optional(),
   parentId: z.string().min(1).nullable().optional(),
   position: z.number().min(-1e9).max(1e9).optional(),
   private: z.boolean().optional(),
@@ -217,7 +315,7 @@ export function routes(app: Hono) {
 const SYNTAX =
   "Documents are markdown. Reference a bookmark inline with [[bookmark:<id>]], embed it as a card with ![[bookmark:<id>]] (or a compact one with ![[bookmark:<id>|compact]]) on its own line, mention a page inline with [[page:<id>]] (alone on its own line it shows as a page row), mention a creator inline with [[creator:<plugin>:<author>]] (the plugin and author of a bookmark); in an id or author, whitespace, ], | and % are percent-encoded. Ids come from list_bookmarks and list_pages.";
 
-export function tools(mcp: McpServer, who: Grant) {
+export function tools(mcp: McpServer, who: Grant, find?: FindBookmarks) {
   // A page comes back as the connection reads it; one it may write but not read, only with what its next edit needs.
   const shown = (page: Page) => seen(all(), who).find((p) => p.id === page.id) ?? { id: page.id, revision: page.revision };
   mcp.registerTool(
@@ -254,6 +352,35 @@ export function tools(mcp: McpServer, who: Grant) {
     },
     async ({ bookmarks }) => json(pages.graph(bookmarks, who)),
   );
+  if (find)
+    mcp.registerTool(
+      "query_database",
+      {
+        description:
+          'Read a database\'s rows (list_pages marks a database with kind "database"; read_page returns its properties, sources and views). Rows are bookmarks (from its sources or added by hand) and its own pages, each with every property\'s value by property name. With view (an id from read_page\'s database.views): only the rows that view\'s filters keep, in its sort. A row\'s own page is read and edited with read_page and update_page; the database\'s own property values are in database.values, changed with update_page({ id, database }).',
+        inputSchema: { id: z.string(), view: z.string().optional(), limit: z.number().int().min(1).max(1000).optional(), offset: z.number().int().min(0).optional() },
+      },
+      async ({ id, view, limit = 200, offset = 0 }) => {
+        const db = pages.get(id, who).database;
+        if (!db) throw invalid("Not a database");
+        const v = view ? db.views.find((x) => x.id === view) : undefined;
+        if (view && !v) throw invalid(`Unknown view: ${view}`);
+        const all = await databaseRows(id, who, find);
+        const rows = v ? sortRows(filterRows(all, v), v.sort) : all;
+        const cols = dbColumns(db);
+        return json({
+          total: rows.length,
+          rows: rows.slice(offset, offset + limit).map((r) => ({
+            kind: r.kind,
+            id: r.kind === "bookmark" ? r.bookmark.id : r.page.id,
+            values: Object.fromEntries(cols.flatMap((c) => {
+              const value = valueOf(r, c.id);
+              return value === undefined || value === null || (Array.isArray(value) && !value.length) ? [] : [[c.name, value]];
+            })),
+          })),
+        });
+      },
+    );
   mcp.registerTool(
     "delete_page",
     { description: "Delete a note page and every page under it. Returns the deleted ids.", inputSchema: { id: z.string() } },

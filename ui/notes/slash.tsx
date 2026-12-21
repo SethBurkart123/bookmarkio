@@ -6,6 +6,7 @@ import { DISPLAYS } from "./display.tsx";
 import { type MenuItem, menu } from "./menu.tsx";
 import { openPage } from "./pages.ts";
 import { pickBookmark } from "./references.tsx";
+import { databaseItems } from "./database/embed.tsx";
 import { pickFiles } from "./upload.tsx";
 
 const SUGGESTED = "Suggested";
@@ -90,10 +91,11 @@ export const slash = (pageId: () => string | undefined) =>
     name: "slash",
     char: "/",
     placeholder: "Type to search",
-    items: (query) => {
+    items: async (query) => {
       const id = pageId();
       const q = query.toLowerCase();
-      return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), FILE, ...BLOCKS]
+      const databases = await databaseItems(query, id, pageId);
+      return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), ...databases, FILE, ...BLOCKS]
         .filter(({ item, aliases }) => [item.label, ...aliases].some((s) => s.toLowerCase().includes(q)))
         .map(({ item }) => item);
     },

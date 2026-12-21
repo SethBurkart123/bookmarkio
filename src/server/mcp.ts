@@ -6,7 +6,7 @@ import { activeFiles, loadFile, loadPlugin, loadPlugins, pluginFile } from "../p
 import { accountName, allows, type Grant } from "../contracts";
 import { connections } from "../connections";
 import { fetchPost, resolveLink } from "../links";
-import { tools } from "../pages";
+import { findBookmarks, tools } from "../pages";
 import { paths } from "../paths";
 import { validateSelection } from "../search";
 import { store } from "../store";
@@ -72,6 +72,7 @@ const NEEDS: Record<string, (g: Grant) => boolean> = {
   refresh_bookmark: (g) => g.bookmarks.read && g.bookmarks.edit,
   list_pages: (g) => allows(g.notes.read),
   read_page: (g) => allows(g.notes.read),
+  query_database: (g) => allows(g.notes.read),
   page_graph: (g) => allows(g.notes.read),
   create_page: (g) => allows(g.notes.create),
   update_page: (g) => allows(g.notes.edit),
@@ -387,7 +388,7 @@ function server(deps: Deps, grant: Grant) {
     },
   );
 
-  tools(mcp, grant);
+  tools(mcp, grant, findBookmarks(async (q) => (await deps.index.search(q, 200)).map((h) => h.id)));
 
   return mcp;
 }

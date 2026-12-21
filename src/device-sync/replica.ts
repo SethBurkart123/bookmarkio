@@ -1,6 +1,6 @@
 import { textDocument, editText } from "../../sync-server/text";
 import type { Database } from "bun:sqlite";
-import type { Attachment, Bookmark, Page, TagStyle } from "../contracts";
+import type { Attachment, Bookmark, Database as PageDatabase, Page, TagStyle } from "../contracts";
 
 export type Entity = "bookmark" | "page" | "tag" | "collection" | "view";
 export type Change = { entity: Entity; id: string; field: string; value: unknown; stamp: string };
@@ -23,7 +23,7 @@ const bookmarkFields = [
   "pdf",
   "archived",
 ];
-const pageFields = ["parentId", "kind", "title", "icon", "markdown", "position", "createdAt", "updatedAt", "private"];
+const pageFields = ["parentId", "kind", "title", "icon", "markdown", "database", "position", "createdAt", "updatedAt", "private"];
 const pick = (doc: Fields, fields: string[]) => Object.fromEntries(fields.filter((k) => doc[k] != null).map((k) => [k, doc[k]]));
 const bookmarkIdentity = (row: string) => `'bookmark:' || json_array(${row}plugin,json_extract(${row}doc,'$.externalId'))`;
 const identity = ({ entity, id }: Key) => JSON.stringify([entity, id]);
@@ -168,6 +168,18 @@ export class Replica {
     });
   }
 
+  /** A database names bookmarks by id (added by hand, taken out, and as the keys of their values): each as the wire knows it, or as this device does. */
+  private databaseIds(db: PageDatabase, outbound: boolean): PageDatabase {
+    const one = (id: string) => (outbound ? this.wireId(id) : id.startsWith("bookmark:[") ? this.localId(id, true) : id);
+    const key = (k: string) => (k.startsWith("bookmark:") ? "bookmark:" + one(k.slice("bookmark:".length)) : k);
+    return {
+      ...db,
+      items: (db.items ?? []).map(one),
+      ...(db.removed && { removed: db.removed.map(one) }),
+      values: Object.fromEntries(Object.entries(db.values ?? {}).map(([k, v]) => [key(k), v])),
+    };
+  }
+
   private project(entity: Entity, id: string, tagStyles?: Record<string, TagStyle>): Fields {
     if (entity === "tag") {
       const styles = tagStyles ?? this.styles();
@@ -175,7 +187,13 @@ export class Replica {
     }
     const doc = this.document(entity === "page" ? "pages" : "bookmarks", id);
     if (!doc) return {};
-    if (entity === "page") return { $alive: true, ...pick(doc, pageFields), markdown: this.references(String(doc.markdown ?? ""), true) };
+    if (entity === "page")
+      return {
+        $alive: true,
+        ...pick(doc, pageFields),
+        markdown: this.references(String(doc.markdown ?? ""), true),
+        ...(doc.database ? { database: this.databaseIds(doc.database as PageDatabase, true) } : {}),
+      };
     const b = doc as unknown as Bookmark;
     const fields: Fields = {
       $alive: true,
@@ -366,9 +384,10 @@ export class Replica {
       )
         return false;
       const old = this.document("pages", id) as unknown as Page | undefined;
+      const database = f.database && typeof f.database === "object" ? { database: this.databaseIds(f.database as PageDatabase, false) } : {};
       this.db
         .query("INSERT OR REPLACE INTO pages VALUES (?,?)")
-        .run(id, JSON.stringify({ id, ...pick(f, pageFields), revision: (old?.revision ?? 0) + 1 }));
+        .run(id, JSON.stringify({ id, ...pick(f, pageFields), ...database, revision: (old?.revision ?? 0) + 1 }));
       return true;
     }
     if (!["sourceId", "accountId", "plugin", "externalId", "savedAt", "url", "text"].every((k) => typeof f[k] === "string")) return false;

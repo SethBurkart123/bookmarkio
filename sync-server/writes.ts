@@ -121,9 +121,11 @@ export function createWriter(db: Database, validate: (c: Change) => void, writeC
       if (data.revision !== undefined && data.revision !== existing.reduce((seq, r) => Math.max(seq, r.seq), 0))
         throw new WriteError(409, "The page changed. Reload it before applying your edit.");
       if (creating) {
-        if (data.kind !== undefined && data.kind !== "folder") throw new WriteError(400, "Invalid page kind");
+        if (data.kind !== undefined && data.kind !== "folder" && data.kind !== "database") throw new WriteError(400, "Invalid page kind");
         Object.assign(changes, { $alive: true, createdAt: now, title: "" });
         if (data.kind) changes.kind = data.kind;
+        if (data.kind === "database" && data.database === undefined)
+          data.database = { sources: [], items: [], properties: [], values: {}, views: [{ id: crypto.randomUUID(), name: "Table", layout: "table" }] };
       }
       if (creating || data.parentId !== undefined) {
         const parent = data.parentId == null ? null : string(data.parentId, "parent");
@@ -161,6 +163,14 @@ export function createWriter(db: Database, validate: (c: Change) => void, writeC
       if (creating || data.markdown !== undefined) {
         if ((changes.kind ?? fields.kind) === "folder" && data.markdown) throw new WriteError(400, "A folder has no document");
         setText(fields, changes, "markdown", creating ? data.markdown ?? "" : data.markdown, data.baseMarkdown, creating, data.revision !== undefined);
+      }
+      if (data.database !== undefined) {
+        if ((changes.kind ?? fields.kind) !== "database") throw new WriteError(400, "Only a database has a database");
+        const db = data.database as Record<string, unknown> | null;
+        if (!db || typeof db !== "object" || !["sources", "items", "properties", "views"].every((k) => Array.isArray(db[k])) || typeof db.values !== "object" || !(db.views as unknown[]).length)
+          throw new WriteError(400, "Invalid database");
+        if (JSON.stringify(db).length > 4_000_000) throw new WriteError(400, "Database too large");
+        changes.database = db;
       }
       if (Object.entries(changes).some(([k,v]) => fields[k] !== v)) changes.updatedAt = now;
     }

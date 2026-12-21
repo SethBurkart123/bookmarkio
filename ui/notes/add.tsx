@@ -1,11 +1,11 @@
-import { ChevronDownIcon, FileTextIcon, FolderIcon, LinkIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, FileTextIcon, FolderIcon, LinkIcon, PlusIcon, Table2Icon } from "lucide-react";
 import { createPage } from "./pages.ts";
 import { useAction, useCaps } from "../shortcuts.ts";
 import { DropdownContent, DropdownMenu, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
 import { Button } from "@/components/fluid/button";
 
-/** The sidebar's Add: a button that adds a link, and a menu beside it for a page or a folder. */
+/** The sidebar's Add: a button that adds a link, and a menu beside it for a page, a database or a folder. */
 export function AddMenu({ onLink }: { onLink(): void }) {
   const page = () => createPage();
   const folder = () => createPage(undefined, "folder");
@@ -26,7 +26,8 @@ export function AddMenu({ onLink }: { onLink(): void }) {
         <DropdownContent align="end" className="w-52">
           <MenuItem index={0} icon={LinkIcon} label="Link" shortcut={linkKeys} onSelect={onLink} />
           <MenuItem index={1} icon={FileTextIcon} label="Page" shortcut={pageKeys} onSelect={page} />
-          <MenuItem index={2} icon={FolderIcon} label="Folder" shortcut={folderKeys} onSelect={folder} />
+          <MenuItem index={2} icon={Table2Icon} label="Database" onSelect={() => createPage(undefined, "database")} />
+          <MenuItem index={3} icon={FolderIcon} label="Folder" shortcut={folderKeys} onSelect={folder} />
         </DropdownContent>
       </DropdownMenu>
     </div>

@@ -138,7 +138,7 @@ const fields: Record<string, Set<string>> = {
   ]),
   view: new Set(["name", "query"]),
   collection: new Set(["name"]),
-  page: new Set(["parentId", "kind", "title", "icon", "markdown", "position", "createdAt", "updatedAt", "private"]),
+  page: new Set(["parentId", "kind", "title", "icon", "markdown", "database", "position", "createdAt", "updatedAt", "private"]),
   tag: new Set(["color", "icon"]),
 };
 function validate(c: Change) {

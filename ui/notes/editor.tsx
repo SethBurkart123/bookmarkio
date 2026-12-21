@@ -18,6 +18,7 @@ import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "../lib/utils.ts";
 import { cleanHTML, pasteMarkdown } from "./clipboard.ts";
 import { references } from "./references.tsx";
+import { DatabaseEmbed } from "./database/embed.tsx";
 import { pasteAs } from "./paste.tsx";
 import { slash } from "./slash.tsx";
 import { uploads } from "./upload.tsx";
@@ -60,6 +61,7 @@ export function Editor(props: {
       ...raw,
       slash(() => (latest.current.compact ? undefined : latest.current.pageId)),
       ...references,
+      DatabaseEmbed,
       uploads,
       pasteAs,
       pasteMarkdown,

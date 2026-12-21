@@ -480,7 +480,7 @@ async function pageItems(query: string): Promise<MenuItem[]> {
   const open = new URLSearchParams(location.search).get("page");
   const pages = await api("GET /api/pages");
   return pages
-    .filter((p) => !p.kind && p.id !== open && words.every((w) => p.title.toLowerCase().includes(w)))
+    .filter((p) => p.kind !== "folder" && p.id !== open && words.every((w) => p.title.toLowerCase().includes(w)))
     .slice(0, 6)
     .map((p) => ({
       key: `page:${p.id}`,

@@ -1,4 +1,4 @@
-import { ChevronRightIcon, CircleCheckIcon, FileTextIcon, FolderIcon, FolderPlusIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { ChevronRightIcon, CircleCheckIcon, FileTextIcon, FolderIcon, FolderPlusIcon, PlusIcon, Table2Icon, Trash2Icon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
@@ -19,7 +19,7 @@ const long = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric"
 const date = (iso: string) => (new Date(iso).getFullYear() === thisYear ? short : long).format(new Date(iso));
 // Folders first, then as the tree orders siblings.
 const order = (a: PageSummary, b: PageSummary) =>
-  Number(!a.kind) - Number(!b.kind) || a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+  Number(a.kind !== "folder") - Number(b.kind !== "folder") || a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
 // The library's row marks: the sidebar's selected surface at half on hover, a ring on keyboard focus.
 const MARK = "cursor-pointer text-start outline-none hover:bg-sidebar-accent/50 focus-visible:ring-2 focus-visible:ring-ring data-picked:bg-sidebar-accent data-drop:ring-2 data-drop:ring-primary data-drop:ring-inset";
 /** A row, tile or table row of the list, by the element in it. */
@@ -30,7 +30,7 @@ const idOf = (el: EventTarget | null) => {
 
 function PageIcon({ p, className }: { p: PageSummary; className?: string }) {
   if (p.icon) return <span className={cn("shrink-0 leading-none", className)}>{p.icon}</span>;
-  const Glyph = p.kind ? FolderIcon : FileTextIcon;
+  const Glyph = p.kind === "folder" ? FolderIcon : p.kind === "database" ? Table2Icon : FileTextIcon;
   return <Glyph className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
 }
 
@@ -245,7 +245,7 @@ function Title({ p, count, className }: { p: PageSummary; count?: number; classN
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span className={cn("truncate", className)}>{pageTitle(p)}</span>
-      {p.kind && (
+      {p.kind === "folder" && (
         <span className="flex shrink-0 items-center gap-1 rounded-md bg-muted px-1.5 text-muted-foreground text-xs leading-5 tabular-nums">
           <FolderIcon className="size-3" />
           {count ?? 0}
@@ -255,7 +255,7 @@ function Title({ p, count, className }: { p: PageSummary; count?: number; classN
   );
 }
 
-const Updated = ({ p }: { p: PageSummary }) => !p.kind && <span className="ms-auto shrink-0 text-muted-foreground text-xs tabular-nums">{date(p.updatedAt)}</span>;
+const Updated = ({ p }: { p: PageSummary }) => p.kind !== "folder" && <span className="ms-auto shrink-0 text-muted-foreground text-xs tabular-nums">{date(p.updatedAt)}</span>;
 
 // shortcut: duplicates SIZES and the store in ui/grid.tsx, read through its localStorage key and event; fold when grid.tsx exports useSize.
 const TILES = [180, 240, 320, 420];
@@ -280,7 +280,7 @@ function Tiles({ items, kids, picked, onClick }: ListProps) {
           {/* Where a bookmark tile has its picture: the page's start, or what the folder holds. */}
           <div className="flex aspect-video w-full flex-col gap-2 overflow-hidden rounded-lg bg-muted/50 p-3 outline outline-border -outline-offset-1">
             <PageIcon p={p} className={p.icon ? "text-2xl" : "size-6"} />
-            {p.kind ? (
+            {p.kind === "folder" ? (
               // Fills the box, so the fade marks only a list cut by its bottom edge.
               <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-hidden text-muted-foreground text-xs leading-5 [mask-image:linear-gradient(#000_calc(100%-1rem),transparent)]">
                 {kids.get(p.id)?.slice(0, 5).map((c) => (
@@ -308,7 +308,7 @@ function Rows({ items, kids, picked, onClick }: ListProps) {
   return (
     <div className="mx-auto min-h-full max-w-170 min-[800px]:border-x">
       {items.map((p) => {
-        const excerpt = p.kind ? kids.get(p.id)?.map(pageTitle).join(", ") : p.excerpt;
+        const excerpt = p.kind === "folder" ? kids.get(p.id)?.map(pageTitle).join(", ") : p.excerpt;
         return (
           <button key={p.id} type="button" draggable data-page={p.id} data-picked={picked.includes(p.id) || undefined} className={cn(MARK, "flex w-full items-center gap-3 border-b p-4 focus-visible:ring-inset")} onClick={(e) => onClick(e, p.id)}>
             <PageIcon p={p} className={p.icon ? "w-5 text-center text-lg" : "size-5"} />

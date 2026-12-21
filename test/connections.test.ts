@@ -64,7 +64,7 @@ test("/mcp refuses a missing, unknown, rotated or revoked key; a key is shown on
 test("tools follow the grant; an edited grant applies to the next request", async () => {
   const { json } = await call("POST", "/api/connections", { name: "scoped", grant: grant({ bookmarks: { read: true }, notes: { read: true } }) });
   const ai = await connect(json.connection.grant, json.key);
-  expect(await ai.names()).toEqual(["list_bookmarks", "list_pages", "page_graph", "read_page"]);
+  expect(await ai.names()).toEqual(["list_bookmarks", "list_pages", "page_graph", "query_database", "read_page"]);
   expect((await ai.tool("browser_probe", { url: "https://example.org" })).error).toContain("not found");
   await call("PATCH", `/api/connections/${json.connection.id}`, { grant: grant({ bookmarks: { create: true } }) });
   expect(await ai.names()).toEqual(["add_bookmark"]);
@@ -129,7 +129,7 @@ test("scopes apart: read every page, create and edit only in an inbox, with hidd
   pages.update(secret.id, { private: true });
   const note = pages.create({ parentId: inbox.id, title: "Note", markdown: `See [[page:${secret.id}]], ![[page:${secret.id}|compact]] and [[page:${other.id}]]` });
   const ai = await connect(grant({ notes: { read: true, create: [inbox.id], edit: [inbox.id] } }));
-  expect(await ai.names()).toEqual(["create_page", "list_pages", "page_graph", "read_page", "update_page"]);
+  expect(await ai.names()).toEqual(["create_page", "list_pages", "page_graph", "query_database", "read_page", "update_page"]);
 
   const listed = (await ai.tool("list_pages")).map((p: any) => p.id);
   expect(listed).toEqual(expect.arrayContaining([research.id, inbox.id, other.id, note.id]));
@@ -178,7 +178,7 @@ test("a grant stored with one page list for every operation keeps it for each", 
   db.query("UPDATE connections SET doc = ? WHERE id = ?").run(JSON.stringify(old), connection.id);
   expect(connections.list().find((c) => c.id === connection.id)!.grant.notes).toEqual({ read: [shared.id], create: [shared.id], edit: false, delete: false });
   const ai = await connect(old.grant as Grant, key);
-  expect(await ai.names()).toEqual(["create_page", "list_pages", "page_graph", "read_page"]);
+  expect(await ai.names()).toEqual(["create_page", "list_pages", "page_graph", "query_database", "read_page"]);
   expect((await ai.tool("create_page", { title: "Top" })).error).toContain("Outside");
   await ai.close();
   connections.remove(connection.id);

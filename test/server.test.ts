@@ -410,7 +410,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["add_bookmark", "add_file", "browser_probe", "create_page", "delete_page", "inspect", "list_bookmarks", "list_pages", "manage_account", "manage_search", "page_graph", "read_page", "refresh_bookmark", "tag_bookmarks", "test_plugin", "update_page"],
+    ["add_bookmark", "add_file", "browser_probe", "create_page", "delete_page", "inspect", "list_bookmarks", "list_pages", "manage_account", "manage_search", "page_graph", "query_database", "read_page", "refresh_bookmark", "tag_bookmarks", "test_plugin", "update_page"],
   );
 
   expect(text(await client.callTool({ name: "test_plugin", arguments: { accountId: "feed" } }))).toEqual({ feeds: [], log: ["fake test"] });

@@ -1,0 +1,155 @@
+import { afterAll, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { keyed } from "./mcp";
+import type { Bookmark, Database, DbView, Page } from "../src/contracts";
+import { boardGroup, chartData, colorOf, columns, filterRows, groupRows, libraryQuery, matches, newDatabase, sortRows, valueOf, viewRows, type DbRow } from "../src/database";
+import { pages } from "../src/pages";
+import { serve, type Deps } from "../src/server";
+import { store } from "../src/store";
+
+const mark = (n: number, over: Partial<Bookmark> = {}): Bookmark => ({
+  id: `db-test:${n}`,
+  accountId: "db-test",
+  plugin: "web",
+  externalId: String(n),
+  url: `https://example.com/${n}`,
+  text: `Post ${n}`,
+  title: `Post ${n}`,
+  savedAt: `2026-0${n}-01T00:00:00Z`,
+  attachments: [],
+  collections: ["Added"],
+  tags: [],
+  meta: {},
+  ...over,
+});
+const row = (b: Bookmark, values: Record<string, unknown> = {}): DbRow => ({ key: `bookmark:${b.id}`, kind: "bookmark", bookmark: b, values });
+const pageRow = (id: string, title: string, values: Record<string, unknown> = {}): DbRow => ({
+  key: `page:${id}`,
+  kind: "page",
+  page: { id, title, createdAt: "2026-05-01T00:00:00Z", updatedAt: "2026-05-02T00:00:00Z", excerpt: "" },
+  values,
+});
+
+const STATUS = "status-prop";
+const SCORE = "score-prop";
+const db: Database = {
+  ...newDatabase(),
+  properties: [
+    { id: STATUS, name: "Status", type: "select", options: [{ value: "Doing" }, { value: "Done" }] },
+    { id: SCORE, name: "Score", type: "number" },
+  ],
+};
+const rows = [
+  row(mark(1, { tags: ["a", "b"] }), { [STATUS]: "Done", [SCORE]: 3 }),
+  row(mark(2, { tags: ["b"], title: "" , text: "Second post\nmore" }), { [STATUS]: "Doing", [SCORE]: 5 }),
+  row(mark(3), { [SCORE]: 1 }),
+  pageRow("p1", "A page", { [STATUS]: "Done" }),
+];
+
+test("a row's value: built-ins from the bookmark or page, the rest from the database", () => {
+  expect(valueOf(rows[0]!, "title")).toBe("Post 1");
+  expect(valueOf(rows[1]!, "title")).toBe("Second post"); // the text's first line when untitled
+  expect(valueOf(rows[0]!, "tags")).toEqual(["a", "b"]);
+  expect(valueOf(rows[3]!, "type")).toBe("page");
+  expect(valueOf(rows[3]!, "tags")).toBeUndefined();
+  expect(valueOf(rows[3]!, STATUS)).toBe("Done");
+  expect(columns(db).map((c) => c.id)).toContain(SCORE);
+});
+
+test("filters: options any or none, text ops, number and day ranges", () => {
+  expect(matches(["a", "b"], { kind: "options", values: ["b"] })).toBe(true);
+  expect(matches(["a"], { kind: "options", values: ["b"], op: "is not" })).toBe(true);
+  expect(matches(true, { kind: "options", values: ["true"] })).toBe(true);
+  expect(matches("Hello", { kind: "text", query: "ell" })).toBe(true);
+  expect(matches("", { kind: "text", query: "", op: "is empty" })).toBe(true);
+  expect(matches(4, { kind: "number", min: 2, max: 4 })).toBe(true);
+  expect(matches(undefined, { kind: "number", min: 2 })).toBe(false);
+  expect(matches("2026-03-01T00:00:00Z", { kind: "date", op: "from", from: "2026-02-15" })).toBe(true);
+  const kept = filterRows(rows, { filters: [{ id: STATUS, value: { kind: "options", values: ["Done"] } }] });
+  expect(kept.map((r) => r.key)).toEqual(["bookmark:db-test:1", "page:p1"]);
+  expect(filterRows(rows, {}, "second").length).toBe(1);
+});
+
+test("sorting puts empty values last both ways; grouping follows options, then the rest, then none", () => {
+  expect(sortRows(rows, [{ id: SCORE, desc: true }]).map((r) => valueOf(r, SCORE))).toEqual([5, 3, 1, undefined]);
+  expect(sortRows(rows, [{ id: SCORE, desc: false }]).map((r) => valueOf(r, SCORE))).toEqual([1, 3, 5, undefined]);
+  const status = columns(db).find((c) => c.id === STATUS)!;
+  expect(groupRows(rows, status).map((g) => [g.key, g.rows.length])).toEqual([["Doing", 1], ["Done", 2], ["", 1]]);
+  expect(groupRows(rows, status, ["Done"]).map((g) => g.key)).toEqual(["Doing", ""]);
+  // A row with two tags is in both groups.
+  const tags = columns(db).find((c) => c.id === "tags")!;
+  expect(groupRows(rows, tags).map((g) => [g.key, g.rows.length])).toEqual([["a", 1], ["b", 2], ["", 2]]);
+  expect(boardGroup(db, { id: "v", name: "B", layout: "board" })).toBe(STATUS);
+});
+
+test("colours and charts", () => {
+  const rules = [{ id: "r", property: STATUS, value: { kind: "options" as const, values: ["Done"] }, color: "green" as const }];
+  expect(colorOf(rows[0]!, rules)).toBe("green");
+  expect(colorOf(rows[2]!, rules)).toBeUndefined();
+  const status = columns(db).find((c) => c.id === STATUS)!;
+  expect(chartData(rows, status)).toEqual([{ key: "Doing", value: 1 }, { key: "Done", value: 2 }, { key: "", value: 1 }]);
+  expect(chartData(rows, status, { property: SCORE, agg: "sum" })).toEqual([{ key: "Doing", value: 5 }, { key: "Done", value: 3 }, { key: "", value: 1 }]);
+  const view: DbView = { id: "v", name: "V", layout: "table", filters: [{ id: SCORE, value: { kind: "number", min: 2 } }], sort: [{ id: SCORE, desc: false }] };
+  expect(viewRows(rows, view).map((r) => valueOf(r, SCORE))).toEqual([3, 5]);
+});
+
+test("a library source's filters read as the server's query", () => {
+  expect(libraryQuery([{ plugin: "x", collection: "Likes" }, { tag: "a" }, { tag: "b", not: true }, { posted: "2026-01-01.." }])).toEqual({
+    scope: ["x/Likes"], notScope: undefined, tag: ["a"], notTag: ["b"], author: undefined, authorHas: undefined, posted: "2026-01-01..", saved: undefined, media: undefined, status: undefined,
+  });
+});
+
+const server = serve({ index: { search: async () => [] } } as unknown as Deps, 0);
+afterAll(() => server.stop());
+const call = async (method: string, path: string, body?: unknown) => {
+  const res = await fetch(server.url + path, { method, body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+  return { status: res.status, json: await res.json() };
+};
+
+test("a database is a page: made with a table view, its database saved whole, refused on other pages", async () => {
+  const made: Page = (await call("POST", "/api/pages", { kind: "database", title: "Reading" })).json;
+  expect(made.kind).toBe("database");
+  expect(made.database!.views).toHaveLength(1);
+  expect((await call("GET", "/api/pages")).json.find((p: Page) => p.id === made.id)).not.toHaveProperty("database");
+  const next = { ...made.database!, properties: [{ id: "s", name: "Status", type: "select", options: [{ value: "Done", color: "green" }] }], values: { "page:x": { s: "Done" } } };
+  const saved: Page = (await call("PATCH", `/api/pages/${made.id}`, { database: next })).json;
+  expect(saved.database!.properties[0]!.name).toBe("Status");
+  expect(saved.revision).toBe(made.revision); // a database edit alone leaves the document's revision, so a title save in flight lands
+  expect((await call("PATCH", `/api/pages/${made.id}`, { database: { ...next, views: [] } })).status).toBe(400);
+  expect((await call("PATCH", `/api/pages/${made.id}`, { database: { ...next, bogus: 1 } })).status).toBe(400);
+  const plain: Page = (await call("POST", "/api/pages", { title: "Plain" })).json;
+  expect((await call("PATCH", `/api/pages/${plain.id}`, { database: next })).status).toBe(400);
+  // A database shown in a page is a reference to it, so it links back.
+  await call("PATCH", `/api/pages/${plain.id}`, { markdown: `![[page:${made.id}|${made.database!.views[0]!.id}]]` });
+  expect((await call("GET", `/api/pages?page=${made.id}`)).json.map((p: Page) => p.id)).toEqual([plain.id]);
+  pages.delete(made.id);
+  pages.delete(plain.id);
+});
+
+test("query_database reads rows from sources, added bookmarks and child pages, as a view filters them", async () => {
+  const [a, b, c] = [mark(4, { tags: ["db-test-keep"] }), mark(5, { tags: ["db-test-keep"] }), mark(6)];
+  for (const m of [a, b, c]) store.saveBookmark(m, { account: m.accountId, plugin: m.plugin, collection: "Added" });
+  const view: DbView = { id: "only-done", name: "Done", layout: "table", filters: [{ id: "s", value: { kind: "options", values: ["Done"] } }] };
+  const made = pages.create({ kind: "database", title: "Q", database: { ...newDatabase(), views: [newDatabase().views[0]!, view] } });
+  const child = pages.create({ parentId: made.id, title: "Child page" });
+  pages.update(made.id, {
+    database: {
+      ...made.database!,
+      sources: [{ id: "src", kind: "library", filters: [{ tag: "db-test-keep" }] }],
+      items: [c.id],
+      removed: [b.id],
+      properties: [{ id: "s", name: "Status", type: "select" }],
+      values: { [`bookmark:${a.id}`]: { s: "Done" }, [`page:${child.id}`]: { s: "Done" } },
+    },
+  });
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(keyed(server.url));
+  const tool = async (args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name: "query_database", arguments: args })) as any).content[0].text);
+  const everything = await tool({ id: made.id });
+  expect(everything.rows.map((r: { id: string }) => r.id)).toEqual([a.id, c.id, child.id]); // b was taken out
+  const done = await tool({ id: made.id, view: "only-done" });
+  expect(done.rows.map((r: { id: string; values: Record<string, unknown> }) => [r.id, r.values.Status])).toEqual([[a.id, "Done"], [child.id, "Done"]]);
+  await client.close();
+  pages.delete(made.id);
+  for (const m of [a, b, c]) store.deleteBookmark(m);
+});

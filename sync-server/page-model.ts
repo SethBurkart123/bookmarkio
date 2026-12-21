@@ -40,8 +40,9 @@ export const decode = (token: string) => {
     return "";
   }
 };
-/** References in all their forms: [[kind:id]], ![[kind:id]], ![[kind:id|compact]], ![[kind:id|<width>]], and creator mentions [[creator:plugin:author]]. */
-export const REF = /(!?)\[\[(page|bookmark|creator):([^\]|]+)(?:\|(?:compact|\d+))?\]\]/g;
+/** References in all their forms: [[kind:id]], ![[kind:id]], ![[kind:id|compact]], ![[kind:id|<width>]], a database shown in a page
+ * as ![[page:id]] or ![[page:id|<view id>]], and creator mentions [[creator:plugin:author]]. */
+export const REF = /(!?)\[\[(page|bookmark|creator):([^\]|]+)(?:\|[^\]|]+)?\]\]/g;
 /** The distinct references in a document, each as "kind:encoded id". */
 export const refs = (markdown: string) => new Set(Array.from(markdown.matchAll(REF), (m) => `${m[2]}:${m[3]}`));
 /** The start of a document's plain text as the editor shows it: inline references read as their names, block ones and code fence lines dropped, markdown markers stripped, whitespace collapsed. */
@@ -92,7 +93,7 @@ export function filterPages(list: Page[], q: { q?: string; bookmark?: string; pa
 }
 
 export function pageGraph(list: Page[], bookmarks?: (ids: string[]) => { id: string; title: string; plugin: string }[]): PageGraph {
-  const docs = list.filter((p) => !p.kind);
+  const docs = list.filter((p) => p.kind !== "folder");
   const byRef = new Map(docs.map((p) => [`page:${encode(p.id)}`, p.id]));
   const graph: PageGraph = { nodes: docs.map(({ id, title, icon }) => ({ kind: "page", id, title, icon })), edges: [] };
   const marks: { from: string; to: string }[] = [];

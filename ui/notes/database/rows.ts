@@ -1,0 +1,115 @@
+import { useEffect, useMemo, useState } from "react";
+import { rowKey, type Database, type DbSource, type PageSummary, type RenderedBookmark } from "../../../src/contracts.ts";
+import { filterRows, type DbRow } from "../../../src/database.ts";
+import { api } from "../../api.ts";
+import { combine } from "../../filters.tsx";
+import { bookmark } from "../references.tsx";
+import { usePages } from "../pages.ts";
+import { loadDatabasePage } from "./store.ts";
+
+const LIMIT = 500; // a library source's rows when it sets none
+const PAGE = 200; // the most the server sends in one answer
+const DEPTH = 4; // databases fed by databases, at most this deep (a loop stops here too)
+
+/** What one source brings: the library's matches (cached by query, dropped when a bookmark changes), or another database's rows. */
+const cache = new Map<string, Promise<RenderedBookmark[]>>();
+addEventListener("bookmarkest:bookmark", () => cache.clear());
+
+function library(s: Extract<DbSource, { kind: "library" }>) {
+  const params = { ...combine(s.filters), q: s.q, sort: "saved" as const };
+  const limit = s.limit ?? LIMIT;
+  const key = JSON.stringify([params, limit]);
+  let found = cache.get(key);
+  if (!found) {
+    // The server sends at most PAGE at a time.
+    const read = async (offset: number): Promise<RenderedBookmark[]> => {
+      const size = Math.min(PAGE, limit - offset);
+      const got = await api("GET /api/bookmarks", { query: { ...params, offset, limit: size } });
+      return got.length < size || offset + size >= limit || s.q ? got : [...got, ...(await read(offset + size))];
+    };
+    found = read(0).catch((e) => {
+      cache.delete(key);
+      throw e;
+    });
+    cache.set(key, found);
+  }
+  return found;
+}
+
+/** The bookmarks a database's sources bring, each once, in source order, without the ones taken out. */
+async function sourced(db: Database, pages: PageSummary[], depth: number): Promise<{ bookmarks: RenderedBookmark[]; failed: boolean }> {
+  let failed = false;
+  const lists = await Promise.all(
+    db.sources.map(async (s): Promise<RenderedBookmark[]> => {
+      try {
+        if (s.kind === "library") return await library(s);
+        if (depth >= DEPTH) return [];
+        const other = await loadDatabasePage(s.database);
+        if (!other?.database) return [];
+        const rows = await rowsOf(other.database, other.id, pages, depth + 1);
+        const view = other.database.views.find((v) => v.id === s.view) ?? other.database.views[0];
+        return filterRows(rows.rows, view ?? {}).flatMap((r) => (r.kind === "bookmark" ? [r.bookmark as RenderedBookmark] : []));
+      } catch {
+        failed = true;
+        return [];
+      }
+    }),
+  );
+  const removed = new Set(db.removed ?? []);
+  const seen = new Set<string>();
+  const bookmarks = lists.flat().filter((b) => !removed.has(b.id) && !seen.has(b.id) && seen.add(b.id));
+  return { bookmarks, failed };
+}
+
+/** Every row of a database: its sources' bookmarks, then the ones added by hand, then its own pages. */
+export async function rowsOf(db: Database, id: string, pages: PageSummary[], depth = 0): Promise<{ rows: DbRow[]; failed: boolean }> {
+  const [{ bookmarks, failed }, added] = await Promise.all([
+    sourced(db, pages, depth),
+    Promise.all(db.items.map((b) => bookmark(b).then((r) => (r && r !== "failed" ? r : undefined)))),
+  ]);
+  const fromSources = new Set(bookmarks.map((b) => b.id));
+  const values = (key: string) => db.values[key] ?? {};
+  const rows: DbRow[] = [
+    ...bookmarks.map((b): DbRow => ({ key: rowKey("bookmark", b.id), kind: "bookmark", bookmark: b, values: values(rowKey("bookmark", b.id)) })),
+    ...added.flatMap((b): DbRow[] =>
+      b && !fromSources.has(b.id) ? [{ key: rowKey("bookmark", b.id), kind: "bookmark", bookmark: b, values: values(rowKey("bookmark", b.id)), manual: true }] : [],
+    ),
+    ...pages
+      .filter((p) => p.parentId === id && p.kind !== "folder")
+      .toSorted((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt))
+      .map((p): DbRow => ({ key: rowKey("page", p.id), kind: "page", page: p, values: values(rowKey("page", p.id)) })),
+  ];
+  return { rows, failed };
+}
+
+/** The database's rows, loaded again when its sources, hand-added bookmarks or pages change, or a bookmark changes anywhere. */
+export function useRows(id: string, db: Database | undefined) {
+  const pages = usePages();
+  const [state, setState] = useState<{ rows: DbRow[]; failed: boolean; at: string }>();
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const changed = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setVersion((v) => v + 1), 300); // a sync files many bookmarks at once
+    };
+    addEventListener("bookmarkest:bookmark", changed);
+    return () => {
+      clearTimeout(timer);
+      removeEventListener("bookmarkest:bookmark", changed);
+    };
+  }, []);
+  // The parts of the database the rows come from; a value, a view or a property changing only re-reads below.
+  const shape = db && JSON.stringify([db.sources, db.items, db.removed]);
+  const kids = pages?.filter((p) => p.parentId === id).map((p) => `${p.id}:${p.updatedAt}:${p.position}`).join();
+  useEffect(() => {
+    if (!db || !pages) return;
+    let live = true;
+    const at = `${shape}|${version}`;
+    void rowsOf(db, id, pages).then((r) => live && setState({ ...r, at }));
+    return () => void (live = false);
+  }, [shape, kids, version, !!pages]);
+  // Values are read off the database as it is now, so an edit shows without loading anything.
+  const rows = useMemo(() => state?.rows.map((r) => ({ ...r, values: db?.values[r.key] ?? {} }) as DbRow), [state, db?.values]);
+  return { rows, failed: state?.failed ?? false, loading: !state };
+}
