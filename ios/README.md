@@ -114,7 +114,7 @@ decides who may join (open, invite code, or closed).
 - 🔶 Live editing with others' carets in their colours: the app relays the page's socket; the caret UI arrives with
   the desktop editor's collaboration support, which the web views pick up as they are
 - ⬜ Graph view
-- ⬜ Opening a page someone shared with you in the editor (needs the shared editor to load `<owner>/<page>`)
+- 🔶 Opening a page someone shared with you in the editor: the desktop editor opens `<owner>/<page>` and the app relays its socket path as it is (pull request 9)
 
 **Databases (pull request 5) and table blocks (pull request 6)**
 
