@@ -61,11 +61,11 @@ await page({ title: "Reading list", icon: "📚", markdown: "1. Local-first soft
 await page({ title: "", markdown: "An untitled page with only a body." });
 await page({ title: "Trip to Kyoto 🇯🇵", icon: "✈️", markdown: "| Day | Plan |\n| --- | --- |\n| 1 | Fushimi Inari |\n| 2 | Arashiyama |\n" });
 // A database of a few posts with a status and a rating, and a page that shows it inside its text.
-const values = Object.fromEntries(["item-1", "item-2", "item-3", "item-4"].map((item, i) => [`bookmark:web-acct:${item}`, { status: ["To read", "Reading", "Done", "Done"][i], rating: i + 2 }]));
+const values = Object.fromEntries(["item-1", "item-2", "item-3", "item-4"].map((item, i) => [`bookmark:web-acct:${item}`, { stage: ["To read", "Reading", "Done", "Done"][i], rating: i + 2 }]));
 const tracker = await page({ kind: "database", title: "Reading tracker", icon: "🗂️", database: {
   sources: [], items: ["web-acct:item-1", "web-acct:item-2", "web-acct:item-3", "web-acct:item-4"], values,
-  properties: [{ id: "status", name: "Status", type: "select", options: [{ value: "To read" }, { value: "Reading" }, { value: "Done" }] }, { id: "rating", name: "Rating", type: "number" }],
-  views: [{ id: "table", name: "Table", layout: "table" }, { id: "board", name: "Board", layout: "board", group: "status" }],
+  properties: [{ id: "stage", name: "Status", type: "select", options: [{ value: "To read" }, { value: "Reading" }, { value: "Done" }] }, { id: "rating", name: "Rating", type: "number" }],
+  views: [{ id: "table", name: "Table", layout: "table" }, { id: "board", name: "Board", layout: "board", group: "stage" }],
 } });
 // A page inside the database is one of its rows, with the database's properties above its text.
 await page({ parentId: tracker.id, title: "Notes on the CRDT paper", icon: "📝", markdown: "Merge rules matter more than the data type.\n" });
