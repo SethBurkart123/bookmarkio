@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/fluid/input";
 import { toastManager } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
+import { Connect, HostedHere, People, PersonAvatar, Profile, SignedInDevices } from "./sync.tsx";
 
 const fail = (e: Error) => void toastManager.add({ type: "error", title: e.message });
 
@@ -33,16 +34,21 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
     catch (error) { fail(error as Error); }
     await load();
   };
-  const { remote } = sync;
+  const { remote, user } = sync;
   const syncing = sync.status === "syncing";
   return (
     <Pane
       icon={<MonitorSmartphoneIcon />}
+      avatar={user && <PersonAvatar name={user.name} color={user.color} size="lg" />}
       title="Devices"
       meta={
-        <span className="grid w-full text-muted-foreground text-sm *:truncate">
-          <span>{sync.email} on {sync.remote && new URL(sync.remote).host}</span>
-          {sync.status !== "error" && <span>{sync.lastSync ? `Synced ${ago(new Date(sync.lastSync).toISOString())}` : "Not synced yet"}</span>}
+        <span className="grid w-full text-muted-foreground text-sm leading-5 *:truncate">
+          <span>{sync.email}</span>
+          <span>
+            {sync.server?.name ?? (sync.remote && new URL(sync.remote).host)}
+            {sync.status !== "error" && ` · ${sync.lastSync ? `synced ${ago(new Date(sync.lastSync).toISOString())}` : "not synced yet"}`}
+            {sync.server && !sync.server.live && " · no live editing"}
+          </span>
         </span>
       }
       actions={
@@ -62,6 +68,10 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
         </Alert>
       )}
       {sync.progress && <SyncProgress progress={sync.progress} className="rounded-xl border px-4 py-3" />}
+      {user && <Profile user={user} onChange={load} />}
+      {!runtime.hosted && <HostedHere onStopped={load} />}
+      {user?.role === "admin" && <People sync={sync} me={user} />}
+      {sync.server?.live && <SignedInDevices key={`devices ${remote} ${sync.email}`} />}
       {remote && (
         <Section title="Web">
           <SettingRow icon={<GlobeIcon />} label="Web and mobile app">
@@ -270,41 +280,9 @@ function PasswordForm({ title, description, action, fresh, destructive, onSubmit
 }
 
 function SignIn({ onDone }: { onDone(): void }) {
-  const [busy, setBusy] = useState<"in" | "up" | "reset">();
-  const submit = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const register = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "up";
-    const form = new FormData(e.currentTarget);
-    const field = (name: string) => String(form.get(name)).trim();
-    setBusy(register ? "up" : "in");
-    api("POST /api/device-sync/connect", { body: { remote: field("remote"), email: field("email"), password: String(form.get("password")), register } })
-      .then(onDone, fail)
-      .finally(() => setBusy(undefined));
-  };
-  // Only server and email are needed, so this skips the password field's validation.
-  const forgot = (e: MouseEvent<HTMLButtonElement>) => {
-    const form = e.currentTarget.form!;
-    const remote = form.elements.namedItem("remote") as HTMLInputElement;
-    const email = form.elements.namedItem("email") as HTMLInputElement;
-    if (!remote.reportValidity() || !email.reportValidity()) return;
-    setBusy("reset");
-    api("POST /api/device-sync/password-reset", { body: { remote: remote.value.trim(), email: email.value.trim() } })
-      .then(() => toastManager.add({ type: "success", title: "Check your email", description: "If that account exists, a reset link is on its way." }), fail)
-      .finally(() => setBusy(undefined));
-  };
   return (
-    <Pane icon={<MonitorSmartphoneIcon />} title="Devices">
-      <form className="grid gap-3" onSubmit={submit}>
-        <p className="text-sm text-muted-foreground">Signing in merges this library with the one on your sync server.</p>
-        <Input name="remote" type="url" required aria-label="Server" placeholder="https://sync.example.com" autoFocus />
-        <Input name="email" type="email" required aria-label="Email" placeholder="Email" autoComplete="username" />
-        <Input name="password" type="password" required aria-label="Password" placeholder="Password" autoComplete="current-password" />
-        <div className="flex justify-end gap-2">
-          <Button type="button" size="compact" variant="ghost" className="me-auto" loading={busy === "reset"} disabled={!!busy} onClick={forgot}>Forgot password?</Button>
-          <Button type="submit" value="up" size="compact" variant="ghost" loading={busy === "up"} disabled={!!busy}>Create account</Button>
-          <Button type="submit" value="in" size="compact" loading={busy === "in"} disabled={!!busy}>Sign in</Button>
-        </div>
-      </form>
+    <Pane icon={<MonitorSmartphoneIcon />} title="Devices" meta={<span className="text-muted-foreground text-sm">Not syncing</span>}>
+      <Connect onDone={onDone} hosting={!runtime.hosted} />
       {!runtime.hosted && <Browsers />}
     </Pane>
   );

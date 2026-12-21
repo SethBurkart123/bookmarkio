@@ -120,6 +120,12 @@ test("desktop and web libraries sync edits and open archived content after its o
         (s) => s === "searchable",
       ),
     ).toBe("searchable");
+    // A database names bookmarks by id; they travel as the wire's ids and arrive as the other device's.
+    const database = {
+      sources: [], items: [article.id], properties: [{ id: "s", name: "Status", type: "select" }],
+      values: { ["bookmark:" + article.id]: { s: "Read" } }, views: [{ id: "t", name: "Table", layout: "table" }],
+    };
+    const table = await json(first + "/api/pages", { kind: "database", title: "Reading", database });
     const login = {
       remote,
       email: "reader@example.test",
@@ -146,6 +152,13 @@ test("desktop and web libraries sync edits and open archived content after its o
         ),
       ).toContain(id);
     }
+    const synced = await until(
+      async () => (await fetch(second + "/api/pages/" + table.id)).json(),
+      (p) => !!p.database,
+    );
+    expect(synced.kind).toBe("database");
+    expect(synced.database.items).toEqual([article.id]);
+    expect(synced.database.values).toEqual({ ["bookmark:" + article.id]: { s: "Read" } });
     expect((await detail(second, video.id)).attachments).toEqual([{ type: "image", url: "https://example.org/lecture.jpg" }]);
     const saved = await detail(second, article.id);
     expect(saved.article).toEqual(article.article);

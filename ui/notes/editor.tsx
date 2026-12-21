@@ -1,29 +1,36 @@
 import { openClip } from "../clip-time";
-import { HardBreak } from "@tiptap/extension-hard-break";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
-import { Table, TableCell, TableHeader, TableRow, TableView, renderTableToMarkdown } from "@tiptap/extension-table";
-import { Placeholder } from "@tiptap/extensions";
+import Collaboration from "@tiptap/extension-collaboration";
+import CollaborationCaret from "@tiptap/extension-collaboration-caret";
+import { Placeholder, UndoRedo } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
 import { TextSelection } from "@tiptap/pm/state";
-import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import type { Node as Block } from "@tiptap/pm/model";
-import { Extension, Node, type Editor as Tiptap } from "@tiptap/core";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import type { Editor as Tiptap } from "@tiptap/core";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
-import { StarterKit } from "@tiptap/starter-kit";
 import { Bold, Code, Italic, Link, Strikethrough } from "lucide-react";
 import { Marked, type marked } from "marked";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { schemaExtensions } from "../../src/collab/schema.ts";
+import { caret, selection, type Live } from "./live.ts";
 import { Tooltip } from "@/components/fluid/tooltip";
 import { cn } from "../lib/utils.ts";
 import { cleanHTML, pasteMarkdown } from "./clipboard.ts";
-import { references } from "./references.tsx";
+import { referenceTools } from "./references.tsx";
 import { pasteAs } from "./paste.tsx";
 import { slash } from "./slash.tsx";
+import { cellClicks } from "./tables.ts";
+import { pageViews } from "./views.ts";
 import { uploads } from "./upload.tsx";
 
-/** value is read on mount and again whenever docKey changes (another page/bookmark, or a newer copy from the server). onChange gets the whole document as markdown after every edit. pageId enables "/page". compact: the bookmark note (small type, no page blocks). */
+/**
+ * value is read on mount and again whenever docKey changes (another page/bookmark, or a newer copy from the server).
+ * onChange gets the whole document as markdown after every edit. pageId enables "/page". compact: the bookmark note
+ * (small type, no page blocks). live: the page's shared document, which the editor reads and writes instead of value
+ * (onChange still reports what it holds); mount a new Editor for another live document.
+ */
 export function Editor(props: {
+  live?: Live;
   value: string;
   docKey: string;
   onChange(markdown: string): void;
@@ -32,6 +39,8 @@ export function Editor(props: {
   placeholder?: string;
   className?: string;
   autoFocus?: boolean;
+  /** False shows the page without letting it change (someone else's page shared view-only). */
+  editable?: boolean;
 }) {
   // The editor is created once; this ref lets it read the latest props.
   const latest = useRef(props);
@@ -41,25 +50,23 @@ export function Editor(props: {
     injectCSS: false,
     immediatelyRender: true,
     autofocus: props.autoFocus ? "end" : false,
+    editable: props.editable !== false,
     extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3] },
-        link: { openOnClick: false, autolink: true, linkOnPaste: true },
-        hardBreak: false,
-        codeBlock: { HTMLAttributes: { spellcheck: "false" } },
-      }),
-      // Plain notes break lines with a single newline: write breaks back that way, not as "  \n".
-      // A heading is one line in markdown: a break inside one is written as a space.
-      HardBreak.extend({ renderMarkdown: (_node, _helpers, ctx) => (ctx.parentType === "heading" ? " " : "\n") }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      ...tables,
+      // The schema the servers read too (src/collab/schema.ts), with this editor's views; what follows adds menus and behaviour.
+      ...schemaExtensions(pageViews),
+      // A live page's history is Yjs's (each person undoes their own edits); a bookmark note keeps ProseMirror's.
+      ...(props.live
+        ? [
+            Collaboration.configure({ document: props.live.doc, field: "default" }),
+            CollaborationCaret.configure({ provider: props.live.provider, user: props.live.me, render: caret, selectionRender: selection }),
+          ]
+        : [UndoRedo]),
+      cellClicks,
       Placeholder.configure({ placeholder: () => latest.current.placeholder ?? "Write, or press / for commands" }),
       // Its own Marked, as the extension registers tokenizers on it; typed as the global, but an instance has all it uses.
       Markdown.configure({ marked: new Marked({ breaks: true }) as unknown as typeof marked }),
-      ...raw,
       slash(() => (latest.current.compact ? undefined : latest.current.pageId)),
-      ...references,
+      ...referenceTools,
       uploads,
       pasteAs,
       pasteMarkdown,
@@ -79,10 +86,23 @@ export function Editor(props: {
       },
       transformPastedHTML: (html) => cleanHTML(html).innerHTML,
     },
-    onUpdate: ({ editor }) => latest.current.onChange(editor.getMarkdown()),
+    onUpdate: ({ editor, transaction }) => {
+      latest.current.onChange(editor.getMarkdown());
+      // Others see "typing" beside this person's avatar for a moment after each keystroke.
+      if (latest.current.live && !transaction.getMeta("y-sync$")) latest.current.live.typing();
+    },
   });
 
+  useEffect(() => {
+    if (props.live) editor.commands.updateUser(props.live.me);
+  }, [editor, props.live?.me.name, props.live?.me.color]);
+
+  useEffect(() => {
+    editor.setEditable(props.editable !== false, false);
+  }, [editor, props.editable]);
+
   useLayoutEffect(() => {
+    if (props.live) return; // the shared document is the content
     // Loading a document is not an edit: no onChange, nothing to undo back to. The caret stays where it was (a newer copy of the same page).
     const { from, to } = editor.state.selection;
     editor
@@ -124,84 +144,6 @@ export function focusEnd(root: Element | null) {
 }
 
 const CODE = { spellcheck: "false", autocorrect: "off", autocapitalize: "off", autocomplete: "off" };
-
-/** Markdown the schema has no node for (an HTML block, a link definition) is kept as its source, so an edit elsewhere never deletes it. */
-const RawBlock = Node.create({
-  name: "rawMarkdown",
-  group: "block",
-  atom: true,
-  addAttributes: () => ({ raw: { default: "", rendered: false } }),
-  parseHTML: () => [{ tag: "pre[data-raw]", priority: 60, getAttrs: (el) => ({ raw: el.textContent }) }],
-  renderHTML: ({ node }) => ["pre", { "data-raw": "" }, node.attrs.raw],
-  markdownTokenName: "html",
-  parseMarkdown: (token) => ({ type: "rawMarkdown", attrs: { raw: (token.raw ?? "").replace(/\n+$/, "") } }),
-  renderMarkdown: (node) => node.attrs?.raw ?? "",
-});
-
-/** An image keeps its exact markdown; an http(s) one is shown. */
-const Image = Node.create({
-  name: "markdownImage",
-  group: "inline",
-  inline: true,
-  atom: true,
-  addAttributes: () => ({
-    raw: { default: "", parseHTML: (el) => el.dataset.raw, renderHTML: ({ raw }) => ({ "data-raw": raw }) },
-    src: { default: "", rendered: false },
-    alt: { default: "", rendered: false },
-  }),
-  parseHTML: () => [{ tag: "[data-raw]:not(pre)" }],
-  renderHTML: ({ node, HTMLAttributes }) =>
-    /^https?:\/\//i.test(node.attrs.src) ? ["img", { ...HTMLAttributes, src: node.attrs.src, alt: node.attrs.alt }] : ["code", HTMLAttributes, node.attrs.raw],
-  markdownTokenName: "image",
-  parseMarkdown: (token) => ({ type: "markdownImage", attrs: { raw: token.raw, src: token.href, alt: token.text } }),
-  renderMarkdown: (node) => node.attrs?.raw ?? "",
-});
-
-const raw = [
-  RawBlock,
-  Image,
-  // The other block token nothing parses takes the same fallback.
-  Extension.create({ name: "raw-def", markdownTokenName: "def", parseMarkdown: RawBlock.config.parseMarkdown }),
-];
-
-const PLUS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M12 5v14"/></svg>`;
-
-/** A table with a slim "+" bar on its right edge (adds a column) and its bottom edge (adds a row). */
-class AddBars extends TableView {
-  constructor(node: Block, cellMinWidth: number, view: EditorView, attrs?: Record<string, unknown>) {
-    super(node, cellMinWidth, view, attrs);
-    const bar = (label: string, row: () => Element, add: "addColumnAfter" | "addRowAfter") => {
-      const button = this.dom.appendChild(document.createElement("button"));
-      Object.assign(button, { type: "button", className: "table-add", ariaLabel: label, contentEditable: "false", tabIndex: -1, innerHTML: PLUS });
-      button.onmousedown = (event) => event.preventDefault();
-      // From the row's last cell: the new column's header, or the new row's first cell, takes the caret.
-      button.onclick = () => {
-        const cells = row();
-        const at = view.posAtDOM(cells, cells.childNodes.length);
-        (view.dom as HTMLElement & { editor: Tiptap }).editor
-          .chain()
-          .focus()
-          .command(({ tr }) => {
-            tr.setSelection(TextSelection.near(tr.doc.resolve(at), -1));
-            return true;
-          })
-          [add]()
-          .goToNextCell()
-          .run();
-      };
-    };
-    bar("Add column", () => this.contentDOM.firstElementChild!, "addColumnAfter");
-    bar("Add row", () => this.contentDOM.lastElementChild!, "addRowAfter");
-  }
-}
-
-export const tables = [
-  // The stock renderer pads a table with blank lines the block join already adds.
-  Table.extend({ renderMarkdown: (node, h) => renderTableToMarkdown(node, h).trim() }).configure({ View: AddBars }),
-  TableRow,
-  TableHeader,
-  TableCell,
-];
 
 const MARKS = [
   ["bold", "Bold", <Bold />],

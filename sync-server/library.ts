@@ -1,7 +1,11 @@
 import { decode, excerpt, refs } from "./page-model";
-import type { Page, PageSummary } from "../src/contracts";
+import type { Database as PageDatabase, Page, PageSummary } from "../src/contracts";
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { textDocument } from "./text";
+
+/** A page's revision guards its title and document: a database saved on its own (and the time it stamps) leaves it, as on the desktop. */
+export const documentRevision = (rows: { field: string; seq: number }[]) =>
+  rows.reduce((seq, r) => (r.field === "database" || r.field === "updatedAt" ? seq : Math.max(seq, r.seq)), 0);
 
 type Fields = Record<string, unknown>;
 type Cue = { start: number; end: number; text: string };
@@ -62,14 +66,14 @@ export function createLibrary(db: Database) {
         doc.destroy();
       }
     }
-    const revision = rows.reduce((seq, r) => Math.max(seq, r.seq), 0);
+    const revision = documentRevision(rows);
     if (entity === "page") {
       const markdown = string(f.markdown);
       const summary: PageSummary = {
         id,
         revision,
         title: string(f.title),
-        kind: f.kind === "folder" ? "folder" : undefined,
+        kind: f.kind === "folder" || f.kind === "database" ? f.kind : undefined,
         icon: string(f.icon) || undefined,
         parentId: string(f.parentId) || undefined,
         private: f.private === true || undefined,
@@ -79,7 +83,13 @@ export function createLibrary(db: Database) {
       };
       return {
         summary,
-        detail: { ...summary, markdown },
+        detail: {
+          ...summary,
+          markdown,
+          ...(f.kind === "database" && f.database && typeof f.database === "object"
+            ? { database: f.database as PageDatabase, databaseRevision: rows.find((r) => r.field === "database")?.seq ?? 0 }
+            : {}),
+        },
         body: [f.title, markdown].join("\n"),
         sort: string(f.updatedAt),
         transcript: [],
@@ -308,7 +318,7 @@ export function createLibrary(db: Database) {
     );
     return json({ plugins, tags, collections: feed.map(name => ({ id:name, name, custom:false })) });
   }
-  function pageSummary(owner: number, { markdown, ...page }: Page, names = new Map<string, string>()) {
+  function pageSummary(owner: number, { markdown, database: _database, databaseRevision: _revision, ...page }: Page, names = new Map<string, string>()) {
     const head = markdown.slice(0, 2000);
     for (const ref of refs(head)) {
       if (names.has(ref) || ref.startsWith("creator:")) continue;

@@ -5,7 +5,11 @@ import type { Page } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { navigate } from "../url.ts";
 import { Backlinks } from "./backlinks.tsx";
+import { Database } from "./database/database.tsx";
+import { RowProperties } from "./database/properties.tsx";
 import { Editor, focusEnd } from "./editor.tsx";
+import { useLive } from "./live.ts";
+import { PresenceBar } from "./presence.tsx";
 import { created, NEW, openPage, usePages } from "./pages.ts";
 import { draft, flush, loaded, pending, revision } from "./save.ts";
 import { cn } from "@/lib/utils";
@@ -13,7 +17,54 @@ import { cn } from "@/lib/utils";
 const EMOJI = "📄 📝 📌 📎 📚 📖 🔖 🗂️ 🗒️ 📅 ✅ ⭐ 💡 🔥 🚀 🎯 🧠 💬 ❤️ 🎨 🎵 🎬 📷 🌱 🌍 🏠 💼 💰 📈 🛠️ ⚙️ 🧪 🔬 🎓 ✏️ 🍳 ✈️ 🏃 🎮 🐛".split(" ");
 
 /** A page in the main panel: icon, title and document (`Pane` opens a referenced bookmark beside it). */
-export function PageView({ id }: { id: string }) {
+/** onGone: what happens when the page is missing or can't be read; by default the notes list opens (a peek closes itself instead). */
+export function PageView({ id, onGone }: { id: string; onGone?: () => void }) {
+  return id.includes("/") ? <SharedPageView address={id} onGone={onGone} /> : <OwnPageView id={id} onGone={onGone} />;
+}
+
+/** A page someone on the sync server shared with this person, addressed `<owner>/<page>`: its live document only. */
+function SharedPageView({ address, onGone }: { address: string; onGone?: () => void }) {
+  const gone = () => (onGone ? onGone() : openPage());
+  const [info, setInfo] = useState<{ title: string; owner: string; role: string }>();
+  useEffect(() => {
+    let first = true;
+    const load = () =>
+      void api("GET /api/device-sync/shared").then(
+        (list) => {
+          const found = list.find((s) => `${s.owner.id}/${s.page}` === address);
+          if (found) setInfo({ title: found.title, owner: found.owner.name, role: found.role });
+          else gone(); // no longer shared with this person
+          first = false;
+        },
+        () => first && gone(),
+      );
+    load();
+    // The owner can change this person's role at any time: the editor follows within a few seconds.
+    const timer = setInterval(load, 15_000);
+    window.addEventListener("focus", load);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", load);
+    };
+  }, [address]);
+  const live = useLive(info ? address : undefined);
+  if (!info) return null;
+  return (
+    <div className="h-full min-w-0 overflow-y-auto overscroll-contain">
+      {live && <PresenceBar live={live} className="sticky top-0 z-10 float-right me-4 mt-3 h-9 rounded-full bg-background/80 px-1.5 backdrop-blur-sm" />}
+      <div className="mx-auto min-h-full max-w-180 px-6 pt-14 pb-32 sm:px-12 sm:pt-16">
+        <p className="mb-2 text-muted-foreground text-sm">
+          {info.owner}'s page{info.role !== "edit" ? " · view only" : ""}
+        </p>
+        <h1 className="font-bold text-[40px] text-foreground leading-[1.15] tracking-tight">{info.title || "Untitled"}</h1>
+        <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} editable={info?.role === "edit"} placeholder="Write, or press / for commands" />}</div>
+      </div>
+    </div>
+  );
+}
+
+function OwnPageView({ id, onGone }: { id: string; onGone?: () => void }) {
+  const gone = () => (onGone ? onGone() : openPage());
   const pages = usePages();
   const [page, setPage] = useState<Page>();
   const [title, setTitle] = useState("");
@@ -27,6 +78,8 @@ export function PageView({ id }: { id: string }) {
   const text = useRef({ title: "", markdown: "" }); // what this view has typed
   const typed = useRef<Record<string, string>>({}); // what was typed into a NEW page before the server made it
   const key = `page:${id}`;
+  // A made page's text is a live document, shared with this person's other devices and anyone they share it with.
+  const live = useLive(id !== NEW && page?.id === id && !page.kind ? id : undefined);
 
   // fresh: this view has nothing yet, so unsaved edits are laid over the server's copy. Otherwise a copy that
   // started loading before an edit, or arrives while one is unsaved, is dropped: the edits win.
@@ -42,7 +95,7 @@ export function PageView({ id }: { id: string }) {
         setKnown(p.updatedAt);
         if (fresh || document.activeElement !== titleRef.current) setTitle(mine?.title ?? p.title);
       },
-      () => n === loads.current && openPage(),
+      () => n === loads.current && gone(),
     );
   };
 
@@ -50,7 +103,10 @@ export function PageView({ id }: { id: string }) {
   const adopt = (p: Page) => {
     made.current = p.id;
     loaded(`page:${p.id}`, { title: p.title, markdown: p.markdown }, p.revision ?? 0);
-    if (Object.keys(typed.current).length) save(p.id, typed.current);
+    if (Object.keys(typed.current).length) {
+      save(p.id, typed.current);
+      void flush(`page:${p.id}`); // before the live document opens, so it starts from what was typed
+    }
     setPage({ ...p, ...pending(`page:${p.id}`) });
     setKnown(p.updatedAt);
     navigate({ page: p.id }, "replace");
@@ -92,7 +148,7 @@ export function PageView({ id }: { id: string }) {
   // Another window's edit: take it only when nothing here is unsaved and it is newer than what this view has.
   useEffect(() => {
     if (summary) seen.current = id;
-    else if (seen.current === id) return openPage(); // deleted elsewhere
+    else if (seen.current === id) return gone(); // deleted elsewhere
     if (!summary || !known || summary.updatedAt <= known || pending(key)) return;
     void load(false);
   }, [summary?.updatedAt, known]);
@@ -100,6 +156,7 @@ export function PageView({ id }: { id: string }) {
   const save = (at: string, patch: Record<string, string>) => draft(`page:${at}`, `/api/pages/${encodeURIComponent(at)}`, patch);
   const change = (field: "title" | "markdown", value: string) => {
     text.current[field] = value.trim();
+    if (field === "markdown" && live) return; // the live document saves itself
     const at = id === NEW ? created?.id : id;
     if (at) save(at, { [field]: value });
     else typed.current[field] = value;
@@ -107,17 +164,21 @@ export function PageView({ id }: { id: string }) {
 
   const setIcon = (icon: string | null) => void api("PATCH /api/pages/:id", { id, body: { icon } }).then((p) => setPage((prev) => (prev?.id === p.id ? { ...prev, icon: p.icon } : prev)));
   const icon = page?.icon;
+  const database = page?.kind === "database" || summary?.kind === "database";
+  const parent = summary?.parentId ? pages?.find((p) => p.id === summary.parentId) : undefined;
 
   return (
-    <div className="h-full min-w-0 overflow-y-auto overscroll-contain">
+    <div className="@container h-full min-w-0 overflow-y-auto overscroll-contain">
+      {live && <PresenceBar live={live} className="sticky top-0 z-10 float-right me-4 mt-3 h-9 rounded-full bg-background/80 px-1.5 backdrop-blur-sm" />}
       {page && (
         <div
           ref={column}
-          className="mx-auto min-h-full max-w-180 px-6 pt-14 pb-32 sm:px-12 sm:pt-16"
+          // A database is the page: it takes the whole width, as wide tables and boards need.
+          className={cn("mx-auto min-h-full px-6 pt-14 pb-32 sm:px-12 sm:pt-16", database ? "max-w-none" : "max-w-180")}
           // The empty page below and beside the last block puts the caret at the end, as in Notion.
           onMouseDown={(e) => {
             const last = column.current?.querySelector(".ProseMirror")?.lastElementChild;
-            if (e.button || e.target !== e.currentTarget || !last || e.clientY < last.getBoundingClientRect().top) return;
+            if (database || e.button || e.target !== e.currentTarget || !last || e.clientY < last.getBoundingClientRect().top) return;
             e.preventDefault();
             focusEnd(column.current);
           }}
@@ -177,12 +238,21 @@ export function PageView({ id }: { id: string }) {
                 const end = e.currentTarget.selectionStart === title.length;
                 if (e.key !== "Enter" && !(e.key === "ArrowDown" && end)) return;
                 e.preventDefault();
-                column.current?.querySelector<HTMLElement>("[contenteditable]")?.focus();
+                if (!database) column.current?.querySelector<HTMLElement>("[contenteditable]")?.focus();
               }}
             />
           </div>
+          {/* A value set here is content too: the page is no longer the blank one this view made. */}
+          {parent?.kind === "database" && <RowProperties pageId={id} databaseId={parent.id} onEdit={() => made.current === id && (made.current = undefined)} />}
+          {database ? (
+            <div className="mt-6">
+              <Database id={id} />
+            </div>
+          ) : (
           <div className="mt-4">
             <Editor
+              key={live?.doc.guid ?? "draft"}
+              live={live}
               value={page.markdown}
               docKey={`${page.id}:${page.updatedAt}`}
               onChange={(md) => change("markdown", md)}
@@ -190,6 +260,7 @@ export function PageView({ id }: { id: string }) {
               placeholder="Write, or press / for commands"
             />
           </div>
+          )}
           <Backlinks id={id} of="page" />
         </div>
       )}

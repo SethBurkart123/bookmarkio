@@ -6,6 +6,7 @@ import { DISPLAYS } from "./display.tsx";
 import { type MenuItem, menu } from "./menu.tsx";
 import { openPage } from "./pages.ts";
 import { pickBookmark } from "./references.tsx";
+import { databaseItems } from "./database/embed.tsx";
 import { pickFiles } from "./upload.tsx";
 
 const SUGGESTED = "Suggested";
@@ -90,11 +91,17 @@ export const slash = (pageId: () => string | undefined) =>
     name: "slash",
     char: "/",
     placeholder: "Type to search",
-    items: (query) => {
+    // Local, so not async: the menu then filters on every keystroke instead of waiting with the last query's rows.
+    items: (query, editor) => {
       const id = pageId();
       const q = query.toLowerCase();
-      return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), FILE, ...BLOCKS]
-        .filter(({ item, aliases }) => [item.label, ...aliases].some((s) => s.toLowerCase().includes(q)))
+      // A cell takes any block but another table or a database, both too wide for it.
+      const inCell = editor.isActive("table");
+      const blocks = inCell ? BLOCKS.filter(({ item }) => item.key !== "Table") : BLOCKS;
+      const databases = inCell ? [] : databaseItems(query, id, pageId);
+      return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), ...databases, FILE, ...blocks]
+        // A view of a database is already matched on its name ("linked Reading" finds Reading); the rest by label or alias.
+        .filter(({ item, aliases }) => item.key.startsWith("database:") || [item.label, ...aliases].some((s) => s.toLowerCase().includes(q)))
         .map(({ item }) => item);
     },
   });

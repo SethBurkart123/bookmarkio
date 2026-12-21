@@ -18,6 +18,10 @@ export const ACTIONS = [
   { id: "view", label: "Switch view", group: "View", combo: "v" },
   { id: "sidebar", label: "Toggle sidebar", group: "View", combo: "mod+b" },
   { id: "search", label: "Focus search", group: "View", combo: "/" },
+  // Bare keys, so Ctrl/⌘ with + − 0 stay the browser's own page zoom.
+  { id: "zoom-in", label: "Zoom timeline in", group: "Timeline", combo: "=" },
+  { id: "zoom-out", label: "Zoom timeline out", group: "Timeline", combo: "-" },
+  { id: "zoom-reset", label: "Reset timeline zoom", group: "Timeline", combo: "0" },
   { id: "palette", label: "Open command menu", group: "App", combo: "mod+k" },
   { id: "settings", label: "Open Settings", group: "App", combo: "mod+," },
   { id: "keys", label: "Show keyboard shortcuts", group: "App", combo: "?" },

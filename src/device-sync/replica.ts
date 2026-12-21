@@ -1,6 +1,8 @@
 import { textDocument, editText } from "../../sync-server/text";
 import type { Database } from "bun:sqlite";
-import type { Attachment, Bookmark, Page, TagStyle } from "../contracts";
+import type { Attachment, Bookmark, Database as PageDatabase, Page, TagStyle } from "../contracts";
+import { isDatabase } from "../../sync-server/page-model";
+import { rebase } from "../database";
 
 export type Entity = "bookmark" | "page" | "tag" | "collection" | "view";
 export type Change = { entity: Entity; id: string; field: string; value: unknown; stamp: string };
@@ -23,10 +25,22 @@ const bookmarkFields = [
   "pdf",
   "archived",
 ];
-const pageFields = ["parentId", "kind", "title", "icon", "markdown", "position", "createdAt", "updatedAt", "private"];
+const pageFields = ["parentId", "kind", "title", "icon", "markdown", "database", "position", "createdAt", "updatedAt", "private"];
 const pick = (doc: Fields, fields: string[]) => Object.fromEntries(fields.filter((k) => doc[k] != null).map((k) => [k, doc[k]]));
 const bookmarkIdentity = (row: string) => `'bookmark:' || json_array(${row}plugin,json_extract(${row}doc,'$.externalId'))`;
 const identity = ({ entity, id }: Key) => JSON.stringify([entity, id]);
+
+/**
+ * A database travels whole, so the relay keeps whichever copy has the later stamp. Two devices that change one offline would
+ * otherwise lose one side's edit: each copy on the wire names the edits it holds (their stamps, the latest last), and a device
+ * that receives a copy without its own latest edit merges its edits into it and sends the result on.
+ */
+type WireDatabase = PageDatabase & { edits?: string[] };
+const EDITS = 200;
+const plain = (db: WireDatabase): PageDatabase => {
+  const { edits: _, ...rest } = db;
+  return rest;
+};
 
 // Plugin documents are open-ended. Only named presentation fields travel between devices.
 const displayKeys = new Set(
@@ -64,6 +78,8 @@ export class Replica {
   constructor(
     private db: Database,
     private changed?: (entity: Entity, id: string) => void,
+    /** When the server keeps pages as live documents, their text syncs as documents and not as change-log fields. */
+    private documents?: { active(): boolean; has(page: string): boolean },
   ) {
     db.transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS replica_state (device TEXT, clock INTEGER, cursor INTEGER);
@@ -75,7 +91,9 @@ export class Replica {
         CREATE TABLE IF NOT EXISTS replica_shadow (entity TEXT,id TEXT,doc TEXT, PRIMARY KEY(entity,id));
         CREATE TABLE IF NOT EXISTS replica_fields (entity TEXT,id TEXT,field TEXT,value TEXT,stamp TEXT,pending INTEGER,
           PRIMARY KEY(entity,id,field));
-        CREATE INDEX IF NOT EXISTS replica_pending ON replica_fields(pending,stamp);`);
+        CREATE INDEX IF NOT EXISTS replica_pending ON replica_fields(pending,stamp);
+        CREATE TABLE IF NOT EXISTS replica_database_base (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS replica_database_edits (id TEXT, stamp TEXT, value TEXT NOT NULL, PRIMARY KEY(id,stamp));`);
 
       for (const [table, entity, column] of [
         ["bookmarks", "bookmark", "id"],
@@ -117,7 +135,7 @@ export class Replica {
     this.db
       .transaction(() => {
         this.db.exec(
-          "DELETE FROM replica_fields; DELETE FROM replica_shadow; DELETE FROM replica_dirty; UPDATE replica_state SET cursor=0",
+          "DELETE FROM replica_fields; DELETE FROM replica_shadow; DELETE FROM replica_dirty; DELETE FROM replica_database_base; DELETE FROM replica_database_edits; UPDATE replica_state SET cursor=0",
         );
         this.backfill();
       })
@@ -155,6 +173,13 @@ export class Replica {
     return id;
   }
 
+  /** A page's text as this device last exchanged it, when it has. */
+  syncedText(id: string): string | undefined {
+    const row = this.db.query<{ doc: string }, [string]>("SELECT doc FROM replica_shadow WHERE entity='page' AND id=?").get(id);
+    const markdown = row ? (JSON.parse(row.doc) as Fields).markdown : undefined;
+    return typeof markdown === "string" ? this.references(markdown, false) : undefined;
+  }
+
   private references(text: string, outbound: boolean) {
     return text.replace(/(\[\[bookmark:)([^\]|]+)(?=\||\]\])/g, (all, prefix, token: string) => {
       let id;
@@ -168,6 +193,18 @@ export class Replica {
     });
   }
 
+  /** A database names bookmarks by id (added by hand, taken out, and as the keys of their values): each as the wire knows it, or as this device does. */
+  private databaseIds(db: PageDatabase, outbound: boolean): PageDatabase {
+    const one = (id: string) => (outbound ? this.wireId(id) : id.startsWith("bookmark:[") ? this.localId(id, true) : id);
+    const key = (k: string) => (k.startsWith("bookmark:") ? "bookmark:" + one(k.slice("bookmark:".length)) : k);
+    return {
+      ...db,
+      items: (db.items ?? []).map(one),
+      ...(db.removed && { removed: db.removed.map(one) }),
+      values: Object.fromEntries(Object.entries(db.values ?? {}).map(([k, v]) => [key(k), v])),
+    };
+  }
+
   private project(entity: Entity, id: string, tagStyles?: Record<string, TagStyle>): Fields {
     if (entity === "tag") {
       const styles = tagStyles ?? this.styles();
@@ -175,7 +212,13 @@ export class Replica {
     }
     const doc = this.document(entity === "page" ? "pages" : "bookmarks", id);
     if (!doc) return {};
-    if (entity === "page") return { $alive: true, ...pick(doc, pageFields), markdown: this.references(String(doc.markdown ?? ""), true) };
+    if (entity === "page")
+      return {
+        $alive: true,
+        ...pick(doc, pageFields),
+        markdown: this.references(String(doc.markdown ?? ""), true),
+        ...(doc.database ? { database: this.databaseIds(doc.database as PageDatabase, true) } : {}),
+      };
     const b = doc as unknown as Bookmark;
     const fields: Fields = {
       $alive: true,
@@ -231,12 +274,21 @@ export class Replica {
         if (entity === "tag" && field === "$alive" && this.db.query("SELECT 1 FROM pending_tag_deletions WHERE name=?").get(id)) continue;
         const value = JSON.stringify(now[field] ?? (field === "$alive" ? false : null));
         if (value === JSON.stringify(before[field] ?? null)) continue;
+        // A page with a document here syncs its text as that document; one never opened here still sends text the old way.
+        if (field === "markdown" && entity === "page" && this.documents?.active() && this.documents.has(id)) continue;
         if (field === "markdown" || field === "note") {
           const doc = textDocument(this.fields(entity, key), field);
           const next = String(now[field] ?? "");
           if (!old && !doc.getText("body").length) doc.clientID = Bun.hash.murmur32v3(JSON.stringify([entity, key, field, next]));
           write.run(entity, key, field + ":" + device, JSON.stringify(editText(doc, next)), stamp);
           doc.destroy();
+        } else if (entity === "page" && field === "database" && now.database) {
+          // This edit joins the list of edits the copy it changed held; that copy is what the edit was made on, until a copy
+          // with it comes back.
+          const held = this.fields(entity, key).database as WireDatabase | undefined;
+          if (!this.base(key)) this.setBase(key, (before.database ?? now.database) as PageDatabase);
+          this.ownEdit(key, stamp, now.database as PageDatabase);
+          write.run(entity, key, field, JSON.stringify({ ...(now.database as PageDatabase), edits: [...(held?.edits ?? []), stamp].slice(-EDITS) }), stamp);
         } else write.run(entity, key, field, value, stamp);
       }
       this.snapshot(entity, id, now);
@@ -309,7 +361,18 @@ export class Replica {
         for (const c of received) {
           if (c.entity === "view" || c.entity === "collection" || (c.entity === "bookmark" && c.field.startsWith("custom:"))) continue;
           clock = Math.max(clock, Number(c.stamp.split("-")[0]));
-          if (merge.run(c.entity, c.id, c.field, JSON.stringify(c.value), c.stamp).changes) touched.set(identity(c), c);
+          if (c.entity === "page" && c.field === "database") {
+            const merged = this.mergeDatabase(c, clock);
+            if (merged) {
+              clock = Math.max(clock, merged);
+              touched.set(identity(c), c);
+              continue;
+            }
+          }
+          if (merge.run(c.entity, c.id, c.field, JSON.stringify(c.value), c.stamp).changes) {
+            touched.set(identity(c), c);
+            if (c.entity === "page" && c.field === "database" && isDatabase(c.value)) this.setBase(c.id, plain(c.value as WireDatabase));
+          }
         }
         const changes: Key[] = [];
         for (const { entity, id } of touched.values()) {
@@ -324,6 +387,57 @@ export class Replica {
       })
       .immediate();
     for (const { entity, id } of materialized) this.changed?.(entity, id);
+  }
+
+  private base(id: string): PageDatabase | undefined {
+    const row = this.db.query<{ value: string }, [string]>("SELECT value FROM replica_database_base WHERE id=?").get(id);
+    return row ? JSON.parse(row.value) : undefined;
+  }
+
+  /** The copy that this device's edits since were made on: the last copy it took from another device (its own edits are
+   * kept apart, until a copy that holds them comes back). */
+  private setBase(id: string, db: PageDatabase) {
+    this.db.query("INSERT OR REPLACE INTO replica_database_base VALUES (?,?)").run(id, JSON.stringify(db));
+    this.db.query("DELETE FROM replica_database_edits WHERE id=?").run(id);
+  }
+
+  /** The database as one of this device's own edits left it, so a copy that holds that edit but not later ones merges from there. */
+  private ownEdit(id: string, stamp: string, db: PageDatabase) {
+    this.db.query("INSERT OR REPLACE INTO replica_database_edits VALUES (?,?,?)").run(id, stamp, JSON.stringify(db));
+    this.db.query("DELETE FROM replica_database_edits WHERE id=? AND stamp NOT IN (SELECT stamp FROM replica_database_edits WHERE id=? ORDER BY stamp DESC LIMIT 50)").run(id, id);
+  }
+
+  /** Another device's copy of a database that would replace this one's but lacks its latest edit: this device's edits since the
+   * copy they were made on, applied to the incoming copy, saved as a new edit to send. Returns the new edit's time, or nothing
+   * when the incoming copy simply replaces this one. */
+  private mergeDatabase(c: Change, clock: number): number | undefined {
+    const row = this.db
+      .query<{ value: string; stamp: string }, [string]>("SELECT value,stamp FROM replica_fields WHERE entity='page' AND id=? AND field='database'")
+      .get(c.id);
+    if (!row || c.stamp <= row.stamp || !isDatabase(c.value)) return;
+    const mine = JSON.parse(row.value) as WireDatabase | null;
+    const theirs = c.value as WireDatabase;
+    const latest = mine?.edits?.at(-1);
+    if (!mine || !isDatabase(mine) || !latest || theirs.edits?.includes(latest)) return;
+    // Merge from the latest of this device's edits that the incoming copy holds, else from the copy they were all made on.
+    const held = new Set(theirs.edits ?? []);
+    const own = this.db
+      .query<{ stamp: string; value: string }, [string]>("SELECT stamp,value FROM replica_database_edits WHERE id=? ORDER BY stamp DESC")
+      .all(c.id)
+      .find((e) => held.has(e.stamp));
+    const base = own ? (JSON.parse(own.value) as PageDatabase) : this.base(c.id);
+    if (!base) return;
+    const ours = plain(mine);
+    if (JSON.stringify(ours) === JSON.stringify(base)) return; // nothing of this device's to keep
+    const { device } = this.db.query<{ device: string }, []>("SELECT device FROM replica_state").get()!;
+    const time = Math.max(Date.now(), clock + 1, Number(c.stamp.split("-")[0]) + 1);
+    const stamp = String(time).padStart(16, "0") + "-" + device;
+    const edits = [...new Set([...(theirs.edits ?? []), ...(mine.edits ?? []), stamp])].slice(-EDITS);
+    const merged = rebase(base, ours, plain(theirs));
+    this.db.query("INSERT OR REPLACE INTO replica_fields VALUES ('page',?,'database',?,?,1)").run(c.id, JSON.stringify({ ...merged, edits }), stamp);
+    this.setBase(c.id, plain(theirs));
+    this.ownEdit(c.id, stamp, merged);
+    return time;
   }
 
   private fields(entity: Entity, id: string): Fields {
@@ -357,6 +471,9 @@ export class Replica {
     const table = entity === "page" ? "pages" : "bookmarks";
     if (!f.$alive) return !!this.db.query(`DELETE FROM ${table} WHERE id=?`).run(id).changes;
     if (entity === "page") {
+      // A page with a document here keeps the document's text: the server's copy of it can trail a live edit.
+      const local = this.documents?.active() && this.documents.has(id) ? (this.document("pages", id) as unknown as Page | undefined) : undefined;
+      if (local) f.markdown = local.markdown;
       if (
         typeof f.markdown !== "string" ||
         typeof f.createdAt !== "string" ||
@@ -366,9 +483,17 @@ export class Replica {
       )
         return false;
       const old = this.document("pages", id) as unknown as Page | undefined;
-      this.db
-        .query("INSERT OR REPLACE INTO pages VALUES (?,?)")
-        .run(id, JSON.stringify({ id, ...pick(f, pageFields), revision: (old?.revision ?? 0) + 1 }));
+      // A database that isn't one (from an older or broken device) is left out rather than stopping everything after it.
+      const incoming = isDatabase(f.database) ? this.databaseIds(plain(f.database as WireDatabase), false) : undefined;
+      // Another device's database is a new copy: a save here made on the old one must read it first.
+      const changed = JSON.stringify(incoming) !== JSON.stringify(old?.database);
+      const database = incoming ? { database: incoming, databaseRevision: (old?.databaseRevision ?? 0) + (changed ? 1 : 0) } : {};
+      // The page's own revision guards its title and document; a change to the database alone leaves it, as a save here does.
+      const text = (p?: Page) => p && JSON.stringify([p.title, p.markdown, p.icon ?? null, p.parentId ?? null, p.position, p.kind ?? null, p.private ?? null]);
+      const { database: _raw, ...picked } = pick(f, pageFields);
+      const next = { id, ...picked, ...database } as unknown as Page;
+      const revision = old && text(old) === text(next) ? (old.revision ?? 0) : (old?.revision ?? 0) + 1;
+      this.db.query("INSERT OR REPLACE INTO pages VALUES (?,?)").run(id, JSON.stringify({ ...next, revision }));
       return true;
     }
     if (!["sourceId", "accountId", "plugin", "externalId", "savedAt", "url", "text"].every((k) => typeof f[k] === "string")) return false;

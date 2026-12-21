@@ -12,6 +12,7 @@ import {
   NotebookTextIcon,
   PencilIcon,
   PlusIcon,
+  Table2Icon,
   Share2Icon,
   Trash2Icon,
   WaypointsIcon,
@@ -129,7 +130,7 @@ export function NotesTree({ selected }: { selected?: string }) {
     openPage(id);
     setOpenMobile(false);
   };
-  const add = (parentId?: string, kind?: "folder") => {
+  const add = (parentId?: string, kind?: "folder" | "database") => {
     if (parentId) expand(parentId);
     if (!kind) setOpenMobile(false);
     createPage(parentId, kind);
@@ -199,8 +200,9 @@ export function NotesTree({ selected }: { selected?: string }) {
     return (
       <>
         {one && <MenuItem index={i++} icon={FilePlusIcon} label="New page inside" onSelect={() => add(one.id)} />}
-        {one?.kind && <MenuItem index={i++} icon={FolderPlusIcon} label="New folder inside" onSelect={() => add(one.id, "folder")} />}
-        {one?.kind && <MenuItem index={i++} icon={PencilIcon} label="Rename" onSelect={() => setRenaming(one.id)} />}
+        {one && one.kind !== "database" && <MenuItem index={i++} icon={Table2Icon} label="New database inside" onSelect={() => add(one.id, "database")} />}
+        {one?.kind === "folder" && <MenuItem index={i++} icon={FolderPlusIcon} label="New folder inside" onSelect={() => add(one.id, "folder")} />}
+        {one?.kind === "folder" && <MenuItem index={i++} icon={PencilIcon} label="Rename" onSelect={() => setRenaming(one.id)} />}
         <DropdownSub>
           <DropdownSubTrigger index={i++} icon={FolderInputIcon} label="Move to…" />
           <DropdownSubContent className="w-60">
@@ -239,7 +241,7 @@ export function NotesTree({ selected }: { selected?: string }) {
     const kids = children.has(p.id);
     const open = isOpen(p.id);
     const inset = Math.min(depth, MAX_DEPTH) * INDENT;
-    const Icon = p.kind ? (open ? FolderOpenIcon : FolderIcon) : FileTextIcon;
+    const Icon = p.kind === "folder" ? (open ? FolderOpenIcon : FolderIcon) : p.kind === "database" ? Table2Icon : FileTextIcon;
     const icon = p.icon ? <span className="text-sm leading-none">{p.icon}</span> : <Icon className="size-4" />;
     const here = drop?.id === p.id ? drop.where : undefined;
     return (
@@ -298,7 +300,7 @@ export function NotesTree({ selected }: { selected?: string }) {
               anchor.current = p.id;
               setPicked([]);
               go(p.id);
-              if (p.kind) expand(p.id);
+              if (p.kind === "folder") expand(p.id);
             }}
             // One Tab stop per row: the arrows open and close it, the chevron is for the pointer.
             onKeyDown={(e) => {
@@ -371,7 +373,8 @@ export function NotesTree({ selected }: { selected?: string }) {
           </DropdownTrigger>
           <DropdownContent align="end" className="w-44">
             <MenuItem index={0} icon={FilePlusIcon} label="New page" onSelect={() => add()} />
-            <MenuItem index={1} icon={FolderPlusIcon} label="New folder" onSelect={() => add(undefined, "folder")} />
+            <MenuItem index={1} icon={Table2Icon} label="New database" onSelect={() => add(undefined, "database")} />
+            <MenuItem index={2} icon={FolderPlusIcon} label="New folder" onSelect={() => add(undefined, "folder")} />
           </DropdownContent>
         </DropdownMenu>
       </div>
@@ -423,7 +426,7 @@ function MoveTo({ pages, tree, onMove }: { pages: PageSummary[]; tree: Row[]; on
       <DropdownSearch value={query} onValueChange={setQuery} placeholder="Move to…" />
       {root && <MenuItem index={0} icon={NotebookTextIcon} label="Notes" onSelect={() => onMove()} />}
       {targets.map((p, i) => (
-        <MenuItem key={p.id} index={i + (root ? 1 : 0)} icon={p.kind ? FolderIcon : FileTextIcon} label={pageTitle(p)} onSelect={() => onMove(p.id)} />
+        <MenuItem key={p.id} index={i + (root ? 1 : 0)} icon={p.kind === "folder" ? FolderIcon : p.kind === "database" ? Table2Icon : FileTextIcon} label={pageTitle(p)} onSelect={() => onMove(p.id)} />
       ))}
       {!root && targets.length === 0 && <DropdownEmpty>Nowhere else</DropdownEmpty>}
     </>

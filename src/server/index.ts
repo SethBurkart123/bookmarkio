@@ -21,6 +21,9 @@ import { db, emit, store, subscribe } from "../store";
 import { createUpdater, type Updater } from "../updates";
 import { updateRoutes } from "../updates/routes";
 import { mcp } from "./mcp";
+import type { Server } from "bun";
+import { collab } from "../collab/desktop";
+import type { LocalSocket } from "../collab/local";
 import { SAMPLES } from "../samples";
 import { browserRoute, EXTENSION_ORIGIN, listen as listenForBrowsers, pairedBrowser, routes as captureRoutes } from "../capture";
 
@@ -33,7 +36,7 @@ export const Selection = { engines: z.array(z.string()).optional(), weights: z.r
 export const SettingValues = z.record(z.string(), z.union([z.boolean(), z.number(), z.string()]));
 const TagPatch = z.object({ color: z.enum(TAG_COLORS).nullable().optional(), icon: z.string().regex(/^[a-z0-9-]{1,40}$/).nullable().optional() });
 const DAYS = /^(\d{4}-\d{2}-\d{2})?\.\.(\d{4}-\d{2}-\d{2})?$/;
-const BookmarksQuery = z.object({
+export const BookmarksQuery = z.object({
   q: z.string().optional(),
   plugin: z.string().optional(),
   collection: z.string().optional(),
@@ -47,7 +50,7 @@ const BookmarksQuery = z.object({
   authorHas: z.string().optional(),
   posted: z.string().regex(DAYS).optional(),
   saved: z.string().regex(DAYS).optional(),
-  media: z.array(z.enum(["image", "video", "other"])).optional(),
+  media: z.array(z.enum(["image", "video", "audio", "other"])).optional(),
   sort: z.enum(["posted", "saved", "title", "author"]).optional(),
   dir: z.enum(["asc", "desc"]).optional(),
   offset: z.coerce.number().int().min(0).default(0),
@@ -122,12 +125,13 @@ function tagEditor() {
   };
 }
 
-export async function edit(deps: Deps, id: string, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string; expectedNote?: string }) {
+export async function edit(deps: Deps, id: string, patch: { archived?: boolean; tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string; expectedNote?: string }) {
   const b = db.transaction(() => {
     const b = bookmark(id);
     if (patch.expectedNote !== undefined && patch.expectedNote !== (b.note ?? ""))
       throw new HTTPException(409, { message: "Bookmark note changed since this edit started" });
     if (patch.tags || patch.addTags || patch.removeTags) tagEditor()(b, patch);
+    if (patch.archived !== undefined) b.archived = patch.archived;
     if (patch.note === "") delete b.note;
     else if (patch.note !== undefined) b.note = patch.note;
     store.saveBookmark(b);
@@ -791,8 +795,25 @@ export function serve(deps: Deps, port = PORT) {
     page.headers.set("X-Frame-Options", "DENY");
     return page;
   };
-  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: process.env.NODE_ENV !== "production" && { hmr: false }, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
+  // Editor windows open a page's live document here: the loopback origin only, like every other route.
+  const live = async (req: Request, srv: Server<LocalSocket["data"]>) => {
+    const url = new URL(req.url);
+    const page = /^\/api\/collab\/([^/]+)$/.exec(url.pathname)?.[1];
+    if (!page || req.headers.get("upgrade")?.toLowerCase() !== "websocket") return app.fetch(req, { server: srv });
+    const host = req.headers.get("host");
+    if ((host !== `127.0.0.1:${srv.port}` && host !== `localhost:${srv.port}`) || req.headers.get("origin") !== `http://${host}`)
+      return Response.json({ error: "Forbidden origin" }, { status: 403 });
+    let id: string;
+    try {
+      id = decodeURIComponent(page);
+    } catch {
+      return Response.json({ error: "Invalid page ID" }, { status: 400 });
+    }
+    if (!(await collab.prepare(id))) return Response.json({ error: `Unknown page: ${id}` }, { status: 404 });
+    return srv.upgrade(req, { data: { page: id } }) ? undefined : Response.json({ error: "WebSocket upgrade failed" }, { status: 400 });
+  };
+  const server = Bun.serve<LocalSocket["data"]>({ hostname: "127.0.0.1", port, idleTimeout: 0, development: process.env.NODE_ENV !== "production" && { hmr: false }, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, websocket: collab.websocket, fetch: live as never });
   const stopWatching = watchPlugins();
   const stopListener = listenForBrowsers(app, () => server.port ?? port);
-  return { url: `http://127.0.0.1:${server.port}`, stop: () => { updater.stop(); stopDevices(); stopWatching(); stopListener(); return server.stop(true); } };
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => { updater.stop(); stopDevices(); stopWatching(); stopListener(); collab.flush(); return server.stop(true); } };
 }
