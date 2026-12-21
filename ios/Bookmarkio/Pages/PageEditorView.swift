@@ -20,7 +20,7 @@ struct PageEditorView: View {
     }
 
     var body: some View {
-        WebSurface(route: "page/\(id)", onMessage: handle, controller: controller)
+        WebSurface(route: "page/\(id)", onMessage: handle, onClosed: { model.pagesVersion += 1 }, controller: controller)
             .ignoresSafeArea(.container, edges: .bottom)
             .navigationTitle(title.isEmpty ? "Untitled" : title)
             .navigationBarTitleDisplayMode(.inline)
@@ -41,7 +41,6 @@ struct PageEditorView: View {
             } message: {
                 Text("Pages inside it go too.")
             }
-            .onDisappear { model.pagesVersion += 1 }
     }
 
     private func handle(_ message: WebMessage) {

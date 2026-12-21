@@ -46,7 +46,10 @@ struct SearchView: View {
                 pages = try await found
             } catch { if !Task.isCancelled { model.report(error) } }
         }
-        .sheet(item: $tagging) { TagEditor(bookmark: $0) { updated in feed.update(updated.id) { $0.tags = updated.tags } } }
+        .sheet(item: $tagging) { TagEditor(bookmark: $0) { updated in
+                feed.update(updated.id) { $0.tags = updated.tags }
+                model.libraryVersion += 1 // a list filtered by tag reloads, so a post that lost the tag leaves it
+            } }
         .confirmationDialog("Delete this post?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { bookmark in
             Button("Delete", role: .destructive) {
                 feed.remove(bookmark.id)

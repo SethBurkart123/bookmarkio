@@ -36,6 +36,8 @@ struct WebSurface: UIViewRepresentable {
     /// "page/<id>" or "post/<id>": the hash the web side reads.
     let route: String
     var onMessage: (WebMessage) -> Void = { _ in }
+    /// Runs once the page has saved its last edit after the screen closed, for lists that show what it changed.
+    var onClosed: () -> Void = {}
     /// Set by the surface so the screen can call into the page (formatting, reloading after a native edit).
     var controller: WebSurfaceController?
     @Environment(\.client) private var client
@@ -66,6 +68,7 @@ struct WebSurface: UIViewRepresentable {
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator
         context.coordinator.onMessage = onMessage
+        context.coordinator.onClosed = onClosed
         context.coordinator.relay?.web = web
         controller?.web = web
         let encoded = route.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? route
@@ -84,21 +87,24 @@ struct WebSurface: UIViewRepresentable {
 
     func updateUIView(_ web: WKWebView, context: Context) {
         context.coordinator.onMessage = onMessage
+        context.coordinator.onClosed = onClosed
         controller?.web = web
     }
 
     /// Unsaved typing is sent before the view goes: the web view is kept alive until its save answers.
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: "bookmarkio")
-        let relay = coordinator.relay
+        let relay = coordinator.relay, closed = coordinator.onClosed
         web.callAsyncJavaScript("await window.bookmarkio?.flush?.()", arguments: [:], in: nil, in: .page) { _ in
             relay?.closeAll()
+            closed()
             _ = web
         }
     }
 
     @MainActor final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         var onMessage: (WebMessage) -> Void = { _ in }
+        var onClosed: () -> Void = {}
         var relay: WebSocketRelay?
         /// The view's own address: the desktop's address handling drops the #route once loaded, so a reload uses this.
         var address: URL?

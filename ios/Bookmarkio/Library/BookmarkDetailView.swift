@@ -98,7 +98,10 @@ struct BookmarkDetailView: View {
             do {
                 try await BookmarkActions.setArchived(archived, current, client: client)
                 model.libraryVersion += 1
-            } catch { model.report(error) }
+            } catch {
+                bookmark?.archived = current.archived // it never moved: the menu offers the same action again
+                model.report(error)
+            }
         }
     }
 
