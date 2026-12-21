@@ -14,10 +14,8 @@ function Field({ type, value, onChange, label }: { type: "text" | "number" | "ur
   const shown = value === undefined || value === null ? "" : String(value);
   const [draft, setDraft] = useState(shown);
   useEffect(() => setDraft(shown), [shown]);
-  const commit = () => {
-    if (draft === shown) return;
-    onChange(draft === "" ? null : type === "number" ? Number(draft) : draft);
-  };
+  const parse = (s: string) => (s === "" ? null : type === "number" ? Number(s) : s);
+  const commit = () => draft !== shown && onChange(parse(draft));
   return (
     <Input
       size="compact"
@@ -26,7 +24,11 @@ function Field({ type, value, onChange, label }: { type: "text" | "number" | "ur
       placeholder="Empty"
       aria-label={label}
       className="border-transparent bg-transparent shadow-none hover:bg-accent focus-visible:bg-background"
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        // The number field's −/+ change it without focusing it, so no blur will come to save that.
+        if (document.activeElement !== e.target) onChange(parse(e.target.value));
+      }}
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
     />
