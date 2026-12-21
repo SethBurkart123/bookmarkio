@@ -413,7 +413,8 @@ const publishBlob = db.transaction((owner:number,part:string,path:string,bytes:n
 
 /** The page a collaborative route names: `<page>` in your own library, or `<owner>/<page>` in someone else's. */
 function pageAddress(rest: string, me: number) {
-  const parts = rest.split("/").map((p) => { try { return decodeURIComponent(p); } catch { return ""; } });
+  // "<owner>%2F<page>" (one encoded segment, as y-websocket sends a room name) reads the same as "<owner>/<page>".
+  const parts = rest.split("/").flatMap((p) => { try { return decodeURIComponent(p).split("/"); } catch { return [""]; } });
   const [owner, page] = parts.length === 2 ? [parts[0] === "me" ? me : Number(parts[0]), parts[1]!] : [me, parts[0]!];
   if (parts.length > 2 || !Number.isSafeInteger(owner) || !label(page, 8192)) throw new Failure(400, "Invalid page address");
   return { owner, page };
