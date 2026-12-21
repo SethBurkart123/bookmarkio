@@ -13,7 +13,7 @@ struct ServerRuntime: Decodable {
 }
 
 /// GET /v1/server (no sign-in needed): what the server is called and who may join. Older servers answer only /api/runtime.
-struct ServerInfo: Decodable {
+struct ServerInfo: Decodable, Hashable {
     let name: String?
     let version: String?
     let registration: String? // "open", "invite" or "closed"
