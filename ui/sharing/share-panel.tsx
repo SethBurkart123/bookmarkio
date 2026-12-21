@@ -13,7 +13,11 @@ import { PublishTab } from "./publish.tsx";
 import { openPage } from "../notes/pages.ts";
 
 type View = "share" | "publish" | "advanced" | "help";
-const base = (id: string) => `/api/device-sync/page-access/me/${encodeURIComponent(id)}`;
+/** A page of this library is its id; someone else's page, opened from Shared with you, is <owner>/<page>. */
+const base = (id: string) => {
+  const shared = /^(\d+)\/(.+)$/.exec(id);
+  return `/api/device-sync/page-access/${shared ? `${shared[1]}/${encodeURIComponent(shared[2]!)}` : `me/${encodeURIComponent(id)}`}`;
+};
 
 let asked: string | undefined; // a page whose panel was asked for before its Share button was there to open it
 
@@ -65,7 +69,7 @@ export function SharePanel({ pageId, view, onView }: { pageId: string; view: Vie
   const load = () => {
     const n = ++loads.current;
     setError(undefined);
-    api("GET /api/device-sync/page-access/me/:id", { id: pageId }).then(
+    (send("GET", base(pageId)) as Promise<PageAccessPanel>).then(
       (p) => n === loads.current && setPanel(p),
       (e: Error) => n === loads.current && setError(e.message),
     );
