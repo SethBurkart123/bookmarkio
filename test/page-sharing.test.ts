@@ -1,0 +1,267 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+// Page sharing on the sync server: who a grant or a link reaches, and that nothing reaches further.
+let dir: string, file: string, base: string, proc: Bun.Subprocess;
+const users: Record<string, { token: string; cookie: string; id: number }> = {};
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+javsAAAAASUVORK5CYII=", "base64");
+const hash = new Bun.CryptoHasher("sha256").update(png).digest("hex");
+
+function request(path: string, method = "GET", body?: unknown, who?: string, cookie = false) {
+  const headers = new Headers({ "content-type": "application/json", origin: base });
+  if (who && !cookie) headers.set("authorization", "Bearer " + users[who]!.token);
+  if (who && cookie) headers.set("cookie", "bookmarkio_session=" + users[who]!.cookie);
+  return fetch(base + path, { method, headers, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+}
+async function ok(path: string, method = "GET", body?: unknown, who: string | null = "owner") {
+  const res = await request(path, method, body, who ?? undefined);
+  if (!res.ok) throw Error(`${method} ${path}: ${res.status} ${await res.text()}`);
+  return res.json();
+}
+let counter = 0;
+async function sync(who: string, entity: string, id: string, fields: Record<string, unknown>) {
+  const stamp = String(Date.now() * 10 + ++counter).padStart(16, "0") + "-00000000-0000-4000-8000-000000000000";
+  await ok("/v1/exchange", "POST", { cursor: 0, changes: Object.entries(fields).map(([field, value]) => ({ entity, id, field, value, stamp })) }, who);
+}
+const page = (id: string, title: string, parentId: string | null, markdown = "") =>
+  sync("owner", "page", id, { $alive: true, title, parentId, markdown, position: 0, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" });
+const access = (id: string, action = "", owner = "me") => `/v1/page-access/${owner}/${encodeURIComponent(id)}${action && "/" + action}`;
+const html = async (path: string, who?: string) => {
+  const res = await request(path, "GET", undefined, who, true);
+  return { status: res.status, text: await res.text(), headers: res.headers };
+};
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "bookmarkio-page-sharing-"));
+  file = join(dir, "server.sqlite");
+  proc = Bun.spawn([process.execPath, "sync-server/index.ts"], {
+    env: { ...process.env, PORT: "0", HOST: "127.0.0.1", SYNC_DATABASE: file, SYNC_REGISTRATION: "open" },
+    stdout: "pipe", stderr: "inherit",
+  });
+  const line = await (proc.stdout as ReadableStream<Uint8Array>).getReader().read();
+  base = new TextDecoder().decode(line.value).match(/http:\/\/127\.0\.0\.1:\d+/)![0];
+  for (const name of ["owner", "bob", "carol"]) {
+    const credentials = { email: name + "@example.test", password: "a long enough password" };
+    const { token } = await ok("/v1/register", "POST", credentials, null);
+    const web = await fetch(base + "/web/login", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify(credentials) });
+    const cookie = web.headers.get("set-cookie")!.match(/bookmarkio_session=([\w-]+)/)![1]!;
+    users[name] = { token, cookie, id: 0 };
+  }
+  const db = new Database(file, { readonly: true });
+  for (const name of Object.keys(users)) users[name]!.id = db.query<{ id: number }, [string]>("SELECT id FROM users WHERE email=?").get(name + "@example.test")!.id;
+  db.close();
+
+  // root ─┬─ child ── grandchild
+  //       ├─ secret (private)
+  //       └─ folder
+  // other (top level, never shared)
+  await page("other", "Other <b>secret</b> plans", null, "Nobody should read this.");
+  await page("root", "Trip plans", null, "Start here. See [[page:child]] and [[page:other]] and [[page:secret]].\n\n![[bookmark:pic]]");
+  await page("child", "Day one", "root", "Morning walk.\n\n![[bookmark:pic]]");
+  await page("grandchild", "Lunch spots", "child", "Noodles.");
+  await page("secret", "Diary", "root", "Private words.");
+  await sync("owner", "page", "secret", { private: true });
+  const upload = await fetch(base + "/v1/blobs/" + hash, { method: "PUT", body: png, headers: { authorization: "Bearer " + users.owner!.token } });
+  expect(upload.ok).toBe(true);
+  await sync("owner", "bookmark", "pic", { $alive: true, title: "A photo", plugin: "web", url: "https://example.org/photo", attachments: [{ type: "image", sha256: hash }] });
+});
+afterAll(async () => {
+  proc?.kill();
+  await proc?.exited;
+  if (dir) await rm(dir, { recursive: true, force: true });
+});
+
+describe("people", () => {
+  test("an invite reaches the page and the pages under it, and nothing above or beside", async () => {
+    const panel = await ok(access("child", "invite"), "POST", { emails: ["Bob@Example.test"], role: "view" });
+    expect(panel.people).toEqual([expect.objectContaining({ email: "bob@example.test", role: "view", pending: false })]);
+    const shared = await ok("/v1/shared-pages", "GET", undefined, "bob");
+    expect(shared.map((s: { page: { id: string } }) => s.page.id)).toEqual(["child"]);
+    expect((await ok(access("child", "", String(users.owner!.id)), "GET", undefined, "bob")).you.role).toBe("view");
+    expect((await ok(access("grandchild", "", String(users.owner!.id)), "GET", undefined, "bob")).people[0].inheritedFrom.id).toBe("child");
+    expect((await request(access("root", "", String(users.owner!.id)), "GET", undefined, "bob")).status).toBe(404);
+    expect((await request(access("other", "", String(users.owner!.id)), "GET", undefined, "bob")).status).toBe(404);
+    expect((await request(access("child", "", String(users.owner!.id)), "GET", undefined, "carol")).status).toBe(404);
+    // "me" is always the caller's own library.
+    expect((await request(access("child"), "GET", undefined, "bob")).status).toBe(404);
+  });
+
+  test("a viewer can't change sharing or give access", async () => {
+    const at = (a: string) => access("child", a, String(users.owner!.id));
+    expect((await request(at("general"), "PATCH", { audience: "link" }, "bob")).status).toBe(403);
+    expect((await request(at("invite"), "POST", { emails: ["carol@example.test"], role: "view" }, "bob")).status).toBe(403);
+    expect((await request(at("members"), "PATCH", { email: "bob@example.test", role: "full" }, "bob")).status).toBe(403);
+  });
+
+  test("an invited reader opens the page in a browser, with only their pages linked", async () => {
+    const { status, text } = await html(`/page/${users.owner!.id}/child`, "bob");
+    expect(status).toBe(200);
+    expect(text).toContain("Day one");
+    expect(text).toContain("Lunch spots"); // the page inside
+    expect(text).not.toContain("Trip plans"); // the parent isn't theirs
+    expect((await html(`/page/${users.owner!.id}/root`, "bob")).status).toBe(404);
+    expect((await html(`/page/${users.owner!.id}/child`, "carol")).status).toBe(404);
+    expect((await html(`/page/${users.owner!.id}/child`)).status).toBe(401);
+    expect((await request(`/page/${users.owner!.id}/child/blob/${hash}`, "GET", undefined, "bob", true)).status).toBe(200);
+    expect((await request(`/page/${users.owner!.id}/grandchild/blob/${hash}`, "GET", undefined, "bob", true)).status).toBe(404); // not on that page
+  });
+
+  test("removing someone on a subpage blocks the inherited invite there only", async () => {
+    await ok(access("grandchild", "members"), "PATCH", { email: "bob@example.test", role: "remove" });
+    expect((await html(`/page/${users.owner!.id}/grandchild`, "bob")).status).toBe(404);
+    expect((await html(`/page/${users.owner!.id}/child`, "bob")).text).not.toContain("Lunch spots");
+    await ok(access("grandchild", "members"), "PATCH", { email: "bob@example.test", role: "inherit" });
+    expect((await html(`/page/${users.owner!.id}/grandchild`, "bob")).status).toBe(200);
+  });
+
+  test("an editor can share only when allowed, and never above their own role", async () => {
+    await ok(access("child", "members"), "PATCH", { email: "bob@example.test", role: "edit" });
+    const at = (a: string) => access("child", a, String(users.owner!.id));
+    expect((await request(at("invite"), "POST", { emails: ["carol@example.test"], role: "view" }, "bob")).status).toBe(403);
+    await ok(access("child", "settings"), "PATCH", { editorsCanShare: true });
+    expect((await request(at("invite"), "POST", { emails: ["carol@example.test"], role: "full" }, "bob")).status).toBe(403);
+    expect((await request(at("invite"), "POST", { emails: ["carol@example.test"], role: "edit" }, "bob")).ok).toBe(true);
+    expect((await ok(at(""), "GET", undefined, "carol")).you.role).toBe("edit");
+    expect((await request(at("general"), "PATCH", { audience: "link" }, "bob")).status).toBe(403);
+    await ok(access("child", "settings"), "PATCH", { editorsCanShare: false });
+    await ok(access("child", "members"), "PATCH", { email: "carol@example.test", role: "remove" });
+    await ok(access("child", "members"), "PATCH", { email: "bob@example.test", role: "view" });
+  });
+
+  test("private pages and their subpages can't be shared, even to the owner's own invites", async () => {
+    expect((await request(access("secret", "invite"), "POST", { emails: ["bob@example.test"], role: "view" }, "owner")).status).toBe(409);
+    expect((await request(access("secret", "general"), "PATCH", { audience: "link" }, "owner")).status).toBe(409);
+    expect((await ok(access("secret"))).page.private).toBe(true);
+  });
+
+  test("bad input is refused", async () => {
+    expect((await request(access("child", "invite"), "POST", { emails: ["not an email"], role: "view" }, "owner")).status).toBe(400);
+    expect((await request(access("child", "invite"), "POST", { emails: ["x@example.test"], role: "owner" }, "owner")).status).toBe(400);
+    expect((await request(access("child", "general"), "PATCH", { role: "full" }, "owner")).status).toBe(400);
+    expect((await request(access("child", "general"), "PATCH", { expires: "1y" }, "owner")).status).toBe(400);
+    expect((await request(access("missing"), "GET", undefined, "owner")).status).toBe(404);
+    expect((await request(access("child"), "GET")).status).toBe(401);
+  });
+
+  test("someone invited before they have an account shows as pending, and gets access on sign-up", async () => {
+    const panel = await ok(access("grandchild", "invite"), "POST", { emails: ["dana@example.test"], role: "view" });
+    expect(panel.people.find((p: { email: string }) => p.email === "dana@example.test").pending).toBe(true);
+    const { token } = await ok("/v1/register", "POST", { email: "dana@example.test", password: "a long enough password" }, null);
+    users.dana = { token, cookie: "", id: 0 };
+    expect((await ok("/v1/shared-pages", "GET", undefined, "dana")).map((s: { page: { id: string } }) => s.page.id)).toEqual(["grandchild"]);
+  });
+});
+
+describe("links", () => {
+  let link: string;
+  const token = () => link.match(/\/p\/([\w-]+)/)![1]!;
+  test("a link opens the page and the pages under it, read only, to anyone", async () => {
+    const panel = await ok(access("root", "general"), "PATCH", { audience: "link", role: "view" });
+    link = panel.general.link;
+    expect(link).toStartWith(base + "/p/");
+    const { status, text, headers } = await html(new URL(link).pathname);
+    expect(status).toBe(200);
+    expect(headers.get("x-robots-tag")).toContain("noindex");
+    expect(headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(text).toContain("Trip plans");
+    expect(text).toContain(`href="${base}/p/${token()}/child"`); // a subpage it reaches is a link
+    expect(text).toContain("Restricted page"); // other and secret
+    expect(text).not.toContain("Other");
+    expect(text).not.toContain("Diary");
+    expect(text).toContain("View only");
+    expect((await html(`/p/${token()}/child`)).text).toContain("Morning walk");
+    expect((await html(`/p/${token()}/grandchild`)).status).toBe(200);
+  });
+
+  test("a link can't be walked to a page outside its tree, a private page or another library", async () => {
+    expect((await html(`/p/${token()}/other`)).status).toBe(404);
+    expect((await html(`/p/${token()}/secret`)).status).toBe(404);
+    expect((await html(`/p/${token()}/missing`)).status).toBe(404);
+    expect((await html(`/p/${token()}/..%2Fother`)).status).toBe(404);
+    await sync("bob", "page", "child", { $alive: true, title: "Bob's own page with the same id", markdown: "bob" });
+    expect((await html(`/p/${token()}/child`)).text).not.toContain("Bob's own");
+    expect((await html(`/p/${"x".repeat(32)}`)).status).toBe(404);
+    expect((await request(`/p/${token()}/other/blob/${hash}`)).status).toBe(404);
+    expect((await request(`/p/${token()}/child/blob/${hash}`)).status).toBe(200);
+    expect((await request(`/p/${token()}/grandchild/blob/${hash}`)).status).toBe(404);
+    expect((await request(`/p/${token()}/child/blob/${"0".repeat(64)}`)).status).toBe(404);
+  });
+
+  test("a subpage can close itself to the link, and open again", async () => {
+    await ok(access("child", "general"), "PATCH", { audience: "invited" });
+    expect((await html(`/p/${token()}/child`)).status).toBe(404);
+    expect((await html(`/p/${token()}/grandchild`)).status).toBe(404);
+    expect((await html(new URL(link).pathname)).text).toContain("Restricted page");
+    await ok(access("child", "general"), "PATCH", { inherit: true });
+    expect((await html(`/p/${token()}/child`)).status).toBe(200);
+  });
+
+  test("an editable link edits only for someone signed in", async () => {
+    await ok(access("root", "general"), "PATCH", { role: "edit" });
+    expect((await html(new URL(link).pathname)).text).toContain("View only");
+    expect((await html(new URL(link).pathname, "carol")).text).toContain("Can edit");
+    await ok(access("root", "general"), "PATCH", { role: "view" });
+  });
+
+  test("an expired, switched off or reset link stops working", async () => {
+    await ok(access("root", "general"), "PATCH", { expires: "1d" });
+    expect((await html(new URL(link).pathname)).status).toBe(200);
+    const db = new Database(file);
+    db.query("UPDATE page_links SET expiresAt=? WHERE page='root'").run(Date.now() - 1000);
+    db.close();
+    expect((await html(new URL(link).pathname)).status).toBe(410);
+    expect((await html(`/p/${token()}/child`)).status).toBe(410);
+    expect((await ok(access("root"))).general.expired).toBe(true);
+    await ok(access("root", "general"), "PATCH", { expires: "never" });
+    expect((await html(new URL(link).pathname)).status).toBe(200);
+    expect((await request(access("child", "reset-link"), "POST", {}, "owner")).status).toBe(409); // set on root, so reset there
+    const next = (await ok(access("root", "reset-link"), "POST")).general.link;
+    expect(next).not.toBe(link);
+    expect((await html(new URL(link).pathname)).status).toBe(404);
+    link = next;
+    await ok(access("root", "general"), "PATCH", { audience: "invited" });
+    expect((await html(new URL(link).pathname)).status).toBe(404);
+    await ok(access("root", "general"), "PATCH", { audience: "link" });
+    expect((await html(new URL(link).pathname)).status).toBe(200); // the same address comes back
+  });
+
+  test("a deleted page closes its link", async () => {
+    await sync("owner", "page", "grandchild", { $alive: false });
+    expect((await html(`/p/${token()}/grandchild`)).status).toBe(404);
+    await sync("owner", "page", "grandchild", { $alive: true });
+  });
+
+  test("subpages with their own sharing are listed for the owner, and can follow the parent again", async () => {
+    await ok(access("child", "general"), "PATCH", { audience: "invited" });
+    const panel = await ok(access("root"));
+    expect(panel.overrides.map((o: { page: { id: string } }) => o.page.id)).toContain("child");
+    const restored = await ok(access("root", "restore"), "POST", { page: "child" });
+    expect(restored.overrides.find((o: { page: { id: string } }) => o.page.id === "child")).toBeUndefined();
+    expect((await request(access("root", "restore"), "POST", { page: "other" }, "owner")).status).toBe(404);
+  });
+});
+
+describe("publishing", () => {
+  test("a published page shows its subpages only when they're published too", async () => {
+    const share = await ok("/v1/shares", "POST", { kind: "page", targetId: "root", slug: "trip" });
+    expect(share.subpages).toBe(false);
+    const top = await html("/s/trip");
+    expect(top.status).toBe(200);
+    expect(top.text).toContain("Trip plans");
+    expect(top.text).toContain("Restricted page");
+    expect(top.headers.get("x-robots-tag")).toContain("noindex");
+    expect((await html("/s/trip/page/child")).status).toBe(404);
+    await ok("/v1/shares/" + share.id, "PATCH", { subpages: true, indexing: true });
+    const again = await html("/s/trip");
+    expect(again.headers.get("x-robots-tag")).toBeNull();
+    expect(again.text).toContain(`href="${base}/s/trip/page/child"`);
+    expect((await html("/s/trip/page/child")).text).toContain("Morning walk");
+    expect((await html("/s/trip/page/secret")).status).toBe(404);
+    expect((await html("/s/trip/page/other")).status).toBe(404);
+    expect((await request(`/s/trip/page/child/blob/${hash}`)).status).toBe(200);
+    expect((await html("/s/trip/rss.xml")).status).toBe(404);
+  });
+});

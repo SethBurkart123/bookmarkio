@@ -19,6 +19,7 @@ import { webAsset, browserOrigin, sessionCookie } from "./web";
 import { editText, textDocument } from "./text";
 import { userStore, userId, type Registration } from "./users";
 import { pageAccessStore, canEdit } from "./access";
+import { pageSharing, segment } from "./page-sharing";
 import { collabService, type CollabSocket } from "./collab";
 
 /** Bumped when a route or the document format changes in a way clients should know about. */
@@ -277,10 +278,40 @@ const shareHeaders = {
   "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
 };
 
-function publicShare(req: Request, path: string) {
-  const route = /^\/s\/([\w-]+)(?:\/(rss\.xml|blob\/([a-f0-9]{64})))?\/?$/.exec(path);
+const sharing = pageSharing(db, pageAccess.sharing, {
+  blobs: blobDirectory, origin: browserOrigin, body: (req) => body(req),
+  profile: (email) => users.lookup(email),
+  // Anyone whose access a change took away leaves the page's live document at once.
+  changed: (owner) => collab.recheck(owner, (page, user) => pageAccess.pageAccess(user, owner, page)),
+});
+async function publicShare(req: Request, path: string) {
+  const sub = /^\/s\/([\w-]+)\/page\/([^/]+)(?:\/blob\/([a-f0-9]{64}))?\/?$/.exec(path);
+  const route = sub ? [sub[0], sub[1]] : /^\/s\/([\w-]+)(?:\/(rss\.xml|blob\/([a-f0-9]{64})))?\/?$/.exec(path);
   const share = route && shares.lookup(route[1]!);
   if (!share) throw new Failure(404, "Share unavailable");
+  if (share.kind === "page" && !sub && route[2] === "rss.xml") throw new Failure(404, "Feed unavailable");
+  if (share.kind === "page") {
+    // A published page, and with subpages on, the pages under it: anyone reads them as the public would, through no one's grant.
+    const base = browserOrigin(req) + "/s/" + (share.slug || share.id);
+    const top = share.targetId;
+    let id = top;
+    if (sub) {
+      try { id = decodeURIComponent(sub[2]!); } catch { id = ""; }
+      if (!share.subpages || id === top) throw new Failure(404, "Page unavailable");
+    }
+    const published = (target: string) => {
+      const pages = pageAccess.sharing.chain(share.owner, target);
+      if (!pages || pages.some((p) => p.private)) return null;
+      if (target !== top && !(share.subpages && pages.some((p) => p.id === top))) return null;
+      return "view" as const;
+    };
+    if (!published(id)) throw new Failure(404, "Page unavailable");
+    const href = (target: string) => (target === top ? base : base + "/page/" + segment(target));
+    const res = await sharing.render(req, share.owner, id, published, top, href, sub ? sub[3] : route[3], { published: true, title: share.title, notes: !!share.includeNotes });
+    if (!res) throw new Failure(404, "Page unavailable");
+    if (share.indexing && res.headers.get("content-type")?.startsWith("text/html")) res.headers.delete("x-robots-tag");
+    return res;
+  }
   const { seq } = ownerVersion.get(share.owner)!;
   let cached = projections.get(share.id);
   if (!cached || cached.version !== seq || cached.notes !== !!share.includeNotes) {
@@ -390,6 +421,14 @@ const server = Bun.serve<CollabSocket["data"]>({
       if (req.method === "GET" && path === "/v1/server") return json(serverInfo());
       if (req.method === "GET" && path === "/health") return json({ ok: true });
       if (safe && path.startsWith("/s/")) return await publicShare(req, path);
+      if (safe && (path.startsWith("/p/") || path.startsWith("/page/"))) {
+        // A signed-in reader may get more than the link gives (an invite, or edit on an editable link).
+        const cookie = req.headers.get("cookie")?.match(/(?:^|;\s*)bookmarkio_session=([\w-]{43})(?:;|$)/)?.[1];
+        const reader = cookie ? findSession.get(digest(cookie), Date.now()) : undefined;
+        const res = await (path.startsWith("/p/") ? sharing.byLink(req, path, reader ?? undefined) : sharing.byInvite(req, path, reader ?? undefined));
+        if (res) return res;
+        throw new Failure(404, "Page unavailable");
+      }
       if (req.method === "POST" && ["/v1/login", "/v1/register"].includes(path)) {
         return json(await authenticate(path.endsWith("/register"), await body(req), server.requestIP(req)?.address || "local"));
       }
@@ -572,6 +611,12 @@ const server = Bun.serve<CollabSocket["data"]>({
           bad("Invalid cursor or change batch");
         for (const c of changes) validate(c);
         return json(exchange.immediate(owner, cursor, changes));
+      }
+      // The Share panel: /v1/page-access/<owner|me>/<page>[/action], also as /api/... and /api/device-sync/... for the apps.
+      const sharingPath = path.replace(/^\/api\/(?:device-sync\/)?(page-access|shared-pages)(?=\/|$)/, "/v1/$1");
+      if (sharingPath.startsWith("/v1/page-access/") || sharingPath === "/v1/shared-pages") {
+        const res = await sharing.api(req, sharingPath, { owner, email: session.email });
+        if (res) return res;
       }
       const appShare = path === "/api/device-sync/shares" || path.startsWith("/api/device-sync/shares/");
       const sharePath = appShare ? path.replace("/api/device-sync/", "/v1/") : path;

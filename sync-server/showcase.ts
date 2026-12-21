@@ -180,3 +180,53 @@ ${tags.length ? `<select id="tag" aria-label="Tag"><option value="">All tags</op
 
   return `${head}<main>${header}${body}</main><footer><span class="mark" aria-hidden="true"></span>Curated with Bookmarkio</footer></body></html>`;
 }
+
+// ---- A page opened from a share link or a published site: one page of a tree, with the way back up and the pages inside.
+export type SharedCrumb = { title: string; icon?: string; href?: string };
+export type SharedPageView = {
+  title: string;
+  icon?: string;
+  crumbs: SharedCrumb[]; // from the shared top page down to this one's parent, each linked when the reader can open it
+  children: SharedCrumb[];
+  data: PublicData;
+  base: string; // where this page's images are served
+  canonical: string;
+  access: string; // "View only", "Can edit"…
+  edit?: string; // where an editor continues in the app
+  published?: boolean;
+};
+
+const head = (title: string, description: string, canonical: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark"><meta name="referrer" content="no-referrer">
+<title>${esc(title)}</title><meta name="description" content="${esc(description)}">
+<link rel="icon" href="/icon-192.png">${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ""}<link rel="stylesheet" href="/showcase.css">
+<meta property="og:type" content="article"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}">
+<meta property="og:site_name" content="Bookmarkio"></head><body class="shared">`;
+
+const crumb = (c: SharedCrumb) => {
+  const label = `${c.icon ? `<span class="ico" aria-hidden="true">${esc(c.icon)}</span>` : ""}<span class="t">${esc(c.title || "Untitled")}</span>`;
+  return c.href ? `<a href="${esc(c.href)}">${label}</a>` : `<span>${label}</span>`;
+};
+
+export function renderSharedPage(view: SharedPageView): string {
+  const { data } = view;
+  const title = view.title || "Untitled";
+  const description = clip((data.markdown ?? "").replace(/\[\[[^\]]*\]\]|\]\([^)]*\)|[#>*_`![\]]/g, "").replace(/\s+/g, " ").trim(), 200);
+  const trail = [...view.crumbs, { title, icon: view.icon }];
+  const bar = `<header class="sharebar"><nav class="crumbs" aria-label="Pages">${trail.map(crumb).join('<span class="sep" aria-hidden="true">/</span>')}</nav>
+${view.access ? `<span class="access">${esc(view.access)}</span>` : ""}${view.edit ? `<a class="edit" href="${esc(view.edit)}">Edit in Bookmarkio</a>` : ""}</header>`;
+  const body = markdown(data.markdown ?? "", data.items, view.base);
+  const inside = view.children.length
+    ? `<section class="subpages" aria-labelledby="inside"><h2 id="inside">Pages inside</h2><ul>${view.children.map((c) => `<li>${crumb({ ...c, icon: c.icon || "📄" })}</li>`).join("")}</ul></section>`
+    : "";
+  return `${head(title, description, view.canonical)}${bar}<main class="page">
+<header class="hero">${view.icon ? `<p class="page-icon" aria-hidden="true">${esc(view.icon)}</p>` : ""}<h1>${esc(title)}</h1></header>
+<article class="prose">${body || '<p class="blank">This page is empty.</p>'}</article>${inside}</main>
+<footer><span class="mark" aria-hidden="true"></span>${view.published ? "Published" : "Shared"} with Bookmarkio</footer></body></html>`;
+}
+
+/** The page a reader sees for a link that is wrong, expired or switched off: what happened, and nothing about the page. */
+export function renderNotice(title: string, message: string): string {
+  return `${head(title, message, "")}<main class="notice"><span class="mark" aria-hidden="true"></span><h1>${esc(title)}</h1><p>${esc(message)}</p></main></body></html>`;
+}

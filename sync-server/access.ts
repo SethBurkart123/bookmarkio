@@ -1,69 +1,62 @@
 import type { Database } from "bun:sqlite";
 import { WriteError } from "./writes";
 import type { Users } from "./users";
+import { pageAccess as sharingStore, RANK, type Role } from "./page-access";
 
-export type PageRole = "edit" | "comment" | "view";
-const RANK: Record<PageRole, number> = { view: 1, comment: 2, edit: 3 };
-export const canEdit = (role: PageRole | null | undefined) => role === "edit";
+/** full also manages sharing; comment reads and comments; view reads. */
+export type PageRole = Role;
+export const canEdit = (role: PageRole | null | undefined) => role === "edit" || role === "full";
 
 /**
- * Who may open a page's document. Every collaborative route asks this one function, so sharing rules (members,
- * inherited access, links) change here and nowhere else. Pages live in their owner's library; members are other
- * people on this server whom the owner added to one page.
+ * Who may open a page's document. Every collaborative route asks this one function, so sharing rules change in
+ * page-access.ts and nowhere else: invites by email that pass down to subpages, general access by link, expiry.
  */
 export function pageAccessStore(db: Database, users: Users) {
-  db.exec(`CREATE TABLE IF NOT EXISTS page_members (owner INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, page TEXT NOT NULL,
-    user INTEGER NOT NULL REFERENCES users ON DELETE CASCADE, role TEXT NOT NULL, addedAt INTEGER NOT NULL, PRIMARY KEY(owner,page,user));
-    CREATE INDEX IF NOT EXISTS page_members_user ON page_members(user)`);
+  const sharing = sharingStore(db);
   const alive = db.query<{ value: string }, [number, string]>("SELECT value FROM changes WHERE owner=? AND entity='page' AND id=? AND field='$alive'");
-  const member = db.query<{ role: PageRole }, [number, string, number]>("SELECT role FROM page_members WHERE owner=? AND page=? AND user=?");
   const exists = (owner: number, page: string) => alive.get(owner, page)?.value === "true";
+  const viewer = (user: number, link?: string) => ({ userId: user, email: users.profile(user).email, link });
 
   /** The strongest role user has on owner's page, or null. A page not yet synced is its owner's to start. */
-  function pageAccess(user: number, owner: number, page: string): PageRole | null {
-    if (user === owner) return "edit";
-    if (!exists(owner, page)) return null;
-    return member.get(owner, page, user)?.role ?? null;
-  }
-
-  function requireOwner(user: number, owner: number, page: string) {
-    if (user !== owner || !exists(owner, page)) throw new WriteError(404, "Page unavailable");
+  function pageAccess(user: number, owner: number, page: string, link?: string): PageRole | null {
+    if (user === owner) return "full";
+    return sharing.role(owner, page, viewer(user, link));
   }
 
   return {
+    sharing,
+    viewer,
     pageAccess,
     exists,
+    /** The people invited to this page itself (not those a parent page invited). */
     members(user: number, owner: number, page: string) {
-      requireOwner(user, owner, page);
-      return db
-        .query<{ user: number; role: PageRole; addedAt: number }, [number, string]>("SELECT user,role,addedAt FROM page_members WHERE owner=? AND page=? ORDER BY addedAt")
-        .all(owner, page)
-        .map((m) => ({ ...users.profile(m.user), role: m.role, addedAt: m.addedAt }));
+      const panel = sharing.describe(owner, page, viewer(user));
+      if (!panel.canManage) throw new WriteError(404, "Page unavailable");
+      return panel.people.filter((p) => !p.inheritedFrom && p.role !== "none").map((p) => {
+        const person = users.lookup(p.email);
+        return { ...(person ?? { id: "", email: p.email, name: p.email, color: "" }), role: p.role, pending: p.pending };
+      });
     },
     addMember(user: number, owner: number, page: string, data: { email?: unknown; role?: unknown }) {
-      requireOwner(user, owner, page);
-      const role = (data.role ?? "edit") as PageRole;
-      if (!(role in RANK)) throw new WriteError(400, "A role is edit, comment or view");
-      if (typeof data.email !== "string") throw new WriteError(400, "Enter the email of someone on this server");
-      const person = users.lookup(data.email);
-      if (!person) throw new WriteError(404, "Nobody on this server uses that email");
-      if (Number(person.id) === owner) throw new WriteError(400, "You already own this page");
-      db.query("INSERT INTO page_members VALUES (?,?,?,?,?) ON CONFLICT(owner,page,user) DO UPDATE SET role=excluded.role").run(owner, page, Number(person.id), role, Date.now());
-      return { ...person, role };
+      const role = data.role ?? "edit";
+      if (typeof role !== "string" || !(role in RANK)) throw new WriteError(400, "A role is full, edit, comment or view");
+      sharing.invite(owner, page, viewer(user), [data.email], role);
+      const person = typeof data.email === "string" ? users.lookup(data.email) : undefined;
+      return { ...(person ?? { id: "", email: String(data.email).trim().toLowerCase(), name: "", color: "" }), role };
     },
     removeMember(user: number, owner: number, page: string, member: number) {
-      if (user !== member) requireOwner(user, owner, page);
-      db.query("DELETE FROM page_members WHERE owner=? AND page=? AND user=?").run(owner, page, member);
+      const email = users.profile(member).email;
+      // Anyone may leave a page; only someone with full access removes others.
+      if (user === member) sharing.leave(owner, page, email);
+      else sharing.setMember(owner, page, viewer(user), email, "remove");
     },
-    /** Pages other people have added this user to. */
+    /** The top page of each tree other people shared with this user. */
     sharedWith(user: number) {
-      return db
-        .query<{ owner: number; page: string; role: PageRole }, [number]>("SELECT owner,page,role FROM page_members WHERE user=? ORDER BY addedAt DESC")
-        .all(user)
-        .filter((m) => exists(m.owner, m.page));
+      const v = viewer(user);
+      return sharing.sharedWith({ ...v, email: v.email }).map((s) => ({ owner: s.owner, page: s.page.id, role: s.role }));
     },
     forget(owner: number) {
-      db.query("DELETE FROM page_members WHERE owner=? OR user=?").run(owner, owner);
+      sharing.forgetOwner(owner, users.profile(owner).email);
     },
   };
 }

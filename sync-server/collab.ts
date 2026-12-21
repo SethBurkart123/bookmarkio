@@ -211,6 +211,23 @@ export function collabService(
       }
     },
 
+    /**
+     * After sharing changes on owner's pages: closes every connection that lost its access, and every one that may no
+     * longer edit but still could (it reconnects read-only). role answers for a page and a person as the server does.
+     */
+    recheck(owner: number, role: (page: string, user: number) => "full" | "edit" | "comment" | "view" | null) {
+      for (const entry of rooms.values()) {
+        if (entry.owner !== owner) continue;
+        for (const peer of [...entry.room.peers]) {
+          const socket = (peer as Peer & { socket?: CollabSocket }).socket;
+          if (!socket || socket.data.user === owner) continue;
+          const now = role(socket.data.page, socket.data.user);
+          if (!now) socket.close(4403, "Access removed");
+          else if (!peer.readOnly && now !== "edit" && now !== "full") socket.close(4409, "Now read only");
+        }
+      }
+    },
+
     /** Drops an account's documents (account deletion). */
     forget(owner: number) {
       for (const [key, entry] of rooms) {

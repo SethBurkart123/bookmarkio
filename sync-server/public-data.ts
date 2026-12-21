@@ -24,7 +24,11 @@ function body(fields: Fields, name: string) {
 
 const reference = /(!?)\[\[(page|bookmark|creator):([^\]|]+)(?:\|[^\]]*)?\]\]/g;
 
-export function projectShare(db: Database, owner: number, target: ShareTarget, includeNotes = false) {
+/**
+ * What a public page or collection shows. pageUrl, when given, decides which referenced pages the reader can follow:
+ * those get a link with their title, and every other page reads as a restricted page, title hidden.
+ */
+export function projectShare(db: Database, owner: number, target: ShareTarget, includeNotes = false, pageUrl?: (id: string) => string | undefined) {
   function fields(entity: string, id: string, filter: string): Fields {
     const rows = db.query<{ field: string; value: string }, [number, string, string]>(
       "SELECT field,value FROM changes WHERE owner=? AND entity=? AND id=? AND (" + filter + ")",
@@ -84,7 +88,12 @@ export function projectShare(db: Database, owner: number, target: ShareTarget, i
       try { id = decodeURIComponent(token); } catch { return "Unavailable"; }
       if (kind === "page") {
         const page = visiblePage(id);
-        return page ? str(page.title) || "Untitled page" : "Private page";
+        if (!pageUrl) return page ? str(page.title) || "Untitled page" : "Private page";
+        const href = page && pageUrl(id);
+        // The label is read as markdown, so brackets and markers in a title stay text.
+        if (!href) return "Restricted page";
+        const label = str(page.title).replace(/[[\]*_`!<>\\]/g, " ").replace(/\s+/g, " ").trim() || "Untitled page";
+        return "[" + label + "](" + href + ")";
       }
       if (kind === "creator") return embed ? match : "@" + id.slice(id.indexOf(":") + 1);
       const index = embed ? addBookmark(id) : indices.get(id);
