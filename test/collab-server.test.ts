@@ -174,6 +174,7 @@ describe("live documents", () => {
     await until(() => !!graceInAda());
     expect(graceInAda()!.user.name).toBe("Grace Hopper");
     expect((await get("/v1/shared", grace.token)).body).toEqual([expect.objectContaining({ page: "page-1", role: "edit", title: "Plan" })]);
+    expect((await get("/api/device-sync/shared", grace.token)).body).toEqual((await get("/v1/shared", grace.token)).body); // the web app's path
 
     // Down to view: her socket reconnects read-only and her edits go nowhere.
     await post("/v1/pages/page-1/members", { email: "grace@example.com", role: "view" }, ada.token);

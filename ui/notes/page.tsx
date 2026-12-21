@@ -23,11 +23,25 @@ export function PageView({ id }: { id: string }) {
 function SharedPageView({ address }: { address: string }) {
   const [info, setInfo] = useState<{ title: string; owner: string; role: string }>();
   useEffect(() => {
-    void api("GET /api/device-sync/shared").then((list) => {
-      const found = list.find((s) => `${s.owner.id}/${s.page}` === address);
-      if (found) setInfo({ title: found.title, owner: found.owner.name, role: found.role });
-      else openPage();
-    }, () => openPage());
+    let first = true;
+    const load = () =>
+      void api("GET /api/device-sync/shared").then(
+        (list) => {
+          const found = list.find((s) => `${s.owner.id}/${s.page}` === address);
+          if (found) setInfo({ title: found.title, owner: found.owner.name, role: found.role });
+          else openPage(); // no longer shared with this person
+          first = false;
+        },
+        () => first && openPage(),
+      );
+    load();
+    // The owner can change this person's role at any time: the editor follows within a few seconds.
+    const timer = setInterval(load, 15_000);
+    window.addEventListener("focus", load);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", load);
+    };
   }, [address]);
   const live = useLive(info ? address : undefined);
   if (!info) return null;

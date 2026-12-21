@@ -524,7 +524,7 @@ const server = Bun.serve<CollabSocket["data"]>({
           return new Response(null, { status: 204 });
         }
       }
-      if ((path === "/v1/shared" || path === "/api/shared") && req.method === "GET")
+      if ((path === "/v1/shared" || path === "/api/shared" || path === "/api/device-sync/shared") && req.method === "GET")
         return json(pageAccess.sharedWith(owner).map((m) => ({ owner: users.profile(m.owner), page: m.page, role: m.role, title: library.document(m.owner, "page", m.page)?.summary.title ?? "" })));
 
       const directory = blobDirectory(owner);
