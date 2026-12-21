@@ -52,6 +52,7 @@ export function excerpt(markdown: string, names: Map<string, string>): string {
       embed ? "" : kind === "creator" ? decode(token.slice(token.indexOf(":") + 1)) : (names.get(`${kind}:${token}`) ?? ""),
     )
     .replace(/^\s*(```|~~~).*$/gm, " ")
+    .replace(/^[ \t]*<\/?(table|thead|tbody|tfoot|tr|td|th)\b[^>]*>(?=[ \t]*$|.*<\/t[dh]>[ \t]*$)|<\/t[dh]>[ \t]*$|&nbsp;/gim, " ") // a table with blocks in its cells
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ") // images
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // links keep their text
     .replace(/^\s*(#{1,6}|>|[-*+](\s+\[[ xX]\])?|\d+\.)\s+/gm, "")

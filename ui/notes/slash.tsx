@@ -90,10 +90,12 @@ export const slash = (pageId: () => string | undefined) =>
     name: "slash",
     char: "/",
     placeholder: "Type to search",
-    items: (query) => {
+    items: (query, editor) => {
       const id = pageId();
       const q = query.toLowerCase();
-      return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), FILE, ...BLOCKS]
+      // A cell takes any block but another table.
+      const blocks = editor.isActive("table") ? BLOCKS.filter(({ item }) => item.key !== "Table") : BLOCKS;
+      return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), FILE, ...blocks]
         .filter(({ item, aliases }) => [item.label, ...aliases].some((s) => s.toLowerCase().includes(q)))
         .map(({ item }) => item);
     },

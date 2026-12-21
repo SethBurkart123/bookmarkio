@@ -53,6 +53,8 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .notes-editor :is(li, li > div) > :not(label) + *,
 .notes-editor blockquote > * + * { margin-top: 0.25rem; }
 .notes-editor p { margin: 0; padding: 0.0625rem 0; }
+/* Each line takes the direction of its own text, so Arabic or Hebrew starts on the right; a list item's stays beside its bullet. */
+.notes-editor :is(p, h1, h2, h3):not(li *) { unicode-bidi: plaintext; }
 
 .notes-editor h1, .notes-editor h2, .notes-editor h3 { font-weight: 600; letter-spacing: -0.01em; margin-bottom: 0.0625rem; }
 .notes-editor h1 { font-size: 1.875rem; line-height: 1.3; }
@@ -127,6 +129,12 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .notes-editor table { width: 100%; border-collapse: collapse; font-size: 0.875rem; line-height: 1.5; }
 .notes-editor :is(td, th) { position: relative; min-width: 6rem; padding: 0.5rem 0.75rem; border: 1px solid var(--border); vertical-align: top; text-align: start; }
 .notes-editor th { font-weight: 500; background: var(--muted); }
+/* A cell holds blocks: they sit flush with its padding, long words wrap, and a picture or card fills its column without setting how wide it is. */
+.notes-editor :is(td, th) { overflow-wrap: anywhere; }
+.notes-editor :is(td, th) > :first-child, .notes-editor :is(td, th) > :first-child > [data-ref] { margin-top: 0; }
+.notes-editor :is(td, th) > :last-child, .notes-editor :is(td, th) > :last-child > [data-ref] { margin-bottom: 0; }
+.notes-editor :is(td, th) > .react-renderer:has(> [data-ref]) { contain: inline-size; min-width: 12rem; }
+.notes-editor :is(td, th) pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.625rem 0.75rem; }
 .notes-editor .selectedCell::after { content: ""; position: absolute; inset: 0; background: color-mix(in oklab, var(--brand) 12%, transparent); pointer-events: none; }
 .notes-editor .table-add {
   display: grid;
