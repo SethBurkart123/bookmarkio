@@ -84,8 +84,9 @@ async function sourced(db: Database, id: string, pages: PageSummary[], walk: Wal
 
 /** Every row of a database: its sources' bookmarks, then the ones added by hand, then its own pages. */
 export async function rowsOf(db: Database, id: string, pages: PageSummary[], walk: Walk = { path: [], memo: new Map(), waits: new Map() }): Promise<{ rows: DbRow[]; failed: boolean }> {
-  const [{ bookmarks, failed: unread }, read] = await Promise.all([sourced(db, id, pages, walk), Promise.all(db.items.map((b) => bookmark(b)))]);
-  // A hand-added bookmark that is gone is left out; one that couldn't be read says so.
+  const [{ bookmarks, failed: unread }, read] = await Promise.all([sourced(db, id, pages, walk), Promise.all(db.items.map((b) => bookmark(b, 8000)))]);
+  // A hand-added bookmark that is gone is left out; one that couldn't be read says so. Its id can be as long as a database
+  // takes (src/pages.ts), past the 512 a reference in text is read to.
   const failed = unread || read.includes("failed");
   const added = read.map((r) => (r && r !== "failed" ? r : undefined));
   const fromSources = new Set(bookmarks.map((b) => b.id));

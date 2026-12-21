@@ -24,8 +24,9 @@ import { offerDisplays, switchDisplay } from "./paste.tsx";
 
 // One fetch per bookmark however many references a page has. Only answers are kept: a failure is retried on the next mount.
 const bookmarks = new Map<string, Promise<RenderedBookmark | null | "failed">>();
-export function bookmark(id: string) {
-  if (id.length > 512) return Promise.resolve(null);
+/** max: the longest id read, 512 for a reference in text; a database's hand-added bookmark can be as long as its schema allows. */
+export function bookmark(id: string, max = 512) {
+  if (id.length > max) return Promise.resolve(null);
   let b = bookmarks.get(id);
   if (!b) {
     b = api("GET /api/bookmarks/:id", { id, query: { view: "card" } }).catch((e: Error) => {
