@@ -5,6 +5,7 @@ import { docMarkdown, mergeText, seedId, seedUpdate, setDocMarkdown } from "../s
 import { CLOSE } from "../src/collab/close";
 import { Room, type Peer, type PresenceUser } from "../src/collab/room";
 import { DocStore, fromBase64, toBase64 } from "../src/collab/store";
+import { canEdit, type ShareRole } from "../src/contracts";
 import { WriteError } from "./writes";
 
 /** How long a page's room stays in memory after its last person leaves. */
@@ -266,10 +267,6 @@ export function collabService(
       for (const socket of sockets((d) => d.user === user)) if (socket.data.peer) socket.data.peer.user = presence;
     },
 
-    /** Closes user's connections to owner's page, after their access changed: they reconnect with what they have now. */
-    revoke(owner: number, page: string, user: number) {
-      for (const socket of sockets((d) => d.owner === owner && d.page === page && d.user === user)) socket.close(CLOSE.accessChanged, "Access changed");
-    },
     /** The page was deleted: everyone in it is let go. Its document stays, in case the page comes back. */
     deleted(owner: number, page: string) {
       for (const socket of sockets((d) => d.owner === owner && d.page === page)) socket.close(CLOSE.pageDeleted, "Page deleted");
@@ -277,6 +274,17 @@ export function collabService(
     /** Closes every live connection made with these sign-ins, or by this person, after a sign-out or a deleted account. */
     signOut(where: { sessions?: Set<string>; user?: number }) {
       for (const socket of sockets((d) => d.user === where.user || !!where.sessions?.has(d.session))) socket.close(CLOSE.signedOut, "Signed out");
+    },
+
+    /**
+     * After sharing changes on owner's pages: closes every connection whose access changed, so it reconnects with what it
+     * has now (or can't). role answers for a page and a person as the server does.
+     */
+    recheck(owner: number, role: (page: string, user: number) => ShareRole | null) {
+      for (const socket of sockets((d) => d.owner === owner && d.user !== owner)) {
+        const now = role(socket.data.page, socket.data.user);
+        if (!now || canEdit(now) === !!socket.data.peer?.readOnly) socket.close(CLOSE.accessChanged, "Access changed");
+      }
     },
 
     /** Drops an account's documents (account deletion) and its connections everywhere. */

@@ -18,8 +18,8 @@ export type ShareRequest = { target: ShareInput; name: string; count?: number };
 
 const same = (s: CollectionShare, t: ShareInput) =>
   "targetId" in t ? s.kind === t.kind && s.targetId === t.targetId : s.kind === "source" && s.plugin === t.plugin && s.collection === t.collection;
-const optionsOf = ({ title, description, slug, includeNotes }: CollectionShare): Required<ShareOptions> => ({ title, description, slug, includeNotes });
-const BLANK: Required<ShareOptions> = { title: "", description: "", slug: "", includeNotes: false };
+const optionsOf = ({ title, description, slug, includeNotes, subpages, indexing }: CollectionShare): Required<ShareOptions> => ({ title, description, slug, includeNotes, subpages, indexing });
+const BLANK: Required<ShareOptions> = { title: "", description: "", slug: "", includeNotes: false, subpages: false, indexing: false };
 export const targetOf = (s: CollectionShare): ShareInput => (s.kind === "source" ? { kind: "source", plugin: s.plugin, collection: s.collection } : { kind: s.kind, targetId: s.targetId });
 
 /** Share… for a source collection, a tag or a note page: what goes public, its page details, and the switch that publishes or revokes it. */

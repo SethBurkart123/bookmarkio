@@ -1,4 +1,5 @@
-import { canEdit, type PageAccess } from "./access";
+import { canEdit } from "../src/contracts";
+import type { Permissions } from "./permissions";
 import type { collabService } from "./collab";
 import { json, route, UPGRADED, type ReadBody, type Routes } from "./routes";
 import type { Users } from "./users";
@@ -16,16 +17,16 @@ export function pageAddress(rest: string, me: number) {
 
 /**
  * Live page documents: a y-websocket socket per page, the background HTTP exchange apps use while a page isn't open,
- * and a page's markdown. Each asks pageAccess who may open the page.
+ * and a page's markdown. Each asks permissions.ts who may open the page.
  */
 export function collabRoutes(deps: {
-  collab: ReturnType<typeof collabService>; users: Users; access: PageAccess; body: ReadBody;
+  collab: ReturnType<typeof collabService>; users: Users; permissions: Permissions; body: ReadBody;
   legacyText(owner: number, page: string): string | undefined;
 }): Routes {
   const { collab, users, body } = deps;
   function open(address: string, me: number) {
     const { owner, page } = pageAddress(address, me);
-    const role = deps.access.pageAccess(me, owner, page);
+    const role = deps.permissions.roleOf(me, owner, page);
     if (!role) throw new WriteError(404, "Page unavailable");
     return { owner, page, role };
   }

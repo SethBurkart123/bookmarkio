@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
+import type { Database as PageDatabase } from "../src/contracts";
 import { textDocument } from "./text";
 
 export type ShareTarget = { kind: "source"; plugin: string; collection: string } | { kind: "tag" | "page"; id: string };
@@ -8,6 +9,10 @@ export type PublicItem = {
   tags: string[]; savedAt: string; images: string[]; note?: string;
 };
 export type PublicData = { kind: ShareTarget["kind"]; title: string; items: PublicItem[]; markdown?: string };
+/** The bookmarks a database's sources bring (its library queries), for a shared database page. */
+export type SourceRows = (database: PageDatabase) => string[];
+/** At most this many bookmark rows show on a shared database page, as in the app when a source sets no limit. */
+const DATABASE_ROWS = 500;
 type Fields = Record<string, unknown>;
 const str = (value: unknown) => typeof value === "string" ? value : "";
 
@@ -24,7 +29,12 @@ function body(fields: Fields, name: string) {
 
 const reference = /(!?)\[\[(page|bookmark|creator):([^\]|]+)(?:\|[^\]]*)?\]\]/g;
 
-export function projectShare(db: Database, owner: number, target: ShareTarget, includeNotes = false) {
+/**
+ * What a public page or collection shows. pageUrl, when given, decides which referenced pages the reader can follow:
+ * those get a link with their title, and every other page reads as a restricted page, title hidden.
+ */
+export function projectShare(db: Database, owner: number, target: ShareTarget, includeNotes = false, pageUrl?: (id: string) => string | undefined,
+  sourceRows?: SourceRows) {
   function fields(entity: string, id: string, filter: string): Fields {
     const rows = db.query<{ field: string; value: string }, [number, string, string]>(
       "SELECT field,value FROM changes WHERE owner=? AND entity=? AND id=? AND (" + filter + ")",
@@ -84,12 +94,32 @@ export function projectShare(db: Database, owner: number, target: ShareTarget, i
       try { id = decodeURIComponent(token); } catch { return "Unavailable"; }
       if (kind === "page") {
         const page = visiblePage(id);
-        return page ? str(page.title) || "Untitled page" : "Private page";
+        if (!pageUrl) return page ? str(page.title) || "Untitled page" : "Private page";
+        const href = page && pageUrl(id);
+        // The label is read as markdown, so brackets and markers in a title stay text.
+        if (!href) return "Restricted page";
+        const label = str(page.title).replace(/[[\]*_`!<>\\]/g, " ").replace(/\s+/g, " ").trim() || "Untitled page";
+        return "[" + label + "](" + href + ")";
       }
       if (kind === "creator") return embed ? match : "@" + id.slice(id.indexOf(":") + 1);
       const index = embed ? addBookmark(id) : indices.get(id);
       return index === undefined ? "Unavailable bookmark" : embed ? bang + "[[item:" + index + (match.endsWith("|compact]]") ? "|compact]]" : "]]") : items[index]!.title;
     });
+  }
+
+  /**
+   * A database page's bookmark rows, as cards: the ones added by hand, then what its sources bring, less those taken out.
+   * Its page rows are its subpages, which the shared page lists as pages inside.
+   */
+  function databaseRows(id: string) {
+    let value: PageDatabase | undefined;
+    try {
+      value = fields("page", id, "field='database'").database as PageDatabase;
+    } catch {}
+    if (!value || !Array.isArray(value.items)) return "";
+    const removed = new Set(Array.isArray(value.removed) ? value.removed : []);
+    const rows = [...new Set([...value.items, ...(sourceRows?.(value) ?? [])])].filter((b) => typeof b === "string" && !removed.has(b));
+    return rows.slice(0, DATABASE_ROWS).map((b) => "![[bookmark:" + encodeURIComponent(b) + "|compact]]").join("\n\n");
   }
 
   let title: string, markdown: string | undefined;
@@ -98,6 +128,7 @@ export function projectShare(db: Database, owner: number, target: ShareTarget, i
     if (!page || page.kind === "folder") return null;
     title = str(page.title) || "Untitled page";
     markdown = resolve(body(fields("page", target.id, "field='markdown' OR field GLOB 'markdown:*'"), "markdown"), true);
+    if (page.kind === "database") markdown = [markdown, resolve(databaseRows(target.id), true)].filter(Boolean).join("\n\n");
   } else {
     const memberQuery = "SELECT DISTINCT id FROM changes WHERE owner=? AND entity='bookmark' AND value='true' AND ";
     let ids: {id: string}[];

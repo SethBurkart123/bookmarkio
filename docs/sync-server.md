@@ -189,15 +189,34 @@ changed line; when one side deletes a line the other edited, what the editing si
 
 ## Sharing pages with people on the server
 
+`<owner>` is `me` for a page of your own library, or the owner's id for a page someone shared with you. Every route
+under a page answers the whole panel again, so a client shows what it gets back.
+
 ```http
-GET    /v1/pages/<pageId>/members                    → [profile + role, addedAt]     (owner only)
-POST   /v1/pages/<pageId>/members  { email, role }   role: edit | comment | view
-DELETE /v1/pages/<pageId>/members/<userId>           (owner, or the member leaving)
-GET    /v1/shared                                    → pages others shared with you: [{ owner, page, role, title }]
+GET   /v1/page-access/<owner>/<page>                 → the Share panel as you see it: people, general access, link, grantable roles
+POST  /v1/page-access/<owner>/<page>/invite          { emails: [..], role }                 add people (never lowers a role)
+PATCH /v1/page-access/<owner>/<page>/members         { email, role | "remove" | "inherit" } full access only
+PATCH /v1/page-access/<owner>/<page>/general         { audience: invited | link, role: edit | view, expires: 1d | 7d | 30d | never } or { inherit: true }
+POST  /v1/page-access/<owner>/<page>/reset-link      a new link address; the old one stops at once
+PATCH /v1/page-access/<owner>/<page>/settings        { editorsCanShare: true | false | null }
+POST  /v1/page-access/<owner>/<page>/restore         { page } a subpage follows this page again
+POST  /v1/page-access/<owner>/<page>/leave           take yourself off a page shared with you   → 204
+GET   /v1/shared-pages                               → the top page of each tree shared with you: [{ ownerId, ownerEmail, ownerName, role, page, url }]
 ```
 
-Every collaborative route asks `pageAccess(user, owner, page)` in `sync-server/access.ts`. Today: the owner has edit;
-members have their role. Public links, inherited access for sub-pages and "anyone with the link" belong there too.
+The apps reach the same routes as `/api/device-sync/page-access/...` and `/api/device-sync/shared-pages`.
+
+Roles, weakest first: `view`, `comment` (reads like view until pages have comments), `edit`, `full` (also manages
+sharing). They are defined once, in `src/contracts.ts` (`SHARE_ROLES`, `ROLE_LABEL`, `canEdit`). People are invited by
+email, so an invite can wait for an account; an invite reaches every page under it until a subpage sets that person's
+role itself. Private pages, and pages under them, are never shared.
+
+`sync-server/permissions.ts` decides every question of who may open what: the Share panel, a page opened by its link
+(`/p/<token>`) or by invite (`/page/<owner>/<page>`), a published page (`/s/<slug>`) and every live-document route
+(`permissions.roleOf(user, owner, page)`). `sync-server/share-routes.ts` serves those routes and pages, and
+`sync-server/publications.ts` keeps what is published. A sharing change closes any live connection whose access changed
+(close code 4403, or 4409 when it may no longer edit), so it reconnects with what it has now. A link's token opens
+pages in a browser only; live documents open by invite.
 
 ## Databases (pull request 5)
 

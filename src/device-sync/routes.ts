@@ -50,7 +50,6 @@ export function deviceSyncRoutes(app: Hono, index: SearchIndex) {
   });
   api.patch("/me", async c => c.json(await devices.updateMe(z.object({ name: z.string().min(1).max(60).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() }).parse(await c.req.json()))));
   api.get("/devices", async c => c.json(await devices.devices()));
-  api.get("/shared", async c => c.json(await devices.shared()));
   api.delete("/devices/:id", async c => { await devices.signOutDevice(c.req.param("id")); return c.json({}); });
   api.get("/people", async c => c.json(await devices.people()));
   api.patch("/people/:id", async c => { await devices.setRole(c.req.param("id"), z.object({ role: z.enum(["admin", "member"]) }).parse(await c.req.json()).role); return c.json({}); });
@@ -83,6 +82,13 @@ export function deviceSyncRoutes(app: Hono, index: SearchIndex) {
   api.post("/shares", async c => c.json(await devices.share(await c.req.json())));
   api.patch("/shares/:id", async c => c.json(await devices.updateShare(c.req.param("id"), await c.req.json())));
   api.delete("/shares/:id", async c => { await devices.revoke(c.req.param("id")); return c.json({}); });
+  // The Share panel's routes, passed to the server as they are; the server checks every one against the page's access.
+  api.all("/page-access/*", async c => {
+    const rest = c.req.path.slice(c.req.path.indexOf("/page-access/"));
+    if (!/^\/page-access\/(me|\d+)\/[^/]+(\/[a-z-]+)?$/.test(rest)) throw new HTTPException(404, { message: "Route unavailable" });
+    return c.json(await devices.sharing(c.req.method, "/v1" + rest, c.req.method === "GET" ? undefined : await c.req.json()));
+  });
+  api.get("/shared-pages", async c => c.json(await devices.sharing("GET", "/v1/shared-pages")));
   app.route("/api/device-sync", api);
   return () => {
     devices.stop();

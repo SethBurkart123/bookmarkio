@@ -146,6 +146,8 @@ export interface MenuItemProps extends HTMLAttributes<HTMLDivElement> {
    *  ("⌥←", "Ctrl+K") or the keys as an array. Display only: the menu
    *  binds nothing. */
   shortcut?: string | readonly string[];
+  /** bookmarkest: a quieter second line under the label, saying what the choice does. The row grows to fit it. */
+  description?: string;
 }
 
 const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
@@ -161,6 +163,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
       leading,
       destructive = false,
       shortcut,
+      description,
       className,
       onClick,
       ...props
@@ -203,7 +206,8 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
       // menu popups are max-height flex columns — without it a long list
       // compresses rows to fit instead of scrolling.
       // bookmarkest: coss skin — coss's 28px desktop row (sm:min-h-7) in place of Fluid's control height
-      `relative z-10 flex h-7 shrink-0 items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.itemPx} cursor-pointer outline-none`,
+      `relative z-10 flex shrink-0 items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.itemPx} cursor-pointer outline-none`,
+      description ? "min-h-7 py-1.5" : "h-7",
       disabled && "opacity-50 pointer-events-none",
       className
     );
@@ -245,6 +249,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
             label clips with an ellipsis instead of wrapping into the next
             row. The padding pair extends the clip box past the trim so
             ascenders and descenders aren't shaved. */}
+        <span className={cn("flex min-w-0 flex-1 flex-col gap-1", !description && "contents")}>
         <span className={cn("inline-grid min-w-0 flex-1", sizeClasses.text)}>
           <span
             className="col-start-1 row-start-1 invisible truncate pt-[0.25em] -mt-[0.25em] pb-[0.25em] -mb-[0.25em] [text-box:trim-both_cap_alphabetic]"
@@ -267,6 +272,8 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
           >
             {label}
           </span>
+        </span>
+          {description && <span className="text-muted-foreground text-xs leading-snug">{description}</span>}
         </span>
         {/* initial={false}: a row checked at mount shows the finished
             check instead of drawing it, so default selections don't
