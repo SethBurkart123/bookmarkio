@@ -1,0 +1,187 @@
+# Bookmarkio sync server
+
+One server keeps a person's library in step across their devices, lets several people use one server, and lets
+people edit the same page at the same time with live carets. It runs two ways, with the same API:
+
+- **Standalone:** `bun sync-server/index.ts` on any machine (a home server, a VPS, a NAS).
+- **Inside the desktop app:** Settings → Devices → *Host sync on this computer*. The app starts the same server on
+  port 4786 for phones and other computers on the LAN or Tailscale, and syncs to it itself.
+
+Clients: the desktop app, the hosted web app the server serves at `/`, and the iOS app.
+
+## Running it
+
+```sh
+SYNC_DATABASE=/var/lib/bookmarkio/sync.sqlite HOST=0.0.0.0 PORT=4786 bun sync-server/index.ts
+```
+
+| Variable | Default | |
+| --- | --- | --- |
+| `SYNC_DATABASE` | `bookmarkio.sqlite` | SQLite file. Blobs go in `<file>.blobs/` |
+| `SYNC_BLOBS` | | Blob folder, if elsewhere |
+| `HOST`, `PORT` | `127.0.0.1`, `4786` | Use `0.0.0.0` (or the Tailscale IP) to reach it from other devices |
+| `SYNC_REGISTRATION` | | `open`, `invite` or `closed`. When set, admins can't change it |
+| `SYNC_NAME` | `Bookmarkio` | Server name shown to apps until an admin renames it |
+| `SYNC_PUBLIC_ORIGIN` | | Public origin when TLS ends at a proxy |
+| `SYNC_MAIL_WEBHOOK` | | Enables password reset mail |
+| `SYNC_BILLING`, `SYNC_*_LIMIT_*` | | Hosted-service plans and limits; off for self-hosting |
+
+**Transport.** Apps accept `https://` anywhere and `http://` only on addresses that are private by construction:
+loopback, `10/8`, `172.16/12`, `192.168/16`, Tailscale's `100.64/10` and `*.ts.net`, `*.local`. Tailscale already
+encrypts the connection end to end, so `http://my-mac.tailnet-name.ts.net:4786` is fine. For anything on the public
+internet, put the server behind a TLS proxy (Caddy, or `tailscale serve`/`funnel`).
+
+## People and accounts
+
+- The **first account** made on a server is its **admin**. After that, registration follows the server's setting:
+  `open` (anyone who can reach the server), `invite` (needs a code an admin made; the default inside the desktop app),
+  or `closed`.
+- Each person has a display **name** and a **colour** (presence carets and avatars). Defaults: a name from the email,
+  a colour from a fixed palette.
+- Each sign-in is a named **device** with a last-seen time; people can sign devices out.
+- Admins see everyone, make or revoke invite codes, change roles, remove people, rename the server and change
+  registration.
+
+## Authentication
+
+Native apps (desktop, iOS) send `Authorization: Bearer <token>`. The hosted web app uses the `bookmarkio_session`
+cookie and same-origin requests. Tokens last 90 days.
+
+```http
+GET  /v1/server            → { name, version, protocol, registration, firstRun, features[] }   (no auth)
+POST /v1/register          { email, password, name?, invite?, device? } → { email, token, user }
+POST /v1/login             { email, password, device? }                 → { email, token, user }
+POST /v1/logout
+```
+
+`user` is a profile: `{ id, email, name, color, role }`. `id` is a string. `device` names the sign-in, for example
+"Ada's iPhone". Passwords are 10 to 1024 characters. Errors are `{ error }` with a sensible status: 401 bad password,
+403 registration closed or invite needed or invalid, 409 email taken, 429 too many attempts.
+
+```http
+GET    /v1/me                         → profile
+PATCH  /v1/me          { name?, color? (#rrggbb) }
+GET    /v1/devices                    → [{ id, name, createdAt, lastSeen, current }]
+DELETE /v1/devices/:id                  signs that device out
+GET    /v1/account                    → storage, plan, limits and user
+POST   /v1/password    { password, newPassword }   signs every device out
+DELETE /v1/account     { password }
+
+GET    /v1/admin/settings             → { name, registration, registrationLocked }
+PATCH  /v1/admin/settings  { name?, registration? }
+GET    /v1/admin/users                → [profile + createdAt, lastSeen]
+PATCH  /v1/admin/users/:id { role: "admin" | "member" }
+DELETE /v1/admin/users/:id
+GET    /v1/admin/invites              → [{ id, hint, createdAt, expires, uses, maxUses }]
+POST   /v1/admin/invites  { maxUses? = 1, days? = 7 } → { id, code: "ABCD-EFGH", ... }   the code is shown once
+DELETE /v1/admin/invites/:id
+```
+
+Every `/v1/...` route is also served under `/api/...` for the hosted web app (cookie auth).
+
+## What syncs, and how
+
+A library has two kinds of data, synced two ways.
+
+### 1. The change log: everything except page text
+
+Bookmarks, tags, page titles, the page tree, icons, positions. Each field of each item is a register with a hybrid
+logical clock stamp (`<16-digit ms>-<device uuid>`); the higher stamp wins. A device pushes its changed fields and
+pulls everything after its cursor:
+
+```http
+POST /v1/exchange  { cursor, changes: [{ entity, id, field, value, stamp }] }   (≤ 256 changes, ≤ 8 MiB)
+→ { cursor, more, changes: [...] }
+```
+
+Entities: `bookmark`, `page`, `tag` (and legacy `view`, `collection`). `$alive: false` deletes. Attachments and
+archives travel as content-addressed blobs: `PUT/GET/HEAD /v1/blobs/<sha256>`.
+
+Pull until `more` is false. Poll every 15 seconds, or sooner after a local edit; the hosted web app listens on
+`GET /api/events` (server-sent events) instead.
+
+### 2. Page documents: the text, merged live
+
+A page's body is a **Yjs document**. Its ProseMirror tree (the Tiptap editor's schema, `src/collab/schema.ts`) lives
+in the XmlFragment named `"default"`. Concurrent edits from any number of devices and people merge character by
+character, offline edits merge on reconnect, and nobody's typing is lost.
+
+A page is addressed as `<pageId>` in your own library, or `<ownerUserId>/<pageId>` in someone else's (pages shared
+with you).
+
+**Live (a page that is open):** a WebSocket speaking the standard
+[y-websocket](https://github.com/yjs/y-websocket) protocol, one socket per page:
+
+```
+wss://server/v1/collab/<pageId>              Authorization: Bearer <token>
+wss://server/v1/collab/<ownerId>/<pageId>
+```
+
+Messages are binary: `[0 = sync][0 step1 | 1 step2 | 2 update][payload]`, `[1 = awareness][update]`,
+`[3 = query awareness]`. The server sends sync step 1 and the current awareness when you join. Any y-websocket client
+works (`y-websocket`'s `WebsocketProvider`, or y-crdt/yrs on iOS with the same framing). Messages over 16 MiB close the
+socket. Viewers' updates are dropped. Close code 4403 means access was removed.
+
+**Presence** is the awareness state, one per editor:
+
+```ts
+{
+  user: { id, name, color },              // stamped by the server from the signed-in account; what a client sends is replaced
+  cursor: { anchor, head },               // Yjs relative positions (y-prosemirror / Tiptap CollaborationCaret format)
+  typing?: number                         // ms timestamp of the last keystroke; "typing" while under ~2 s old
+}
+```
+
+**Background (a page that is not open):** a request/response exchange of the same updates, base64 encoded:
+
+```http
+POST /v1/docs/<page>/sync  { update?, stateVector?, seed? }
+→ { conflict: false, update, stateVector }
+→ { conflict: true,  update, stateVector }   (see seeds)
+GET  /v1/docs/<page>/markdown → { markdown }
+```
+
+Send what you have (`update`, typically `Y.encodeStateAsUpdate(doc, serverStateVector)` or the whole state) and your
+`stateVector`; apply the `update` you get back. The change log tells you which pages changed: any incoming change to a
+page's `markdown:*` field means its document moved on the server.
+
+**Seeds.** The desktop app keeps every page locally and may turn a page into a document while offline. Every device
+and the server make a page's first state the same way (`seedUpdate(pageId, markdown)` in `src/collab/markdown.ts`,
+with a fixed client id from a hash of the page and its text), so first states made apart merge without doubling.
+A device that made its own first state sends `seed` (that client id) on its first sync; if the server's document began
+from other text, it answers `conflict: true` with its document, and the device starts from the server's copy and
+reapplies its own text as an edit. Clients that never work offline (web, iOS) never seed: they always start from the
+server's document.
+
+**Markdown stays available.** Search, excerpts, links, public shares, MCP tools and apps from before page documents
+read markdown. The server writes each document's markdown into the change log (`page.markdown:<relay>`, a Yjs text
+field) within about a second of an edit, and a markdown edit from an older app or the REST API is applied to the live
+document as a structural diff, so carets elsewhere on the page stay put.
+
+## Sharing pages with people on the server
+
+```http
+GET    /v1/pages/<pageId>/members                    → [profile + role, addedAt]     (owner only)
+POST   /v1/pages/<pageId>/members  { email, role }   role: edit | comment | view
+DELETE /v1/pages/<pageId>/members/<userId>           (owner, or the member leaving)
+GET    /v1/shared                                    → pages others shared with you: [{ owner, page, role, title }]
+```
+
+Every collaborative route asks `pageAccess(user, owner, page)` in `sync-server/access.ts`. Today: the owner has edit;
+members have their role. Public links, inherited access for sub-pages and "anyone with the link" belong there too.
+
+## Databases (pull request 5)
+
+A database is a page whose `database` field holds its schema, views and hand-added rows as one JSON value. In the
+change log that field is last-writer-wins, so two devices editing it offline lose one side. The fit with this server:
+move the `database` value into the page's Yjs document as a `Y.Map("database")` (properties, views and rows each a
+nested `Y.Map` keyed by id), so two people adding rows or editing different cells merge, and a large database syncs as
+small updates instead of a multi-megabyte field. Until then databases keep working through the change log unchanged.
+
+## Embedded in the desktop app
+
+The desktop app's own server (`src/main.ts`, loopback only) can start the sync server in the same process
+(`createSyncServer` from `sync-server/server.ts`) on `0.0.0.0:4786`, with its database in the app's data folder. The
+app then signs in to it like any other server, so the Mac's library syncs to phones through it, and it keeps working
+the same when it later points at a standalone server instead. Settings → Devices shows the addresses to use from
+other devices: the LAN address and, when Tailscale is running, the Tailscale address and MagicDNS name.

@@ -109,9 +109,13 @@ export function accountStore(db: Database, directory: (owner: number) => string)
     async remove(owner: number, current: unknown, closeBilling: (owner: number) => Promise<void>) {
       const old = await verify(owner, current);
       unchanged(owner, old);
+      await this.erase(owner, closeBilling, old);
+    },
+    /** Deletes an account and everything in it; an admin removing someone passes no password hash to hold. */
+    async erase(owner: number, closeBilling: (owner: number) => Promise<void>, old?: string) {
       await closeBilling(owner);
       db.transaction(() => {
-        unchanged(owner, old);
+        if (old) unchanged(owner, old);
         db.query("DELETE FROM library_words WHERE rowid IN (SELECT row FROM library_items WHERE owner=?)").run(owner);
         for (const item of db
           .query<
