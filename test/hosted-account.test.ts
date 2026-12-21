@@ -60,6 +60,8 @@ test("hosted accounts enforce owner quotas, rotate credentials and erase the lib
       fetch(base + "/v1/blobs/" + hash(s), { method: "PUT", headers: { authorization: "Bearer " + token }, body: s });
     expect((await put("abc")).status).toBe(204);
     expect((await put("abc")).status).toBe(204);
+    const media = await fetch(base + "/media/" + hash("abc"), { headers: { authorization: "Bearer " + token } });
+    expect([media.status, media.headers.get("cache-control")]).toEqual([200, "private, max-age=31536000, immutable"]);
     expect((await put("def")).status).toBe(413);
     expect((await put("0123456789")).status).toBe(413);
     expect((await info()).storageBytes).toBe(3);

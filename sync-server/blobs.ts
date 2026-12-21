@@ -60,7 +60,8 @@ export async function browserBlob(req: Request, directory: string, digest: strin
   const mime = mediaType(Buffer.from(await file.slice(0, 32).arrayBuffer()));
   if (imageOnly && !mime.startsWith("image/")) return new Response(null, { status: 404 });
   const headers = new Headers({ "Content-Type": mime, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff",
-    "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'self'",
+    // Named by its SHA-256, so a device keeps what it fetched once.
+    "Cache-Control": "private, max-age=31536000, immutable", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'self'",
     "Cross-Origin-Resource-Policy": "same-origin", "Content-Disposition": mime === "application/octet-stream" ? "attachment" : "inline" });
   const range = req.headers.get("Range");
   let start = 0, end = file.size - 1;
