@@ -127,7 +127,9 @@ wss://server/v1/collab/<ownerId>/<pageId>
 Messages are binary: `[0 = sync][0 step1 | 1 step2 | 2 update][payload]`, `[1 = awareness][update]`,
 `[3 = query awareness]`. The server sends sync step 1 and the current awareness when you join. Any y-websocket client
 works (`y-websocket`'s `WebsocketProvider`, or y-crdt/yrs on iOS with the same framing). Messages over 16 MiB close the
-socket. Viewers' updates are dropped. Close code 4403 means access was removed.
+socket. Viewers' updates are dropped. Close codes (`src/collab/close.ts`): 4401 signed out, 4403 access changed
+(reconnect for the new role), 4404 the page was deleted (don't reconnect), 4409 start over from the server's
+document, 4410 the account was deleted.
 
 **Presence** is the awareness state, one per editor:
 
@@ -161,8 +163,9 @@ and the server make a page's first state the same way (`seedUpdate(pageId, markd
 with a fixed client id from `seedId(pageId, markdown)`), so first states made apart from the same text merge without
 doubling. A device that made its own first state sends `seed` (that client id) with its whole state on its first sync:
 
-- The server has no document for the page: it takes the device's document as the page's, and merges any text the
-  change log holds that the device lacks.
+- The server has no document for the page, and either no text for it or exactly the text the device's first state
+  was made from: it takes the device's document as the page's. When the change log's text has moved on since (another
+  app edited it), the server makes its document from that text and answers as below, so those edits aren't lost.
 - The server's document contains that first state: an ordinary exchange.
 - Otherwise it answers `conflict: true` with its document. The device starts from the server's copy and merges its own
   text into it with a three-way text merge (`mergeText(base, ours, theirs)`), where `base` is the text the device last

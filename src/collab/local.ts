@@ -235,6 +235,7 @@ export function localCollab(
         up.socket = undefined;
         up.synced = false;
         if (event.code === CLOSE.signedOut) return; // the app's sign-in state handles it
+        if (event.code === CLOSE.pageDeleted) return; // the page is gone there: nothing to come back to
         retry();
       };
     };

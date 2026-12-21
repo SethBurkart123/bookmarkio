@@ -153,6 +153,8 @@ export async function createSyncServer(options: SyncServerOptions) {
     if (result.changes && c.entity === "page" && (c.field === "private" || c.field === "parentId" || c.field === "$alive")) recheckSoon(owner);
     if (result.changes && c.entity === "tag" && c.field === "$alive" && c.value === false)
       db.query("DELETE FROM shares WHERE owner=? AND kind='tag' AND targetId=?").run(owner,c.id);
+    // A deleted page lets go of whoever has it open, however it was deleted.
+    if (result.changes && c.entity === "page" && c.field === "$alive" && c.value === false) collab.deleted(owner, c.id);
     // An older app's (or the hosted API's) edit to a page's text reaches its live document.
     if (result.changes && !bridging && c.entity === "page" && (c.field.startsWith("markdown:") || c.field === "markdown"))
       collab.legacyChanged(owner, c.id);
@@ -337,8 +339,7 @@ export async function createSyncServer(options: SyncServerOptions) {
     const { stamp } = db.query<{ stamp: string }, [number, string]>(
       "SELECT max(stamp) AS stamp FROM changes WHERE owner=? AND entity='page' AND id=?"
     ).get(owner, id)!;
-    write.run(owner, "page", id, "$alive", "false", relayStamp(stamp));
-    recheckSoon(owner);
+    writeChange(owner, { entity: "page", id, field: "$alive", value: false, stamp: relayStamp(stamp) });
   }, body);
   function collectBlobs() {
     for (const {id} of db.query<{id:number},[]>("SELECT id FROM users").all())

@@ -112,6 +112,7 @@ export function useLive(page: string | undefined): Live | undefined {
     current.add(live);
     let replaced = false;
     const closed = (event: CloseEvent | null) => {
+      if (event?.code === CLOSE.pageDeleted) return live.provider.disconnect(); // the page is gone: nothing to come back to
       if (event?.code !== CLOSE.reload) return;
       replaced = true;
       live.provider.disconnect(); // this copy is replaced: no reconnecting it
