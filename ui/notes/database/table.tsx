@@ -106,7 +106,9 @@ export function DatabaseTable(props: ViewProps) {
 /** The value a new page in a group starts with, so it lands in that group. */
 export function groupStart(column: DbColumn, key: string): Record<string, unknown> | undefined {
   if (column.builtin || !key) return undefined;
-  const value = column.type === "multi" ? [key] : column.type === "checkbox" ? key === "true" : column.type === "number" ? Number(key) : key;
+  // A date group is a month ("2026-01"): a new page in it starts on that month's first day.
+  const value =
+    column.type === "multi" ? [key] : column.type === "checkbox" ? key === "true" : column.type === "number" ? Number(key) : column.type === "date" && /^\d{4}-\d{2}$/.test(key) ? `${key}-01` : key;
   return { [column.id]: value };
 }
 
@@ -126,7 +128,7 @@ function Table(props: ViewProps & { groupValue?: { column: DbColumn; key: string
           meta: {
             label: c.name,
             icon: columnIcon(c),
-            lines: 1,
+            lines: view.lines?.[c.id] ?? 1,
             editor: editorOf(c, all, ctx),
             className: c.type === "number" ? "text-right tabular-nums" : undefined,
           },
@@ -155,7 +157,7 @@ function Table(props: ViewProps & { groupValue?: { column: DbColumn; key: string
         </>
       )),
     ],
-    [columns, all, ctx],
+    [columns, all, ctx, view.lines],
   );
   const columnVisibility: VisibilityState = Object.fromEntries(columns.map((c) => [c.id, visible.has(c.id)]));
   const sorting: SortingState = view.sort ?? [];

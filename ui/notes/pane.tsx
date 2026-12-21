@@ -43,7 +43,7 @@ export function Pane({ plugins, tags, refresh, children }: Props) {
           <XIcon />
         </Button>
       </div>
-      <PageView key={peek} id={peek} />
+      <PageView key={peek} id={peek} onGone={() => setPeek(undefined)} />
     </div>
   ) : post && (
     <Detail

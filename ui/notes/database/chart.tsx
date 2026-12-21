@@ -26,12 +26,15 @@ const full = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 function ticks(min: number, max: number) {
   const lo = Math.min(0, min);
   const hi = Math.max(0, max);
-  if (hi - lo <= 0) return [0, 1];
   const raw = (hi - lo) / 4;
   const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw)!;
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+  // Values too close together (or too tiny) for steps of their own: a plain 0 to 1, or around the one value.
+  if (!step || !Number.isFinite(step) || step <= 0) return hi > lo ? [lo, hi] : [0, 1];
   const out: number[] = [];
-  for (let v = Math.floor(lo / step + 1e-9) * step; v < hi + step * 0.999; v += step) out.push(Math.round(v * 1e6) / 1e6);
+  const first = Math.floor(lo / step + 1e-9);
+  // Counted in whole steps, so a tick is never rounded onto its neighbour; only its label is rounded.
+  for (let i = first; i * step < hi + step * 0.999 && out.length < 20; i++) out.push(i * step);
   return out;
 }
 
@@ -100,11 +103,11 @@ function Axes({ data, width, kind, hover, setHover, x }: { data: Point[]; width:
   return (
     <div className="relative" onPointerLeave={() => setHover(undefined)}>
       <svg width={w} height={HEIGHT} role="img" aria-label={`Chart of ${data.length} ${x.name.toLowerCase()} values`} className="block overflow-visible">
-        {steps.map((t) => (
-          <g key={t}>
+        {steps.map((t, i) => (
+          <g key={i}>
             <line x1={PAD.left} x2={w - PAD.right} y1={cy(t)} y2={cy(t)} className="stroke-border" strokeWidth={1} />
             <text x={PAD.left - 8} y={cy(t)} dy="0.32em" textAnchor="end" className="fill-muted-foreground text-xs tabular-nums">
-              {t >= 10000 ? compact.format(t) : full.format(t)}
+              {Math.abs(t) >= 10000 ? compact.format(t) : t && Math.abs(t) < 0.01 ? t.toPrecision(2) : full.format(t)}
             </text>
           </g>
         ))}

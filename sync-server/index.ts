@@ -17,6 +17,7 @@ import { render, samples } from "./renderers.js";
 import { createLibrary } from "./library";
 import { createWriter, relayStamp, WriteError } from "./writes";
 import { webAsset, browserOrigin, sessionCookie } from "./web";
+import { isDatabase } from "./page-model";
 
 const db = new Database(process.env.SYNC_DATABASE || "bookmarkio.sqlite", { create: true });
 db.exec(`
@@ -154,6 +155,8 @@ function validate(c: Change) {
     bad("Invalid change");
   if (c.field === "$alive") {
     if (typeof c.value !== "boolean") bad("Invalid existence flag");
+  } else if (c.entity === "page" && c.field === "database") {
+    if (c.value !== null && !isDatabase(c.value)) bad("Invalid database");
   } else if (
     (c.entity === "page" && c.field.startsWith("markdown:")) ||
     (c.entity === "bookmark" && c.field.startsWith("note:"))

@@ -307,7 +307,9 @@ const emptyCondition = (c: DbColumn): DbFilterValue =>
 function Colors(props: ViewProps & { back(): void }) {
   const { view, columns, changeView, back } = props;
   const rules = view.colors ?? [];
-  const set = (next: DbColorRule[]) => changeView({ colors: next });
+  // Each edit applies to the view's rules as they are when it is saved, by rule id, so another window's edit to another rule stays.
+  const edit = (fn: (rules: DbColorRule[]) => DbColorRule[]) => changeView((v) => ({ colors: fn(v.colors ?? []) }));
+  const at = (id: string, fn: (r: DbColorRule) => DbColorRule) => edit((all) => all.map((x) => (x.id === id ? fn(x) : x)));
   const first = columns.find((c) => c.type === "select") ?? columns.find((c) => c.id === "tags")!;
   return (
     <div className="grid gap-2">
@@ -323,25 +325,25 @@ function Colors(props: ViewProps & { back(): void }) {
                 label="Property"
                 value={column.id}
                 options={columns.map((c) => ({ value: c.id, label: c.name, icon: columnIcon(c) }))}
-                onChange={(id) => set(rules.map((x, j) => (j === i ? { ...x, property: id, value: emptyCondition(columns.find((c) => c.id === id)!) } : x)))}
+                onChange={(id) => at(r.id, (x) => ({ ...x, property: id, value: emptyCondition(columns.find((c) => c.id === id)!) }))}
               />
               <Pick
                 className="w-28"
                 label="Colour"
                 value={r.color}
                 options={TAG_COLORS.map((c) => ({ value: c, label: c[0]!.toUpperCase() + c.slice(1) }))}
-                onChange={(color) => set(rules.map((x, j) => (j === i ? { ...x, color } : x)))}
+                onChange={(color) => at(r.id, (x) => ({ ...x, color }))}
               />
-              <Button variant="ghost" size="icon-xs" aria-label="Remove rule" onClick={() => set(rules.filter((_, j) => j !== i))}>
+              <Button variant="ghost" size="icon-xs" aria-label="Remove rule" onClick={() => edit((all) => all.filter((x) => x.id !== r.id))}>
                 <XIcon />
               </Button>
             </div>
-            <Condition key={`${r.id}:${column.id}`} column={column} value={r.value} props={props} onChange={(value) => set(rules.map((x, j) => (j === i ? { ...x, value } : x)))} />
+            <Condition key={`${r.id}:${column.id}`} column={column} value={r.value} props={props} onChange={(value) => at(r.id, (x) => ({ ...x, value }))} />
             <span className="flex items-center gap-1.5 text-muted-foreground text-xs">{colorSwatch(r.color)} Rows matching this take its colour.</span>
           </div>
         );
       })}
-      <Button variant="secondary" size="compact" leadingIcon={PlusIcon} onClick={() => set([...rules, { id: crypto.randomUUID(), property: first.id, value: emptyCondition(first), color: nextColor(rules.length) }])}>
+      <Button variant="secondary" size="compact" leadingIcon={PlusIcon} onClick={() => edit((all) => [...all, { id: crypto.randomUUID(), property: first.id, value: emptyCondition(first), color: nextColor(all.length) }])}>
         New colour rule
       </Button>
     </div>
@@ -395,7 +397,9 @@ function ChartSettings({ view, columns, changeView, back }: ViewProps & { back()
 /** The sort: properties in order, each up or down; the first decides, the next break its ties. */
 export function SortPanel({ view, columns, changeView }: ViewProps) {
   const sort = view.sort ?? [];
-  const set = (next: NonNullable<DbView["sort"]>) => changeView({ sort: next });
+  // Each edit applies to the view's sort as it is when saved, by the property it sorts on.
+  type Sort = NonNullable<DbView["sort"]>;
+  const edit = (fn: (sort: Sort) => Sort) => changeView((v) => ({ sort: fn(v.sort ?? []) }));
   const free = columns.filter((c) => !sort.some((s) => s.id === c.id));
   return (
     <div className="grid gap-1.5">
@@ -403,15 +407,15 @@ export function SortPanel({ view, columns, changeView }: ViewProps) {
       {!sort.length && <p className="px-2 text-muted-foreground">Rows are in the order they came in: sources first, then bookmarks added by hand, then pages.</p>}
       {sort.map((s, i) => (
         <div key={s.id} className="flex items-center gap-1">
-          <Pick className="flex-1" label="Sort by" value={s.id} options={[columns.find((c) => c.id === s.id)!, ...free].filter(Boolean).map((c) => ({ value: c.id, label: c.name, icon: columnIcon(c) }))} onChange={(id) => set(sort.map((x, j) => (j === i ? { ...x, id } : x)))} />
-          <Pick className="w-32" label="Direction" value={s.desc ? "desc" : "asc"} options={[{ value: "asc", label: "Ascending" }, { value: "desc", label: "Descending" }]} onChange={(d) => set(sort.map((x, j) => (j === i ? { ...x, desc: d === "desc" } : x)))} />
-          <Button variant="ghost" size="icon-xs" aria-label="Remove sort" onClick={() => set(sort.filter((_, j) => j !== i))}>
+          <Pick className="flex-1" label="Sort by" value={s.id} options={[columns.find((c) => c.id === s.id)!, ...free].filter(Boolean).map((c) => ({ value: c.id, label: c.name, icon: columnIcon(c) }))} onChange={(id) => edit((all) => all.map((x) => (x.id === s.id ? { ...x, id } : x)))} />
+          <Pick className="w-32" label="Direction" value={s.desc ? "desc" : "asc"} options={[{ value: "asc", label: "Ascending" }, { value: "desc", label: "Descending" }]} onChange={(d) => edit((all) => all.map((x) => (x.id === s.id ? { ...x, desc: d === "desc" } : x)))} />
+          <Button variant="ghost" size="icon-xs" aria-label="Remove sort" onClick={() => edit((all) => all.filter((x) => x.id !== s.id))}>
             <XIcon />
           </Button>
         </div>
       ))}
       {free.length > 0 && (
-        <Button variant="secondary" size="compact" leadingIcon={PlusIcon} onClick={() => set([...sort, { id: free[0]!.id, desc: free[0]!.type === "date" }])}>
+        <Button variant="secondary" size="compact" leadingIcon={PlusIcon} onClick={() => edit((all) => [...all, { id: free[0]!.id, desc: free[0]!.type === "date" }])}>
           Add a sort
         </Button>
       )}
@@ -432,8 +436,15 @@ const SOURCE_LIMITS = [100, 250, 500, 1000, 2000].map((n) => ({ value: String(n)
 /** One library source: the library's filter chips and a search, as the library itself takes them. */
 function LibrarySource({ source, facets, onChange, onRemove }: { source: Extract<DbSource, { kind: "library" }>; facets?: Facets; onChange(s: DbSource): void; onRemove(): void }) {
   const columns = useMemo(() => libraryFilterColumns(facets), [facets]);
-  const [held, setHeld] = useState<ColumnFiltersState>();
-  const chips = held ?? toChips(source.filters);
+  // Chips being edited (one with no value yet has no filter), for as long as the source holds what they wrote.
+  const [held, setHeld] = useState<{ at: string; chips: ColumnFiltersState }>();
+  const current = JSON.stringify(source.filters);
+  const chips = held?.at === current ? held.chips : toChips(source.filters);
+  // Filters the chips can't show (a tag both kept and left out) stay as they are.
+  const unshown = (old: typeof source.filters) => {
+    const shown = new Set(toFilters(toChips(old), old).map((f) => JSON.stringify(f)));
+    return old.filter((f) => !shown.has(JSON.stringify(f)));
+  };
   const table = useDataTable<unknown>({
     data: NONE,
     columns,
@@ -441,8 +452,9 @@ function LibrarySource({ source, facets, onChange, onRemove }: { source: Extract
     state: { columnFilters: chips },
     onColumnFiltersChange: (next) => {
       const now = typeof next === "function" ? next(chips) : next;
-      setHeld(now);
-      onChange({ ...source, filters: toFilters(now, source.filters) });
+      const filters = [...toFilters(now, source.filters), ...unshown(source.filters)];
+      setHeld({ at: JSON.stringify(filters), chips: now });
+      onChange({ ...source, filters });
     },
   });
   return (
@@ -454,7 +466,7 @@ function LibrarySource({ source, facets, onChange, onRemove }: { source: Extract
           <XIcon />
         </Button>
       </div>
-      <Input size="compact" placeholder="Search (optional)" aria-label="Search" defaultValue={source.q} onBlur={(e) => e.target.value !== (source.q ?? "") && onChange({ ...source, q: e.target.value || undefined })} />
+      <Input key={source.q ?? ""} size="compact" placeholder="Search (optional)" aria-label="Search" defaultValue={source.q} onBlur={(e) => e.target.value !== (source.q ?? "") && onChange({ ...source, q: e.target.value || undefined })} />
       <div className="flex flex-wrap items-center gap-1">
         <DataTableFilterChips table={table} size="compact" />
         {!chips.length && <DataTableFilters table={table} size="compact" add />}
@@ -474,22 +486,23 @@ function Sources({ id, db, change, back }: ViewProps & { back(): void }) {
   useEffect(() => void api("GET /api/facets").then(setFacets, () => {}), []);
   const pages = usePages();
   const databases = (pages ?? []).filter((p) => p.kind === "database" && p.id !== id);
-  const set = (sources: DbSource[]) => change((d) => ({ ...d, sources }));
-  const at = (i: number, s: DbSource) => set(db.sources.map((x, j) => (j === i ? s : x)));
-  const drop = (i: number) => set(db.sources.filter((_, j) => j !== i));
+  // Each edit applies to the sources as they are when it is saved, so another window's edit to another source stays.
+  const set = (fn: (sources: DbSource[]) => DbSource[]) => change((d) => ({ ...d, sources: fn(d.sources) }));
+  const at = (s: DbSource) => set((all) => all.map((x) => (x.id === s.id ? s : x)));
+  const drop = (id: string) => set((all) => all.filter((x) => x.id !== id));
   return (
     <div className="grid gap-2">
       <Head title="Sources" back={back} />
       <p className="px-2 text-muted-foreground">Bookmarks matching a source join the database on their own, and leave it when they stop matching.</p>
-      {db.sources.map((s, i) =>
+      {db.sources.map((s) =>
         s.kind === "library" ? (
-          <LibrarySource key={s.id} source={s} facets={facets} onChange={(n) => at(i, n)} onRemove={() => drop(i)} />
+          <LibrarySource key={s.id} source={s} facets={facets} onChange={at} onRemove={() => drop(s.id)} />
         ) : (
-          <DatabaseSource key={s.id} source={s} databases={databases} onChange={(n) => at(i, n)} onRemove={() => drop(i)} />
+          <DatabaseSource key={s.id} source={s} databases={databases} onChange={at} onRemove={() => drop(s.id)} />
         ),
       )}
       <div className="grid grid-cols-2 gap-1">
-        <Button variant="secondary" size="compact" leadingIcon={LibraryIcon} onClick={() => set([...db.sources, { id: crypto.randomUUID(), kind: "library", filters: [] }])}>
+        <Button variant="secondary" size="compact" leadingIcon={LibraryIcon} onClick={() => set((all) => [...all, { id: crypto.randomUUID(), kind: "library", filters: [] }])}>
           Library
         </Button>
         <Button
@@ -497,7 +510,7 @@ function Sources({ id, db, change, back }: ViewProps & { back(): void }) {
           size="compact"
           leadingIcon={DatabaseIcon}
           disabled={!databases.length}
-          onClick={() => set([...db.sources, { id: crypto.randomUUID(), kind: "database", database: databases[0]!.id }])}
+          onClick={() => set((all) => [...all, { id: crypto.randomUUID(), kind: "database", database: databases[0]!.id }])}
         >
           Database
         </Button>
@@ -518,7 +531,16 @@ function Sources({ id, db, change, back }: ViewProps & { back(): void }) {
 
 function DatabaseSource({ source, databases, onChange, onRemove }: { source: Extract<DbSource, { kind: "database" }>; databases: { id: string; title: string }[]; onChange(s: DbSource): void; onRemove(): void }) {
   const [views, setViews] = useState<DbView[]>([]);
-  useEffect(() => void api("GET /api/pages/:id", { id: source.database }).then((p) => setViews(p.database?.views ?? []), () => setViews([])), [source.database]);
+  useEffect(() => {
+    // Only the database picked now: an answer for one picked before it is dropped.
+    let live = true;
+    setViews([]);
+    void api("GET /api/pages/:id", { id: source.database }).then(
+      (p) => live && setViews(p.database?.views ?? []),
+      () => live && setViews([]),
+    );
+    return () => void (live = false);
+  }, [source.database]);
   return (
     <div className="grid gap-1.5 rounded-lg border p-2">
       <div className="flex items-center gap-2">
@@ -559,8 +581,11 @@ const TYPES = (Object.keys(TYPE_NAMES) as DbPropertyType[]).map((t) => ({ value:
 /** The database's own properties: add, rename, retype, their options, delete. */
 function EditProperties({ db, change, back }: ViewProps & { back(): void }) {
   const set = (fn: (p: DbProperty[]) => DbProperty[]) => change((d: Db) => ({ ...d, properties: fn(d.properties) }));
-  const at = (id: string, patch: Partial<DbProperty>) =>
-    patch.type && patch.type !== db.properties.find((p) => p.id === id)?.type
+  // A patch, or (for its options) a function of the property as it is when saved, so another window's new option stays.
+  const at = (id: string, edit: Partial<DbProperty> | ((p: DbProperty) => Partial<DbProperty>)) => {
+    if (typeof edit === "function") return set((ps) => ps.map((p) => (p.id === id ? { ...p, ...edit(p) } : p)));
+    const patch = edit;
+    return patch.type && patch.type !== db.properties.find((p) => p.id === id)?.type
       ? // A new type carries each row's value over (or drops it), and the filters and colour rules written for the old one go.
         change((d: Db) => {
           const next = retype(d, id, patch.type!);
@@ -568,6 +593,7 @@ function EditProperties({ db, change, back }: ViewProps & { back(): void }) {
           return { ...next, views };
         })
       : set((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  };
   const [open, setOpen] = useState<string>();
   return (
     <div className="grid gap-1">
@@ -603,13 +629,14 @@ function EditProperties({ db, change, back }: ViewProps & { back(): void }) {
   );
 }
 
-function PropertyEditor({ property: p, onChange, onDelete }: { property: DbProperty; onChange(patch: Partial<DbProperty>): void; onDelete(): void }) {
+function PropertyEditor({ property: p, onChange, onDelete }: { property: DbProperty; onChange(edit: Partial<DbProperty> | ((p: DbProperty) => Partial<DbProperty>)): void; onDelete(): void }) {
   const [name, setName] = useState(p.name);
   const [option, setOption] = useState("");
   const options = p.options ?? [];
   const addOption = () => {
     const v = option.trim();
-    if (v && !options.some((o) => o.value === v)) onChange({ options: [...options, { value: v, color: nextColor(options.length) }] });
+    if (v && !options.some((o) => o.value === v))
+      onChange((now) => ({ options: (now.options ?? []).some((o) => o.value === v) ? now.options : [...(now.options ?? []), { value: v, color: nextColor(now.options?.length ?? 0) }] }));
     setOption("");
   };
   return (
@@ -625,13 +652,13 @@ function PropertyEditor({ property: p, onChange, onDelete }: { property: DbPrope
                 label={`Colour of ${o.value}`}
                 value={o.color ?? "gray"}
                 options={TAG_COLORS.map((c) => ({ value: c, label: c[0]!.toUpperCase() + c.slice(1) }))}
-                onChange={(color) => onChange({ options: options.map((x, j) => (j === i ? { ...x, color } : x)) })}
+                onChange={(color) => onChange((now) => ({ options: (now.options ?? []).map((x) => (x.value === o.value ? { ...x, color } : x)) }))}
               />
               <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
                 {colorSwatch(o.color ?? "gray")}
                 {o.value}
               </span>
-              <Button variant="ghost" size="icon-xs" aria-label={`Remove ${o.value}`} onClick={() => onChange({ options: options.filter((_, j) => j !== i) })}>
+              <Button variant="ghost" size="icon-xs" aria-label={`Remove ${o.value}`} onClick={() => onChange((now) => ({ options: (now.options ?? []).filter((x) => x.value !== o.value) }))}>
                 <XIcon />
               </Button>
             </div>

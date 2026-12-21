@@ -550,6 +550,8 @@ export interface Page {
   database?: Database; // a database's, and only its
   /** Counts saves of `database`; a save that names an older one is refused (409), so two editors never overwrite each other's changes unseen. */
   databaseRevision?: number;
+  /** For a connection that may not see all of a database: names what was left out of this read; its edit sends it back. */
+  databaseMask?: string;
   title: string; // "" is shown as "Untitled"
   icon?: string; // an emoji
   markdown: string; // the document; search matches it
@@ -560,7 +562,7 @@ export interface Page {
   private?: true; // hidden, with every page under it, from AI connections other than admin
 }
 /** excerpt: the first ~200 characters of the page's plain text (markdown syntax stripped, inline references read as their titles, block ones dropped, whitespace collapsed); "" for a folder. */
-export type PageSummary = Omit<Page, "markdown" | "database" | "databaseRevision"> & { excerpt: string };
+export type PageSummary = Omit<Page, "markdown" | "database" | "databaseRevision" | "databaseMask"> & { excerpt: string };
 export interface PageGraph {
   nodes: ({ kind: "page"; id: string; title: string; icon?: string } | { kind: "bookmark"; id: string; title: string; plugin: string })[];
   /** from is always a page id; to is a page id or a bookmark id as kind says. */
@@ -768,7 +770,7 @@ export interface Api {
   "POST /api/pages": { in: { parentId?: string; kind?: "folder" | "database"; title?: string; icon?: string; markdown?: string; database?: Database }; out: Page };
   /** Each key optional. icon null clears it; parentId null moves it to the top level; 400 when the new parent is the page itself or under it, or markdown on a folder. */
   /** revision: refused (409) unless the page is still at it. */
-  "PATCH /api/pages/:id": { in: { title?: string; icon?: string | null; markdown?: string; database?: Database; databaseRevision?: number; parentId?: string | null; position?: number; private?: boolean; revision?: number }; out: Page };
+  "PATCH /api/pages/:id": { in: { title?: string; icon?: string | null; markdown?: string; database?: Database; databaseRevision?: number; databaseMask?: string; parentId?: string | null; position?: number; private?: boolean; revision?: number }; out: Page };
   /** Removes the page and every page under it; ids lists all of them. */
   "DELETE /api/pages/:id": { out: { ids: string[] } };
   "GET /api/connections": { out: Connection[] };

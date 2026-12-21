@@ -86,7 +86,12 @@ export function Option({ column, value, ctx, className }: { column: DbColumn; va
 }
 
 /** A day as the app writes one; a value that is no date shows as typed. */
-const day = (value: unknown) => (Number.isNaN(Date.parse(String(value))) ? String(value) : date(String(value)));
+// A date property holds a calendar day ("2026-01-15"), shown as that day wherever the person is; a bookmark's dates are moments.
+const day = (value: unknown) => {
+  const plain = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+  if (plain) return date(new Date(Number(plain[1]), Number(plain[2]) - 1, Number(plain[3]), 12).toISOString());
+  return Number.isNaN(Date.parse(String(value))) ? String(value) : date(String(value));
+};
 const host = (url: string) => URL.parse(url)?.hostname.replace(/^www\./, "") ?? url;
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 

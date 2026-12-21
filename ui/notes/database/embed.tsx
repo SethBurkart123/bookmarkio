@@ -5,7 +5,7 @@ import { EllipsisIcon, ExternalLinkIcon, LayersIcon, Table2Icon, Trash2Icon } fr
 import { api } from "../../api.ts";
 import { PageIcon } from "../backlinks.tsx";
 import type { MenuItem } from "../menu.tsx";
-import { openPage, pageTitle } from "../pages.ts";
+import { currentPages, openPage, pageTitle } from "../pages.ts";
 import { Database, layoutIcon } from "./database.tsx";
 import { useDatabasePage } from "./store.ts";
 import { Button } from "@/components/fluid/button";
@@ -109,12 +109,13 @@ async function insertNew(editor: Tiptap, range: Range, parentId: string, pageId:
 }
 
 /** The "/" menu's database rows: a new database inside this page, and a view of each one there is. */
-export async function databaseItems(query: string, parentId: string | undefined, pageId: () => string | undefined): Promise<{ aliases: string[]; item: MenuItem }[]> {
+export function databaseItems(query: string, parentId: string | undefined, pageId: () => string | undefined): { aliases: string[]; item: MenuItem }[] {
   const fresh = parentId
     ? [{ aliases: ["database", "table", "board", "gallery", "chart", "collection"], item: { key: "database", group: "Suggested", label: "Database", icon: <Table2Icon />, run: (e: Tiptap, r: Range) => void insertNew(e, r, parentId, pageId) } satisfies MenuItem }]
     : [];
   if (!query.trim()) return fresh;
-  const pages = await api("GET /api/pages").catch(() => []);
+  // The pages the app already holds, so the menu's own commands never wait on the server.
+  const pages = currentPages() ?? [];
   const linked = pages
     .filter((p) => p.kind === "database" && p.id !== parentId && pageTitle(p).toLowerCase().includes(query.trim().toLowerCase().replace(/^(view( of)?|linked|database|embed)\s*/, "")))
     .slice(0, 8)

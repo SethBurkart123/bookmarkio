@@ -112,3 +112,22 @@ export function pageGraph(list: Page[], bookmarks?: (ids: string[]) => { id: str
   }
   return graph;
 }
+
+/** Whether a value has a database's shape (a page of kind "database"), checked wherever one arrives from outside, before anything reads it. */
+export function isDatabase(value: unknown): boolean {
+  const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  const text = (v: unknown, max = 1000) => typeof v === "string" && v.length > 0 && v.length <= max;
+  const list = (v: unknown, max: number, each: (x: unknown) => boolean) => Array.isArray(v) && v.length <= max && v.every(each);
+  if (!object(value)) return false;
+  const { sources, items, removed, properties, values, views } = value;
+  return (
+    list(sources, 50, (s) => object(s) && text(s.id) && (s.kind === "library" ? Array.isArray(s.filters) : s.kind === "database" && text(s.database))) &&
+    list(items, 20000, (i) => text(i)) &&
+    (removed === undefined || list(removed, 20000, (i) => text(i))) &&
+    list(properties, 200, (p) => object(p) && text(p.id) && typeof p.name === "string" && typeof p.type === "string" && (p.options === undefined || list(p.options, 500, object))) &&
+    object(values) &&
+    Object.values(values).every((row) => object(row) && Object.values(row).every((v) => v === null || ["string", "number", "boolean"].includes(typeof v) || list(v, 500, (x) => typeof x === "string"))) &&
+    list(views, 50, (v) => object(v) && text(v.id) && typeof v.name === "string" && typeof v.layout === "string") &&
+    (views as unknown[]).length > 0
+  );
+}

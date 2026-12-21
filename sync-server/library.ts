@@ -318,7 +318,7 @@ export function createLibrary(db: Database) {
     );
     return json({ plugins, tags, collections: feed.map(name => ({ id:name, name, custom:false })) });
   }
-  function pageSummary(owner: number, { markdown, ...page }: Page, names = new Map<string, string>()) {
+  function pageSummary(owner: number, { markdown, database: _database, databaseRevision: _revision, ...page }: Page, names = new Map<string, string>()) {
     const head = markdown.slice(0, 2000);
     for (const ref of refs(head)) {
       if (names.has(ref) || ref.startsWith("creator:")) continue;

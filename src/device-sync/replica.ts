@@ -1,6 +1,7 @@
 import { textDocument, editText } from "../../sync-server/text";
 import type { Database } from "bun:sqlite";
 import type { Attachment, Bookmark, Database as PageDatabase, Page, TagStyle } from "../contracts";
+import { isDatabase } from "../../sync-server/page-model";
 
 export type Entity = "bookmark" | "page" | "tag" | "collection" | "view";
 export type Change = { entity: Entity; id: string; field: string; value: unknown; stamp: string };
@@ -384,13 +385,17 @@ export class Replica {
       )
         return false;
       const old = this.document("pages", id) as unknown as Page | undefined;
-      const incoming = f.database && typeof f.database === "object" ? this.databaseIds(f.database as PageDatabase, false) : undefined;
+      // A database that isn't one (from an older or broken device) is left out rather than stopping everything after it.
+      const incoming = isDatabase(f.database) ? this.databaseIds(f.database as PageDatabase, false) : undefined;
       // Another device's database is a new copy: a save here made on the old one must read it first.
       const changed = JSON.stringify(incoming) !== JSON.stringify(old?.database);
       const database = incoming ? { database: incoming, databaseRevision: (old?.databaseRevision ?? 0) + (changed ? 1 : 0) } : {};
-      this.db
-        .query("INSERT OR REPLACE INTO pages VALUES (?,?)")
-        .run(id, JSON.stringify({ id, ...pick(f, pageFields), ...database, revision: (old?.revision ?? 0) + 1 }));
+      // The page's own revision guards its title and document; a change to the database alone leaves it, as a save here does.
+      const text = (p?: Page) => p && JSON.stringify([p.title, p.markdown, p.icon ?? null, p.parentId ?? null, p.position, p.kind ?? null, p.private ?? null]);
+      const { database: _raw, ...picked } = pick(f, pageFields);
+      const next = { id, ...picked, ...database } as unknown as Page;
+      const revision = old && text(old) === text(next) ? (old.revision ?? 0) : (old?.revision ?? 0) + 1;
+      this.db.query("INSERT OR REPLACE INTO pages VALUES (?,?)").run(id, JSON.stringify({ ...next, revision }));
       return true;
     }
     if (!["sourceId", "accountId", "plugin", "externalId", "savedAt", "url", "text"].every((k) => typeof f[k] === "string")) return false;

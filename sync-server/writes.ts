@@ -3,6 +3,7 @@ import { editText, textDocument } from "./text";
 import { normalise, quickLink } from "./url";
 import { fetchTitle } from "./title";
 import { documentRevision } from "./library";
+import { isDatabase } from "./page-model";
 
 type Entity = "bookmark" | "page";
 type Fields = Record<string, unknown>;
@@ -168,17 +169,7 @@ export function createWriter(db: Database, validate: (c: Change) => void, writeC
       if (data.database !== undefined) {
         if ((changes.kind ?? fields.kind) !== "database") throw new WriteError(400, "Only a database has a database");
         const db = data.database as Record<string, unknown> | null;
-        const object = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v);
-        if (
-          !object(db) ||
-          !["sources", "items", "properties", "views"].every((k) => Array.isArray(db![k])) ||
-          !object(db!.values) ||
-          !Object.values(db!.values as object).every(object) ||
-          !(db!.views as unknown[]).length ||
-          ![...(db!.sources as unknown[]), ...(db!.properties as unknown[]), ...(db!.views as unknown[])].every(object) ||
-          !(db!.items as unknown[]).every((i) => typeof i === "string")
-        )
-          throw new WriteError(400, "Invalid database");
+        if (!isDatabase(db)) throw new WriteError(400, "Invalid database");
         const at = existing.find((r) => r.field === "database")?.seq ?? 0;
         if (data.databaseRevision !== undefined && data.databaseRevision !== at)
           throw new WriteError(409, "The database changed. Reload it before applying your edit.");

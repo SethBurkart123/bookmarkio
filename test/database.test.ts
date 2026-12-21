@@ -3,7 +3,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { keyed } from "./mcp";
 import type { Bookmark, Database, DbView, Page } from "../src/contracts";
 import { boardGroup, chartData, colorOf, columns, convertValue, filterRows, groupRows, libraryQuery, matches, newDatabase, retype, rowValues, sortRows, valueOf, viewRows, type DbRow } from "../src/database";
-import { pages } from "../src/pages";
+import { databaseRows, pages } from "../src/pages";
+import { isDatabase } from "../sync-server/page-model";
 import { serve, type Deps } from "../src/server";
 import { store } from "../src/store";
 
@@ -190,7 +191,7 @@ test("a connection reads a database without hidden pages or, without bookmark ac
   expect(read.database!.items).toEqual([]);
   expect(Object.keys(read.database!.values)).toEqual([`page:${open.id}`]);
   expect(() => pages.update(made.id, { database: read.database }, ai)).toThrow(); // names no databaseRevision
-  pages.update(made.id, { database: { ...read.database!, values: { [`page:${open.id}`]: { s: "z" } } }, databaseRevision: read.databaseRevision }, ai);
+  pages.update(made.id, { database: { ...read.database!, values: { [`page:${open.id}`]: { s: "z" } } }, databaseRevision: read.databaseRevision, databaseMask: read.databaseMask }, ai);
   const stored = pages.get(made.id).database!;
   expect(stored.values).toEqual({ [`page:${open.id}`]: { s: "z" }, [`page:${secret.id}`]: { s: "b" }, "bookmark:x:1": { s: "c" } });
   expect(stored.sources.map((s) => s.id).sort()).toEqual(["db", "lib"]);
@@ -229,4 +230,43 @@ test("a database takes timeline views and every chart type", async () => {
   expect(res.status).toBe(200);
   expect((res.json as Page).database!.views).toHaveLength(8);
   pages.delete(made.id);
+});
+
+test("a connection's edit made while part of a database was hidden is refused once that part is shown", () => {
+  const made = pages.create({ kind: "database", title: "Shown later" });
+  const kid = pages.create({ parentId: made.id, title: "Kept" });
+  pages.update(kid.id, { private: true });
+  pages.update(made.id, { database: { ...made.database!, values: { [`page:${kid.id}`]: { s: "keep me" } } } });
+  const ai = { bookmarks: { read: true, create: false, edit: false }, notes: { read: true, create: true, edit: true, delete: false }, admin: false };
+  const read = pages.get(made.id, ai);
+  expect(read.databaseMask).toBeTruthy();
+  pages.update(kid.id, { private: false });
+  expect(() => pages.update(made.id, { database: read.database, databaseRevision: read.databaseRevision, databaseMask: read.databaseMask }, ai)).toThrow(/changed since it was read/);
+  expect(pages.get(made.id).database!.values[`page:${kid.id}`]).toEqual({ s: "keep me" });
+  pages.delete(made.id);
+});
+
+test("databases that read each other are built once each and stop at the loop", async () => {
+  const a = pages.create({ kind: "database", title: "Loop A" });
+  const b = pages.create({ kind: "database", title: "Loop B" });
+  const many = (other: string) => Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, kind: "database" as const, database: other }));
+  pages.update(a.id, { database: { ...a.database!, sources: many(b.id) } });
+  pages.update(b.id, { database: { ...b.database!, sources: many(a.id) } });
+  let finds = 0;
+  const started = Date.now();
+  expect(await databaseRows(a.id, undefined, async () => (finds++, []))).toEqual([]);
+  expect(Date.now() - started).toBeLessThan(2000);
+  expect(finds).toBe(0);
+  pages.delete(a.id);
+  pages.delete(b.id);
+});
+
+test("a database arriving from elsewhere is checked for its shape before anything reads it", () => {
+  const ok = newDatabase();
+  expect(isDatabase(ok)).toBe(true);
+  expect(isDatabase({ ...ok, removed: "x" })).toBe(false);
+  expect(isDatabase({ ...ok, items: [1] })).toBe(false);
+  expect(isDatabase({ ...ok, views: [] })).toBe(false);
+  expect(isDatabase({ ...ok, values: { "page:a": { p: { nested: true } } } })).toBe(false);
+  expect(isDatabase(null)).toBe(false);
 });

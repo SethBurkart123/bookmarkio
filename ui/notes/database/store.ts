@@ -49,12 +49,12 @@ function keep(id: string, draft?: Stored) {
 }
 
 /** Reads the server's copy and lays the unsaved changes over it, and over those any kept from a window that closed before saving. */
-async function load(id: string) {
+async function load(id: string): Promise<boolean> {
   const e = entry(id);
   const n = ++e.loads;
   try {
     const p = await api("GET /api/pages/:id", { id });
-    if (n !== e.loads) return;
+    if (n !== e.loads) return false;
     const left = stored()[id];
     if (left) {
       keep(id);
@@ -69,10 +69,13 @@ async function load(id: string) {
     e.page = apply(p, e.pending);
     e.failed = false;
   } catch {
-    if (n !== e.loads) return;
+    if (n !== e.loads) return false;
     e.failed = true;
+    tell(e);
+    return false;
   }
   tell(e);
+  return true;
 }
 
 function save(id: string) {
@@ -95,9 +98,10 @@ function save(id: string) {
     } catch (err) {
       const status = (err as { status?: number }).status;
       if (status === 409) {
-        // Saved elsewhere since: the same edits again, on that copy.
-        await load(id);
-        return run();
+        // Saved elsewhere since: the same edits again, on that copy. If that copy can't be read, they wait for the next change.
+        if (await load(id)) return run();
+        toastManager.add({ type: "error", title: "Couldn't save the database. It will try again with your next change." });
+        return;
       }
       if (status === 400 || status === 404) {
         // The server will not take this database as it stands: these edits go, rather than every later one failing behind them.
@@ -126,7 +130,8 @@ export function useDatabasePage(id: string): Page | null | undefined {
       e.listeners.add(l);
       return () => void e.listeners.delete(l);
     },
-    () => entry(id).page,
+    // A failed read changes what the hook returns, so the view stops showing it as loading.
+    () => entry(id).page ?? (entry(id).failed ? null : undefined),
   );
   const failed = entry(id).failed;
   useEffect(() => {

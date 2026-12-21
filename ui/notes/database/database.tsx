@@ -14,7 +14,7 @@ import {
   Table2Icon,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { rowKey, type Database as Db, type DbLayout, type DbView, type Facets } from "../../../src/contracts.ts";
 import { columns as allColumns, DEFAULT_SHOWN, valueOf, viewRows, type DbColumn, type DbRow } from "../../../src/database.ts";
 import { api } from "../../api.ts";
@@ -80,7 +80,7 @@ export type ViewProps = {
   ctx: Context;
   loading: boolean;
   change(fn: (db: Db) => Db): void;
-  changeView(patch: Partial<DbView>): void;
+  changeView(patch: Partial<DbView> | ((v: DbView) => Partial<DbView>)): void;
   setValue(row: DbRow, column: DbColumn, value: unknown): void;
   open(row: DbRow): void;
   newPage(values?: Record<string, unknown>): void;
@@ -124,13 +124,20 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
   const { rows: all = NONE, loading, failed } = useRows(id, db);
   const [search, setSearch] = useState("");
   const [searching, setSearching] = useState(false);
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => void (alive.current = false);
+  }, []);
   // A database of pages alone has no use for a post's platform, author or link: those columns come once it has bookmarks.
   const bookmarks = !!db && (db.sources.length > 0 || db.items.length > 0 || all.some((r) => r.kind === "bookmark"));
   const columns = useMemo(() => (db ? allColumns(db).filter((c) => bookmarks || !c.bookmarkOnly) : []), [db?.properties, bookmarks]);
   const rows = useMemo(() => (view ? viewRows(all, view, search) : []), [all, view, search]);
 
   const change = (fn: (db: Db) => Db) => updateDatabase(id, fn);
-  const changeView = (patch: Partial<DbView>) => view && change((d) => ({ ...d, views: d.views.map((v) => (v.id === view.id ? { ...v, ...patch } : v)) }));
+  // A patch, or a function of the view as it is when the change is saved (made again on a newer copy after a conflict).
+  const changeView = (patch: Partial<DbView> | ((v: DbView) => Partial<DbView>)) =>
+    view && change((d) => ({ ...d, views: d.views.map((v) => (v.id === view.id ? { ...v, ...(typeof patch === "function" ? patch(v) : patch) } : v)) }));
 
   // The chips row edits the view's filters through a table that has no rows of its own.
   const filterColumns = useMemo<ColumnDef<DbRow>[]>(
@@ -184,7 +191,8 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
   const newPage = (values?: Record<string, unknown>) =>
     void api("POST /api/pages", { body: { parentId: id } }).then((p) => {
       if (values && Object.keys(values).length) change((d) => ({ ...d, values: { ...d.values, [rowKey("page", p.id)]: values as never } }));
-      dispatchEvent(new CustomEvent("bookmarkest:peek-page", { detail: p.id }));
+      // Opened beside the database only while it is still on screen: by now the person may be elsewhere.
+      if (alive.current) dispatchEvent(new CustomEvent("bookmarkest:peek-page", { detail: p.id }));
     });
   const remove = (list: DbRow[]) => {
     const pages = list.flatMap((r) => (r.kind === "page" ? [r.page.id] : []));

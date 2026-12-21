@@ -3,6 +3,7 @@ export { encode } from "../sync-server/page-model";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { rowKey, TAG_COLORS, type Bookmark, type Database, type DbSource, type Grant, type Page, type PageGraph, type PageSummary } from "./contracts";
 import { filterRows, libraryQuery, newDatabase, rowValues, sortRows, valueOf, columns as dbColumns, type DbRow } from "./database";
@@ -61,7 +62,7 @@ function seen(list: Page[], who: Who): Page[] {
       ...p,
       parentId: p.parentId && shown.has(p.parentId) ? p.parentId : undefined,
       markdown: mask(p.markdown, shown),
-      ...(p.database && { database: hide(p.database, shown, who) }),
+      ...(p.database && { database: hide(p.database, shown, who), ...(maskOf(p.database, shown, who) && { databaseMask: maskOf(p.database, shown, who) }) }),
     }));
 }
 
@@ -76,6 +77,17 @@ function hide(db: Database, shown: Set<string>, who: Who): Database {
     ...(db.removed && { removed: marks ? db.removed : [] }),
     values: Object.fromEntries(Object.entries(db.values).filter(([k]) => visibleKey(k, shown, who))),
   };
+}
+/** Names what hide left out of a database for this connection, so an edit made while some of it was hidden is refused once that
+ * changes (a page made public, a source database shared) rather than taken as having removed what it never saw. */
+function maskOf(db: Database, shown: Set<string>, who: Who): string {
+  const marks = readsBookmarks(who);
+  const hidden = [
+    ...Object.keys(db.values).filter((k) => !visibleKey(k, shown, who)),
+    ...db.sources.filter((s) => (s.kind === "database" ? !shown.has(s.database) : !marks)).map((s) => `source:${s.id}`),
+    ...(!marks && (db.items.length || db.removed?.length) ? ["bookmarks"] : []),
+  ].sort();
+  return hidden.length ? createHash("sha256").update(hidden.join("\n")).digest("hex").slice(0, 16) : "";
 }
 /** hide's inverse for a connection's edit: what it could not see stays as stored. */
 function unhide(edited: Database, stored: Database | undefined, list: Page[], who: Who): Database {
@@ -131,7 +143,7 @@ const label = (b: Bookmark) => b.title || b.text.split(/\s+/).slice(0, 8).join("
 /** Summaries of these pages; one lookup names every page and bookmark their excerpts reference. */
 function summaries(list: Page[], who?: Who): PageSummary[] {
   // shortcut: an excerpt reads only the first 2000 characters, so a start of mostly embeds can come out short; widen if one does.
-  const heads = list.map(({ markdown, database: _, databaseRevision: __, ...page }) => ({ page, head: markdown.slice(0, 2000) }));
+  const heads = list.map(({ markdown, database: _, databaseRevision: __, databaseMask: ___, ...page }) => ({ page, head: markdown.slice(0, 2000) }));
   const ids = { page: new Set<string>(), bookmark: new Set<string>() };
   for (const { head } of heads) for (const [, , kind, token = ""] of head.matchAll(REF)) if (kind !== "creator") ids[kind as "page" | "bookmark"].add(decode(token));
   const names = new Map<string, string>();
@@ -187,10 +199,10 @@ export const pages = {
     const now = new Date().toISOString();
     const { parentId, kind, title = "", icon, markdown = "" } = input;
     const database = kind === "database" ? (input.database ?? newDatabase()) : undefined;
-    return save({ id: crypto.randomUUID(), parentId, kind, title, icon, markdown, ...(database && { database }), position: last(existing, parentId), createdAt: now, updatedAt: now, revision: 1 });
+    return save({ id: crypto.randomUUID(), parentId, kind, title, icon, markdown, ...(database && { database, databaseRevision: 0 }), position: last(existing, parentId), createdAt: now, updatedAt: now, revision: 1 });
   },
 
-  update(id: string, patch: { title?: string; icon?: string | null; markdown?: string; database?: Database; databaseRevision?: number; parentId?: string | null; position?: number; private?: boolean; revision?: number }, who?: Who): Page {
+  update(id: string, patch: { title?: string; icon?: string | null; markdown?: string; database?: Database; databaseRevision?: number; databaseMask?: string; parentId?: string | null; position?: number; private?: boolean; revision?: number }, who?: Who): Page {
     const existing = all();
     check(existing, who, "edit", id);
     const page = existing.find((p) => p.id === id)!; // as stored: the caller's view may leave out its parent
@@ -205,6 +217,11 @@ export const pages = {
     if (patch.database && patch.databaseRevision !== undefined && patch.databaseRevision !== databaseRevision)
       throw new HTTPException(409, { message: `Database changed since revision ${patch.databaseRevision}; it is at revision ${databaseRevision}. Read it again and reapply the edit.` });
     if (patch.database && limited(who) && patch.databaseRevision === undefined) throw invalid("A database edit names the databaseRevision it was made on");
+    if (patch.database && limited(who) && page.database) {
+      const shown = new Set(scoped(existing, who, "read").map((p) => p.id));
+      if ((patch.databaseMask ?? "") !== maskOf(page.database, shown, who))
+        throw new HTTPException(409, { message: "What this connection can see of the database changed since it was read. Read it again and reapply the edit." });
+    }
     const parentId = patch.parentId === undefined ? page.parentId : (patch.parentId ?? undefined);
     let position = patch.position ?? page.position;
     if (parentId !== page.parentId) {
@@ -220,7 +237,7 @@ export const pages = {
     const flag = patch.private === undefined ? page.private : patch.private || undefined;
     const database = patch.database ? unhide(patch.database, page.database, existing, who) : page.database;
     // The revision guards the title and document; a database saved on its own (a cell, a filter) leaves it, so an edit in flight still lands.
-    const only = Object.keys(patch).every((k) => k === "database" || k === "revision" || k === "databaseRevision");
+    const only = Object.keys(patch).every((k) => k === "database" || k === "revision" || k === "databaseRevision" || k === "databaseMask");
     return save({
       ...page, title, markdown, ...(database && { database, databaseRevision: patch.database ? databaseRevision + 1 : databaseRevision }), parentId, icon, position, private: flag,
       updatedAt: new Date().toISOString(), revision: only ? revision : revision + 1,
@@ -246,7 +263,8 @@ export const findBookmarks = (search: (q: string) => Promise<string[]>): FindBoo
 };
 
 /** A database's rows as the app builds them: its sources' bookmarks (another database's as its view filters them), the ones added by hand, its own pages. */
-export async function databaseRows(id: string, who: Who, find: FindBookmarks, depth = 0): Promise<DbRow[]> {
+export async function databaseRows(id: string, who: Who, find: FindBookmarks, path: string[] = [], memo = new Map<string, Promise<DbRow[]>>()): Promise<DbRow[]> {
+  // One request builds each database once, however many sources name it, and never one already on the way down (a cycle).
   const page = pages.get(id, who);
   const db = page.database;
   if (!db) throw invalid("Not a database");
@@ -256,7 +274,7 @@ export async function databaseRows(id: string, who: Who, find: FindBookmarks, de
     : await Promise.all(
         db.sources.map(async (s) => {
           if (s.kind === "library") return find(s);
-          if (depth >= 4) return [];
+          if (path.length >= 4 || path.includes(s.database) || s.database === id) return [];
           const other = (() => {
             try {
               return pages.get(s.database, who);
@@ -266,7 +284,8 @@ export async function databaseRows(id: string, who: Who, find: FindBookmarks, de
           })();
           if (!other?.database) return [];
           const view = other.database.views.find((v) => v.id === s.view) ?? other.database.views[0]!;
-          return filterRows(await databaseRows(other.id, who, find, depth + 1), view).flatMap((r) => (r.kind === "bookmark" ? [r.bookmark] : []));
+          if (!memo.has(other.id)) memo.set(other.id, databaseRows(other.id, who, find, [...path, id], memo));
+          return filterRows(await memo.get(other.id)!, view).flatMap((r) => (r.kind === "bookmark" ? [r.bookmark] : []));
         }),
       );
   const removed = new Set(db.removed ?? []);
@@ -339,6 +358,7 @@ const Patch = z.strictObject({
   markdown: z.string().optional(),
   database: DatabaseSchema.optional(),
   databaseRevision: z.number().int().min(0).optional(),
+  databaseMask: z.string().max(64).optional(),
   parentId: z.string().min(1).nullable().optional(),
   position: z.number().min(-1e9).max(1e9).optional(),
   private: z.boolean().optional(),
@@ -359,7 +379,7 @@ const SYNTAX =
 
 export function tools(mcp: McpServer, who: Grant, find?: FindBookmarks) {
   // A page comes back as the connection reads it; one it may write but not read, only with what its next edit needs.
-  const shown = (page: Page) => seen(all(), who).find((p) => p.id === page.id) ?? { id: page.id, revision: page.revision, databaseRevision: page.databaseRevision };
+  const shown = (page: Page) => seen(all(), who).find((p) => p.id === page.id) ?? { id: page.id, revision: page.revision, databaseRevision: page.databaseRevision, databaseMask: page.databaseMask };
   mcp.registerTool(
     "list_pages",
     {
@@ -380,7 +400,7 @@ export function tools(mcp: McpServer, who: Grant, find?: FindBookmarks) {
   mcp.registerTool(
     "update_page",
     {
-      description: `Change a note page; keys left out stay. markdown replaces the whole document (refused on a folder). icon null clears it, parentId null moves it to the top level. revision is the one read_page returned: when the page changed since (the user edited it), nothing is changed and the call fails; read it again and reapply the edit. database (a database page's, kind "database") replaces the whole database and needs databaseRevision as read_page returned it, refused the same way when the user changed the database since. ${SYNTAX} Returns the page.`,
+      description: `Change a note page; keys left out stay. markdown replaces the whole document (refused on a folder). icon null clears it, parentId null moves it to the top level. revision is the one read_page returned: when the page changed since (the user edited it), nothing is changed and the call fails; read it again and reapply the edit. database (a database page's, kind "database") replaces the whole database and needs databaseRevision (and databaseMask, when read_page returned one) as read_page returned them, refused the same way when the user changed the database, or what this connection may see of it, since. ${SYNTAX} Returns the page.`,
       inputSchema: { id: z.string(), ...Patch.omit({ private: true }).shape, revision: z.number().int().min(0) },
     },
     async ({ id, ...patch }) => json(shown(pages.update(id, patch, who))),
@@ -415,9 +435,11 @@ export function tools(mcp: McpServer, who: Grant, find?: FindBookmarks) {
           rows: rows.slice(offset, offset + limit).map((r) => ({
             kind: r.kind,
             id: r.kind === "bookmark" ? r.bookmark.id : r.page.id,
+            // By property name; a name two properties share (or one a built-in has) also carries the property's id.
             values: Object.fromEntries(cols.flatMap((c) => {
               const value = valueOf(r, c.id);
-              return value === undefined || value === null || (Array.isArray(value) && !value.length) ? [] : [[c.name, value]];
+              const name = cols.filter((x) => x.name === c.name).length > 1 && !c.builtin ? `${c.name} (${c.id})` : c.name;
+              return value === undefined || value === null || (Array.isArray(value) && !value.length) ? [] : [[name, value]];
             })),
           })),
         });

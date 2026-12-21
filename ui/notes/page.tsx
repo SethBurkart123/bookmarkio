@@ -15,7 +15,9 @@ import { cn } from "@/lib/utils";
 const EMOJI = "📄 📝 📌 📎 📚 📖 🔖 🗂️ 🗒️ 📅 ✅ ⭐ 💡 🔥 🚀 🎯 🧠 💬 ❤️ 🎨 🎵 🎬 📷 🌱 🌍 🏠 💼 💰 📈 🛠️ ⚙️ 🧪 🔬 🎓 ✏️ 🍳 ✈️ 🏃 🎮 🐛".split(" ");
 
 /** A page in the main panel: icon, title and document (`Pane` opens a referenced bookmark beside it). */
-export function PageView({ id }: { id: string }) {
+/** onGone: what happens when the page is missing or can't be read; by default the notes list opens (a peek closes itself instead). */
+export function PageView({ id, onGone }: { id: string; onGone?: () => void }) {
+  const gone = () => (onGone ? onGone() : openPage());
   const pages = usePages();
   const [page, setPage] = useState<Page>();
   const [title, setTitle] = useState("");
@@ -44,7 +46,7 @@ export function PageView({ id }: { id: string }) {
         setKnown(p.updatedAt);
         if (fresh || document.activeElement !== titleRef.current) setTitle(mine?.title ?? p.title);
       },
-      () => n === loads.current && openPage(),
+      () => n === loads.current && gone(),
     );
   };
 
@@ -94,7 +96,7 @@ export function PageView({ id }: { id: string }) {
   // Another window's edit: take it only when nothing here is unsaved and it is newer than what this view has.
   useEffect(() => {
     if (summary) seen.current = id;
-    else if (seen.current === id) return openPage(); // deleted elsewhere
+    else if (seen.current === id) return gone(); // deleted elsewhere
     if (!summary || !known || summary.updatedAt <= known || pending(key)) return;
     void load(false);
   }, [summary?.updatedAt, known]);

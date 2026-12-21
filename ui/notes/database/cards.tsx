@@ -51,6 +51,15 @@ function Preview({ row }: { row: DbRow }) {
   return src ? <img src={src} alt="" loading="lazy" className="aspect-video w-full rounded-md bg-muted object-cover" /> : null;
 }
 
+/** A row's name as a button, so a card opens from the keyboard too; the card around it opens on a click anywhere else. */
+function Opener({ props, row, className }: { props: ViewProps; row: DbRow; className?: string }) {
+  return (
+    <button type="button" className="min-w-0 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => props.open(row)}>
+      <RowTitle row={row} ctx={props.ctx} className={className} />
+    </button>
+  );
+}
+
 const open = (props: ViewProps, row: DbRow) => (e: { target: EventTarget }) => !(e.target as Element).closest(INTERACTIVE) && props.open(row);
 
 /** A section of grouped cards (gallery, list): its value and count, folded or open. */
@@ -97,7 +106,15 @@ export function Gallery(props: ViewProps) {
         <Section key={g.key} props={props} group={g} column={column}>
           <div className="grid items-start gap-2 py-1" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${width}px, 1fr))` }}>
             {g.rows.map((row) => (
-              <div key={row.key} data-card data-row-id={row.key} style={tint(props, row)} className="grid gap-1 rounded-xl bg-transparent pb-1">
+              <div
+                key={row.key}
+                data-card
+                data-row-id={row.key}
+                style={tint(props, row)}
+                className="grid gap-1 rounded-xl bg-transparent pb-1"
+                // The library's tile takes focus; Enter or Space on it opens the row.
+                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.target as Element).matches("article") && (e.preventDefault(), props.open(row))}
+              >
                 {preview && row.kind === "bookmark" ? (
                   <Tile
                     b={row.bookmark as RenderedBookmark}
@@ -111,7 +128,7 @@ export function Gallery(props: ViewProps) {
                   />
                 ) : (
                   <article className="grid cursor-pointer gap-1.5 rounded-xl p-2 hover:bg-sidebar-accent/50" onClick={open(props, row)}>
-                    <RowTitle row={row} ctx={props.ctx} className="[&>span:last-child]:line-clamp-2 [&>span:last-child]:whitespace-normal" />
+                    <Opener props={props} row={row} className="[&>span:last-child]:line-clamp-2 [&>span:last-child]:whitespace-normal" />
                     {preview && row.kind === "page" && row.page.excerpt && <p className="line-clamp-8 whitespace-pre-line text-muted-foreground text-sm">{row.page.excerpt}</p>}
                   </article>
                 )}
@@ -155,7 +172,9 @@ export function List(props: ViewProps) {
                 className="flex min-h-9 cursor-pointer items-center gap-4 rounded-md bg-transparent px-2 py-1 hover:bg-accent"
                 onClick={open(props, row)}
               >
-                <RowTitle row={row} ctx={props.ctx} className="flex-1" />
+                <span className="flex min-w-0 flex-1">
+                  <Opener props={props} row={row} />
+                </span>
                 <div className="flex min-w-0 shrink justify-end">
                   <Fields props={props} row={row} />
                 </div>
@@ -234,7 +253,7 @@ export function Board(props: ViewProps) {
               onClick={open(props, row)}
             >
               {preview && <Preview row={row} />}
-              <RowTitle row={row} ctx={props.ctx} className="[&>span:last-child]:whitespace-normal [&>span:last-child]:line-clamp-3" />
+              <Opener props={props} row={row} className="[&>span:last-child]:whitespace-normal [&>span:last-child]:line-clamp-3" />
               <Fields props={props} row={row} skip={[column.id]} />
             </article>
           ))}

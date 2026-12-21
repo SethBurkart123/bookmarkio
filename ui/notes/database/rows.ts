@@ -36,17 +36,24 @@ function library(s: Extract<DbSource, { kind: "library" }>) {
   return found;
 }
 
+// One load builds each database it reads once, however many sources name it, and never one already on the way down (a loop).
+type Walk = { path: string[]; memo: Map<string, Promise<{ rows: DbRow[]; failed: boolean }>> };
+
 /** The bookmarks a database's sources bring, each once, in source order, without the ones taken out. */
-async function sourced(db: Database, pages: PageSummary[], depth: number): Promise<{ bookmarks: RenderedBookmark[]; failed: boolean }> {
+async function sourced(db: Database, id: string, pages: PageSummary[], walk: Walk): Promise<{ bookmarks: RenderedBookmark[]; failed: boolean }> {
   let failed = false;
   const lists = await Promise.all(
     db.sources.map(async (s): Promise<RenderedBookmark[]> => {
       try {
         if (s.kind === "library") return await library(s);
-        if (depth >= DEPTH) return [];
-        const other = await loadDatabasePage(s.database, pages.find((p) => p.id === s.database)?.updatedAt);
-        if (!other?.database) return [];
-        const rows = await rowsOf(other.database, other.id, pages, depth + 1);
+        if (walk.path.length >= DEPTH || s.database === id || walk.path.includes(s.database)) return [];
+        const summary = pages.find((p) => p.id === s.database);
+        if (!summary) return []; // deleted: nothing to bring, and nothing failed
+        const other = await loadDatabasePage(s.database, summary.updatedAt);
+        if (!other?.database) throw new Error("Couldn't read a source database");
+        if (!walk.memo.has(other.id)) walk.memo.set(other.id, rowsOf(other.database, other.id, pages, { path: [...walk.path, id], memo: walk.memo }));
+        const rows = await walk.memo.get(other.id)!;
+        if (rows.failed) failed = true;
         const view = other.database.views.find((v) => v.id === s.view) ?? other.database.views[0];
         return filterRows(rows.rows, view ?? {}).flatMap((r) => (r.kind === "bookmark" ? [r.bookmark as RenderedBookmark] : []));
       } catch {
@@ -62,11 +69,11 @@ async function sourced(db: Database, pages: PageSummary[], depth: number): Promi
 }
 
 /** Every row of a database: its sources' bookmarks, then the ones added by hand, then its own pages. */
-export async function rowsOf(db: Database, id: string, pages: PageSummary[], depth = 0): Promise<{ rows: DbRow[]; failed: boolean }> {
-  const [{ bookmarks, failed }, added] = await Promise.all([
-    sourced(db, pages, depth),
-    Promise.all(db.items.map((b) => bookmark(b).then((r) => (r && r !== "failed" ? r : undefined)))),
-  ]);
+export async function rowsOf(db: Database, id: string, pages: PageSummary[], walk: Walk = { path: [], memo: new Map() }): Promise<{ rows: DbRow[]; failed: boolean }> {
+  const [{ bookmarks, failed: unread }, read] = await Promise.all([sourced(db, id, pages, walk), Promise.all(db.items.map((b) => bookmark(b)))]);
+  // A hand-added bookmark that is gone is left out; one that couldn't be read says so.
+  const failed = unread || read.includes("failed");
+  const added = read.map((r) => (r && r !== "failed" ? r : undefined));
   const fromSources = new Set(bookmarks.map((b) => b.id));
   const values = (key: string) => rowValues(db, key);
   const rows: DbRow[] = [

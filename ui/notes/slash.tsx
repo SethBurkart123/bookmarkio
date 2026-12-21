@@ -94,7 +94,7 @@ export const slash = (pageId: () => string | undefined) =>
     items: async (query) => {
       const id = pageId();
       const q = query.toLowerCase();
-      const databases = await databaseItems(query, id, pageId);
+      const databases = databaseItems(query, id, pageId);
       return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), ...databases, FILE, ...BLOCKS]
         .filter(({ item, aliases }) => [item.label, ...aliases].some((s) => s.toLowerCase().includes(q)))
         .map(({ item }) => item);

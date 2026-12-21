@@ -43,6 +43,8 @@ function subscribe(listener: () => void) {
 
 /** Every page, unordered (sort siblings by position, createdAt, id), kept current by the server's events; undefined until loaded. */
 export const usePages = () => useSyncExternalStore(subscribe, () => pages);
+/** The pages as last loaded, outside React (the sidebar keeps them loaded); undefined before the first load. */
+export const currentPages = () => pages;
 
 export const pageTitle = (p: { title: string }) => p.title || "Untitled";
 
