@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ColumnFiltersState } from "@tanstack/react-table";
-import { TAG_COLORS, type Database as Db, type DbColorRule, type DbFilterValue, type DbProperty, type DbPropertyType, type DbSource, type DbView, type Facets, type TagColor } from "../../../src/contracts.ts";
+import { TAG_COLORS, type Database as Db, type DbColorRule, type DbFilterValue, type DbProperty, type DbPropertyType, type DbSource, type DbView, type Facets, type LibraryFilter, type TagColor } from "../../../src/contracts.ts";
 import { boardGroup, retype, type DbColumn } from "../../../src/database.ts";
 import { api } from "../../api.ts";
 import { libraryFilterColumns, toChips, toFilters } from "../../filterbar.tsx";
@@ -63,7 +63,10 @@ function Head({ title, back }: { title: string; back(): void }) {
   );
 }
 
-const EMPTY = "__none";
+// The select reads "" as nothing chosen, so every option's value goes in with a mark in front: "" (None, Same day) is then "=",
+// and no option's own name can stand for another's.
+const encode = (v: string) => "=" + v;
+const decode = (v: string) => v.slice(1);
 // A button's own label size is the app's larger one; in a panel it takes the panel's compact body text, like the controls beside it.
 export const BUTTON = "text-[length:var(--fs-body-compact,12px)] leading-[var(--lh-body-compact,18px)] sm:text-[length:var(--fs-body-compact,12px)]";
 
@@ -73,12 +76,11 @@ export function Pick<T extends string>({ value, options, onChange, label, classN
   // that box at the control's own height.
   return (
     <div className={cn("min-w-0", className)}>
-      {/* The select reads "" as nothing chosen, so an option whose value is "" (None, Same day) goes by a stand-in. */}
-      <Select size="compact" value={value || EMPTY} onValueChange={(v) => v != null && onChange((v === EMPTY ? "" : v) as T)}>
+      <Select size="compact" value={encode(value)} onValueChange={(v) => v != null && onChange(decode(v) as T)}>
         <SelectTrigger aria-label={label} className="w-full min-w-0" />
         <SelectContent>
           {options.map((o, i) => (
-            <SelectItem key={o.value || EMPTY} value={o.value || EMPTY} index={i} icon={o.icon}>
+            <SelectItem key={encode(o.value)} value={encode(o.value)} index={i} icon={o.icon}>
               {o.label}
             </SelectItem>
           ))}
@@ -447,6 +449,18 @@ const CHART_TYPES: { value: NonNullable<DbView["chart"]>["type"]; label: string 
 ];
 const SOURCE_LIMITS = [100, 250, 500, 1000, 2000].map((n) => ({ value: String(n), label: `Newest ${n}` }));
 
+/** A library filter as the separate conditions it holds, each as a filter of its own; a creator keeps its platform, and a
+ * collection its platform, since each is read with it. */
+function conditions(f: LibraryFilter): LibraryFilter[] {
+  const not = f.not ? { not: true } : {};
+  const out: LibraryFilter[] = [];
+  if (f.author) out.push({ author: f.author, ...(f.plugin && { plugin: f.plugin }), ...(f.collection && { collection: f.collection }), ...not });
+  else if (f.plugin) out.push({ plugin: f.plugin, ...(f.collection && { collection: f.collection }), ...not });
+  for (const k of ["tag", "media", "status", "authorHas", "posted", "saved"] as const) if (f[k]) out.push({ [k]: f[k], ...not });
+  return out;
+}
+const keyOf = (f: LibraryFilter) => JSON.stringify(Object.entries(f).sort(([a], [b]) => a.localeCompare(b)));
+
 /** One library source: the library's filter chips and a search, as the library itself takes them. */
 function LibrarySource({ source, facets, onChange, onRemove }: { source: Extract<DbSource, { kind: "library" }>; facets?: Facets; onChange(s: DbSource): void; onRemove(): void }) {
   const columns = useMemo(() => libraryFilterColumns(facets), [facets]);
@@ -454,10 +468,12 @@ function LibrarySource({ source, facets, onChange, onRemove }: { source: Extract
   const [held, setHeld] = useState<{ at: string; chips: ColumnFiltersState }>();
   const current = JSON.stringify(source.filters);
   const chips = held?.at === current ? held.chips : toChips(source.filters);
-  // Filters the chips can't show (a tag both kept and left out) stay as they are.
+  // What the chips can't show (a tag both kept and left out) stays as it is. Filters are compared one condition at a time, so a
+  // filter holding two (a platform and a tag) whose conditions both have chips isn't kept again when one chip goes.
   const unshown = (old: typeof source.filters) => {
-    const shown = new Set(toFilters(toChips(old), old).map((f) => JSON.stringify(f)));
-    return old.filter((f) => !shown.has(JSON.stringify(f)));
+    const shown = new Set(toFilters(toChips(old), old).flatMap(conditions).map(keyOf));
+    const kept = new Map(old.flatMap(conditions).map((c) => [keyOf(c), c]));
+    return [...kept].filter(([k]) => !shown.has(k)).map(([, c]) => c);
   };
   const table = useDataTable<unknown>({
     data: NONE,

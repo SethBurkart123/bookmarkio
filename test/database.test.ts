@@ -6,7 +6,7 @@ import { boardGroup, chartData, colorOf, columns, convertValue, filterRows, grou
 import { databaseRows, pages } from "../src/pages";
 import { isDatabase } from "../sync-server/page-model";
 import { serve, type Deps } from "../src/server";
-import { store } from "../src/store";
+import { db as sqlite, store } from "../src/store";
 import { HOSTILE_BOOKMARKS, HOSTILE_TITLES, hostileDatabase } from "./fixtures/hostile-database";
 
 const mark = (n: number, over: Partial<Bookmark> = {}): Bookmark => ({
@@ -236,6 +236,8 @@ test("changing a property's type carries each value over or drops it, and a choi
   expect(convertValue("12", "number")).toBe(12);
   expect(convertValue(["a", "b"], "text")).toBe("a, b");
   expect(convertValue(true, "select")).toBeUndefined();
+  expect(convertValue("x".repeat(1500), "multi")).toEqual(["x".repeat(200)]); // an option name holds 200 characters
+  expect(convertValue("y".repeat(300), "select")).toBe("y".repeat(200));
   expect(convertValue("2026-03-17", "date")).toBe("2026-03-17");
   expect(convertValue("03/17/2026", "date")).toBe("2026-03-17");
   expect(convertValue("2026-03-17T09:00:00Z", "date")).toBe("2026-03-17");
@@ -337,6 +339,19 @@ test("an unsaved draft is made again on a newer copy: only what it changed, keep
   expect(merged.views[0]).toMatchObject({ widths: { title: 300 }, sort: [{ id: "title", desc: true }] });
 });
 
+test("a draft that may already have been saved leaves a cell changed since as it is", () => {
+  // A window saved Todo to Doing as it closed, and another then set Done: reopening must not bring Doing back.
+  const base: Database = { ...newDatabase(), values: { "page:x": { s: "Todo", n: "a" } } };
+  const draft: Database = { ...base, values: { "page:x": { s: "Doing", n: "b" } } };
+  const current: Database = { ...base, values: { "page:x": { s: "Done", n: "a" } } };
+  expect(rebase(base, draft, current, { keep: true }).values).toEqual({ "page:x": { s: "Done", n: "b" } });
+  expect(rebase(base, draft, current).values).toEqual({ "page:x": { s: "Doing", n: "b" } });
+  const v = base.views[0]!;
+  const named = { ...base, views: [{ ...v, name: "Mine" }] };
+  expect(rebase(base, named, { ...base, views: [{ ...v, name: "Theirs" }] }, { keep: true }).views[0]!.name).toBe("Theirs");
+  expect(rebase(base, named, { ...base, views: [] }, { keep: true }).views).toEqual([]);
+});
+
 test("a database of long, odd and empty content saves, and every view's filters, sort, groups and charts run over it", () => {
   for (const b of HOSTILE_BOOKMARKS) store.saveBookmark(b, { account: b.accountId, plugin: b.plugin, collection: "Added" });
   const made = pages.create({ kind: "database", title: "Stress" });
@@ -360,4 +375,32 @@ test("a database of long, odd and empty content saves, and every view's filters,
   for (const k of kids) pages.delete(k.id);
   pages.delete(made.id);
   for (const b of HOSTILE_BOOKMARKS) store.deleteBookmark(b);
+});
+
+test("a database too big for Device Sync to carry is refused before it is saved, and long bookmark ids sync", () => {
+  const made = pages.create({ kind: "database", title: "Huge" });
+  const huge = { ...made.database!, values: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`page:${i}`, { t: "x".repeat(90_000) }])) };
+  expect(() => pages.update(made.id, { database: huge, databaseRevision: made.databaseRevision })).toThrow(/too big to sync/);
+  expect(pages.get(made.id).database!.values).toEqual({});
+  // A web bookmark's id is its URL, which can run past a thousand characters.
+  const long = "web:https://example.com/" + "a".repeat(3000);
+  expect(isDatabase({ ...made.database!, items: [long], removed: [long] })).toBe(true);
+  expect(isDatabase({ ...made.database!, edits: ["0000000000000001-x"] })).toBe(true);
+  expect(isDatabase({ ...made.database!, edits: "no" })).toBe(false);
+});
+
+test("untagged takes a bookmark saved before bookmarks had a tags field", () => {
+  store.saveBookmark(mark(7, { accountId: "legacy-tags", tags: [] }), { account: "legacy-tags", plugin: "web", collection: "Added" });
+  store.saveBookmark(mark(8, { accountId: "legacy-tags", tags: ["kept"] }), { account: "legacy-tags", plugin: "web", collection: "Added" });
+  sqlite.query("UPDATE bookmarks SET doc=json_remove(doc,'$.tags') WHERE id=?").run("db-test:7");
+  expect(store.bookmarks({ accountId: "legacy-tags", untagged: true }).map((b) => b.id)).toEqual(["db-test:7"]);
+});
+
+test("a source's collection names its platform, and a property can't take a built-in column's id", async () => {
+  const made: Page = (await call("POST", "/api/pages", { kind: "database", title: "Ids" })).json;
+  const save = (database: Database) => call("PATCH", `/api/pages/${made.id}`, { database, databaseRevision: made.databaseRevision });
+  const db = made.database!;
+  expect((await save({ ...db, sources: [{ id: "s", kind: "library", filters: [{ collection: "Big" }] }] })).status).toBe(400);
+  expect((await save({ ...db, properties: [{ id: "status", name: "Status", type: "select" }] })).status).toBe(400);
+  expect((await save({ ...db, sources: [{ id: "s", kind: "library", filters: [{ plugin: "web", collection: "Big" }] }], properties: [{ id: "st", name: "Status", type: "select" }] })).status).toBe(200);
 });

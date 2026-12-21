@@ -89,7 +89,12 @@ export function Option({ column, value, ctx, className }: { column: DbColumn; va
 // A date property holds a calendar day ("2026-01-15"), shown as that day wherever the person is; a bookmark's dates are moments.
 const day = (value: unknown) => {
   const plain = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
-  if (plain) return date(new Date(Number(plain[1]), Number(plain[2]) - 1, Number(plain[3]), 12).toISOString());
+  if (plain) {
+    // Set with setFullYear, since a year under 100 given to the constructor is read as 1900 and up.
+    const d = new Date(2000, Number(plain[2]) - 1, Number(plain[3]), 12);
+    d.setFullYear(Number(plain[1]));
+    return date(d.toISOString());
+  }
   return Number.isNaN(Date.parse(String(value))) ? String(value) : date(String(value));
 };
 const host = (url: string) => URL.parse(url)?.hostname.replace(/^www\./, "") ?? url;

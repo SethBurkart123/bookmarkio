@@ -14,7 +14,12 @@ import { useAction } from "../../shortcuts.ts";
 
 // Days are counted from 1970-01-01 as whole numbers, so a bar's place and length are plain arithmetic.
 const DAY = 86_400_000;
-const utcDay = (y: number, m: number, d: number) => Math.round(Date.UTC(y, m, d) / DAY);
+// setUTCFullYear, since Date.UTC reads a year under 100 as 1900 and up.
+const utcDay = (y: number, m: number, d: number) => {
+  const t = new Date(Date.UTC(2000, m, d));
+  t.setUTCFullYear(y);
+  return Math.round(t.getTime() / DAY);
+};
 /** A date property's day: "2026-03-17" as written, or a timestamp on the day it falls in here. */
 export function dayOf(v: unknown): number | undefined {
   if (typeof v !== "string" || !v) return undefined;
@@ -130,11 +135,16 @@ export function Timeline(props: ViewProps) {
   const animation = useRef(0);
   const dayAt = (px: number) => geometry.current.first + (scroller.current!.scrollLeft + px) / geometry.current.w;
   const clampW = (n: number) => Math.min(MAX_W, Math.max(MIN_W, n));
+  // The scale starts earlier or later when rows arrive or change (it starts a little before the first bar): the same days
+  // stay in view.
+  const placed = useRef({ first, w });
   useLayoutEffect(() => {
+    const el = scroller.current!;
     const a = anchor.current;
-    if (!a) return;
-    scroller.current!.scrollLeft = (a.day - first) * w - a.px;
-  }, [w]);
+    if (a && placed.current.w !== w) el.scrollLeft = (a.day - first) * w - a.px;
+    else if (placed.current.first !== first) el.scrollLeft += (placed.current.first - first) * w;
+    placed.current = { first, w };
+  }, [w, first]);
   /** Straight to a width, for gestures, which already move a little each frame. */
   const zoomBy = (factor: number, px: number) => {
     cancelAnimationFrame(animation.current);
@@ -253,6 +263,10 @@ export function Timeline(props: ViewProps) {
   }, [first, hi, w, level, today, shown.left, shown.width]);
 
   const editable = (c: DbColumn | undefined) => !!c && !c.builtin;
+  // Moving the whole bar shifts both dates, so it needs both editable; each end resizes on its own date alone, so with a
+  // read-only end (like Added) the start can still be dragged.
+  const can = (mode: Drag["mode"]) =>
+    mode === "move" ? editable(spec.start) && (!spec.end || editable(spec.end)) : !!spec.end && editable(mode === "start" ? spec.start : spec.end);
   const moved = (s: Span) => {
     if (!drag || drag.key !== s.row.key) return s;
     const d = drag.delta;
@@ -261,8 +275,7 @@ export function Timeline(props: ViewProps) {
     return { ...s, to: Math.max(s.to + d, s.from) };
   };
   const startDrag = (e: ReactPointerEvent, s: Span, mode: Drag["mode"]) => {
-    // Moving the whole bar shifts both dates, so a read-only end (like Added) allows only its start to be dragged.
-    if (e.button !== 0 || !editable(spec.start) || ((spec.end || mode !== "move") && !editable(spec.end))) return;
+    if (e.button !== 0 || !can(mode)) return;
     e.stopPropagation();
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     setDrag({ key: s.row.key, mode, x: e.clientX, delta: 0 });
@@ -377,20 +390,29 @@ export function Timeline(props: ViewProps) {
                     data-card
                     data-row-id={s.row.key}
                     className={cn(
-                      "group/bar absolute z-[1] flex cursor-pointer items-center overflow-visible rounded-md border px-2 text-sm shadow-xs hover:border-foreground/20",
+                      "group/bar absolute z-[1] flex cursor-pointer items-center overflow-visible rounded-md border px-2 text-sm shadow-xs outline-none hover:border-foreground/20 focus-visible:ring-2 focus-visible:ring-ring",
                       CARD_BG,
-                      editable(spec.start) && "cursor-grab",
+                      can("move") && "cursor-grab",
                       active && "cursor-grabbing border-foreground/30",
                     )}
                     style={{ left, width: Math.max(width, 8), top, height: ROW - 8 }}
                     onPointerDown={(e) => startDrag(e, original, "move")}
                     onPointerMove={onMove}
                     onPointerUp={() => (drag ? endDrag(original) : props.open(original.row))}
+                    // Opens from the keyboard too, as the names column does, which may be hidden.
+                    role="button"
+                    tabIndex={0}
+                    aria-label={rowName(s.row)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" && e.key !== " ") return;
+                      e.preventDefault();
+                      props.open(original.row);
+                    }}
                   >
                     <span className="pointer-events-none truncate">{rowName(s.row)}</span>
-                    {editable(spec.start) && spec.end && editable(spec.end) && (
+                    {spec.end && (
                       <>
-                        {(["start", "end"] as const).map((edge) => (
+                        {(["start", "end"] as const).filter(can).map((edge) => (
                           <span
                             key={edge}
                             className={cn("absolute inset-y-0 w-2 cursor-ew-resize", edge === "start" ? "-start-1" : "-end-1")}

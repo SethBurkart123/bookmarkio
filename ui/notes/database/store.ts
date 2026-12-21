@@ -27,7 +27,10 @@ const tell = (e: Entry) => e.listeners.forEach((l) => l());
 const apply = (base: Page, changes: Change[]): Page => (base.database ? { ...base, database: changes.reduce((db, c) => c(db), base.database) } : base);
 
 // Edits not yet saved when the window closes are sent once more as it goes, and kept here until a later start sees the server has them.
+// Each window keeps its own (by database and window), so one window's save never clears what another closed without saving.
 type Stored = { base: Database; database: Database; databaseRevision: number };
+const WINDOW = crypto.randomUUID();
+const draftKey = (id: string, window = WINDOW) => `${id} ${window}`;
 const STORE = runtime.hosted ? `bookmarkio:database-drafts:${runtime.email ?? "signed-out"}` : "bookmarkest:database-drafts";
 const stored = (): Record<string, Stored> => {
   try {
@@ -36,11 +39,11 @@ const stored = (): Record<string, Stored> => {
     return {};
   }
 };
-function keep(id: string, draft?: Stored) {
+function keep(key: string, draft?: Stored) {
   const all = stored();
-  if (draft) all[id] = draft;
-  else if (!(id in all)) return;
-  else delete all[id];
+  if (draft) all[key] = draft;
+  else if (!(key in all)) return;
+  else delete all[key];
   try {
     if (Object.keys(all).length) localStorage.setItem(STORE, JSON.stringify(all));
     else localStorage.removeItem(STORE);
@@ -56,13 +59,18 @@ async function load(id: string): Promise<boolean> {
   try {
     const p = await api("GET /api/pages/:id", { id });
     if (n !== e.loads) return false;
-    const left = stored()[id];
-    if (left) {
-      keep(id);
+    // Drafts of windows that closed with this database unsaved: this window takes them on, and keeps them as its own if it
+    // closes before saving.
+    for (const [key, left] of Object.entries(stored())) {
+      if (key !== id && !key.startsWith(id + " ")) continue;
+      keep(key);
       // What that window changed from the copy it had is made again on this one: a part that did arrive changes nothing,
       // and what others saved meanwhile stays.
       if (left.base && p.database) {
-        const change = (db: Database) => rebase(left.base, left.database, db);
+        // When the database moved on since, that window's own save on the way out may be what moved it, and an edit made
+        // after that must not be undone: a field changed since keeps its new value.
+        const keep = (p.databaseRevision ?? 0) !== left.databaseRevision;
+        const change = (db: Database) => rebase(left.base, left.database, db, { keep });
         if (JSON.stringify(change(p.database)) !== JSON.stringify(p.database)) {
           e.pending.unshift(change);
           clearTimeout(e.timer);
@@ -98,7 +106,7 @@ function save(id: string) {
       e.pending = e.pending.slice(sent);
       e.page = apply(saved, e.pending);
       known.set(id, saved.updatedAt);
-      if (!e.pending.length) keep(id);
+      if (!e.pending.length) keep(draftKey(id)); // only this window's own: another's stays until a window loads it
       tell(e);
     } catch (err) {
       const status = (err as { status?: number }).status;
@@ -173,7 +181,7 @@ addEventListener("pagehide", () =>
   entries.forEach((e, id) => {
     if (!e.pending.length || !e.base?.database) return;
     const draft: Stored = { base: e.base.database, database: apply(e.base, e.pending).database!, databaseRevision: e.base.databaseRevision ?? 0 };
-    keep(id, draft);
+    keep(draftKey(id), draft);
     const body = JSON.stringify({ database: draft.database, databaseRevision: draft.databaseRevision });
     // Browsers refuse a keepalive body over 64 KB; then what is kept above is sent on the next start.
     void fetch(`/api/pages/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body, keepalive: body.length < 60_000 }).catch(() => {});

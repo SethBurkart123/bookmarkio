@@ -179,6 +179,13 @@ export function createWriter(db: Database, validate: (c: Change) => void, writeC
       if (Object.entries(changes).some(([k,v]) => fields[k] !== v)) changes.updatedAt = now;
     }
     const stamp = relayStamp(existing.reduce((max, r) => r.stamp > max ? r.stamp : max, ""));
+    // An edit made here was made on the relay's own copy, so it holds that copy's edits; see src/device-sync/replica.ts.
+    if (changes.database) {
+      const { edits: held, ...was } = (fields.database ?? {}) as Record<string, unknown>;
+      const { edits: _, ...now } = changes.database as Record<string, unknown>;
+      if (JSON.stringify(was) === JSON.stringify(now)) delete changes.database;
+      else changes.database = { ...now, edits: [...(Array.isArray(held) ? held : []), stamp].slice(-200) };
+    }
     for (const [field,value] of Object.entries(changes)) {
       if (JSON.stringify(fields[field] ?? null) === JSON.stringify(value)) continue;
       const c = { entity, id, field, stamp, value };

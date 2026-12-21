@@ -63,8 +63,10 @@ async function sourced(db: Database, id: string, pages: PageSummary[], walk: Wal
         if (reaches(walk.waits, other.id, id)) return []; // it already waits on this one: a loop
         const waiting = walk.waits.get(id) ?? new Set<string>();
         walk.waits.set(id, waiting.add(other.id));
-        if (!walk.memo.has(other.id)) walk.memo.set(other.id, rowsOf(other.database, other.id, pages, { ...walk, path: [...walk.path, id] }));
-        const rows = await walk.memo.get(other.id)!.finally(() => waiting.delete(other.id));
+        // Kept by the way down as well, since how deep it is and what is above it decide what it can read.
+        const key = [other.id, ...walk.path, id].join(" ");
+        if (!walk.memo.has(key)) walk.memo.set(key, rowsOf(other.database, other.id, pages, { ...walk, path: [...walk.path, id] }));
+        const rows = await walk.memo.get(key)!.finally(() => waiting.delete(other.id));
         if (rows.failed) failed = true;
         const view = other.database.views.find((v) => v.id === s.view) ?? other.database.views[0];
         return filterRows(rows.rows, view ?? {}).flatMap((r) => (r.kind === "bookmark" ? [r.bookmark as RenderedBookmark] : []));

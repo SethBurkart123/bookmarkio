@@ -225,9 +225,11 @@ export function libraryQuery(filters: LibraryFilter[]) {
 export function convertValue(value: unknown, to: DbPropertyType): unknown {
   if (value === null || value === undefined) return undefined;
   const list = Array.isArray(value) ? value.map(String).filter(Boolean) : typeof value === "boolean" ? [] : [String(value)].filter(Boolean);
+  // A choice is an option's name, which holds at most 200 characters: longer text is cut there rather than refused on save.
+  const choices = list.map((v) => v.slice(0, 200));
   switch (to) {
-    case "multi": return list.length ? list : undefined;
-    case "select": return list[0];
+    case "multi": return choices.length ? [...new Set(choices)] : undefined;
+    case "select": return choices[0];
     case "text":
     case "url": return list.length ? list.join(", ") : undefined;
     case "number": {
@@ -276,14 +278,16 @@ export function retype(db: Database, id: string, type: DbPropertyType): Database
 }
 
 /** What changed from base to draft, made again on current: each value, each source, property and view (by id) and each
- * hand-added or taken-out bookmark that the draft changed, and nothing else, so changes saved meanwhile stay. */
-export function rebase(base: Database, draft: Database, current: Database): Database {
+ * hand-added or taken-out bookmark that the draft changed, and nothing else, so changes saved meanwhile stay. With keep,
+ * a field that current also changed from base keeps current's: for a draft that may already have been saved before current. */
+export function rebase(base: Database, draft: Database, current: Database, { keep = false } = {}): Database {
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const byId = <T extends { id: string }>(was: T[], now: T[], into: T[]): T[] => {
     let out = into.filter((x) => !was.some((w) => w.id === x.id) || now.some((n) => n.id === x.id));
     for (const n of now) {
       const w = was.find((x) => x.id === n.id);
       if (w && same(w, n)) continue;
+      if (keep && w && !into.some((x) => x.id === n.id)) continue; // taken out since
       // An entry that both sides have takes only the fields this draft changed, so a field changed elsewhere stays.
       const merge = (x: T): T => {
         if (!w) return n;
@@ -292,6 +296,7 @@ export function rebase(base: Database, draft: Database, current: Database): Data
           const a = (w as Record<string, unknown>)[k];
           const b = (n as Record<string, unknown>)[k];
           if (same(a, b)) continue;
+          if (keep && !same((x as Record<string, unknown>)[k], a)) continue;
           if (b === undefined) delete next[k];
           else next[k] = b;
         }
@@ -311,6 +316,7 @@ export function rebase(base: Database, draft: Database, current: Database): Data
     const now = draft.values[key] ?? {};
     for (const p of new Set([...Object.keys(was), ...Object.keys(now)])) {
       if (same(was[p], now[p])) continue;
+      if (keep && !same(current.values[key]?.[p], was[p])) continue;
       const row = { ...values[key] };
       if (p in now) row[p] = now[p]!;
       else delete row[p];

@@ -37,7 +37,7 @@ export function bigDatabase(bookmarks: number, pageIds: string[]) {
     values[key] = { st: STATUSES[i % 5], pts: i % 13, due: day((i % 120) - 60), end: day((i % 120) - 50), tg: [STATUSES[i % 5], STATUSES[(i + 2) % 5]] };
   });
   return {
-    sources: [{ id: "lib", kind: "library", filters: [{ collection: BIG_COLLECTION }], limit: bookmarks }],
+    sources: [{ id: "lib", kind: "library", filters: [{ plugin: "web", collection: BIG_COLLECTION }], limit: bookmarks }],
     items: [],
     properties: [
       { id: "st", name: "Status", type: "select", options },

@@ -6,7 +6,7 @@ import { HTTPException } from "hono/http-exception";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { rowKey, TAG_COLORS, type Bookmark, type Database, type DbSource, type Grant, type Page, type PageGraph, type PageSummary } from "./contracts";
-import { convertValue, filterRows, libraryQuery, newDatabase, rowValues, sortRows, valueOf, columns as dbColumns, type DbRow } from "./database";
+import { BUILTIN, convertValue, filterRows, libraryQuery, newDatabase, rowValues, sortRows, valueOf, columns as dbColumns, type DbRow } from "./database";
 import { body } from "./server/index";
 import { json } from "./server/mcp";
 import { db, emit, store } from "./store";
@@ -23,6 +23,13 @@ function all(): Page[] {
 const invalid = (message: string) => new HTTPException(400, { message });
 const unknown = (id: string) => new HTTPException(404, { message: `Unknown page: ${id}` });
 const unknownParent = (id: string) => invalid(`Unknown parent page: ${id}`);
+/** The most a database may take, saved. Device Sync carries a page field of at most 4 MiB, and one too big to send would hold up
+ * every change queued behind it, so the edit is refused here, where it can be undone, with room left for longer ids on the wire. */
+const DATABASE_BYTES = 3 * 1024 * 1024;
+const fits = (database?: Database) => {
+  if (database && Buffer.byteLength(JSON.stringify(database)) > DATABASE_BYTES)
+    throw invalid("This database is too big to sync (over 3 MiB). Remove some rows or long cell text and try again.");
+};
 const outside = () => new HTTPException(403, { message: "Outside the pages this connection may use" });
 
 /** Who asks: a connection's grant, or undefined for the app. The app and admin see every page. */
@@ -209,6 +216,7 @@ export const pages = {
     const now = new Date().toISOString();
     const { parentId, kind, title = "", icon, markdown = "" } = input;
     const database = kind === "database" ? (input.database ?? newDatabase()) : undefined;
+    fits(database);
     return save({ id: crypto.randomUUID(), parentId, kind, title, icon, markdown, ...(database && { database, databaseRevision: 0 }), position: last(existing, parentId), createdAt: now, updatedAt: now, revision: 1 });
   },
 
@@ -246,6 +254,7 @@ export const pages = {
     const markdown = patch.markdown === undefined ? page.markdown : limited(who) ? unmask(patch.markdown, page.markdown) : patch.markdown;
     const flag = patch.private === undefined ? page.private : patch.private || undefined;
     const database = patch.database ? unhide(patch.database, page.database, existing, who) : page.database;
+    if (patch.database) fits(database);
     // The revision guards the title and document; a database saved on its own (a cell, a filter) leaves it, so an edit in flight still lands.
     const only = Object.keys(patch).every((k) => k === "database" || k === "revision" || k === "databaseRevision" || k === "databaseMask");
     return save({
@@ -274,7 +283,7 @@ export const findBookmarks = (search: (q: string) => Promise<string[]>): FindBoo
 
 /** A database's rows as the app builds them: its sources' bookmarks (another database's as its view filters them), the ones added by hand, its own pages. */
 export async function databaseRows(id: string, who: Who, find: FindBookmarks, path: string[] = [], memo = new Map<string, Promise<DbRow[]>>()): Promise<DbRow[]> {
-  // One request builds each database once, however many sources name it, and never one already on the way down (a cycle).
+  // One request builds each database once for each way down to it (however many sources name it that way), and never one already on the way down (a cycle).
   const page = pages.get(id, who);
   const db = page.database;
   if (!db) throw invalid("Not a database");
@@ -294,8 +303,10 @@ export async function databaseRows(id: string, who: Who, find: FindBookmarks, pa
           })();
           if (!other?.database) return [];
           const view = other.database.views.find((v) => v.id === s.view) ?? other.database.views[0]!;
-          if (!memo.has(other.id)) memo.set(other.id, databaseRows(other.id, who, find, [...path, id], memo));
-          return filterRows(await memo.get(other.id)!, view).flatMap((r) => (r.kind === "bookmark" ? [r.bookmark] : []));
+          // Kept by the way down as well, since how deep it is and what is above it decide what it can read.
+          const key = [other.id, ...path, id].join(" ");
+          if (!memo.has(key)) memo.set(key, databaseRows(other.id, who, find, [...path, id], memo));
+          return filterRows(await memo.get(key)!, view).flatMap((r) => (r.kind === "bookmark" ? [r.bookmark] : []));
         }),
       );
   const removed = new Set(db.removed ?? []);
@@ -324,17 +335,19 @@ const LibraryFilter = z.strictObject({
   plugin: z.string().optional(), collection: z.string().optional(), tag: z.string().optional(), author: z.string().optional(), not: z.boolean().optional(),
   authorHas: z.string().optional(), posted: z.string().optional(), saved: z.string().optional(), media: z.enum(["image", "video", "audio", "other"]).optional(),
   status: z.enum(["inbox", "archive"]).optional(),
-});
+}).refine((f) => !f.collection || f.plugin, "A collection filter names its platform too"); // collections are named per platform
 /** A whole database, as the app saves it after every change; keys are strict so a misspelt one fails instead of vanishing. */
 const DatabaseSchema = z.strictObject({
   sources: z.array(z.discriminatedUnion("kind", [
     z.strictObject({ id: Key, kind: z.literal("library"), filters: z.array(LibraryFilter).max(100), q: z.string().max(1000).optional(), limit: z.number().int().min(1).max(5000).optional() }),
     z.strictObject({ id: Key, kind: z.literal("database"), database: Key, view: Key.optional() }),
   ])).max(50),
-  items: z.array(z.string().min(1)).max(20000),
-  removed: z.array(z.string().min(1)).max(20000).optional(),
+  items: z.array(z.string().min(1).max(10000)).max(20000), // the bound the sync server takes, so an id that saves here also syncs
+  removed: z.array(z.string().min(1).max(10000)).max(20000).optional(),
   properties: z.array(z.strictObject({
-    id: Key, name: z.string().max(200), type: z.enum(["text", "number", "select", "multi", "date", "checkbox", "url"]),
+    // A property's id is its column's, so it can't be a built-in column's (status, tags, …), which would hide its values.
+    id: Key.refine((id) => !BUILTIN.some((c) => c.id === id), "That id is a built-in column's"),
+    name: z.string().max(200), type: z.enum(["text", "number", "select", "multi", "date", "checkbox", "url"]),
     options: z.array(z.strictObject({ value: z.string().min(1).max(200), color: Color.optional() })).max(500).optional(),
   })).max(200),
   values: z.record(z.string(), z.record(z.string(), z.union([z.string().max(100000), z.number(), z.boolean(), z.array(z.string().max(1000)).max(500), z.null()]))),

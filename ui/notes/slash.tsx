@@ -91,12 +91,14 @@ export const slash = (pageId: () => string | undefined) =>
     name: "slash",
     char: "/",
     placeholder: "Type to search",
-    items: async (query) => {
+    // Local, so not async: the menu then filters on every keystroke instead of waiting with the last query's rows.
+    items: (query) => {
       const id = pageId();
       const q = query.toLowerCase();
       const databases = databaseItems(query, id, pageId);
       return [...BOOKMARKS, ...(id ? [page(id, pageId)] : []), ...databases, FILE, ...BLOCKS]
-        .filter(({ item, aliases }) => [item.label, ...aliases].some((s) => s.toLowerCase().includes(q)))
+        // A view of a database is already matched on its name ("linked Reading" finds Reading); the rest by label or alias.
+        .filter(({ item, aliases }) => item.key.startsWith("database:") || [item.label, ...aliases].some((s) => s.toLowerCase().includes(q)))
         .map(({ item }) => item);
     },
   });

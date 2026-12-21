@@ -47,8 +47,9 @@ const tint = (props: ViewProps, row: DbRow): CSSProperties | undefined => {
   return color ? ({ "--row-tint": `var(--tag-${color})` } as CSSProperties) : undefined;
 };
 
-/** What a post's library tile already shows (its name, platform, author, date and tags), so a gallery card doesn't repeat it. */
-const ON_TILE = new Set(["title", "type", "platform", "author", "posted", "saved", "tags", "media", "url"]);
+/** What a post's library tile already shows (its name, platform, author, posted date and tags), so a gallery card doesn't repeat
+ * it. The tile shows no link, and the day it was saved only for a post with no posted date. */
+const ON_TILE = new Set(["title", "type", "platform", "author", "posted", "tags", "media"]);
 
 /** The shown properties under a card's title: the empty ones, unticked boxes and what the card already shows left out. */
 function Fields({ props, row, skip = [], line }: { props: ViewProps; row: DbRow; skip?: Iterable<string>; line?: boolean }) {

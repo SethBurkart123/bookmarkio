@@ -153,11 +153,14 @@ export function isDatabase(value: unknown): boolean {
     maybe(v.chart, (c) => object(c) && oneOf("bar", "hbar", "line", "area", "pie", "donut")(c.type) && str(c.x) && maybe(c.y, (y) => object(y) && str(y.property) && oneOf("sum", "avg", "min", "max")(y.agg))) &&
     maybe(v.timeline, (t) => object(t) && str(t.start) && maybe(t.end, str) && maybe(t.zoom, oneOf("week", "month", "quarter", "year")) && maybe(t.table, (b) => typeof b === "boolean"));
   if (!object(value)) return false;
-  const { sources, items, removed, properties, values, views } = value;
+  const { sources, items, removed, properties, values, views, edits } = value;
   return (
+    // The edits a copy holds, as Device Sync names them (see src/device-sync/replica.ts).
+    maybe(edits, (e) => list(e, 200, (x) => text(x, 100))) &&
     list(sources, 50, source) &&
-    list(items, 20000, (i) => text(i)) &&
-    maybe(removed, (r) => list(r, 20000, (i) => text(i))) &&
+    // A web bookmark's id is its URL, so ids take as long as any other string here (the app refuses longer ones before saving).
+    list(items, 20000, (i) => text(i, 10000)) &&
+    maybe(removed, (r) => list(r, 20000, (i) => text(i, 10000))) &&
     list(properties, 200, property) &&
     record(values, (row) => record(row, (v) => v === null || ["string", "number", "boolean"].includes(typeof v) || list(v, 500, (x) => typeof x === "string"))) &&
     list(views, 50, view) &&

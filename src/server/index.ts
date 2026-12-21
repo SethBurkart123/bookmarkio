@@ -47,7 +47,7 @@ export const BookmarksQuery = z.object({
   authorHas: z.string().optional(),
   posted: z.string().regex(DAYS).optional(),
   saved: z.string().regex(DAYS).optional(),
-  media: z.array(z.enum(["image", "video", "other"])).optional(),
+  media: z.array(z.enum(["image", "video", "audio", "other"])).optional(),
   sort: z.enum(["posted", "saved", "title", "author"]).optional(),
   dir: z.enum(["asc", "desc"]).optional(),
   offset: z.coerce.number().int().min(0).default(0),

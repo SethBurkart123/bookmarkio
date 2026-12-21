@@ -158,7 +158,7 @@ function filter(q: BookmarkQuery) {
       params.push(tag);
     }
   }
-  if (q.untagged) where.push("json_array_length(b.doc, '$.tags') = 0");
+  if (q.untagged) where.push("coalesce(json_array_length(b.doc, '$.tags'), 0) = 0"); // an old bookmark may have no tags field at all
   for (const [terms, mode] of [[q.containsAll, "all"], [q.containsAny, "any"], [q.excludeAny, "none"]] as const) {
     if (!terms?.length) continue;
     const fields = "concat_ws(char(10), json_extract(b.doc, '$.author'), json_extract(b.doc, '$.title'), json_extract(b.doc, '$.text'))";
