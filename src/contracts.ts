@@ -552,7 +552,8 @@ export type SyncAccount = {
   storageBytes: number; storageLimitBytes: number | null; shareCount: number; shareLimit: number | null;
   billingEnabled: boolean; checkoutEnabled: boolean; portalEnabled: boolean; passwordResetEnabled: boolean;
 };
-export type ShareOptions = { title?: string; description?: string; slug?: string; includeNotes?: boolean };
+/** subpages and indexing apply to a published page: the pages under it go with it, and search engines may list it. */
+export type ShareOptions = { title?: string; description?: string; slug?: string; includeNotes?: boolean; subpages?: boolean; indexing?: boolean };
 export type ShareInput = ShareOptions & (
   | { kind?: "source"; plugin: string; collection: string }
   | { kind: "tag" | "page"; targetId: string }
@@ -560,6 +561,30 @@ export type ShareInput = ShareOptions & (
 export type CollectionShare = Required<ShareOptions> & {
   id: string; url: string; kind: "source" | "tag" | "page"; plugin: string; collection: string; targetId: string;
 };
+
+// ---- page sharing (on the sync server) ----
+
+/** full manages sharing; edit changes the page; view reads it. "none" on a subpage removes someone a parent page invited. */
+export type ShareRole = "full" | "edit" | "view";
+export type PageRef = { id: string; title: string; icon?: string };
+/** inheritedFrom: the page above whose invite gives this role; overrides: the page above whose invite this page's role replaces. */
+export type SharePerson = { email: string; role: ShareRole | "none"; inheritedFrom?: PageRef; overrides?: PageRef & { role: ShareRole }; pending: boolean; you: boolean };
+/** What the Share panel shows for one page, as the person looking sees it. */
+export type PageAccessPanel = {
+  page: PageRef & { private: boolean; privateFrom?: PageRef };
+  you: { email: string; role: ShareRole; owner: boolean };
+  owner: { email: string };
+  ownerId: number;
+  canManage: boolean;
+  canInvite: boolean;
+  people: SharePerson[];
+  general: { audience: "invited" | "link"; role: "edit" | "view"; expiresAt: number | null; expired: boolean; inheritedFrom?: PageRef; canInherit: boolean; link?: string };
+  editorsCanShare: { value: boolean; inheritedFrom?: PageRef };
+  overrides: { page: PageRef; people: number; general: boolean }[];
+  /** The page's own address on the sync server, for people it's shared with. */
+  pageUrl: string;
+};
+export type SharedPage = { ownerId: number; ownerEmail: string; role: ShareRole; page: PageRef; url: string };
 
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp (Bearer key of a Connection). */
 /** Where the app runs: this computer's library, or the hosted web app of a sync server and who is signed in to it. */
@@ -596,6 +621,18 @@ export interface Api {
   "POST /api/device-sync/shares": { in: ShareInput; out: CollectionShare };
   "PATCH /api/device-sync/shares/:id": { in: ShareOptions; out: CollectionShare };
   "DELETE /api/device-sync/shares/:id": {};
+  /** The Share panel of one of this library's pages; the routes under it change one part and answer the whole panel. */
+  "GET /api/device-sync/page-access/me/:id": { out: PageAccessPanel };
+  "POST /api/device-sync/page-access/me/:id/invite": { in: { emails: string[]; role: ShareRole }; out: PageAccessPanel };
+  /** role "remove" takes someone off this page; "inherit" lets the parent page's invite decide again. */
+  "PATCH /api/device-sync/page-access/me/:id/members": { in: { email: string; role: ShareRole | "remove" | "inherit" }; out: PageAccessPanel };
+  /** expires: "1d" | "7d" | "30d" from now, or "never"; inherit drops this page's own setting. */
+  "PATCH /api/device-sync/page-access/me/:id/general": { in: { audience?: "invited" | "link"; role?: "edit" | "view"; expires?: string; inherit?: true }; out: PageAccessPanel };
+  "POST /api/device-sync/page-access/me/:id/reset-link": { out: PageAccessPanel };
+  "PATCH /api/device-sync/page-access/me/:id/settings": { in: { editorsCanShare: boolean | null }; out: PageAccessPanel };
+  /** Clears what a subpage sets itself, so it follows this page again. */
+  "POST /api/device-sync/page-access/me/:id/restore": { in: { page: string }; out: PageAccessPanel };
+  "GET /api/device-sync/shared-pages": { out: SharedPage[] };
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
   "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canRefreshPublic?: boolean; canSync?: boolean; canCapture?: boolean; captureFeeds?: Feed[]; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };

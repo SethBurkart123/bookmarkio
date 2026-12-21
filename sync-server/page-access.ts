@@ -230,19 +230,26 @@ export function pageAccess(db: Database) {
       people: [...people.values()]
         .filter((p) => p.role !== "none" || !p.from) // a removal set on a page above doesn't list here
         .filter((p) => p.email !== ownerUser?.email)
-        .map((p) => ({
+        .map((p) => {
+          // Set on this page while a page above also names them: this page's role wins here.
+          const above = !p.from ? memberGrant(owner, pages.slice(1), p.email) : undefined;
+          return {
           email: p.email,
           role: p.role,
           inheritedFrom: p.from && pageRef(p.from),
+          overrides: above && above.role !== "none" ? { ...pageRef(above.from), role: above.role } : undefined,
           pending: !userByEmail.get(p.email),
           you: p.email === viewerEmail,
-        })),
+          };
+        }),
       general: {
         audience: link?.audience ?? "invited",
         role: link?.role ?? "view",
         expiresAt: link?.expiresAt ?? null,
         expired: link ? expired(link) : false,
         inheritedFrom: general && general.from.id !== id ? pageRef(general.from) : undefined,
+        // This page sets its own general access, and has a parent it could follow instead.
+        canInherit: general?.from.id === id && pages.length > 1,
         // Only people who can see the link's setting get its address.
         token: link && link.audience === "link" && (canManage || !expired(link)) ? link.token : undefined,
         linkPage: general?.from.id,

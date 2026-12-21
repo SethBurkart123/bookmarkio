@@ -22,6 +22,7 @@ import { api } from "../api.ts";
 import { DeleteConfirm } from "../bulk.tsx";
 import { useAction, useCaps } from "../shortcuts.ts";
 import { ShareDialog, type ShareRequest } from "../share.tsx";
+import { sharePage } from "../sharing/share-panel.tsx";
 import { createPage, movePages, openPage, pageTitle, usePages } from "./pages.ts";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/fluid/context-menu";
 import { Button } from "@/components/fluid/button";
@@ -228,7 +229,7 @@ export function NotesTree({ selected }: { selected?: string }) {
               </span>
             </Tooltip>
           ) : (
-            <MenuItem index={i++} icon={Share2Icon} label="Share…" onSelect={() => setSharing({ target: { kind: "page", targetId: one.id }, name: pageTitle(one) })} />
+            <MenuItem index={i++} icon={Share2Icon} label="Share…" onSelect={() => (one.kind === "folder" ? setSharing({ target: { kind: "page", targetId: one.id }, name: pageTitle(one) }) : sharePage(one.id))} />
           ))}
         <MenuItem index={i++} icon={Trash2Icon} label="Delete" destructive shortcut={ts.every((t) => picked.includes(t.id)) ? deleteCaps : undefined} onSelect={() => setDeleting(ts)} />
       </>

@@ -161,7 +161,7 @@ body.shared { min-height: 100svh; display: flex; flex-direction: column; }
 .crumbs > :last-child { flex: 1 1 auto; max-width: none; color: var(--text); }
 .crumbs > a { color: var(--muted); flex: 0 1 auto; }
 .crumbs > a:hover { background: var(--surface); color: var(--text); }
-.crumbs .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumbs .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumbs .sep { color: var(--line); flex: none; }
 .access { flex: none; color: var(--muted); padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 0.75rem; white-space: nowrap; }
 .edit { flex: none; padding: 6px 12px; border-radius: 8px; background: var(--text); color: var(--bg); text-decoration: none; font-weight: 600; font-size: 0.8125rem; white-space: nowrap; }
@@ -171,11 +171,11 @@ main.page .hero { margin-bottom: 20px; }
 .blank { color: var(--muted); }
 .subpages { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--line); }
 .subpages h2 { margin: 0 0 8px; color: var(--muted); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
-.subpages ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.subpages ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .subpages a { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 10px; margin: 0 -10px; border-radius: 8px; text-decoration: none; }
 .subpages a:hover { background: var(--surface); }
 .subpages .ico { flex: none; width: 1.4em; text-align: center; }
-.subpages .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subpages .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 main.notice { display: grid; place-items: center; align-content: center; gap: 8px; min-height: 100svh; max-width: 420px; text-align: center; }
 main.notice h1 { font-size: 1.5rem; }
 main.notice p { margin: 0; color: var(--muted); }
