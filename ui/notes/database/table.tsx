@@ -58,28 +58,38 @@ export function RowColors({ rows, view }: Pick<ViewProps, "rows" | "view">) {
   // The rows this view draws: the ones inside its own box, not another view of the same database elsewhere on the page.
   const anchor = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const roots = [anchor.current!.parentElement!];
-    const colors = new Map(rows.map((r) => [r.key, colorOf(r, view.colors)]));
-    const paint = () => {
-      for (const root of roots)
-        for (const el of root.querySelectorAll<HTMLElement>("[data-row-id]")) {
-          const color = colors.get(el.dataset.rowId!);
-          if (color) el.style.setProperty("--row-tint", `var(--tag-${color})`);
-          else el.style.removeProperty("--row-tint");
-        }
+    const root = anchor.current!.parentElement!;
+    const any = !!view.colors?.length;
+    const colors = new Map(any ? rows.map((r) => [r.key, colorOf(r, view.colors)]) : []);
+    const paintOne = (el: HTMLElement) => {
+      const color = colors.get(el.dataset.rowId!);
+      if (color) el.style.setProperty("--row-tint", `var(--tag-${color})`);
+      else if (el.style.getPropertyValue("--row-tint")) el.style.removeProperty("--row-tint");
     };
-    paint();
-    // Rows drawn later (scrolled into view, a group unfolded) get theirs as they come.
-    const watch = new MutationObserver(paint);
-    for (const root of roots) watch.observe(root, { childList: true, subtree: true });
+    for (const el of root.querySelectorAll<HTMLElement>("[data-row-id]")) paintOne(el);
+    if (!any) return;
+    // Rows drawn later (scrolled into view, a group unfolded) get theirs as they come, one by one rather than all again.
+    const watch = new MutationObserver((records) => {
+      for (const r of records)
+        for (const node of r.addedNodes)
+          if (node instanceof HTMLElement) {
+            if (node.dataset.rowId) paintOne(node);
+            for (const el of node.querySelectorAll<HTMLElement>("[data-row-id]")) paintOne(el);
+          }
+    });
+    watch.observe(root, { childList: true, subtree: true });
     return () => watch.disconnect();
   }, [rows, view.colors]);
   return <span ref={anchor} hidden />;
 }
 
-const TINT =
-  "[&_tr[data-row-id]>td]:bg-[color-mix(in_oklab,var(--row-tint,transparent)_16%,transparent)] [&_[data-card]]:bg-[color-mix(in_oklab,var(--row-tint,var(--color-card))_16%,var(--color-card))]";
-export const TINTED = TINT;
+// A table's cells take a row's colour only in a view with colour rules.
+const CELL_TINT = "[&_tr[data-row-id]>td]:bg-[color-mix(in_oklab,var(--row-tint,transparent)_16%,transparent)]";
+/** The class that colours a table's cells by the view's colour rules, if it has any. */
+export const tinted = (view: { colors?: unknown[] }) => (view.colors?.length ? CELL_TINT : undefined);
+// A card's or a list row's own background, in its row's colour when a rule gives it one.
+export const CARD_BG = "bg-[color-mix(in_oklab,var(--row-tint,var(--color-card))_16%,var(--color-card))]";
+export const ROW_BG = "bg-[color-mix(in_oklab,var(--row-tint,transparent)_16%,transparent)]";
 
 /** The table layout: one table, or one per group under its heading (a row with several values shows under each). */
 export function DatabaseTable(props: ViewProps) {
@@ -89,7 +99,7 @@ export function DatabaseTable(props: ViewProps) {
   const collapsed = new Set(view.collapsed ?? []);
   const fold = (key: string) => changeView({ collapsed: collapsed.has(key) ? [...collapsed].filter((k) => k !== key) : [...collapsed, key] });
   return (
-    <div className={TINT}>
+    <div className={tinted(view)}>
       <RowColors {...props} />
       {!group ? (
         <Table {...props} rows={props.rows} />
@@ -207,10 +217,15 @@ function Table(props: ViewProps & { groupValue?: { column: DbColumn; key: string
     if (!resizing && last.current) changeView({ widths: { ...view.widths, ...sizing } });
     last.current = resizing;
   }, [resizing]);
+  // More rows than fit in that box: below it, every row is drawn and the page scrolls them.
+  const tall = rows.length * 37 > 640;
   return (
     <div>
+      {/* A long table scrolls inside a box of its own, so only the rows on screen are drawn: thousands of rows stay quick. */}
+      <div className={tall ? "flex h-[min(75vh,48rem)] flex-col" : undefined}>
       <DataTable
         table={table}
+        fill={tall}
         resizeColumns
         reorderColumns
         loading={props.loading && rows.length === 0}
@@ -224,6 +239,7 @@ function Table(props: ViewProps & { groupValue?: { column: DbColumn; key: string
           if (c) setValue(row.original, c, value instanceof Date ? day(value) : value);
         }}
       />
+      </div>
       <button
         type="button"
         className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-muted-foreground text-sm hover:bg-accent hover:text-foreground"

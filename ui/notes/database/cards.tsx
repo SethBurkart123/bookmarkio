@@ -1,16 +1,46 @@
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
-import { useMemo, useState, type CSSProperties, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import type { RenderedBookmark } from "../../../src/contracts.ts";
 import { boardGroup, colorOf, groupRows, valueOf, type DbColumn, type DbGroup, type DbRow } from "../../../src/database.ts";
 import { card } from "../../card.ts";
 import { Tile } from "../../grid.tsx";
 import type { ViewProps } from "./database.tsx";
-import { groupStart, RowColors, RowTitle, rowName, TINTED } from "./table.tsx";
+import { groupStart, RowColors, RowTitle, rowName, CARD_BG, ROW_BG, tinted } from "./table.tsx";
 import { GroupLabel, Value } from "./values.tsx";
 import { cn } from "@/lib/utils";
 
 /** A card holds whatever a post or page brings: it never grows past its column, long words break, and what still doesn't fit is clipped. */
 const CONTAIN = "min-w-0 overflow-hidden grid-cols-[minmax(0,1fr)] [overflow-wrap:anywhere]";
+/** "Load more" at the end of a long list, pressed by itself as it comes near the screen, so a list of thousands draws a page at a time. */
+export function LoadMore({ left, step, onMore, className }: { left: number; step: number; onMore(): void; className?: string }) {
+  const end = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const el = end.current;
+    if (!el || left <= 0) return;
+    // Observed afresh after each page, so a short page that leaves the button on screen loads the next one too.
+    const watch = new IntersectionObserver(([e]) => e?.isIntersecting && onMore(), { rootMargin: "600px" });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [left]);
+  if (left <= 0) return null;
+  return (
+    <button ref={end} type="button" className={cn("flex h-8 items-center justify-center rounded-md px-2 text-muted-foreground text-sm hover:bg-accent hover:text-foreground", className)} onClick={onMore}>
+      Load {Math.min(step, left)} more
+    </button>
+  );
+}
+
+/** The first `step` of `items`, and the next `step` each time the end comes near: only what is near the screen is drawn. */
+function Shown<T>({ items, step, render, className }: { items: T[]; step: number; render(item: T): ReactNode; className?: string }) {
+  const [count, setCount] = useState(step);
+  return (
+    <>
+      {items.slice(0, count).map(render)}
+      <LoadMore left={items.length - count} step={step} onMore={() => setCount((c) => c + step)} className={className} />
+    </>
+  );
+}
+
 const INTERACTIVE = "a, button, details, video[controls], audio, input, label, [role=checkbox]";
 const tint = (props: ViewProps, row: DbRow): CSSProperties | undefined => {
   const color = colorOf(row, props.view.colors);
@@ -102,19 +132,19 @@ export function Gallery(props: ViewProps) {
   const preview = props.view.preview !== "none";
   const marks = useMemo(() => Object.fromEntries(props.ctx.tags.map((t) => [t.name, t])), [props.ctx.tags]);
   return (
-    <div className={TINTED}>
+    <div className={tinted(props.view)}>
       <RowColors {...props} />
       <Empty props={props} />
       {groups.map((g) => (
         <Section key={g.key} props={props} group={g} column={column}>
           <div className="grid items-start gap-2 py-1" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${width}px, 1fr))` }}>
-            {g.rows.map((row) => (
+            <Shown items={g.rows} step={48} className="col-span-full" render={(row) => (
               <div
                 key={row.key}
                 data-card
                 data-row-id={row.key}
                 style={tint(props, row)}
-                className={cn("grid gap-1 rounded-xl bg-transparent pb-1", CONTAIN)}
+                className={cn("grid gap-1 rounded-xl pb-1", CARD_BG, CONTAIN)}
                 // The library's tile takes focus; Enter or Space on it opens the row.
                 onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.target as Element).matches("article") && (e.preventDefault(), props.open(row))}
               >
@@ -145,7 +175,7 @@ export function Gallery(props: ViewProps) {
                   <Fields props={props} row={row} skip={row.kind === "bookmark" && preview ? ON_TILE : []} />
                 </div>
               </div>
-            ))}
+            )} />
             {column && (
               <button
                 type="button"
@@ -166,19 +196,19 @@ export function Gallery(props: ViewProps) {
 export function List(props: ViewProps) {
   const { column, groups } = useGroups(props);
   return (
-    <div className={TINTED}>
+    <div className={tinted(props.view)}>
       <RowColors {...props} />
       <Empty props={props} />
       {groups.map((g) => (
         <Section key={g.key} props={props} group={g} column={column}>
           <div className="grid">
-            {g.rows.map((row) => (
+            <Shown items={g.rows} step={100} render={(row) => (
               <div
                 key={row.key}
                 data-card
                 data-row-id={row.key}
                 style={tint(props, row)}
-                className="flex min-h-9 min-w-0 cursor-pointer items-center gap-4 overflow-hidden rounded-md bg-transparent px-2 py-1 hover:bg-accent"
+                className={cn("flex min-h-9 min-w-0 cursor-pointer items-center gap-4 overflow-hidden rounded-md px-2 py-1 hover:bg-accent", ROW_BG)}
                 onClick={open(props, row)}
               >
                 <span className="flex min-w-0 flex-1">
@@ -188,7 +218,7 @@ export function List(props: ViewProps) {
                   <Fields props={props} row={row} line />
                 </div>
               </div>
-            ))}
+            )} />
           </div>
         </Section>
       ))}
@@ -233,7 +263,7 @@ export function Board(props: ViewProps) {
     },
   });
   return (
-    <div className={cn("flex min-w-0 gap-3 overflow-x-auto pb-3", TINTED)}>
+    <div className={cn("flex min-w-0 gap-3 overflow-x-auto pb-3", tinted(props.view))}>
       <RowColors {...props} />
       {groups.map((g) => (
         <div
@@ -246,7 +276,7 @@ export function Board(props: ViewProps) {
             <GroupLabel column={column} value={g.key} ctx={props.ctx} />
             <span className="text-muted-foreground tabular-nums">{g.rows.length}</span>
           </div>
-          {g.rows.map((row) => (
+          <Shown items={g.rows} step={30} render={(row) => (
             <article
               key={row.key}
               data-card
@@ -258,14 +288,14 @@ export function Board(props: ViewProps) {
               }}
               onDragEnd={() => (setDragging(undefined), setOver(undefined))}
               style={tint(props, row)}
-              className={cn("grid cursor-pointer gap-1.5 rounded-lg border bg-card p-2.5 shadow-xs transition-colors hover:border-foreground/20", CONTAIN)}
+              className={cn("grid cursor-pointer gap-1.5 rounded-lg border p-2.5 shadow-xs transition-colors hover:border-foreground/20", CARD_BG, CONTAIN)}
               onClick={open(props, row)}
             >
               {preview && <Preview row={row} />}
               <Opener props={props} row={row} className="[&>span:last-child]:whitespace-normal [&>span:last-child]:line-clamp-3" />
               <Fields props={props} row={row} skip={[column.id]} />
             </article>
-          ))}
+          )} />
           <button
             type="button"
             className="flex h-8 items-center gap-2 rounded-md px-2 text-muted-foreground text-sm hover:bg-background/60 hover:text-foreground"

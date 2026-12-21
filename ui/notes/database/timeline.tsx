@@ -4,7 +4,8 @@ import type { DbView } from "../../../src/contracts.ts";
 import { valueOf, type DbColumn, type DbRow } from "../../../src/database.ts";
 import type { ViewProps } from "./database.tsx";
 import { BUTTON, Pick } from "./settings.tsx";
-import { RowColors, RowTitle, rowName, TINTED } from "./table.tsx";
+import { LoadMore } from "./cards.tsx";
+import { RowColors, RowTitle, rowName, CARD_BG, ROW_BG, tinted } from "./table.tsx";
 import { Button } from "@/components/fluid/button";
 import { DropdownContent, DropdownMenu, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
@@ -32,6 +33,7 @@ const monthShort = new Intl.DateTimeFormat(undefined, { month: "short", timeZone
 const dayMonth = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
 
 export type Zoom = NonNullable<NonNullable<DbView["timeline"]>["zoom"]>;
+const STEP = 100;
 const WIDTH: Record<Zoom, number> = { week: 72, month: 36, quarter: 12, year: 3 };
 /** How far either side of today the scale reaches at most, in days: a date in year 9999 would otherwise make it millions of pixels wide. */
 const REACH: Record<Zoom, number> = { week: 2 * 365, month: 4 * 365, quarter: 10 * 365, year: 60 * 365 };
@@ -66,19 +68,21 @@ export function Timeline(props: ViewProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState({ left: 0, width: 800 });
   const [drag, setDrag] = useState<Drag>();
+  // Rows a page at a time: the names and bars of thousands of rows would all be drawn at once otherwise.
+  const [count, setCount] = useState(STEP);
 
   const spans = useMemo(
     () =>
-      props.rows.map((row): Span | { row: DbRow } => {
+      props.rows.slice(0, count).map((row): Span | { row: DbRow } => {
         const from = dayOf(valueOf(row, spec.start.id));
         if (from === undefined) return { row };
         const to = spec.end ? (dayOf(valueOf(row, spec.end.id)) ?? from) : from;
         return { row, from: Math.min(from, to), to: Math.max(from, to) };
       }),
-    [props.rows, spec.start.id, spec.end?.id],
+    [props.rows, count, spec.start.id, spec.end?.id],
   );
   const dated = spans.filter((s): s is Span => "from" in s);
-  const undated = spans.filter((s) => !("from" in s)).map((s) => s.row);
+  const undated = useMemo(() => props.rows.filter((row) => dayOf(valueOf(row, spec.start.id)) === undefined), [props.rows, spec.start.id]);
 
   // The days drawn: every bar and today, with room either side, from the first of a month.
   const pad = Math.ceil(viewport.width / w) + 7;
@@ -190,7 +194,7 @@ export function Timeline(props: ViewProps) {
           </Button>
         </div>
       </div>
-      <div className={cn("flex min-w-0 border-t", TINTED)}>
+      <div className={cn("flex min-w-0 border-t", tinted(props.view))}>
         <RowColors {...props} />
         {tableShown && (
           <div className="w-60 shrink-0 border-e" data-card-list>
@@ -206,7 +210,7 @@ export function Timeline(props: ViewProps) {
                 type="button"
                 data-card
                 data-row-id={row.key}
-                className="flex w-full items-center border-b px-2 text-left text-sm hover:bg-accent"
+                className={cn("flex w-full items-center border-b px-2 text-left text-sm hover:bg-accent", ROW_BG)}
                 style={{ height: ROW }}
                 onClick={() => props.open(row)}
               >
@@ -260,7 +264,8 @@ export function Timeline(props: ViewProps) {
                     data-card
                     data-row-id={s.row.key}
                     className={cn(
-                      "group/bar absolute z-[1] flex cursor-pointer items-center overflow-visible rounded-md border bg-card px-2 text-sm shadow-xs hover:border-foreground/20",
+                      "group/bar absolute z-[1] flex cursor-pointer items-center overflow-visible rounded-md border px-2 text-sm shadow-xs hover:border-foreground/20",
+                      CARD_BG,
                       editable(spec.start) && "cursor-grab",
                       active && "cursor-grabbing border-foreground/30",
                     )}
@@ -318,6 +323,7 @@ export function Timeline(props: ViewProps) {
         </div>
         </div>
       </div>
+      <LoadMore left={props.rows.length - count} step={STEP} onMore={() => setCount((c) => c + STEP)} />
     </div>
   );
 }
