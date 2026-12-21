@@ -50,7 +50,7 @@ struct SignedInDevice: Decodable, Identifiable, Hashable {
     let current: Bool
 }
 
-struct Attachment: Decodable, Hashable {
+struct Attachment: Codable, Hashable {
     let type: String
     let url: String
     /// The server's saved copy (a SHA-256), when it has one: served at /media/<path> even after the original is gone.
@@ -61,8 +61,10 @@ struct Attachment: Decodable, Hashable {
     let duration: Double?
 }
 
-struct Bookmark: Decodable, Identifiable, Hashable {
+struct Bookmark: Codable, Identifiable, Hashable {
     let id: String
+    /// Goes up with every change to the post on the server.
+    let revision: Int
     let plugin: String
     let url: String
     let text: String?
@@ -73,17 +75,20 @@ struct Bookmark: Decodable, Identifiable, Hashable {
     var archived: Bool?
     var tags: [String]
     let collections: [String]?
+    /// Its platform and platform/collection: what the library's platform filter matches.
+    let scopes: [String]?
     let attachments: [Attachment]?
     let note: String?
     let hasArticle: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case id, plugin, url, text, title, author, savedAt, createdAt, archived, tags, collections, attachments, note, hasArticle
+        case id, revision, plugin, url, text, title, author, savedAt, createdAt, archived, tags, collections, scopes, attachments, note, hasArticle
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
+        revision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 0
         plugin = try c.decode(String.self, forKey: .plugin)
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
         text = try c.decodeIfPresent(String.self, forKey: .text)
@@ -94,6 +99,7 @@ struct Bookmark: Decodable, Identifiable, Hashable {
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived)
         tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
         collections = try c.decodeIfPresent([String].self, forKey: .collections)
+        scopes = try c.decodeIfPresent([String].self, forKey: .scopes)
         attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments)
         note = try c.decodeIfPresent(String.self, forKey: .note)
         hasArticle = try c.decodeIfPresent(Bool.self, forKey: .hasArticle)
@@ -138,7 +144,7 @@ struct Bookmark: Decodable, Identifiable, Hashable {
     var savedDate: Date? { savedAt.flatMap(ISODate.parse) }
 }
 
-struct PageSummary: Decodable, Identifiable, Hashable {
+struct PageSummary: Codable, Identifiable, Hashable {
     let id: String
     let parentId: String?
     let kind: String?
@@ -154,8 +160,8 @@ struct PageSummary: Decodable, Identifiable, Hashable {
     var updatedDate: Date? { updatedAt.flatMap(ISODate.parse) }
 }
 
-struct Facets: Decodable {
-    struct Platform: Decodable, Hashable, Identifiable {
+struct Facets: Codable {
+    struct Platform: Codable, Hashable, Identifiable {
         let id: String
         let name: String
         let count: Int
@@ -166,11 +172,11 @@ struct Facets: Decodable {
             collections.count == 1 && collections[0].count == count ? [] : collections
         }
     }
-    struct Collection: Decodable, Hashable {
+    struct Collection: Codable, Hashable {
         let name: String
         let count: Int
     }
-    struct Tag: Decodable, Hashable, Identifiable {
+    struct Tag: Codable, Hashable, Identifiable {
         let name: String
         let count: Int
         let color: String?
@@ -181,7 +187,7 @@ struct Facets: Decodable {
     let tags: [Tag]
 }
 
-struct PluginInfo: Decodable {
+struct PluginInfo: Codable {
     let id: String
     let site: URL?
     let loginUrl: URL?

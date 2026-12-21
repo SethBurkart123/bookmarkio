@@ -1,20 +1,25 @@
 import SwiftUI
 
-/// The changes a post's row, menu or screen can make, each one sent to the server as the desktop sends it.
+/// The changes a post's row, menu or screen can make, each one sent to the server as the desktop sends it. Each takes
+/// the post again into the library on this device before it returns, so lists that look again show the change.
 @MainActor
 enum BookmarkActions {
-    static func setArchived(_ archived: Bool, _ bookmark: Bookmark, client: BookmarkioClient) async throws {
+    static func setArchived(_ archived: Bool, _ bookmark: Bookmark, client: BookmarkioClient, library: Library?) async throws {
         try await client.setArchived(archived, ids: [bookmark.id])
+        try? await library?.fetch([bookmark.id]) // the change is made; the event stream catches the copy up otherwise
     }
 
-    static func delete(_ bookmark: Bookmark, client: BookmarkioClient) async throws {
+    static func delete(_ bookmark: Bookmark, client: BookmarkioClient, library: Library?) async throws {
         try await client.deleteBookmark(id: bookmark.id)
+        library?.remove(bookmark.id)
     }
 
     /// Sent as a change, so a tag another device added meanwhile stays.
-    static func retag(_ bookmark: Bookmark, from old: [String], to new: [String], client: BookmarkioClient) async throws -> Bookmark {
+    static func retag(_ bookmark: Bookmark, from old: [String], to new: [String], client: BookmarkioClient, library: Library?) async throws -> Bookmark {
         let add = new.filter { !old.contains($0) }, remove = old.filter { !new.contains($0) }
-        return try await client.retagBookmark(id: bookmark.id, add: add, remove: remove)
+        let updated = try await client.retagBookmark(id: bookmark.id, add: add, remove: remove)
+        try? await library?.fetch([bookmark.id]) // the change is made; the event stream catches the copy up otherwise
+        return updated
     }
 }
 

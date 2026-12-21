@@ -38,7 +38,7 @@ struct LibraryView: View {
                     }
                 }
         }
-        .task(id: Reload(query: query, version: model.libraryVersion)) { await reload() }
+        .task(id: Reload(query: query, version: model.libraryVersion, library: model.library?.revision)) { await reload() }
         .sheet(isPresented: $adding) { AddBookmarkSheet() }
         .sheet(item: $tagging) { bookmark in
             TagEditor(bookmark: bookmark) { updated in
@@ -53,11 +53,11 @@ struct LibraryView: View {
         }
     }
 
-    private struct Reload: Equatable { let query: LibraryQuery; let version: Int }
+    private struct Reload: Equatable { let query: LibraryQuery; let version: Int; let library: Int? }
 
     private func reload() async {
         guard let client else { return }
-        do { try await feed.reload(query, client: client) } catch { model.report(error) }
+        do { try await feed.reload(query, client: client, library: model.library) } catch { model.report(error) }
     }
 
     private func delete(_ bookmark: Bookmark) {
@@ -66,7 +66,7 @@ struct LibraryView: View {
         if case let .bookmark(open)? = opened.selection, open.id == bookmark.id { opened = Opened() }
         Task {
             // Every list reloads either way: Search and tag lists drop the post, or it comes back after a failed delete.
-            do { try await BookmarkActions.delete(bookmark, client: client) } catch { model.report(error) }
+            do { try await BookmarkActions.delete(bookmark, client: client, library: model.library) } catch { model.report(error) }
             model.libraryVersion += 1
             await model.loadFacets()
         }
@@ -163,7 +163,7 @@ struct BookmarkList: View {
         .listStyle(.plain)
         .refreshable {
             guard let client else { return }
-            do { try await feed.reload(query, client: client) } catch { model.report(error) }
+            do { try await feed.reload(query, client: client, library: model.library) } catch { model.report(error) }
             await model.loadFacets()
         }
         .overlay {
@@ -199,7 +199,7 @@ struct BookmarkList: View {
         Task {
             // Every list reloads either way: other lists (Search, a second window) pick up the change, and after a failed
             // write this one shows the post where the server still has it.
-            do { try await BookmarkActions.setArchived(archived, bookmark, client: client) } catch { model.report(error) }
+            do { try await BookmarkActions.setArchived(archived, bookmark, client: client, library: model.library) } catch { model.report(error) }
             model.libraryVersion += 1
         }
     }
@@ -322,9 +322,9 @@ struct FilteredLibrary: View {
     var body: some View {
         BookmarkList(feed: feed, query: query, tagging: $tagging, deleting: $deleting)
             .navigationTitle(query.title(platformName: { model.platformName($0) }))
-            .task(id: model.libraryVersion) {
+            .task(id: [model.libraryVersion, model.library?.revision ?? 0]) {
                 guard let client else { return }
-                do { try await feed.reload(query, client: client) } catch { model.report(error) }
+                do { try await feed.reload(query, client: client, library: model.library) } catch { model.report(error) }
             }
             .sheet(item: $tagging) { TagEditor(bookmark: $0) { updated in
                 feed.update(updated.id) { $0.tags = updated.tags }
@@ -336,7 +336,7 @@ struct FilteredLibrary: View {
                     Task {
                         guard let client else { return }
                         // Every list reloads either way: the other lists drop the post, or it comes back after a failed delete.
-                        do { try await BookmarkActions.delete(bookmark, client: client) } catch { model.report(error) }
+                        do { try await BookmarkActions.delete(bookmark, client: client, library: model.library) } catch { model.report(error) }
                         model.libraryVersion += 1
                     }
                 }

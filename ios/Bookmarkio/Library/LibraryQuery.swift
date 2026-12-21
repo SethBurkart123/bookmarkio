@@ -39,7 +39,8 @@ struct LibraryQuery: Hashable {
     }
 }
 
-/// Loads a query's bookmarks a page at a time.
+/// A query's posts: from the library on this device once it has a copy, else (and for search text) from the server a
+/// page at a time.
 @MainActor @Observable
 final class BookmarkFeed {
     private(set) var items: [Bookmark] = []
@@ -49,8 +50,14 @@ final class BookmarkFeed {
     private var generation = 0
     private static let page = 40
 
-    func reload(_ query: LibraryQuery, client: BookmarkioClient) async throws {
+    func reload(_ query: LibraryQuery, client: BookmarkioClient, library: Library?) async throws {
         generation += 1
+        if query.text.trimmingCharacters(in: .whitespaces).isEmpty, let library, library.ready {
+            items = library.posts(matching: query)
+            finished = true
+            loadedOnce = true
+            return
+        }
         let mine = generation
         loading = true
         defer { if mine == generation { loading = false } }

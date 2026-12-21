@@ -9,8 +9,13 @@ final class PagesStore {
     private(set) var loaded = false
 
     func reload(client: BookmarkioClient) async throws {
+        if !loaded, let kept: [PageSummary] = client.kept("pages") {
+            pages = kept
+            loaded = true
+        }
         pages = try await client.pages()
         loaded = true
+        client.keep(pages, as: "pages")
         shared = (try? await client.sharedPages()) ?? []
     }
 

@@ -101,7 +101,7 @@ struct BookmarkDetailView: View {
         bookmark?.archived = archived
         Task {
             do {
-                try await BookmarkActions.setArchived(archived, current, client: client)
+                try await BookmarkActions.setArchived(archived, current, client: client, library: model.library)
                 model.libraryVersion += 1
             } catch {
                 bookmark?.archived = current.archived // it never moved: the menu offers the same action again
@@ -114,7 +114,7 @@ struct BookmarkDetailView: View {
         guard let client, let current = bookmark else { return }
         Task {
             do {
-                try await BookmarkActions.delete(current, client: client)
+                try await BookmarkActions.delete(current, client: client, library: model.library)
                 model.libraryVersion += 1
                 close()
             } catch { model.report(error) }

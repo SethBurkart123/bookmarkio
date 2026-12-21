@@ -40,7 +40,7 @@ struct SearchView: View {
             let feed = feed, query = query
             async let found = client.pages(matching: q)
             do {
-                try await feed.reload(query, client: client)
+                try await feed.reload(query, client: client, library: nil)
                 pages = try await found
             } catch { if !Task.isCancelled { model.report(error) } }
         }
@@ -54,7 +54,7 @@ struct SearchView: View {
                 Task {
                         guard let client else { return }
                         // Every list reloads either way: the other lists drop the post, or it comes back after a failed delete.
-                        do { try await BookmarkActions.delete(bookmark, client: client) } catch { model.report(error) }
+                        do { try await BookmarkActions.delete(bookmark, client: client, library: model.library) } catch { model.report(error) }
                         model.libraryVersion += 1
                     }
             }
@@ -100,7 +100,7 @@ struct SearchView: View {
         feed.update(bookmark.id) { $0.archived = archived }
         Task {
             do {
-                try await BookmarkActions.setArchived(archived, bookmark, client: client)
+                try await BookmarkActions.setArchived(archived, bookmark, client: client, library: model.library)
                 model.libraryVersion += 1
             } catch {
                 feed.update(bookmark.id) { $0.archived = !archived }

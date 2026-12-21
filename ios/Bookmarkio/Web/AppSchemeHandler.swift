@@ -28,7 +28,8 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
         let forwarded = path.hasPrefix("/api/") || path.hasPrefix("/media/") || path.hasPrefix("/v1/") || path == "/plugins.css"
         running[id] = Task { [weak self] in
             guard let self else { return }
-            if forwarded { await self.forward(task, id: id, path: path, query: url.query(percentEncoded: true)) }
+            if let kept = client.keptMedia(path) { self.serveKept(task, id: id, file: kept) }
+            else if forwarded { await self.forward(task, id: id, path: path, query: url.query(percentEncoded: true)) }
             else { self.serveFile(task, id: id, path: path) }
             self.running[id] = nil
         }
@@ -60,6 +61,44 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
         respond(task, id: id, status: 200, headers: ["Content-Type": type, "Cache-Control": "no-cache"], body: data)
     }
 
+    /// A server file kept on this device, answered as the server would: its type from its first bytes, and only the
+    /// part asked for when WebKit asks for one (a video does, to play and to seek).
+    private func serveKept(_ task: any WKURLSchemeTask, id: ObjectIdentifier, file: URL) {
+        guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else {
+            return respond(task, id: id, status: 404, headers: [:], body: Data())
+        }
+        var headers = ["Content-Type": Self.mediaType(data.prefix(16)), "Accept-Ranges": "bytes"]
+        var part = data.indices, status = 200
+        if let asked = task.request.value(forHTTPHeaderField: "Range")?.wholeMatch(of: /bytes=(\d*)-(\d*)/) {
+            let start = Int(asked.1) ?? max(0, data.count - (Int(asked.2) ?? 0))
+            let last = asked.1.isEmpty ? nil : Int(asked.2)
+            // At most 8 MB an answer: WebKit asks again for the rest, and a long video isn't sent whole at once.
+            let end = min(last.map { $0 + 1 } ?? data.count, data.count, start + (8 << 20))
+            guard start < end else {
+                return respond(task, id: id, status: 416, headers: ["Content-Range": "bytes */\(data.count)"], body: Data())
+            }
+            part = start..<end
+            status = 206
+            headers["Content-Range"] = "bytes \(start)-\(end - 1)/\(data.count)"
+        }
+        headers["Content-Length"] = String(part.count)
+        respond(task, id: id, status: status, headers: headers, body: data[part])
+    }
+
+    /// What a file is from its first bytes, as the server tells it (sync-server/blobs.ts, mediaType).
+    private static func mediaType(_ head: Data) -> String {
+        let text = String(data: head, encoding: .isoLatin1) ?? ""
+        if head.starts(with: [0x89, 0x50, 0x4e, 0x47]) { return "image/png" }
+        if head.starts(with: [0xff, 0xd8, 0xff]) { return "image/jpeg" }
+        if text.hasPrefix("GIF8") { return "image/gif" }
+        if text.hasPrefix("RIFF"), text.dropFirst(8).hasPrefix("WEBP") { return "image/webp" }
+        if text.hasPrefix("%PDF-") { return "application/pdf" }
+        if text.dropFirst(4).hasPrefix("ftyp") { return ["avif", "avis"].contains(text.dropFirst(8).prefix(4)) ? "image/avif" : "video/mp4" }
+        if head.starts(with: [0x1a, 0x45, 0xdf, 0xa3]) { return "video/webm" }
+        if text.hasPrefix("OggS") { return "audio/ogg" }
+        return "application/octet-stream"
+    }
+
     private func forward(_ task: any WKURLSchemeTask, id: ObjectIdentifier, path: String, query: String?) async {
         let incoming = task.request
         var request = client.request(incoming.httpMethod ?? "GET", path)
@@ -76,15 +115,30 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
         do {
             if request.httpMethod == "GET" {
                 if path == "/api/events" { request.timeoutInterval = .infinity }
+                // Answers from the server are kept, and the last one stands in when the server can't be reached: what
+                // was opened once opens offline, and the library downloads every post ahead (Library.prefetch).
+                let keeps = (path.hasPrefix("/api/") && path != "/api/events") || path == "/plugins.css"
+                let address = (path.removingPercentEncoding ?? path) + (query.map { "?" + $0 } ?? "")
+                var answer = Data(), status = 0
                 let download = session.dataTask(with: request)
                 await withTaskCancellationHandler {
                     await withCheckedContinuation { (ended: CheckedContinuation<Void, Never>) in
                         download.delegate = Pipe(
-                            response: { [weak self] in if self?.live(id) == true { self?.start(task, $0) } },
-                            data: { [weak self] in if self?.live(id) == true { task.didReceive($0) } },
+                            response: { [weak self] in
+                                status = ($0 as? HTTPURLResponse)?.statusCode ?? 0
+                                if self?.live(id) == true { self?.start(task, $0) }
+                            },
+                            data: { [weak self] in
+                                if keeps { answer.append($0) }
+                                if self?.live(id) == true { task.didReceive($0) }
+                            },
                             end: { [weak self] error in
-                                if self?.live(id) == true { if let error { task.didFailWithError(error) } else { task.didFinish() } }
-                                ended.resume()
+                                defer { ended.resume() }
+                                guard let self, live(id) else { return }
+                                if error == nil, keeps, status == 200 { client.keepAnswer(answer, for: address) }
+                                if error != nil, status == 0, keeps, let kept = client.keptAnswer(for: address) {
+                                    respond(task, id: id, status: 200, headers: ["Content-Type": path == "/plugins.css" ? "text/css" : "application/json"], body: kept)
+                                } else if let error { task.didFailWithError(error) } else { task.didFinish() }
                             })
                         download.resume()
                     }

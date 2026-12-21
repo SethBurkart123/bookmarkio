@@ -76,7 +76,7 @@ struct TagEditor: View {
         Task {
             defer { saving = false }
             do {
-                let updated = try await BookmarkActions.retag(bookmark, from: bookmark.tags, to: selected, client: client)
+                let updated = try await BookmarkActions.retag(bookmark, from: bookmark.tags, to: selected, client: client, library: model.library)
                 onSaved(updated)
                 await model.loadFacets()
                 dismiss()

@@ -104,7 +104,7 @@ decides who may join (open, invite code, or closed).
 - ⬜ Tag colours and icons, renaming and deleting tags
 - ⬜ Suggested tags (auto-tag)
 - ⬜ Video clips to a page, saving a different video resolution
-- ⬜ Live library refresh from server events while a list is open (lists refresh on open and on pull)
+- ✅ Live library refresh: the library is kept on the device and follows the server's event stream while the app is open
 
 **Search**
 
@@ -150,4 +150,5 @@ decides who may join (open, invite code, or closed).
 - ✅ iPad: a sidebar with Inbox, Archive, tags, platforms and their collections; list and post side by side; menu-bar
   shortcuts; drag a page onto a folder or a post onto a page; a post or page in its own window
 - ⬜ Home Screen widget (recent saves), Spotlight search of saved posts, Shortcuts actions
-- ⬜ Offline reading and offline edits (today the app needs to reach the server)
+- 🔶 Offline: every post, its screen and its files (images, videos) download on Wi-Fi and read without the server;
+  pages, search and edits still need it

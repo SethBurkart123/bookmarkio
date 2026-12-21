@@ -1,4 +1,3 @@
-import CryptoKit
 import SafariServices
 import SwiftUI
 import WebKit
@@ -98,7 +97,7 @@ struct WebSurface: UIViewRepresentable {
         if let client {
             // Each server and account keeps its own storage: the editor keeps unsaved drafts in localStorage under the
             // email alone, and every web view has the same bookmarkio://app origin.
-            config.websiteDataStore = WKWebsiteDataStore(forIdentifier: storeID(client))
+            config.websiteDataStore = WKWebsiteDataStore(forIdentifier: client.storeID)
             handler = AppSchemeHandler(client: client)
             config.setURLSchemeHandler(handler, forURLScheme: AppSchemeHandler.scheme)
         }
@@ -138,13 +137,6 @@ struct WebSurface: UIViewRepresentable {
         guard let spare, spare.client === client else { return nil }
         self.spare = nil
         return (spare.web, spare.handler, spare.messages)
-    }
-
-    /// The same UUID every launch for one server and account.
-    static func storeID(_ client: BookmarkioClient) -> UUID {
-        let digest = Array(SHA256.hash(data: Data("\(client.server.absoluteString)|\(client.email.lowercased())".utf8)))
-        return UUID(uuid: (digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
-                           digest[8], digest[9], digest[10], digest[11], digest[12], digest[13], digest[14], digest[15]))
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {

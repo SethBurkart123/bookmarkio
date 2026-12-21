@@ -138,13 +138,18 @@ struct MainTabs: View {
         }
         .task {
             if let client { WebSurface.prepare(client) }
+            model.startSync()
             await model.loadFacets()
         }
         // Coming back to the app shows what changed meanwhile: a link saved from the share sheet, an edit on desktop.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { wasInBackground = true }
+            if phase == .background {
+                wasInBackground = true
+                model.stopSync()
+            }
             if phase == .active, wasInBackground {
                 wasInBackground = false
+                model.startSync()
                 model.libraryVersion += 1
                 model.pagesVersion += 1
             }
