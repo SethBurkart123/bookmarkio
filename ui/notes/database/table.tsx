@@ -13,20 +13,23 @@ import { MenuItem } from "@/components/fluid/menu-item";
 import { cn } from "@/lib/utils";
 
 /** A row's name with what it is: the post's platform (and picture), or the page's icon. */
-export function RowTitle({ row, ctx, className }: { row: DbRow; ctx: Context; className?: string }) {
+export function RowTitle({ row, ctx, className, lines = 1 }: { row: DbRow; ctx: Context; className?: string; lines?: 1 | 2 | "wrap" }) {
+  // The table's text fitting reaches the name itself: one line, two, or all of it.
+  const fit = lines === 1 ? "truncate" : lines === 2 ? "line-clamp-2 break-words" : "whitespace-normal break-words";
+  const align = lines === 1 ? "items-center" : "items-start";
   if (row.kind === "page")
     return (
-      <span className={cn("flex min-w-0 items-center gap-2", className)}>
+      <span className={cn("flex min-w-0 gap-2", align, className)}>
         <PageIcon page={row.page} />
-        <span className="min-w-0 truncate font-medium">{String(valueOf(row, "title"))}</span>
+        <span className={cn("min-w-0 font-medium", fit)}>{String(valueOf(row, "title"))}</span>
       </span>
     );
   const b = row.bookmark;
   const plugin = ctx.plugins.find((p) => p.id === b.plugin) ?? { id: b.plugin, name: b.plugin };
   return (
-    <span className={cn("flex min-w-0 items-center gap-2", className)}>
+    <span className={cn("flex min-w-0 gap-2", align, className)}>
       <PlatformIcon plugin={plugin} post={b} />
-      <span className="min-w-0 truncate font-medium">{String(valueOf(row, "title"))}</span>
+      <span className={cn("min-w-0 font-medium", fit)}>{String(valueOf(row, "title"))}</span>
     </span>
   );
 }
@@ -132,9 +135,9 @@ function Table(props: ViewProps & { groupValue?: { column: DbColumn; key: string
             editor: editorOf(c, all, ctx),
             className: c.type === "number" ? "text-right tabular-nums" : undefined,
           },
-          cell: ({ row, getValue }) =>
+          cell: ({ row, getValue, table, column }) =>
             c.id === "title" ? (
-              <RowTitle row={row.original} ctx={ctx} />
+              <RowTitle row={row.original} ctx={ctx} lines={(table as { columnLines?: Record<string, 1 | 2 | "wrap"> }).columnLines?.[column.id] ?? column.columnDef.meta?.lines ?? 1} />
             ) : (
               <Value column={c} value={getValue()} ctx={ctx} onToggle={c.type === "checkbox" && !c.builtin ? (v) => setValue(row.original, c, v) : undefined} />
             ),
