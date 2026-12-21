@@ -29,7 +29,7 @@ function options(body: Body, prior?: Row) {
   return { title, description, slug, includeNotes: flag("includeNotes"), subpages: flag("subpages"), indexing: flag("indexing") };
 }
 
-export function shareStore(db: Database, checkLimit?: (owner:number) => void) {
+export function publicationStore(db: Database, checkLimit?: (owner:number) => void) {
   db.transaction(() => {
     if (!db.query("SELECT 1 FROM pragma_table_info('shares') WHERE name='kind'").get()) db.exec(`
       ALTER TABLE shares RENAME TO legacy_shares;

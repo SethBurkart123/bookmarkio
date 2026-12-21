@@ -1,23 +1,26 @@
 import { Popover } from "@base-ui/react/popover";
 import { ArrowLeftIcon, CircleHelpIcon, CloudOffIcon, CornerDownRightIcon, GlobeIcon, LockIcon, Settings2Icon, UsersIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { PageAccessPanel, ShareRole } from "../../src/contracts.ts";
-import { api, send } from "../api.ts";
+import { ROLE_LABEL, type Api, type PageAccessPanel, type ShareRole } from "../../src/contracts.ts";
+import { api } from "../api.ts";
 import { CopyButton } from "../integrations.tsx";
 import { Button } from "@/components/fluid/button";
 import { Switch } from "@/components/fluid/switch";
 import { popupSurfaceClass } from "@/lib/popup";
 import { cn } from "@/lib/utils";
-import { GeneralAccess, MenuButton, OwnerRow, PersonRow, RoleMenu, ROLE_LABEL, pageName, rolesUpTo } from "./people.tsx";
+import { GeneralAccess, MenuButton, OwnerRow, PersonRow, RoleMenu, pageName } from "./people.tsx";
 import { PublishTab } from "./publish.tsx";
 import { openPage } from "../notes/pages.ts";
 
 type View = "share" | "publish" | "advanced" | "help";
 /** A page of this library is its id; someone else's page, opened from Shared with you, is <owner>/<page>. */
-const base = (id: string) => {
-  const shared = /^(\d+)\/(.+)$/.exec(id);
-  return `/api/device-sync/page-access/${shared ? `${shared[1]}/${encodeURIComponent(shared[2]!)}` : `me/${encodeURIComponent(id)}`}`;
+const addressOf = (page: string) => {
+  const shared = /^(\d+)\/(.+)$/.exec(page);
+  return shared ? { owner: shared[1]!, id: shared[2]! } : { owner: "me", id: page };
 };
+/** The panel's routes that change something and answer the whole panel. */
+type PanelChange = Extract<keyof Api, `${"POST" | "PATCH"} /api/device-sync/page-access/:owner/:id/${"invite" | "members" | "general" | "reset-link" | "settings" | "restore"}`>;
+type Change = <R extends PanelChange>(route: R, ...body: Api[R] extends { in: infer B } ? [B] : []) => Promise<boolean>;
 
 let asked: string | undefined; // a page whose panel was asked for before its Share button was there to open it
 
@@ -69,18 +72,18 @@ export function SharePanel({ pageId, view, onView }: { pageId: string; view: Vie
   const load = () => {
     const n = ++loads.current;
     setError(undefined);
-    (send("GET", base(pageId)) as Promise<PageAccessPanel>).then(
+    api("GET /api/device-sync/page-access/:owner/:id", addressOf(pageId)).then(
       (p) => n === loads.current && setPanel(p),
       (e: Error) => n === loads.current && setError(e.message),
     );
   };
   useEffect(load, [pageId]);
   /** One change; the server answers the whole panel, which replaces what is shown. */
-  const change = (method: string, path: string, body?: unknown) => {
+  const change: Change = (route, ...[body]) => {
     setBusy(true);
     setError(undefined);
-    return send(method, base(pageId) + path, body)
-      .then((p: PageAccessPanel) => (setPanel(p), true), (e: Error) => (setError(e.message), false))
+    return (api(route, { ...addressOf(pageId), body } as never) as Promise<PageAccessPanel>)
+      .then((p) => (setPanel(p), true), (e: Error) => (setError(e.message), false))
       .finally(() => setBusy(false));
   };
 
@@ -161,15 +164,15 @@ const Tab = ({ active, onClick, children }: { active: boolean; onClick(): void; 
 const parseEmails = (text: string) => text.split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean);
 const valid = (e: string) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(e);
 
-function ShareTab({ panel, busy, change }: { panel: PageAccessPanel; busy: boolean; change(method: string, path: string, body?: unknown): Promise<boolean> }) {
+function ShareTab({ panel, busy, change }: { panel: PageAccessPanel; busy: boolean; change: Change }) {
   const [text, setText] = useState("");
-  const roles = rolesUpTo(panel.canManage ? panel.you.role : "edit").filter((r) => panel.canManage || r !== "full");
-  const [role, setRole] = useState<ShareRole>("edit");
+  const roles = panel.grantable;
+  const [role, setRole] = useState<ShareRole>(roles.includes("edit") ? "edit" : (roles[0] ?? "view"));
   const emails = parseEmails(text);
   const wrong = emails.find((e) => !valid(e));
   const invite = () => {
     if (!emails.length || wrong) return;
-    void change("POST", "/invite", { emails, role }).then((ok) => ok && setText(""));
+    void change("POST /api/device-sync/page-access/:owner/:id/invite", { emails, role }).then((ok) => ok && setText(""));
   };
   const people = panel.people;
   return (
@@ -232,21 +235,21 @@ function ShareTab({ panel, busy, change }: { panel: PageAccessPanel; busy: boole
             person={p}
             panel={panel}
             busy={busy}
-            onRole={(r) => void change("PATCH", "/members", { email: p.email, role: r })}
-            onRemove={() => void change("PATCH", "/members", { email: p.email, role: "remove" })}
-            onInherit={() => void change("PATCH", "/members", { email: p.email, role: "inherit" })}
+            onRole={(r) => void change("PATCH /api/device-sync/page-access/:owner/:id/members", { email: p.email, role: r })}
+            onRemove={() => void change("PATCH /api/device-sync/page-access/:owner/:id/members", { email: p.email, role: "remove" })}
+            onInherit={() => void change("PATCH /api/device-sync/page-access/:owner/:id/members", { email: p.email, role: "inherit" })}
           />
         ))}
       </ul>
       <section className="grid grid-cols-1 gap-2">
         <h3 className="font-medium text-muted-foreground text-xs">General access</h3>
-        <GeneralAccess panel={panel} busy={busy} onChange={(body) => void change("PATCH", "/general", body)} />
+        <GeneralAccess panel={panel} busy={busy} onChange={(body) => void change("PATCH /api/device-sync/page-access/:owner/:id/general", body)} />
       </section>
     </div>
   );
 }
 
-function Advanced({ panel, busy, change }: { panel: PageAccessPanel; busy: boolean; change(method: string, path: string, body?: unknown): Promise<boolean> }) {
+function Advanced({ panel, busy, change }: { panel: PageAccessPanel; busy: boolean; change: Change }) {
   const g = panel.general;
   const ownLink = g.audience === "link" && !g.inheritedFrom;
   return (
@@ -265,7 +268,7 @@ function Advanced({ panel, busy, change }: { panel: PageAccessPanel; busy: boole
             }
             checked={panel.editorsCanShare.value}
             disabled={busy}
-            onToggle={() => void change("PATCH", "/settings", { editorsCanShare: !panel.editorsCanShare.value })}
+            onToggle={() => void change("PATCH /api/device-sync/page-access/:owner/:id/settings", { editorsCanShare: !panel.editorsCanShare.value })}
             className="min-h-14 flex-row-reverse justify-between px-4 hover:bg-hover"
           />
         </div>
@@ -283,7 +286,7 @@ function Advanced({ panel, busy, change }: { panel: PageAccessPanel; busy: boole
             {ownLink ? (
               <div className="flex items-center gap-3">
                 <p className="min-w-0 flex-1 text-muted-foreground text-xs leading-snug">Resetting makes a new address. Anyone using the old one loses access.</p>
-                <Button variant="secondary" size="compact" disabled={busy} onClick={() => void change("POST", "/reset-link")}>
+                <Button variant="secondary" size="compact" disabled={busy} onClick={() => void change("POST /api/device-sync/page-access/:owner/:id/reset-link")}>
                   Reset link
                 </Button>
               </div>
@@ -305,7 +308,7 @@ function Advanced({ panel, busy, change }: { panel: PageAccessPanel; busy: boole
                     {[o.people && `${o.people} ${o.people === 1 ? "person" : "people"} set here`, o.general && "Own general access"].filter(Boolean).join(" · ")}
                   </span>
                 </span>
-                <Button variant="ghost" size="xs" disabled={busy} onClick={() => void change("POST", "/restore", { page: o.page.id })}>
+                <Button variant="ghost" size="xs" disabled={busy} onClick={() => void change("POST /api/device-sync/page-access/:owner/:id/restore", { page: o.page.id })}>
                   Follow this page
                 </Button>
               </li>

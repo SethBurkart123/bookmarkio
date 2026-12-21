@@ -4,6 +4,7 @@ import * as Y from "yjs";
 import { docMarkdown, mergeText, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
 import { Room, type Peer, type PresenceUser } from "../src/collab/room";
 import { DocStore, fromBase64, toBase64 } from "../src/collab/store";
+import { canEdit, type ShareRole } from "../src/contracts";
 import { WriteError } from "./writes";
 
 /** How long a page's room stays in memory after its last person leaves. */
@@ -12,8 +13,7 @@ const IDLE_MS = 30_000;
 const MARKDOWN_DELAY_MS = 800;
 const LEGACY = "legacy";
 
-/** link: the share link the person opened the page with, when that is what lets them in. */
-export type SocketData = { key: string; owner: number; page: string; user: number; session: string; link?: string; peer?: Peer & { socket?: CollabSocket } };
+export type SocketData = { key: string; owner: number; page: string; user: number; session: string; peer?: Peer & { socket?: CollabSocket } };
 export type CollabSocket = ServerWebSocket<SocketData>;
 type Open = { room: Room; owner: number; page: string; idle?: Timer; markdown?: Timer };
 
@@ -253,9 +253,9 @@ export function collabService(
       },
     },
 
-    /** What Bun's upgrade needs to put this person, signed in with this session (or let in by this link), in this page's room. */
-    socketData(owner: number, page: string, user: number, session: string, presence: PresenceUser, readOnly: boolean, link?: string): SocketData {
-      return { key: keyOf(owner, page), owner, page, user, session, link, peer: { send() {}, readOnly, user: presence } };
+    /** What Bun's upgrade needs to put this person, signed in with this session, in this page's room. */
+    socketData(owner: number, page: string, user: number, session: string, presence: PresenceUser, readOnly: boolean): SocketData {
+      return { key: keyOf(owner, page), owner, page, user, session, peer: { send() {}, readOnly, user: presence } };
     },
 
     /** This person changed their name or colour: their open pages show the new one from their next presence update. */
@@ -263,24 +263,21 @@ export function collabService(
       for (const socket of sockets((d) => d.user === user)) if (socket.data.peer) socket.data.peer.user = presence;
     },
 
-    /** Closes user's connections to owner's page, after their access changed: they reconnect with what they have now. */
-    revoke(owner: number, page: string, user: number) {
-      for (const socket of sockets((d) => d.owner === owner && d.page === page && d.user === user)) socket.close(4403, "Access changed");
-    },
     /** Closes every live connection made with these sign-ins, or by this person, after a sign-out or a deleted account. */
     signOut(where: { sessions?: Set<string>; user?: number }) {
       for (const socket of sockets((d) => d.user === where.user || !!where.sessions?.has(d.session))) socket.close(4401, "Signed out");
     },
 
     /**
-     * After sharing changes on owner's pages: closes every connection that lost its access, and every one that may no
-     * longer edit but still could (it reconnects read-only). role answers for a page and a person as the server does.
+     * After sharing changes on owner's pages: closes every connection whose access changed, so it reconnects with what it
+     * has now (or can't). role answers for a page and a person as the server does.
      */
-    recheck(owner: number, role: (page: string, user: number, link?: string) => "full" | "edit" | "comment" | "view" | null) {
+    recheck(owner: number, role: (page: string, user: number) => ShareRole | null) {
       for (const socket of sockets((d) => d.owner === owner && d.user !== owner)) {
-        const now = role(socket.data.page, socket.data.user, socket.data.link);
+        const now = role(socket.data.page, socket.data.user);
         if (!now) socket.close(4403, "Access removed");
-        else if (!socket.data.peer?.readOnly && now !== "edit" && now !== "full") socket.close(4409, "Now read only");
+        else if (!socket.data.peer?.readOnly && !canEdit(now)) socket.close(4409, "Now read only");
+        else if (socket.data.peer?.readOnly && canEdit(now)) socket.close(4403, "Access changed");
       }
     },
 

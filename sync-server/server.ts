@@ -5,10 +5,7 @@ import { existsSync, renameSync } from "node:fs";
 import { browserBlob, serveBlob } from "./blobs";
 import { accountStore, digest, secret } from "./accounts";
 import { createBilling } from "./billing";
-import { shareStore, shareTarget } from "./shares";
-import { projectShare } from "./public-data";
-import { renderShowcase } from "./showcase";
-import { collectionFeed } from "./rss";
+import { publicationStore } from "./publications";
 import { hostedEvents } from "./events";
 import { hostedPages } from "./hosted-pages";
 import { hostedLibrary } from "./hosted-library";
@@ -19,8 +16,10 @@ import { webAsset, browserOrigin, sessionCookie } from "./web";
 import { isDatabase } from "./page-model";
 import { editText, textDocument } from "./text";
 import { userStore, userId, type Registration } from "./users";
-import { pageAccessStore, canEdit } from "./access";
-import { pageSharing, segment } from "./page-sharing";
+import { canEdit } from "../src/contracts";
+import { libraryQuery } from "../src/database";
+import { permissions as permissionStore } from "./permissions";
+import { shareRoutes } from "./share-routes";
 import { collabService, type CollabSocket } from "./collab";
 
 /** Bumped when a route or the document format changes in a way clients should know about. */
@@ -88,7 +87,7 @@ const blobDirectory = (owner: number) => join(options.blobs || db.filename + ".b
 const accounts = accountStore(db, blobDirectory);
 const billing = createBilling(db);
 const users = userStore(db, { registration: options.registration, name: options.name, setupToken: options.setupToken });
-const pageAccess = pageAccessStore(db, users);
+const permissions = permissionStore(db);
 
 const textFields = db.query<{ field: string; value: string; stamp: string }, [number, string]>(
   "SELECT field,value,stamp FROM changes WHERE owner=? AND entity='page' AND id=? AND (field='$alive' OR field GLOB 'markdown:*' OR field='markdown')",
@@ -137,7 +136,7 @@ const write = db.query(`INSERT INTO changes(owner,entity,id,field,value,stamp) V
   WHERE excluded.stamp > changes.stamp`);
 /** Who is on owner's live pages is checked again: after a sharing change, or a page moved, deleted or made private. */
 function recheck(owner: number) {
-  collab.recheck(owner, (page, user, link) => pageAccess.pageAccess(user, owner, page, link));
+  collab.recheck(owner, (page, user) => permissions.roleOf(user, owner, page));
 }
 // A sync batch can move many pages; their owners are checked once, after it.
 const rechecks = new Set<number>();
@@ -148,13 +147,6 @@ function recheckSoon(owner: number) {
   });
   rechecks.add(owner);
 }
-// A link that expires drops its readers and editors from live pages within half a minute, as a change would.
-let expiryChecked = Date.now();
-timers.push(setInterval(() => {
-  const now = Date.now();
-  for (const owner of pageAccess.sharing.expiredBetween(expiryChecked, now)) recheck(owner);
-  expiryChecked = now;
-}, 30_000));
 function writeChange(owner: number, c: Change) {
   const result = write.run(owner,c.entity,c.id,c.field,JSON.stringify(c.value),c.stamp);
   if (result.changes && c.entity === "page" && (c.field === "private" || c.field === "parentId" || c.field === "$alive")) recheckSoon(owner);
@@ -298,71 +290,6 @@ function validate(c: Change) {
   if (Buffer.byteLength(JSON.stringify(c.value)) > 4 * 1024 * 1024) throw new Failure(413, "Sync field exceeds 4 MiB");
 }
 
-const shares = shareStore(db, accounts.share);
-const ownerVersion = db.query<{ seq: number }, [number]>("SELECT coalesce(max(seq),0) AS seq FROM changes WHERE owner=?");
-// Reuse a projection while a visitor loads its thumbnails. Any library change invalidates it.
-const projections = new Map<string, {version: number; notes: boolean; result: ReturnType<typeof projectShare>}>();
-const shareHeaders = {
-  "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
-  "X-Frame-Options": "DENY", "X-Robots-Tag": "noindex, nofollow",
-  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-};
-
-const sharing = pageSharing(db, pageAccess.sharing, {
-  blobs: blobDirectory, origin: browserOrigin, body: (req) => body(req),
-  profile: (email) => users.lookup(email),
-  // Anyone whose access a change took away leaves the page's live document at once.
-  changed: (owner) => recheck(owner),
-});
-async function publicShare(req: Request, path: string) {
-  const sub = /^\/s\/([\w-]+)\/page\/([^/]+)(?:\/blob\/([a-f0-9]{64}))?\/?$/.exec(path);
-  const route = sub ? [sub[0], sub[1]] : /^\/s\/([\w-]+)(?:\/(rss\.xml|blob\/([a-f0-9]{64})))?\/?$/.exec(path);
-  const share = route && shares.lookup(route[1]!);
-  if (!share) throw new Failure(404, "Share unavailable");
-  if (share.kind === "page" && !sub && route[2] === "rss.xml") throw new Failure(404, "Feed unavailable");
-  if (share.kind === "page") {
-    // A published page, and with subpages on, the pages under it: anyone reads them as the public would, through no one's grant.
-    const base = browserOrigin(req) + "/s/" + (share.slug || share.id);
-    const top = share.targetId;
-    let id = top;
-    if (sub) {
-      try { id = decodeURIComponent(sub[2]!); } catch { id = ""; }
-      if (!share.subpages || id === top) throw new Failure(404, "Page unavailable");
-    }
-    const published = (target: string) => {
-      const pages = pageAccess.sharing.chain(share.owner, target);
-      if (!pages || pages.some((p) => p.private)) return null;
-      if (target !== top && !(share.subpages && pages.some((p) => p.id === top))) return null;
-      return "view" as const;
-    };
-    if (!published(id)) throw new Failure(404, "Page unavailable");
-    const href = (target: string) => (target === top ? base : base + "/page/" + segment(target));
-    const res = await sharing.render(req, share.owner, id, published, top, href, sub ? sub[3] : route[3], { published: true, title: share.title, description: share.description, notes: !!share.includeNotes });
-    if (!res) throw new Failure(404, "Page unavailable");
-    if (share.indexing && res.headers.get("content-type")?.startsWith("text/html")) res.headers.delete("x-robots-tag");
-    return res;
-  }
-  const { seq } = ownerVersion.get(share.owner)!;
-  let cached = projections.get(share.id);
-  if (!cached || cached.version !== seq || cached.notes !== !!share.includeNotes) {
-    cached = {version: seq, notes: !!share.includeNotes, result: projectShare(db, share.owner, shareTarget(share), !!share.includeNotes)};
-    if (projections.size >= 8) projections.delete(projections.keys().next().value!);
-    projections.set(share.id, cached);
-  }
-  const projection = cached.result;
-  if (!projection) throw new Failure(404, "Share unavailable");
-  const hash = route[3];
-  if (hash) {
-    if (!projection.hashes.has(hash)) throw new Failure(404, "Image unavailable");
-    return browserBlob(req, blobDirectory(share.owner), hash, true);
-  }
-  const data = { ...projection.data, title: share.title || projection.data.title, description: share.description || "" };
-  const base = browserOrigin(req) + "/s/" + (share.slug || share.id);
-  const feed = route[2] === "rss.xml";
-  if (feed && data.kind === "page") throw new Failure(404, "Feed unavailable");
-  const content = req.method === "HEAD" ? null : feed ? collectionFeed(data, data.description, base) : renderShowcase(data, base);
-  return new Response(content, {headers: {...shareHeaders, "Content-Type": feed ? "application/rss+xml; charset=utf-8" : "text/html; charset=utf-8"}});
-}
 async function rawBody(req: Request) {
   const reader = req.body?.getReader();
   if (!reader) return bad("Expected JSON object");
@@ -388,6 +315,18 @@ async function body(req: Request) {
   } catch {}
   return bad("Expected JSON object");
 }
+const sharing = shareRoutes(db, permissions, publicationStore(db, accounts.share), {
+  blobs: blobDirectory, origin: browserOrigin, body: (req) => body(req),
+  profile: (email) => users.lookup(email),
+  // Anyone whose access a change took away leaves the page's live document at once.
+  changed: (owner) => recheck(owner),
+  sourceRows: (owner, database) => database.sources.flatMap((s) => {
+    if (s.kind !== "library") return [];
+    const params = new URLSearchParams(s.q ? { q: s.q } : {});
+    for (const [key, value] of Object.entries(libraryQuery(s.filters))) for (const v of [value ?? []].flat()) params.append(key, String(v));
+    return library.ids(owner, "bookmark", params, Math.min(s.limit ?? 500, 500));
+  }),
+});
 const library = createLibrary(db);
 const events = hostedEvents(db, library);
 const mutate = createWriter(db, validate, writeChange);
@@ -424,16 +363,16 @@ function pageAddress(rest: string, me: number) {
   if (parts.length > 2 || !Number.isSafeInteger(owner) || !label(page, 8192)) throw new Failure(400, "Invalid page address");
   return { owner, page };
 }
-/** link: a share link's token (?link=), for someone signed in whom an editable or viewable link lets in. */
-function access(user: number, owner: number, page: string, link?: string | null) {
-  const role = pageAccess.pageAccess(user, owner, page, link);
+/** The role a signed-in account has on a page it opens live; every live-document route asks permissions.ts through here. */
+function access(user: number, owner: number, page: string) {
+  const role = permissions.roleOf(user, owner, page);
   if (!role) throw new Failure(404, "Page unavailable");
   return role;
 }
 const serverInfo = () => ({
   name: users.serverName(), version: VERSION, protocol: PROTOCOL,
   registration: users.registration(), firstRun: users.userCount() === 0,
-  features: ["accounts", "exchange", "collab", "presence", "invites", "page-members", "blobs", "shares"],
+  features: ["accounts", "exchange", "collab", "presence", "invites", "page-access", "blobs", "shares"],
 });
 
 const server = Bun.serve<CollabSocket["data"]>({
@@ -453,12 +392,11 @@ const server = Bun.serve<CollabSocket["data"]>({
       }
       if (req.method === "GET" && path === "/v1/server") return json(serverInfo());
       if (req.method === "GET" && path === "/health") return json({ ok: true });
-      if (safe && path.startsWith("/s/")) return await publicShare(req, path);
-      if (safe && (path.startsWith("/p/") || path.startsWith("/page/"))) {
-        // A signed-in reader may get more than the link gives (an invite, or edit on an editable link).
-        const cookie = req.headers.get("cookie")?.match(/(?:^|;\s*)bookmarkio_session=([\w-]{43})(?:;|$)/)?.[1];
+      if (safe && (path.startsWith("/s/") || path.startsWith("/p/") || path.startsWith("/page/"))) {
+        // A signed-in reader may get more than a link gives: an invite of their own.
+        const cookie = path.startsWith("/s/") ? undefined : req.headers.get("cookie")?.match(/(?:^|;\s*)bookmarkio_session=([\w-]{43})(?:;|$)/)?.[1];
         const reader = cookie ? findSession.get(digest(cookie), Date.now()) : undefined;
-        const res = await (path.startsWith("/p/") ? sharing.byLink(req, path, reader ?? undefined) : sharing.byInvite(req, path, reader ?? undefined));
+        const res = sharing.serve(req, path, reader ?? undefined);
         if (res) return res;
         throw new Failure(404, "Page unavailable");
       }
@@ -526,21 +464,21 @@ const server = Bun.serve<CollabSocket["data"]>({
       if (live) {
         if (!socket) throw new Failure(426, "Connect with a WebSocket");
         const { owner: pageOwner, page } = pageAddress(live[1]!, owner);
-        const role = access(owner, pageOwner, page, url.searchParams.get("link"));
+        const role = access(owner, pageOwner, page);
         const { id, name, color } = users.profile(owner);
-        const data = collab.socketData(pageOwner, page, owner, key, { id, name, color }, !canEdit(role), url.searchParams.get("link") ?? undefined);
+        const data = collab.socketData(pageOwner, page, owner, key, { id, name, color }, !canEdit(role));
         if (server.upgrade(req, { data })) return undefined as unknown as Response;
         throw new Failure(400, "WebSocket upgrade failed");
       }
       const docSync = /^\/(?:v1|api)\/docs\/(.+)\/sync$/.exec(path);
       if (docSync && req.method === "POST") {
         const { owner: pageOwner, page } = pageAddress(docSync[1]!, owner);
-        const role = access(owner, pageOwner, page, url.searchParams.get("link"));
+        const role = access(owner, pageOwner, page);
         return json(collab.sync(pageOwner, page, await body(req), canEdit(role)));
       }
       if (req.method === "GET" && /^\/(?:v1|api)\/docs\/.+\/markdown$/.test(path)) {
         const { owner: pageOwner, page } = pageAddress(path.replace(/^\/(?:v1|api)\/docs\//, "").replace(/\/markdown$/, ""), owner);
-        access(owner, pageOwner, page, url.searchParams.get("link"));
+        access(owner, pageOwner, page);
         return json({ markdown: collab.markdown(pageOwner, page) ?? legacyText(pageOwner, page) ?? "" });
       }
 
@@ -571,10 +509,10 @@ const server = Bun.serve<CollabSocket["data"]>({
           const target = Number(person[1]);
           if (target === owner) throw new Failure(400, "Delete your own account from your account settings");
           if (!db.query("SELECT 1 FROM users WHERE id=?").get(target)) throw new Failure(404, "No such person");
-          const email = pageAccess.emailOf(target);
+          const { email } = users.profile(target); // its invites go with it, so read it before the account goes
           await accounts.erase(target, billing.close);
           collab.forget(target);
-          pageAccess.forget(target, email);
+          permissions.forgetOwner(target, email);
           return new Response(null, { status: 204 });
         }
         if (rest === "invites" && req.method === "GET") return json(users.invites());
@@ -583,29 +521,6 @@ const server = Bun.serve<CollabSocket["data"]>({
         if (invite && req.method === "DELETE") { users.revokeInvite(invite[1]!); return new Response(null, { status: 204 }); }
         throw new Failure(404, "Route unavailable");
       }
-      // Page members: other people on this server who may open one of your pages (or leave one of theirs: <owner>/<page>).
-      const members = /^\/(?:v1|api)\/pages\/(?:(\d+)\/)?([^/]+)\/members(?:\/(\d+))?$/.exec(path);
-      if (members) {
-        let page = "";
-        try { page = decodeURIComponent(members[2]!); } catch { bad("Invalid page ID"); }
-        const pageOwner = members[1] ? Number(members[1]) : owner;
-        if (req.method === "GET" && !members[3]) return json(pageAccess.members(owner, pageOwner, page));
-        if (req.method === "POST" && !members[3]) {
-          const added = pageAccess.addMember(owner, pageOwner, page, await body(req));
-          if (added.id) collab.revoke(pageOwner, page, Number(added.id)); // an open socket reconnects with the new role
-          recheck(pageOwner); // a lower role here reaches the subpages too
-          return json(added);
-        }
-        if (req.method === "DELETE" && members[3]) {
-          pageAccess.removeMember(owner, pageOwner, page, Number(members[3]));
-          // Removing someone here can take subpages from them too, so every open page of this library is checked.
-          recheck(pageOwner);
-          return new Response(null, { status: 204 });
-        }
-      }
-      if ((path === "/v1/shared" || path === "/api/shared" || path === "/api/device-sync/shared") && req.method === "GET")
-        return json(pageAccess.sharedWith(owner).map((m) => ({ owner: users.profile(m.owner), page: m.page, role: m.role, title: library.document(m.owner, "page", m.page)?.summary.title ?? "" })));
-
       const directory = blobDirectory(owner);
       if (path.startsWith("/api/")) {
         const res = await pages(owner, req, url) ?? await hosted(owner, req, url);
@@ -624,10 +539,10 @@ const server = Bun.serve<CollabSocket["data"]>({
           else {
             if (users.isAdmin(owner) && users.users().filter((u) => u.role === "admin").length === 1 && users.userCount() > 1)
               throw new Failure(409, "Make someone else an admin before deleting the only admin account");
-            const email = pageAccess.emailOf(owner);
+            const { email } = users.profile(owner);
             await accounts.remove(owner,data.password,billing.close);
             collab.forget(owner);
-            pageAccess.forget(owner, email);
+            permissions.forgetOwner(owner, email);
           }
           return new Response(null,{status:204,headers:{"Set-Cookie":sessionCookie(req,"")}});
         }
@@ -670,25 +585,12 @@ const server = Bun.serve<CollabSocket["data"]>({
         for (const c of changes) validate(c);
         return json(exchange.immediate(owner, cursor, changes));
       }
-      // The Share panel: /v1/page-access/<owner|me>/<page>[/action], also as /api/... and /api/device-sync/... for the apps.
+      // Sharing: the Share panel (/v1/page-access/<owner|me>/<page>[/action]), pages shared with you and publications,
+      // also as /api/... and /api/device-sync/... for the apps.
       const sharingPath = path.replace(/^\/api\/(?:device-sync\/)?(page-access|shared-pages)(?=\/|$)/, "/v1/$1");
-      if (sharingPath.startsWith("/v1/page-access/") || sharingPath === "/v1/shared-pages") {
+      if (/^\/v1\/(page-access\/|shared-pages$|shares(\/|$))|^\/api\/device-sync\/shares(\/|$)/.test(sharingPath)) {
         const res = await sharing.api(req, sharingPath, { owner, email: session.email });
         if (res) return res;
-      }
-      const appShare = path === "/api/device-sync/shares" || path.startsWith("/api/device-sync/shares/");
-      const sharePath = appShare ? path.replace("/api/device-sync/", "/v1/") : path;
-      const shareDto = (s: ReturnType<typeof shares.create>) => appShare ? { ...s, url: new URL(s.url, browserOrigin(req)).href } : s;
-      if (sharePath === "/v1/shares") {
-        if (req.method === "GET") return json(appShare ? shares.list(owner).map(shareDto) : { shares: shares.list(owner) });
-        if (req.method === "POST") return json(shareDto(shares.create(owner, await body(req))));
-      }
-      const shareId = sharePath.match(/^\/v1\/shares\/([\w-]+)$/)?.[1];
-      if (shareId && req.method === "PATCH") return json(shareDto(shares.update(owner, shareId, await body(req))));
-      if (shareId && req.method === "DELETE") {
-        shares.revoke(owner, shareId);
-        projections.delete(shareId);
-        return new Response(null, { status: 204 });
       }
       throw new Failure(404, "Route unavailable");
     } catch (err) {

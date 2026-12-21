@@ -22,7 +22,6 @@ import type { PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { DeleteConfirm } from "../bulk.tsx";
 import { useAction, useCaps } from "../shortcuts.ts";
-import { ShareDialog, type ShareRequest } from "../share.tsx";
 import { sharePage } from "../sharing/share-panel.tsx";
 import { createPage, movePages, openPage, pageTitle, usePages } from "./pages.ts";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/fluid/context-menu";
@@ -69,7 +68,6 @@ export function NotesTree({ selected }: { selected?: string }) {
   const [picked, setPicked] = useState<string[]>([]); // ⌘-click, shift-click: rows that move, delete and drag together
   const [aimed, setAimed] = useState<string[]>([]);
   const anchor = useRef<string>(undefined);
-  const [sharing, setSharing] = useState<ShareRequest>();
   const [renaming, setRenaming] = useState<string>();
   const fresh = useRef(new Set<string>()); // folders still on their first name: left empty, they are deleted
   const [dragging, setDragging] = useState<string[]>();
@@ -231,7 +229,7 @@ export function NotesTree({ selected }: { selected?: string }) {
               </span>
             </Tooltip>
           ) : (
-            <MenuItem index={i++} icon={Share2Icon} label="Share…" onSelect={() => (one.kind === "folder" ? setSharing({ target: { kind: "page", targetId: one.id }, name: pageTitle(one) }) : sharePage(one.id))} />
+            <MenuItem index={i++} icon={Share2Icon} label="Share…" onSelect={() => sharePage(one.id)} />
           ))}
         <MenuItem index={i++} icon={Trash2Icon} label="Delete" destructive shortcut={ts.every((t) => picked.includes(t.id)) ? deleteCaps : undefined} onSelect={() => setDeleting(ts)} />
       </>
@@ -403,7 +401,6 @@ export function NotesTree({ selected }: { selected?: string }) {
           <ContextMenuContent className="w-56">{menu(pages.filter((p) => aimed.includes(p.id)))}</ContextMenuContent>
         </ContextMenu>
       )}
-      <ShareDialog request={sharing} onClose={() => setSharing(undefined)} />
       <DeleteConfirm
         question={deleting && (deleting.length === 1 ? `Delete “${pageTitle(deleting[0]!)}”?` : `Delete ${deleting.length} items?`)}
         description={n > 0 ? (n === 1 ? "1 item inside goes with it." : `${n} items inside go with it.`) : undefined}

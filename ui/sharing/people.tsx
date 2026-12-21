@@ -1,11 +1,10 @@
 import { CheckIcon, ChevronDownIcon, LinkIcon, LockIcon, GlobeIcon } from "lucide-react";
 import type { ReactElement } from "react";
-import type { PageAccessPanel, PageRef, SharePerson, ShareRole } from "../../src/contracts.ts";
+import { ROLE_LABEL, type PageAccessPanel, type PageRef, type SharePerson, type ShareRole } from "../../src/contracts.ts";
 import { DropdownContent, DropdownMenu, DropdownSeparator, DropdownSub, DropdownSubContent, DropdownSubTrigger, DropdownTrigger } from "@/components/fluid/dropdown";
 import { MenuItem } from "@/components/fluid/menu-item";
 import { cn } from "@/lib/utils";
 
-export const ROLE_LABEL: Record<ShareRole, string> = { full: "Full access", edit: "Can edit", comment: "Can comment", view: "Can view" };
 export const ROLE_HELP: Record<ShareRole, string> = {
   full: "Edit, share and change who has access",
   edit: "Edit this page and the pages inside it",
@@ -71,10 +70,6 @@ export function MenuButton({ label, disabled, className, ...props }: { label: st
   );
 }
 
-/** The roles someone may hand out, best first; nobody gives more than they have. */
-// Can comment waits for comments in the editor; until then it would read the same as Can view.
-export const rolesUpTo = (mine: ShareRole): ShareRole[] => (["full", "edit", "view"] as const).filter((r) => (mine === "full" ? true : mine === "edit" ? r !== "full" : r === "view"));
-
 /** Pick a role; with onRemove, a Remove row under them; with a note, a line about what changing it does. */
 export function RoleMenu(props: { value: ShareRole | "none"; roles: ShareRole[]; onPick(r: ShareRole): void; onRemove?(): void; onInherit?(): void; inheritLabel?: string; note?: string; trigger: ReactElement; align?: "start" | "end" }) {
   const { value, roles, onPick, onRemove, onInherit, inheritLabel, note, trigger, align = "end" } = props;
@@ -113,7 +108,7 @@ export function PersonRow({ person, panel, onRole, onRemove, onInherit, busy }: 
       {editable ? (
         <RoleMenu
           value={person.role}
-          roles={rolesUpTo(panel.you.role)}
+          roles={panel.grantable}
           onPick={onRole}
           onRemove={person.role === "none" ? undefined : onRemove}
           onInherit={person.overrides || person.role === "none" ? onInherit : undefined}
@@ -133,7 +128,7 @@ export function OwnerRow({ panel }: { panel: PageAccessPanel }) {
     <li className="flex min-h-11 items-center gap-3 py-1">
       <Avatar email={panel.owner.email} name={panel.owner.name} color={panel.owner.color} />
       <Who email={panel.owner.email} name={panel.owner.name} you={panel.you.owner} detail="Owner" />
-      <MenuButton label="Full access" disabled />
+      <MenuButton label={ROLE_LABEL.full} disabled />
     </li>
   );
 }
@@ -200,10 +195,10 @@ export function GeneralAccess({ panel, busy, onChange }: { panel: PageAccessPane
         </div>
         {open && panel.canManage && (
           <DropdownMenu size="compact">
-            <DropdownTrigger render={<MenuButton label={g.expired ? "Expired" : g.role === "edit" ? "Can edit" : "Can view"} disabled={busy} className={cn(g.expired && "text-destructive")} />} />
+            <DropdownTrigger render={<MenuButton label={g.expired ? "Expired" : ROLE_LABEL[g.role]} disabled={busy} className={cn(g.expired && "text-destructive")} />} />
             <DropdownContent align="end" className="w-72" checkedIndex={g.role === "edit" ? 0 : 1}>
-              <MenuItem index={0} label="Can edit" description="Signed-in people with the link can edit" checked={g.role === "edit"} onSelect={() => g.role !== "edit" && onChange({ role: "edit" })} />
-              <MenuItem index={1} label="Can view" description="Anyone with the link can read it" checked={g.role === "view"} onSelect={() => g.role !== "view" && onChange({ role: "view" })} />
+              <MenuItem index={0} label={ROLE_LABEL.edit} description="Signed-in people with the link can edit" checked={g.role === "edit"} onSelect={() => g.role !== "edit" && onChange({ role: "edit" })} />
+              <MenuItem index={1} label={ROLE_LABEL.view} description="Anyone with the link can read it" checked={g.role === "view"} onSelect={() => g.role !== "view" && onChange({ role: "view" })} />
               <DropdownSeparator />
               <DropdownSub>
                 <DropdownSubTrigger index={2} label="Link expires" description={expiryText(g.expiresAt, g.expired)} />
@@ -217,7 +212,7 @@ export function GeneralAccess({ panel, busy, onChange }: { panel: PageAccessPane
             </DropdownContent>
           </DropdownMenu>
         )}
-        {open && !panel.canManage && <MenuButton label={g.role === "edit" ? "Can edit" : "Can view"} disabled />}
+        {open && !panel.canManage && <MenuButton label={ROLE_LABEL[g.role]} disabled />}
       </div>
       <p className="flex items-start gap-2 ps-11 text-muted-foreground text-xs leading-snug">
         {open && <LinkIcon className="mt-px size-3.5 shrink-0" />}

@@ -146,11 +146,19 @@ describe("people", () => {
       await ok(access(id!, "members"), "PATCH", { email: "carol@example.test", role });
   });
 
-  test("the members route sets a role down as well as up", async () => {
-    await ok("/v1/pages/child/members", "POST", { email: "carol@example.test", role: "edit" });
-    await ok("/v1/pages/child/members", "POST", { email: "carol@example.test", role: "view" });
-    expect((await ok(access("child", "", String(users.owner!.id)), "GET", undefined, "carol")).you.role).toBe("view");
-    await ok(access("child", "members"), "PATCH", { email: "carol@example.test", role: "remove" });
+  test("the server says which roles someone may give, and an invitee can leave", async () => {
+    expect((await ok(access("child"))).grantable).toEqual(["full", "edit", "view"]);
+    await ok(access("child", "members"), "PATCH", { email: "carol@example.test", role: "edit" });
+    const theirs = access("child", "", String(users.owner!.id));
+    expect((await ok(theirs, "GET", undefined, "carol")).grantable).toEqual([]); // editors share only when the page allows it
+    await ok(access("child", "settings"), "PATCH", { editorsCanShare: true });
+    expect((await ok(theirs, "GET", undefined, "carol")).grantable).toEqual(["edit", "view"]);
+    await ok(access("child", "settings"), "PATCH", { editorsCanShare: null });
+    expect((await request(access("child", "leave", String(users.owner!.id)), "POST", {}, "carol")).status).toBe(204);
+    expect((await request(theirs, "GET", undefined, "carol")).status).toBe(404);
+    expect((await request(access("child", "leave"), "POST", {}, "owner")).status).toBe(404); // the owner can't leave their own page
+    expect((await request("/v1/pages/child/members", "POST", { email: "carol@example.test", role: "edit" }, "owner")).status).toBe(404); // the old route is gone
+    expect((await request("/v1/shared", "GET", undefined, "carol")).status).toBe(404);
   });
 
   test("private pages and their subpages can't be shared, even to the owner's own invites", async () => {
@@ -193,7 +201,7 @@ describe("links", () => {
     expect(text).toContain("Restricted page"); // other and secret
     expect(text).not.toContain("Other");
     expect(text).not.toContain("Diary");
-    expect(text).toContain("View only");
+    expect(text).toContain("Can view");
     expect((await html(`/p/${token()}/child`)).text).toContain("Morning walk");
     expect((await html(`/p/${token()}/grandchild`)).status).toBe(200);
   });
@@ -225,9 +233,7 @@ describe("links", () => {
   test("a parent's view link never edits a subpage that has its own editable link", async () => {
     const own = (await ok(access("child", "general"), "PATCH", { audience: "link", role: "edit" })).general.link;
     const ownToken = own.match(/\/p\/([\w-]+)/)![1]!;
-    const doc = (t: string) => `/v1/docs/${users.owner!.id}/child/markdown?link=${t}`;
-    expect((await request(doc(token()), "GET", undefined, "carol")).status).toBe(200); // the parent's link still reads it
-    expect((await html(`/p/${token()}/child`, "carol")).text).toContain("View only");
+    expect((await html(`/p/${token()}/child`, "carol")).text).toContain("Can view");
     expect((await html(`/p/${ownToken}`, "carol")).text).toContain("Can edit");
     await ok(access("child", "general"), "PATCH", { inherit: true });
   });
@@ -241,14 +247,13 @@ describe("links", () => {
     expect((await html(`/p/${token()}/child`)).status).toBe(200);
   });
 
-  test("an editable link edits only for someone signed in", async () => {
+  test("an editable link edits only for someone signed in, and never opens a live document", async () => {
     await ok(access("root", "general"), "PATCH", { role: "edit" });
-    // The document routes take the link too, for someone signed in with nothing else.
+    // Live documents open by invite only: a link's token on those routes counts for nothing.
     const doc = `/v1/docs/${users.owner!.id}/root/markdown`;
     expect((await request(doc, "GET", undefined, "carol")).status).toBe(404);
-    expect((await request(doc + "?link=" + token(), "GET", undefined, "carol")).status).toBe(200);
-    expect((await request(`/v1/docs/${users.owner!.id}/other/markdown?link=${token()}`, "GET", undefined, "carol")).status).toBe(404);
-    expect((await html(new URL(link).pathname)).text).toContain("View only");
+    expect((await request(doc + "?link=" + token(), "GET", undefined, "carol")).status).toBe(404);
+    expect((await html(new URL(link).pathname)).text).toContain("Can view");
     expect((await html(new URL(link).pathname, "carol")).text).toContain("Can edit");
     await ok(access("root", "general"), "PATCH", { role: "view" });
   });
@@ -330,5 +335,32 @@ describe("publishing", () => {
     expect((await html("/s/trip/page/other")).status).toBe(404);
     expect((await request(`/s/trip/page/child/blob/${hash}`)).status).toBe(200);
     expect((await html("/s/trip/rss.xml")).status).toBe(404);
+  });
+
+  test("a shared or published database shows its rows: bookmarks added by hand, what its sources bring, and its pages", async () => {
+    const saved = (id: string, title: string, fields: Record<string, unknown> = {}) =>
+      sync("owner", "bookmark", id, { $alive: true, title, plugin: "web", url: "https://example.org/" + id, savedAt: "2026-02-01T00:00:00.000Z", ...fields });
+    await saved("by-hand", "Picked by hand");
+    await saved("tagged", "Tagged for reading", { "tag:reading": true });
+    await saved("left-out", "Taken out", { "tag:reading": true });
+    await saved("unrelated", "Never in it");
+    await sync("owner", "page", "shelf", {
+      $alive: true, kind: "database", title: "Reading shelf", parentId: null, markdown: "", position: 9,
+      createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+      database: { sources: [{ id: "s1", kind: "library", filters: [{ tag: "reading" }] }], items: ["by-hand"], removed: ["left-out"], properties: [], values: {}, views: [{ id: "v1", name: "All", layout: "table" }] },
+    });
+    await page("shelf-row", "A page row", "shelf");
+    const share = await ok("/v1/shares", "POST", { kind: "page", targetId: "shelf", slug: "shelf" });
+    const published = (await html("/s/shelf")).text;
+    for (const shown of ["Reading shelf", "Picked by hand", "Tagged for reading", "A page row"]) expect(published).toContain(shown);
+    for (const hidden of ["Taken out", "Never in it"]) expect(published).not.toContain(hidden);
+    expect((await html("/s/shelf/page/shelf-row")).status).toBe(200); // a row opens, though subpages are off
+    expect((await request("/v1/shares/" + share.id, "DELETE", undefined, "owner")).status).toBe(204);
+    // The same rows by invite.
+    await ok(access("shelf", "invite"), "POST", { emails: ["bob@example.test"], role: "view" });
+    const invited = (await html(`/page/${users.owner!.id}/shelf`, "bob")).text;
+    expect(invited).toContain("Tagged for reading");
+    expect(invited).toContain("Can view");
+    await ok(access("shelf", "members"), "PATCH", { email: "bob@example.test", role: "remove" });
   });
 });

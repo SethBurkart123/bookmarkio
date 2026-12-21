@@ -330,7 +330,6 @@ export class DeviceSync {
     return this.profile;
   }
   devices() { return this.call("/v1/devices"); }
-  shared() { return this.session?.live ? this.call("/v1/shared") : Promise.resolve([]); }
   signOutDevice(id: string) { return this.call("/v1/devices/" + encodeURIComponent(id), { method: "DELETE" }); }
   people() { return this.call("/v1/admin/users"); }
   setRole(id: string, role: string) { return this.call("/v1/admin/users/" + encodeURIComponent(id), { ...post({ role }), method: "PATCH" }); }

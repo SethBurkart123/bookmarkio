@@ -2,6 +2,7 @@ import type { Api } from "../src/contracts.ts";
 
 type Route = keyof Api;
 type Options<R extends Route> = (R extends `${string}:id${string}` ? { id: string } : {}) &
+  (R extends `${string}:owner${string}` ? { owner: string } : {}) &
   (Api[R] extends { in: infer B } ? { body: B } : {}) &
   (Api[R] extends { query: infer Q } ? { query?: Q } : {});
 type Output<R extends Route> = Api[R] extends { out: infer O } ? O : void;
@@ -14,11 +15,11 @@ export async function api<R extends Route>(
   route: R,
   ...[options]: {} extends Options<R> ? [Options<R>?] : [Options<R>]
 ): Promise<Output<R>> {
-  const { id = "", body, query = {} } = (options ?? {}) as { id?: string; body?: unknown; query?: Record<string, unknown> };
+  const { id = "", owner = "", body, query = {} } = (options ?? {}) as { id?: string; owner?: string; body?: unknown; query?: Record<string, unknown> };
   const [method, path] = route.split(" ") as [string, string];
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) for (const v of [value].flat()) if (v != null && v !== "") params.append(key, String(v));
-  return send(method, path.replace(":id", encodeURIComponent(id)) + (params.size ? `?${params}` : ""), body);
+  return send(method, path.replace(":owner", encodeURIComponent(owner)).replace(":id", encodeURIComponent(id)) + (params.size ? `?${params}` : ""), body);
 }
 
 /** One JSON request. Every write carries a JSON body, {} if nothing else, since the hosted server only accepts writes as JSON. */

@@ -293,6 +293,14 @@ export function createLibrary(db: Database) {
     });
   }
 
+  /** The ids of the items a library query matches, most recently saved first: a database's library source, on a shared page. */
+  function ids(owner: number, entity: string, p: URLSearchParams, limit: number) {
+    refresh.immediate(owner);
+    const { from, args } = matches(owner, entity, p);
+    return db.query<{ id: string }, SQLQueryBindings[]>("SELECT library_items.id AS id" + from + " ORDER BY sort DESC,library_items.id LIMIT ?")
+      .all(...args, limit).map((r) => r.id);
+  }
+
   function handle(owner: number, url: URL): Response | undefined {
     const route = url.pathname.slice("/v1/library/".length);
     if (!url.pathname.startsWith("/v1/library/") || !["bookmarks", "pages", "bookmark", "page", "facets"].includes(route)) return;
@@ -328,5 +336,5 @@ export function createLibrary(db: Database) {
     }
     return { ...page, excerpt: excerpt(head, names) };
   }
-  return { handle, document, pageSummary, refresh, list };
+  return { handle, document, pageSummary, refresh, list, ids };
 }

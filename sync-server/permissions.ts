@@ -1,9 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
+import { ROLE_RANK as RANK, SHARE_ROLES, type ShareRole as Role } from "../src/contracts";
 import { WriteError } from "./writes";
 
 /**
- * Who may open a page, and how.
+ * Who may open a page, and how: the one place the sync server decides it. The share panel's routes, the pages a link
+ * or an invite opens, published pages and every live-document route ask here.
  *
  * Every page lives in its owner's library. Its owner always has full access. Others get access in two ways:
  * - People: an email is invited to a page with a role. The invite reaches every page under it, until a
@@ -13,14 +15,15 @@ import { WriteError } from "./writes";
  *
  * Nothing private is shared: a page that is private, or sits under a private page, is its owner's alone.
  */
-export type Role = "full" | "edit" | "comment" | "view";
+export type { Role };
 export type Grant = Role | "none";
 export type Audience = "invited" | "link";
 export type Viewer = { userId?: number; email?: string; link?: string };
 export type PageInfo = { id: string; title: string; icon?: string; kind?: string; parentId?: string; private: boolean };
 
-export const RANK: Record<Role, number> = { view: 1, comment: 2, edit: 3, full: 4 };
-const ROLES = new Set<Grant>(["full", "edit", "comment", "view", "none"]);
+const ROLES = new Set<Grant>([...SHARE_ROLES, "none"]);
+/** The roles the share panel offers when inviting: comment reads like view until pages have comments, so it isn't offered. */
+const OFFERED: Role[] = ["full", "edit", "view"];
 const LINK_ROLES = new Set<Role>(["edit", "view"]);
 const best = (a: Role | null, b: Role | null) => (!a ? b : !b ? a : RANK[a] >= RANK[b] ? a : b);
 const DAY = 86_400_000;
@@ -37,7 +40,7 @@ export function normalEmail(value: unknown) {
   return email.length <= 254 && emailPattern.test(email) ? email : undefined;
 }
 
-export function pageAccess(db: Database) {
+export function permissions(db: Database) {
   // The first multi-user build kept members by user id in page_members; they become email grants here.
   db.transaction(() => {
     if (!db.query("SELECT 1 FROM pragma_table_info('page_members') WHERE name='user'").get()) return;
@@ -228,7 +231,7 @@ export function pageAccess(db: Database) {
     // A page above that this viewer can't open is named only as a page above: no id, title or icon.
     const shown = (p: PageInfo) => (role(owner, p.id, { userId: viewer.userId, email: viewer.email }) ? pageRef(p) : { id: "", title: "" });
     return {
-      page: { ...pageRef(page), private: secret(pages), privateFrom: pages.find((p) => p.private) && pageRef(pages.find((p) => p.private)!) },
+      page: { ...pageRef(page), kind: page.kind, private: secret(pages), privateFrom: pages.find((p) => p.private) && pageRef(pages.find((p) => p.private)!) },
       you: { email: viewerEmail ?? "", role: mine, owner: viewer.userId === owner },
       owner: { email: ownerUser?.email ?? "" },
       canManage,
@@ -264,7 +267,31 @@ export function pageAccess(db: Database) {
       },
       editorsCanShare: { value: editors.value, inheritedFrom: editors.from && editors.from.id !== id ? shown(editors.from) : undefined },
       overrides: canManage ? overridesUnder(owner, id, viewer).map((o) => ({ page: pageRef(o.page), people: o.people, general: o.general })) : [],
+      grantable: canInvite && !secret(pages) ? OFFERED.filter((r) => RANK[r] <= RANK[mine]) : [],
     };
+  }
+
+  /**
+   * Whether a page is part of a publication of `top`: the published page itself (a database with its page rows), and with
+   * subpages on, any page under it.
+   * Readers see it as anyone would, through no one's grant, so nothing private is ever published.
+   */
+  function published(owner: number, top: string, subpages: boolean, id: string): Role | null {
+    const pages = chain(owner, id);
+    if (!pages || secret(pages)) return null;
+    // A published database's page rows are part of it, as its bookmark rows are, with or without subpages.
+    const row = pages[1]?.id === top && pages[1].kind === "database";
+    if (id !== top && !row && !(subpages && pages.some((p) => p.id === top))) return null;
+    return "view";
+  }
+
+  /**
+   * The role a signed-in account has on a page: what every live-document route asks. The owner has full access to their
+   * own pages, including one not synced yet, which is theirs to start.
+   */
+  function roleOf(user: number, owner: number, id: string): Role | null {
+    if (user === owner) return "full";
+    return role(owner, id, { userId: user, email: userById.get(user)?.email });
   }
 
   function shareable(pages: PageInfo[]) {
@@ -416,8 +443,8 @@ export function pageAccess(db: Database) {
     else db.query("DELETE FROM page_grants WHERE owner=? AND page=? AND email=?").run(owner, id, email);
   });
 
-  /** An account going away: everything it shared, and every invite to its email. */
-  function forgetOwner(owner: number, email: string) {
+  /** An account going away: everything it shared, and every invite to its email. Call it while the account still exists. */
+  function forgetOwner(owner: number, email = userById.get(owner)?.email ?? "") {
     for (const table of ["page_grants", "page_links", "page_share_settings"]) db.query(`DELETE FROM ${table} WHERE owner=?`).run(owner);
     if (email) db.query("DELETE FROM page_grants WHERE email=?").run(email);
   }
@@ -427,11 +454,8 @@ export function pageAccess(db: Database) {
     for (const table of ["page_grants", "page_links", "page_share_settings"]) db.query(`DELETE FROM ${table} WHERE owner=? AND page=?`).run(owner, id);
   }
 
-  /** Owners with a link that expired between two times, whose live pages need checking again. */
-  const expiredBetween = (from: number, to: number) =>
-    db.query<{ owner: number }, [number, number]>("SELECT DISTINCT owner FROM page_links WHERE expiresAt>? AND expiresAt<=?").all(from, to).map((r) => r.owner);
 
-  return { expiredBetween, leave, forgetOwner, info, chain, children, role, require, describe, invite, setMember, setGeneral, resetLink, setEditorsCanShare, restoreSubpage,
-    sharedWith, descendants, forgetPage, byToken: (t: string) => generalByToken.get(t) };
+  return { leave, forgetOwner, info, chain, children, role, roleOf, published, require, describe, invite, setMember, setGeneral, resetLink,
+    setEditorsCanShare, restoreSubpage, sharedWith, descendants, forgetPage, byToken: (t: string) => generalByToken.get(t) };
 }
-export type PageAccess = ReturnType<typeof pageAccess>;
+export type Permissions = ReturnType<typeof permissions>;

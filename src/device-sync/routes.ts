@@ -50,7 +50,6 @@ export function deviceSyncRoutes(app: Hono, index: SearchIndex) {
   });
   api.patch("/me", async c => c.json(await devices.updateMe(z.object({ name: z.string().min(1).max(60).optional(), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() }).parse(await c.req.json()))));
   api.get("/devices", async c => c.json(await devices.devices()));
-  api.get("/shared", async c => c.json(await devices.shared()));
   api.delete("/devices/:id", async c => { await devices.signOutDevice(c.req.param("id")); return c.json({}); });
   api.get("/people", async c => c.json(await devices.people()));
   api.patch("/people/:id", async c => { await devices.setRole(c.req.param("id"), z.object({ role: z.enum(["admin", "member"]) }).parse(await c.req.json()).role); return c.json({}); });

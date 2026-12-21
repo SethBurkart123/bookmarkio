@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { SmilePlusIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { Page } from "../../src/contracts.ts";
+import { canEdit, ROLE_LABEL, type Page, type ShareRole } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { navigate } from "../url.ts";
 import { Backlinks } from "./backlinks.tsx";
@@ -25,18 +25,18 @@ export function PageView({ id, onGone }: { id: string; onGone?: () => void }) {
 /** A page someone on the sync server shared with this person, addressed `<owner>/<page>`: its live document only. */
 function SharedPageView({ address, onGone }: { address: string; onGone?: () => void }) {
   const gone = () => (onGone ? onGone() : openPage());
-  const [info, setInfo] = useState<{ title: string; owner: string; role: string }>();
+  const [info, setInfo] = useState<{ title: string; owner: string; role: ShareRole; kind?: string; url: string }>();
   useEffect(() => {
+    const [owner = "", id = ""] = address.split("/");
     let first = true;
+    // The page's share panel, as this person sees it: its title, its owner and their role, from the server's one source.
     const load = () =>
-      void api("GET /api/device-sync/shared").then(
-        (list) => {
-          const found = list.find((s) => `${s.owner.id}/${s.page}` === address);
-          if (found) setInfo({ title: found.title, owner: found.owner.name, role: found.role });
-          else gone(); // no longer shared with this person
+      void api("GET /api/device-sync/page-access/:owner/:id", { owner, id }).then(
+        (panel) => {
+          setInfo({ title: panel.page.title, owner: panel.owner.name || panel.owner.email, role: panel.you.role, kind: panel.page.kind, url: panel.pageUrl });
           first = false;
         },
-        () => first && gone(),
+        (e: { status?: number }) => (first || e.status === 404) && gone(), // no longer shared with this person
       );
     load();
     // The owner can change this person's role at any time: the editor follows within a few seconds.
@@ -47,17 +47,27 @@ function SharedPageView({ address, onGone }: { address: string; onGone?: () => v
       window.removeEventListener("focus", load);
     };
   }, [address]);
-  const live = useLive(info ? address : undefined);
+  // A database or a folder has no document of its own: its rows and pages show on the server's page for it.
+  const live = useLive(info && !info.kind ? address : undefined);
   if (!info) return null;
   return (
     <div className="h-full min-w-0 overflow-y-auto overscroll-contain">
       {live && <PresenceBar live={live} className="sticky top-0 z-10 float-right me-4 mt-3 h-9 rounded-full bg-background/80 px-1.5 backdrop-blur-sm" />}
       <div className="mx-auto min-h-full max-w-180 px-6 pt-14 pb-32 sm:px-12 sm:pt-16">
         <p className="mb-2 text-muted-foreground text-sm">
-          {info.owner}'s page{info.role !== "edit" ? " · view only" : ""}
+          {info.owner}'s page · {ROLE_LABEL[info.role]}
         </p>
         <h1 className="font-bold text-[40px] text-foreground leading-[1.15] tracking-tight">{info.title || "Untitled"}</h1>
-        <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} editable={info?.role === "edit"} placeholder="Write, or press / for commands" />}</div>
+        {info.kind ? (
+          <p className="mt-6 text-muted-foreground text-sm">
+            {info.kind === "database" ? "This database's rows" : "The pages in this folder"} show on its page on the server.{" "}
+            <a href={info.url} target="_blank" rel="noreferrer" className="font-medium text-foreground underline underline-offset-2">
+              Open it in your browser
+            </a>
+          </p>
+        ) : (
+          <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} editable={canEdit(info.role)} placeholder="Write, or press / for commands" />}</div>
+        )}
       </div>
     </div>
   );

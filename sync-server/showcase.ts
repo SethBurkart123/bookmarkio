@@ -191,7 +191,7 @@ export type SharedPageView = {
   data: PublicData;
   base: string; // where this page's images are served
   canonical: string;
-  access: string; // "View only", "Can edit"…
+  access: string; // "Can view", "Can edit"…
   description?: string; // for link previews; otherwise the start of the page
   edit?: string; // where an editor continues in the app
   published?: boolean;
