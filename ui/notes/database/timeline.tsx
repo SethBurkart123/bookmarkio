@@ -136,7 +136,8 @@ export function Timeline(props: ViewProps) {
     return { ...s, to: Math.max(s.to + d, s.from) };
   };
   const startDrag = (e: ReactPointerEvent, s: Span, mode: Drag["mode"]) => {
-    if (e.button !== 0 || !editable(spec.start) || (mode !== "move" && !editable(spec.end))) return;
+    // Moving the whole bar shifts both dates, so a read-only end (like Added) allows only its start to be dragged.
+    if (e.button !== 0 || !editable(spec.start) || ((spec.end || mode !== "move") && !editable(spec.end))) return;
     e.stopPropagation();
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     setDrag({ key: s.row.key, mode, x: e.clientX, delta: 0 });

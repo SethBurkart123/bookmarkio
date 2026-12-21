@@ -39,7 +39,7 @@ export function bookmark(id: string) {
 // pages.ts re-dispatches the server's bookmark events; a changed or deleted bookmark is fetched again.
 addEventListener("bookmarkest:bookmark", (e) => {
   const { type, id } = (e as CustomEvent<{ type: string; id: string }>).detail;
-  if (type === "account.deleted") bookmarks.clear();
+  if (type === "account.deleted" || type === "resync") bookmarks.clear();
   else bookmarks.delete(id);
 });
 let plugins: Promise<Plugin[]> | undefined;
@@ -53,7 +53,7 @@ function useBookmark(id: string) {
   useEffect(() => {
     const changed = (e: Event) => {
       const { type, id: changedId } = (e as CustomEvent<{ type: string; id: string }>).detail;
-      if (type === "account.deleted" || changedId === id) setVersion((v) => v + 1);
+      if (type === "account.deleted" || type === "resync" || changedId === id) setVersion((v) => v + 1);
     };
     addEventListener("bookmarkest:bookmark", changed);
     return () => removeEventListener("bookmarkest:bookmark", changed);

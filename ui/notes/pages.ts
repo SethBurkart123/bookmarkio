@@ -24,7 +24,11 @@ function subscribe(listener: () => void) {
     // On every (re)connect, so nothing missed while disconnected stays stale. Events that arrive while the
     // snapshot is in flight are replayed onto it, and a snapshot from an earlier connection is dropped.
     let pending: AppEvent[] | undefined;
+    let opened = false;
     events.onopen = async () => {
+      // Bookmark events missed while disconnected aren't replayed, so whatever holds bookmarks reads them again.
+      if (opened) dispatchEvent(new CustomEvent("bookmarkest:bookmark", { detail: { type: "resync" } }));
+      opened = true;
       const mine = (pending = []);
       const snapshot = await api("GET /api/pages");
       if (pending !== mine) return;
