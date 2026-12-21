@@ -150,6 +150,16 @@ test("query_database reads rows from sources, added bookmarks and child pages, a
   expect(everything.rows.map((r: { id: string }) => r.id)).toEqual([a.id, c.id, child.id]); // b was taken out
   const done = await tool({ id: made.id, view: "only-done" });
   expect(done.rows.map((r: { id: string; values: Record<string, unknown> }) => [r.id, r.values.Status])).toEqual([[a.id, "Done"], [child.id, "Done"]]);
+  // Names that collide, even with another's "Name (id)" form, each keep their own key.
+  pages.update(made.id, {
+    database: {
+      ...pages.get(made.id).database!,
+      properties: [{ id: "s", name: "Status", type: "select" }, { id: "x", name: "Note", type: "text" }, { id: "y", name: "Note", type: "text" }, { id: "z", name: "Note (x)", type: "text" }],
+      values: { [`page:${child.id}`]: { s: "Done", x: "one", y: "two", z: "three" } },
+    },
+  });
+  const named = (await tool({ id: made.id })).rows.find((r: { id: string }) => r.id === child.id).values;
+  expect(Object.values(named).filter((v) => ["one", "two", "three"].includes(v as string)).toSorted()).toEqual(["one", "three", "two"]);
   await client.close();
   pages.delete(made.id);
   for (const m of [a, b, c]) store.deleteBookmark(m);
@@ -196,6 +206,11 @@ test("a connection reads a database without hidden pages or, without bookmark ac
   expect(stored.values).toEqual({ [`page:${open.id}`]: { s: "z" }, [`page:${secret.id}`]: { s: "b" }, "bookmark:x:1": { s: "c" } });
   expect(stored.sources.map((s) => s.id).sort()).toEqual(["db", "lib"]);
   expect(stored.items).toEqual(["x:1"]);
+  // A type change made through the connection converts the values it couldn't see as well.
+  pages.update(made.id, { database: { ...stored, properties: [{ id: "s", name: "S", type: "select" }] } });
+  const again = pages.get(made.id, ai);
+  pages.update(made.id, { database: { ...again.database!, properties: [{ id: "s", name: "S", type: "multi" }] }, databaseRevision: again.databaseRevision, databaseMask: again.databaseMask }, ai);
+  expect(pages.get(made.id).database!.values[`page:${secret.id}`]).toEqual({ s: ["b"] });
   pages.delete(made.id);
   pages.delete(other.id);
 });

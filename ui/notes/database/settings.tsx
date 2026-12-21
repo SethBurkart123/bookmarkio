@@ -343,7 +343,11 @@ function Colors(props: ViewProps & { back(): void }) {
           </div>
         );
       })}
-      <Button variant="secondary" size="compact" leadingIcon={PlusIcon} onClick={() => edit((all) => [...all, { id: crypto.randomUUID(), property: first.id, value: emptyCondition(first), color: nextColor(all.length) }])}>
+      <Button variant="secondary" size="compact" leadingIcon={PlusIcon} onClick={() => {
+        // The id is made once, so replaying this change (after a conflict) adds the same rule a later edit names.
+        const id = crypto.randomUUID();
+        edit((all) => [...all, { id, property: first.id, value: emptyCondition(first), color: nextColor(all.length) }]);
+      }}>
         New colour rule
       </Button>
     </div>
@@ -502,7 +506,10 @@ function Sources({ id, db, change, back }: ViewProps & { back(): void }) {
         ),
       )}
       <div className="grid grid-cols-2 gap-1">
-        <Button variant="secondary" size="compact" leadingIcon={LibraryIcon} onClick={() => set((all) => [...all, { id: crypto.randomUUID(), kind: "library", filters: [] }])}>
+        <Button variant="secondary" size="compact" leadingIcon={LibraryIcon} onClick={() => {
+          const id = crypto.randomUUID();
+          set((all) => [...all, { id, kind: "library", filters: [] }]);
+        }}>
           Library
         </Button>
         <Button
@@ -510,7 +517,10 @@ function Sources({ id, db, change, back }: ViewProps & { back(): void }) {
           size="compact"
           leadingIcon={DatabaseIcon}
           disabled={!databases.length}
-          onClick={() => set((all) => [...all, { id: crypto.randomUUID(), kind: "database", database: databases[0]!.id }])}
+          onClick={() => {
+            const id = crypto.randomUUID();
+            set((all) => [...all, { id, kind: "database", database: databases[0]!.id }]);
+          }}
         >
           Database
         </Button>

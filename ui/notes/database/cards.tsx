@@ -126,6 +126,12 @@ export function Gallery(props: ViewProps) {
                     onClick={() => props.open(row)}
                     onTag={() => props.open(row)}
                   />
+                ) : null}
+                {preview && row.kind === "bookmark" ? (
+                  // The tile is a focusable article; screen readers get a plain button that opens the row too.
+                  <button type="button" className="sr-only" onClick={() => props.open(row)}>
+                    Open {String(valueOf(row, "title") || "Untitled")}
+                  </button>
                 ) : (
                   <article className="grid cursor-pointer gap-1.5 rounded-xl p-2 hover:bg-sidebar-accent/50" onClick={open(props, row)}>
                     <Opener props={props} row={row} className="[&>span:last-child]:line-clamp-2 [&>span:last-child]:whitespace-normal" />
@@ -204,7 +210,7 @@ export function Board(props: ViewProps) {
     const now = valueOf(row, column.id);
     const value =
       column.type === "multi"
-        ? [...new Set([...((now as string[] | undefined) ?? []).filter((v) => v !== from), ...(to ? [to] : [])])]
+        ? [...new Set([...(Array.isArray(now) ? now : now == null || now === "" ? [] : [String(now)]).filter((v) => v !== from), ...(to ? [to] : [])])]
         : column.type === "checkbox"
           ? to === "true"
           : to || null;

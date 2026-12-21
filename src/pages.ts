@@ -6,7 +6,7 @@ import { HTTPException } from "hono/http-exception";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { rowKey, TAG_COLORS, type Bookmark, type Database, type DbSource, type Grant, type Page, type PageGraph, type PageSummary } from "./contracts";
-import { filterRows, libraryQuery, newDatabase, rowValues, sortRows, valueOf, columns as dbColumns, type DbRow } from "./database";
+import { convertValue, filterRows, libraryQuery, newDatabase, rowValues, sortRows, valueOf, columns as dbColumns, type DbRow } from "./database";
 import { body } from "./server/index";
 import { json } from "./server/mcp";
 import { db, emit, store } from "./store";
@@ -95,12 +95,22 @@ function unhide(edited: Database, stored: Database | undefined, list: Page[], wh
   const shown = new Set(scoped(list, who, "read").map((p) => p.id));
   const marks = readsBookmarks(who);
   const kept = (s: Database["sources"][number]) => (s.kind === "database" ? !shown.has(s.database) : !marks);
+  // A hidden row's values follow a property whose type the edit changed, as the visible ones were converted.
+  const was = new Map(stored.properties.map((p) => [p.id, p.type]));
+  const now = new Map(edited.properties.map((p) => [p.id, p.type]));
+  const fit = (row: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(row).flatMap(([id, v]) => {
+      const to = now.get(id);
+      if (!to || to === was.get(id)) return [[id, v]];
+      const c = convertValue(v, to);
+      return c === undefined ? [] : [[id, c]];
+    }));
   return {
     ...edited,
     sources: [...stored.sources.filter(kept), ...edited.sources.filter((s) => !kept(s))],
     items: marks ? edited.items : stored.items,
     ...(stored.removed || edited.removed ? { removed: marks ? edited.removed : stored.removed } : {}),
-    values: { ...Object.fromEntries(Object.entries(stored.values).filter(([k]) => !visibleKey(k, shown, who))), ...Object.fromEntries(Object.entries(edited.values).filter(([k]) => visibleKey(k, shown, who))) },
+    values: { ...Object.fromEntries(Object.entries(stored.values).filter(([k]) => !visibleKey(k, shown, who)).map(([k, row]) => [k, fit(row)])), ...Object.fromEntries(Object.entries(edited.values).filter(([k]) => visibleKey(k, shown, who))) },
   };
 }
 
@@ -430,16 +440,23 @@ export function tools(mcp: McpServer, who: Grant, find?: FindBookmarks) {
         const all = await databaseRows(id, who, find);
         const rows = v ? sortRows(filterRows(all, v), v.sort) : all;
         const cols = dbColumns(db);
+        // By property name; a name another property already holds gets the property's id after it (again, until it's free).
+        const used = new Set<string>();
+        const names = new Map(cols.map((c) => {
+          const shared = !c.builtin && cols.some((x) => x !== c && x.name === c.name);
+          let name = shared || used.has(c.name) ? `${c.name} (${c.id})` : c.name;
+          while (used.has(name)) name = `${name} (${c.id})`;
+          used.add(name);
+          return [c.id, name];
+        }));
         return json({
           total: rows.length,
           rows: rows.slice(offset, offset + limit).map((r) => ({
             kind: r.kind,
             id: r.kind === "bookmark" ? r.bookmark.id : r.page.id,
-            // By property name; a name two properties share (or one a built-in has) also carries the property's id.
             values: Object.fromEntries(cols.flatMap((c) => {
               const value = valueOf(r, c.id);
-              const name = cols.filter((x) => x.name === c.name).length > 1 && !c.builtin ? `${c.name} (${c.id})` : c.name;
-              return value === undefined || value === null || (Array.isArray(value) && !value.length) ? [] : [[name, value]];
+              return value === undefined || value === null || (Array.isArray(value) && !value.length) ? [] : [[names.get(c.id)!, value]];
             })),
           })),
         });
