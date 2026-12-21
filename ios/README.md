@@ -85,8 +85,8 @@ decides who may join (open, invite code, or closed).
 - ✅ Connect to the desktop app's server or a standalone one, by name, LAN or Tailscale address
 - ✅ Sign in, create an account, invite codes, first account becomes admin
 - ✅ Signed out from elsewhere returns to sign-in
-- 🔶 Profile name and colour (your caret colour), devices list with sign-out (pull request 9)
-- 🔶 Server admin: server name, who may join, invite codes, people and roles (pull request 9)
+- ✅ Profile name and colour (your caret colour), devices list with sign-out
+- ✅ Server admin: server name, who may join, invite codes, people and roles
 - ⬜ Find servers on the local network automatically (Bonjour), and a QR code from desktop Settings → Devices
 - ⬜ Change password, delete account, password reset (desktop and web have these)
 
@@ -128,8 +128,9 @@ decides who may join (open, invite code, or closed).
 
 **Databases (pull request 5) and table blocks (pull request 6)**
 
-- 🔶 Both render in pages through the desktop editor once merged, since the app builds the editor from `ui/`.
-  Board, gallery and timeline views on a phone need a touch pass after that.
+- ✅ Both render and edit through the desktop editor: a database page, one embedded in a page, its rows opening as
+  pages with their properties, and table blocks
+- ⬜ A touch pass for board, gallery and timeline views on a phone
 - ⬜ Native database screens where iOS does better (a row as a native form, board as horizontal pages)
 
 **Capture**

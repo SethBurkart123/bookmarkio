@@ -44,10 +44,30 @@ working on a Mac with Xcode. Read [README.md](README.md) first for how the app i
    share sheet, return and see it in Library.
 4. Pages: a page with a database and a page with a table block both render and edit in the page editor.
 
+**Landed.** `main` is merged (pull requests 5, 6 and 9) and builds with no errors or warnings in Swift 5 and Swift 6
+mode; the commits above needed no fixes. Pull request 7 is still open: merge `main` again once it lands. The checks
+found and fixed:
+
+- A database's page row did nothing: the desktop "peeks" it in a side panel. The bridge now opens it as a pushed page.
+- A database number field's −/+ never saved: they change the value without focusing the field, so no blur came.
+- Transcript times shifted their text once a cue passed 10:00; the rows now share one column grid.
+- After about four pages every request waited 30 s and the app said it couldn't reach the server: each page's event
+  stream held one of iOS's four connections per host and was never stopped. Each web view now has its own session,
+  closed with its page.
+- The seed adds a transcript to the YouTube post, a "Reading tracker" database with a row page, and "Weekly review",
+  which embeds it.
+
+Left for later: post text doesn't follow Dynamic Type yet (Batch 8); a Wikipedia link saved from Safari is titled
+with its host because the server's fetch gets no title from Wikipedia (other sites do); a page takes a few seconds to
+appear in the simulator; the "Board" tab label is cut off on a phone. `bun test` has one failure that `main` has too
+(`test/links.test.ts`, "web needs no account"), which passes on its own.
+Screenshots: `ios/screenshots/0/` on the `ios-app-screenshots` branch.
+
 ## Batch 1: iPad
 
 What iPad users expect, beyond the sidebar `TabView(.sidebarAdaptable)` already gives.
 
+- **Welcome screen:** it says "now on your iPhone" on iPad too, and its button spans the whole width.
 - **Split view:** on regular width, Library, Search and Pages become a `NavigationSplitView`: the list in the content
   column and the opened post or page in the detail column, with the selection kept when you switch. Keep today's
   `NavigationStack` on compact width. Files: `Library/LibraryView.swift`, `Search/SearchView.swift`,
@@ -203,7 +223,8 @@ Needs pull request 7 merged (it adds `/v1/page-access` and `/v1/shared-pages`).
   Search shows the server's engines (`GET /api/search`) read-only; the rest say they are set on the desktop. Don't
   rebuild the desktop's settings screens.
 - **Accessibility:** VoiceOver labels on every row and button, Dynamic Type up to AX5 without clipping, Reduce Motion,
-  and Bold Text. Run the Accessibility Inspector audit on each tab.
+  and Bold Text. Posts don't scale yet: `ui/style.css` sets post text in px, and only rem text follows the app's
+  `--ios-text-scale`. Run the Accessibility Inspector audit on each tab.
 - **Final pass:** every README checklist item is ✅ or says why it stays on the desktop; the pull request body lists
   what was built and links the screenshots; the full test suite and type-check pass; a clean build from a fresh clone
   works with only `bun install` and a signing team.
