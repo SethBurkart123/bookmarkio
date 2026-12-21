@@ -88,7 +88,8 @@ function renderHtmlTable(node: JSONContent, h: MarkdownRendererHelpers) {
   return lines.join("\n");
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+// A code fence, also one opened inside a list item or a quote ("- ```", "> ```", indented under a list).
+const FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+|>\s*)*(`{3,}|~{3,})/;
 const ATTR = /(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/g;
 
 /**
@@ -109,7 +110,8 @@ function tokenizeHtmlTable(src: string, blockTokens: (src: string) => MarkdownTo
     if (cell) {
       if (fence) {
         // A fence closes on a line of its own character, at least as long.
-        if (/^(`+|~+)$/.test(t) && t[0] === fence[0] && t.length >= fence.length) fence = undefined;
+        const close = t.replace(/^(>\s*)+/, "");
+        if (/^(`+|~+)$/.test(close) && close[0] === fence[0] && close.length >= fence.length) fence = undefined;
       } else if (FENCE.test(line)) fence = FENCE.exec(line)![1];
       else if (/^<table>$/i.test(t)) nested++;
       else if (/^<\/table>$/i.test(t) && nested) nested--;
@@ -138,10 +140,13 @@ function tokenizeHtmlTable(src: string, blockTokens: (src: string) => MarkdownTo
       if (!row || !open) return undefined;
       const header = open[1]!.toLowerCase() === "th";
       const attrs: Cell["attrs"] = {};
+      // Only what the table node keeps: any other attribute (a style, a class) leaves the table as raw HTML, so a save never drops it.
+      if (open[2]!.replace(ATTR, "").trim()) return undefined;
       for (const [, name, ...values] of open[2]!.matchAll(ATTR)) {
         const value = values.find((v) => v !== undefined)!;
-        if (name === "align") attrs.align = align(value);
-        if ((name === "colspan" || name === "rowspan") && Number(value) > 1) attrs[name] = Math.min(Math.floor(Number(value)), 1000);
+        if (name === "align" && align(value)) attrs.align = align(value);
+        else if ((name === "colspan" || name === "rowspan") && /^[1-9]\d{0,2}$/.test(value)) attrs[name] = Number(value);
+        else return undefined;
       }
       const rest = open[3]!;
       const close = new RegExp(`</${open[1]}>$`, "i");

@@ -113,6 +113,9 @@ describe("blocks in cells", () => {
     ["a bookmark card", [{ type: "bookmarkEmbed", attrs: { id: "b1" } }]],
     ["a card between paragraphs", [p(text("see")), { type: "bookmarkEmbed", attrs: { id: "b1" } }, p(text("and"))]],
     ["a picture under a caption", [p(text("Caption")), p({ type: "markdownImage", attrs: { raw: "![](https://example.com/huge.png)", src: "https://example.com/huge.png", alt: "" } })]],
+    ["a code block inside a list", [{ type: "bulletList", content: [{ type: "listItem", content: [p(text("item")), { type: "codeBlock", attrs: { language: "html" }, content: [text("<td>\n</td>\n</tr>")] }] }] }]],
+    ["a code block in a nested list", [{ type: "bulletList", content: [{ type: "listItem", content: [p(text("outer")), { type: "bulletList", content: [{ type: "listItem", content: [p(text("inner")), { type: "codeBlock", attrs: { language: null }, content: [text("</td>\n</tr>")] }] }] }] }] }]],
+    ["a code block inside a quote", [{ type: "blockquote", content: [{ type: "codeBlock", attrs: { language: null }, content: [text("</td>\n</table>")] }] }]],
     ["a code block", [{ type: "codeBlock", attrs: { language: "html" }, content: [text("<table>\n<tr>\n</td>\n</table>")] }]],
   ];
   for (const [name, content] of cases)
@@ -173,7 +176,7 @@ describe("hostile content", () => {
   });
 
   test("HTML this form does not cover is kept as written", () => {
-    for (const html of ["<table><tr><td>a</td></tr></table>", "<table>\n<tr>\n<td>\n\nopen", "<table>\n<tr>\n<td>a</td>\n</tr>\n<div>x</div>\n</table>"]) {
+    for (const html of ["<table><tr><td>a</td></tr></table>", "<table>\n<tr>\n<td>\n\nopen", "<table>\n<tr>\n<td>a</td>\n</tr>\n<div>x</div>\n</table>", '<table>\n<tr>\n<td style="color: red">\n\n- a\n\n</td>\n</tr>\n</table>', '<table>\n<tr>\n<td class="x" align="left">a</td>\n</tr>\n</table>', '<table>\n<tr>\n<td align="justify">a</td>\n</tr>\n</table>']) {
       const d = parse(html);
       expect(d.content!.some((n) => n.type === "table")).toBe(false);
       expect(serialize(d).replace(/\s+/g, "")).toBe(html.replace(/\s+/g, ""));
