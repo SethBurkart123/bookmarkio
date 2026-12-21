@@ -2,6 +2,8 @@ import type { Database } from "bun:sqlite";
 import { editText, textDocument } from "./text";
 import { normalise, quickLink } from "./url";
 import { fetchTitle } from "./title";
+import { documentRevision } from "./library";
+import { isDatabase } from "./page-model";
 
 type Entity = "bookmark" | "page";
 type Fields = Record<string, unknown>;
@@ -118,12 +120,14 @@ export function createWriter(db: Database, validate: (c: Change) => void, writeC
       for (const tag of names(data.removeTags, "tags")) changes["tag:" + tag] = null;
       if (data.note !== undefined) setText(fields, changes, "note", data.note, data.baseNote, creating);
     } else {
-      if (data.revision !== undefined && data.revision !== existing.reduce((seq, r) => Math.max(seq, r.seq), 0))
+      if (data.revision !== undefined && data.revision !== documentRevision(existing))
         throw new WriteError(409, "The page changed. Reload it before applying your edit.");
       if (creating) {
-        if (data.kind !== undefined && data.kind !== "folder") throw new WriteError(400, "Invalid page kind");
+        if (data.kind !== undefined && data.kind !== "folder" && data.kind !== "database") throw new WriteError(400, "Invalid page kind");
         Object.assign(changes, { $alive: true, createdAt: now, title: "" });
         if (data.kind) changes.kind = data.kind;
+        if (data.kind === "database" && data.database === undefined)
+          data.database = { sources: [], items: [], properties: [], values: {}, views: [{ id: crypto.randomUUID(), name: "Table", layout: "table" }] };
       }
       if (creating || data.parentId !== undefined) {
         const parent = data.parentId == null ? null : string(data.parentId, "parent");
@@ -162,9 +166,26 @@ export function createWriter(db: Database, validate: (c: Change) => void, writeC
         if ((changes.kind ?? fields.kind) === "folder" && data.markdown) throw new WriteError(400, "A folder has no document");
         setText(fields, changes, "markdown", creating ? data.markdown ?? "" : data.markdown, data.baseMarkdown, creating, data.revision !== undefined);
       }
+      if (data.database !== undefined) {
+        if ((changes.kind ?? fields.kind) !== "database") throw new WriteError(400, "Only a database has a database");
+        const db = data.database as Record<string, unknown> | null;
+        if (!isDatabase(db)) throw new WriteError(400, "Invalid database");
+        const at = existing.find((r) => r.field === "database")?.seq ?? 0;
+        if (data.databaseRevision !== undefined && data.databaseRevision !== at)
+          throw new WriteError(409, "The database changed. Reload it before applying your edit.");
+        if (JSON.stringify(db).length > 4_000_000) throw new WriteError(400, "Database too large");
+        changes.database = db;
+      }
       if (Object.entries(changes).some(([k,v]) => fields[k] !== v)) changes.updatedAt = now;
     }
     const stamp = relayStamp(existing.reduce((max, r) => r.stamp > max ? r.stamp : max, ""));
+    // An edit made here was made on the relay's own copy, so it holds that copy's edits; see src/device-sync/replica.ts.
+    if (changes.database) {
+      const { edits: held, ...was } = (fields.database ?? {}) as Record<string, unknown>;
+      const { edits: _, ...now } = changes.database as Record<string, unknown>;
+      if (JSON.stringify(was) === JSON.stringify(now)) delete changes.database;
+      else changes.database = { ...now, edits: [...(Array.isArray(held) ? held : []), stamp].slice(-200) };
+    }
     for (const [field,value] of Object.entries(changes)) {
       if (JSON.stringify(fields[field] ?? null) === JSON.stringify(value)) continue;
       const c = { entity, id, field, stamp, value };

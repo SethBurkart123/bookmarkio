@@ -24,7 +24,11 @@ function subscribe(listener: () => void) {
     // On every (re)connect, so nothing missed while disconnected stays stale. Events that arrive while the
     // snapshot is in flight are replayed onto it, and a snapshot from an earlier connection is dropped.
     let pending: AppEvent[] | undefined;
+    let opened = false;
     events.onopen = async () => {
+      // Bookmark events missed while disconnected aren't replayed, so whatever holds bookmarks reads them again.
+      if (opened) dispatchEvent(new CustomEvent("bookmarkest:bookmark", { detail: { type: "resync" } }));
+      opened = true;
       const mine = (pending = []);
       const snapshot = await api("GET /api/pages");
       if (pending !== mine) return;
@@ -43,6 +47,8 @@ function subscribe(listener: () => void) {
 
 /** Every page, unordered (sort siblings by position, createdAt, id), kept current by the server's events; undefined until loaded. */
 export const usePages = () => useSyncExternalStore(subscribe, () => pages);
+/** The pages as last loaded, outside React (the sidebar keeps them loaded); undefined before the first load. */
+export const currentPages = () => pages;
 
 export const pageTitle = (p: { title: string }) => p.title || "Untitled";
 
@@ -61,9 +67,9 @@ export const NEW = "new";
 export let created: { page: Promise<Page>; id?: string } | undefined;
 let creating = false;
 
-/** Creates a page or folder and opens it; a new folder's tree row starts in rename mode, since a folder has no title field of its own.
+/** Creates a page, database or folder and opens it (a database on its own page, its title field focused); a new folder's tree row starts in rename mode, since a folder has no title field of its own.
  * A page opens blank at once, so what is typed before the server answers lands in it. */
-export async function createPage(parentId?: string, kind?: "folder") {
+export async function createPage(parentId?: string, kind?: "folder" | "database") {
   if (creating) return; // a second press while one is on its way would make a second page
   creating = true;
   const page = api("POST /api/pages", { body: { parentId, kind } }).finally(() => (creating = false));
@@ -74,5 +80,5 @@ export async function createPage(parentId?: string, kind?: "folder") {
   }
   const { id } = await page;
   openPage(id);
-  dispatchEvent(new CustomEvent("bookmarkest:rename-page", { detail: id }));
+  if (kind === "folder") dispatchEvent(new CustomEvent("bookmarkest:rename-page", { detail: id }));
 }

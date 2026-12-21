@@ -1,14 +1,14 @@
-import { FileTextIcon, FolderIcon } from "lucide-react";
+import { FileTextIcon, FolderIcon, Table2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { PageSummary } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { cn } from "../lib/utils.ts";
 import { openPage, pageTitle, usePages } from "./pages.ts";
 
-/** The page's emoji, else a quiet file or folder glyph; className sizes either. */
+/** The page's emoji, else a quiet file, folder or table glyph; className sizes either. */
 export function PageIcon({ page, className }: { page: Pick<PageSummary, "icon" | "kind">; className?: string }) {
   if (page.icon) return <span className={cn("shrink-0 text-center leading-none", className)}>{page.icon}</span>;
-  const Glyph = page.kind ? FolderIcon : FileTextIcon;
+  const Glyph = page.kind === "folder" ? FolderIcon : page.kind === "database" ? Table2Icon : FileTextIcon;
   return <Glyph className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
 }
 

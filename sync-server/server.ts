@@ -16,6 +16,7 @@ import { render, samples } from "./renderers.js";
 import { createLibrary } from "./library";
 import { createWriter, relayStamp, WriteError } from "./writes";
 import { webAsset, browserOrigin, sessionCookie } from "./web";
+import { isDatabase } from "./page-model";
 import { editText, textDocument } from "./text";
 import { userStore, userId, type Registration } from "./users";
 import { pageAccessStore, canEdit } from "./access";
@@ -224,7 +225,7 @@ const fields: Record<string, Set<string>> = {
   ]),
   view: new Set(["name", "query"]),
   collection: new Set(["name"]),
-  page: new Set(["parentId", "kind", "title", "icon", "markdown", "position", "createdAt", "updatedAt", "private"]),
+  page: new Set(["parentId", "kind", "title", "icon", "markdown", "database", "position", "createdAt", "updatedAt", "private"]),
   tag: new Set(["color", "icon"]),
 };
 function validate(c: Change) {
@@ -240,6 +241,8 @@ function validate(c: Change) {
     bad("Invalid change");
   if (c.field === "$alive") {
     if (typeof c.value !== "boolean") bad("Invalid existence flag");
+  } else if (c.entity === "page" && c.field === "database") {
+    if (c.value !== null && !isDatabase(c.value)) bad("Invalid database");
   } else if (
     (c.entity === "page" && c.field.startsWith("markdown:")) ||
     (c.entity === "bookmark" && c.field.startsWith("note:"))

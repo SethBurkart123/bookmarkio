@@ -19,7 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { Account, Api, Attachment, Bookmark, Facets } from "../src/contracts.ts";
+import type { Account, Api, Bookmark, Facets, LibraryFilter } from "../src/contracts.ts";
 import type { Filter } from "./feed.tsx";
 import { logoOf } from "./logos.ts";
 import { ShareMenu } from "./share.tsx";
@@ -56,10 +56,7 @@ const COLLECTION_ICONS: Record<string, LucideIcon> = {
 
 /** What one sidebar row selects: a platform, a collection or a tag; the search and the filter chips combine several, and add
  * the rest: not in a platform or without a tag, part of an author's name, days posted or saved ("<from>..<to>"), a kind of media. */
-export type Single = {
-  plugin?: string; collection?: string; tag?: string; author?: string; not?: boolean; authorHas?: string; posted?: string; saved?: string; media?: Attachment["type"];
-  status?: "inbox" | "archive";
-};
+export type Single = LibraryFilter;
 /** The selection as one query: a bookmark must be in any of the scopes (a platform, or one of its collections), carry every tag,
  * and be in none of the scopes and carry none of the tags picked with not. */
 export function combine(filters: Single[]): Filter & Omit<Api["GET /api/bookmarks"]["query"], "q" | "sort" | "dir" | "offset" | "limit"> {

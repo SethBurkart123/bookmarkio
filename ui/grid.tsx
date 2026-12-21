@@ -196,7 +196,7 @@ type TileProps = {
   onTag(tag: string): void;
 };
 
-const Tile = memo(function Tile({ b, position, selected, picked, marks, platform, onClick, onTag }: TileProps) {
+export const Tile = memo(function Tile({ b, position, selected, picked, marks, platform, onClick, onTag }: TileProps) {
   const c = card(b);
   const text = b.title ?? b.text.trim();
   return (

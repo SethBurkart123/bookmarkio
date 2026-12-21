@@ -36,7 +36,7 @@ export const Selection = { engines: z.array(z.string()).optional(), weights: z.r
 export const SettingValues = z.record(z.string(), z.union([z.boolean(), z.number(), z.string()]));
 const TagPatch = z.object({ color: z.enum(TAG_COLORS).nullable().optional(), icon: z.string().regex(/^[a-z0-9-]{1,40}$/).nullable().optional() });
 const DAYS = /^(\d{4}-\d{2}-\d{2})?\.\.(\d{4}-\d{2}-\d{2})?$/;
-const BookmarksQuery = z.object({
+export const BookmarksQuery = z.object({
   q: z.string().optional(),
   plugin: z.string().optional(),
   collection: z.string().optional(),
@@ -50,7 +50,7 @@ const BookmarksQuery = z.object({
   authorHas: z.string().optional(),
   posted: z.string().regex(DAYS).optional(),
   saved: z.string().regex(DAYS).optional(),
-  media: z.array(z.enum(["image", "video", "other"])).optional(),
+  media: z.array(z.enum(["image", "video", "audio", "other"])).optional(),
   sort: z.enum(["posted", "saved", "title", "author"]).optional(),
   dir: z.enum(["asc", "desc"]).optional(),
   offset: z.coerce.number().int().min(0).default(0),
@@ -125,12 +125,13 @@ function tagEditor() {
   };
 }
 
-export async function edit(deps: Deps, id: string, patch: { tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string; expectedNote?: string }) {
+export async function edit(deps: Deps, id: string, patch: { archived?: boolean; tags?: string[]; addTags?: string[]; removeTags?: string[]; note?: string; expectedNote?: string }) {
   const b = db.transaction(() => {
     const b = bookmark(id);
     if (patch.expectedNote !== undefined && patch.expectedNote !== (b.note ?? ""))
       throw new HTTPException(409, { message: "Bookmark note changed since this edit started" });
     if (patch.tags || patch.addTags || patch.removeTags) tagEditor()(b, patch);
+    if (patch.archived !== undefined) b.archived = patch.archived;
     if (patch.note === "") delete b.note;
     else if (patch.note !== undefined) b.note = patch.note;
     store.saveBookmark(b);
