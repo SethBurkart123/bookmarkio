@@ -12,7 +12,8 @@ export const ROLE_HELP: Record<ShareRole, string> = {
   comment: "Read and comment",
   view: "Read only",
 };
-export const pageName = (p?: PageRef) => (p ? (p.icon ? p.icon + " " : "") + (p.title || "Untitled") : "");
+/** A page as the panel names it; one the server keeps nameless is a page above that you can't open. */
+export const pageName = (p?: PageRef) => (!p ? "" : !p.id ? "a page above" : (p.icon ? p.icon + " " : "") + (p.title || "Untitled"));
 
 // The same eight hues the app's tags use, picked by the email so a person keeps their colour everywhere.
 const HUES = ["bg-sky-500", "bg-violet-500", "bg-rose-500", "bg-amber-500", "bg-emerald-500", "bg-indigo-500", "bg-orange-500", "bg-teal-500"];

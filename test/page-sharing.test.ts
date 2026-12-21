@@ -202,6 +202,8 @@ describe("links", () => {
     const asBob = await ok(access("child", "", String(users.owner!.id)), "GET", undefined, "bob");
     expect(asBob.general.audience).toBe("link");
     expect(asBob.general.link).toBeUndefined();
+    expect(asBob.general.inheritedFrom).toEqual({ id: "", title: "" }); // root isn't Bob's to see
+    expect(JSON.stringify(asBob)).not.toContain("Trip plans");
     expect(JSON.stringify(asBob)).not.toContain(token());
     expect((await ok(access("child"))).general.link).toContain(token()); // the owner still sees it
   });

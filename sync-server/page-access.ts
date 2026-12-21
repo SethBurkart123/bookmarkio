@@ -225,6 +225,8 @@ export function pageAccess(db: Database) {
     const general = generalGrant(owner, pages);
     const link = general?.row;
     const viewerEmail = viewer.email && normalEmail(viewer.email);
+    // A page above that this viewer can't open is named only as a page above: no id, title or icon.
+    const shown = (p: PageInfo) => (role(owner, p.id, { userId: viewer.userId, email: viewer.email }) ? pageRef(p) : { id: "", title: "" });
     return {
       page: { ...pageRef(page), private: secret(pages), privateFrom: pages.find((p) => p.private) && pageRef(pages.find((p) => p.private)!) },
       you: { email: viewerEmail ?? "", role: mine, owner: viewer.userId === owner },
@@ -240,8 +242,8 @@ export function pageAccess(db: Database) {
           return {
           email: p.email,
           role: p.role,
-          inheritedFrom: p.from && pageRef(p.from),
-          overrides: above && above.role !== "none" ? { ...pageRef(above.from), role: above.role } : undefined,
+          inheritedFrom: p.from && shown(p.from),
+          overrides: above && above.role !== "none" ? { ...shown(above.from), role: above.role } : undefined,
           pending: !userByEmail.get(p.email),
           you: p.email === viewerEmail,
           };
@@ -251,7 +253,7 @@ export function pageAccess(db: Database) {
         role: link?.role ?? "view",
         expiresAt: link?.expiresAt ?? null,
         expired: link ? expired(link) : false,
-        inheritedFrom: general && general.from.id !== id ? pageRef(general.from) : undefined,
+        inheritedFrom: general && general.from.id !== id ? shown(general.from) : undefined,
         // This page sets its own general access, and has a parent it could follow instead.
         canInherit: general?.from.id === id && pages.length > 1,
         // Only people who can see the link's setting get its address.
@@ -260,7 +262,7 @@ export function pageAccess(db: Database) {
         token: link && link.audience === "link" && (canManage || !expired(link)) && role(owner, general!.from.id, { userId: viewer.userId, email: viewer.email }) ? link.token : undefined,
         linkPage: general?.from.id,
       },
-      editorsCanShare: { value: editors.value, inheritedFrom: editors.from && editors.from.id !== id ? pageRef(editors.from) : undefined },
+      editorsCanShare: { value: editors.value, inheritedFrom: editors.from && editors.from.id !== id ? shown(editors.from) : undefined },
       overrides: canManage ? overridesUnder(owner, id, viewer).map((o) => ({ page: pageRef(o.page), people: o.people, general: o.general })) : [],
     };
   }
