@@ -34,6 +34,8 @@ export function toChips(filters: Single[]): ColumnFiltersState {
   return chips;
 }
 
+const creator = ({ author, plugin, collection, not }: Single): Single => ({ author, ...(plugin && { plugin }), ...(collection && { collection }), ...(not && { not }) });
+
 /** The chips as the address's filters; a chip with no value yet has none. */
 export function toFilters(chips: ColumnFiltersState, old: Single[]): Single[] {
   return chips.flatMap(({ id, value }): Single[] => {
@@ -47,7 +49,8 @@ export function toFilters(chips: ColumnFiltersState, old: Single[]): Single[] {
       });
     if (chip.kind === "text" && chip.query)
       // A creator picked in the sidebar names its platform too; that pick stays while the name does.
-      return [chip.op === "contains" ? { authorHas: chip.query } : (old.find((f) => f.author === chip.query) ?? { author: chip.query })];
+      // Only the creator and where it was picked: anything else on the same filter (a tag) has its own chip.
+      return [chip.op === "contains" ? { authorHas: chip.query } : creator(old.find((f) => f.author === chip.query) ?? { author: chip.query })];
     if (chip.kind === "date" && (chip.from || chip.to)) return [{ [id]: `${chip.from ?? ""}..${chip.to ?? ""}` }];
     return [];
   });

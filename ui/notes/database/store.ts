@@ -27,26 +27,31 @@ const tell = (e: Entry) => e.listeners.forEach((l) => l());
 const apply = (base: Page, changes: Change[]): Page => (base.database ? { ...base, database: changes.reduce((db, c) => c(db), base.database) } : base);
 
 // Edits not yet saved when the window closes are sent once more as it goes, and kept here until a later start sees the server has them.
-// Each window keeps its own (by database and window), so one window's save never clears what another closed without saving.
+// Each window keeps its own, by database and window, each in a storage item of its own: windows don't lock storage for each
+// other, so one window rewriting a shared item could drop what another just wrote.
 type Stored = { base: Database; database: Database; databaseRevision: number };
 const WINDOW = crypto.randomUUID();
 const draftKey = (id: string, window = WINDOW) => `${id} ${window}`;
 const STORE = runtime.hosted ? `bookmarkio:database-drafts:${runtime.email ?? "signed-out"}` : "bookmarkest:database-drafts";
+const itemOf = (key: string) => `${STORE}:${key}`;
+/** Every kept draft, by its key (the database's id and the window's). */
 const stored = (): Record<string, Stored> => {
+  const all: Record<string, Stored> = {};
   try {
-    return JSON.parse(localStorage.getItem(STORE) ?? "{}");
-  } catch {
-    return {};
-  }
+    for (let i = 0; i < localStorage.length; i++) {
+      const item = localStorage.key(i);
+      if (!item?.startsWith(STORE + ":")) continue;
+      try {
+        all[item.slice(STORE.length + 1)] = JSON.parse(localStorage.getItem(item)!);
+      } catch {} // one unreadable draft leaves the rest
+    }
+  } catch {} // storage blocked: there are none
+  return all;
 };
 function keep(key: string, draft?: Stored) {
-  const all = stored();
-  if (draft) all[key] = draft;
-  else if (!(key in all)) return;
-  else delete all[key];
   try {
-    if (Object.keys(all).length) localStorage.setItem(STORE, JSON.stringify(all));
-    else localStorage.removeItem(STORE);
+    if (draft) localStorage.setItem(itemOf(key), JSON.stringify(draft));
+    else localStorage.removeItem(itemOf(key));
   } catch {
     // Full or blocked storage: the send on the way out is all there is.
   }
