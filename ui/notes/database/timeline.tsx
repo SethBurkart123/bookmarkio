@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactP
 import type { DbView } from "../../../src/contracts.ts";
 import { valueOf, type DbColumn, type DbRow } from "../../../src/database.ts";
 import type { ViewProps } from "./database.tsx";
-import { Pick } from "./settings.tsx";
+import { BUTTON, Pick } from "./settings.tsx";
 import { RowColors, RowTitle, TINTED } from "./table.tsx";
 import { Button } from "@/components/fluid/button";
 import { DropdownContent, DropdownMenu, DropdownTrigger } from "@/components/fluid/dropdown";
@@ -162,7 +162,7 @@ export function Timeline(props: ViewProps) {
         <div className="ms-auto flex items-center gap-1">
           {undated.length > 0 && (
             <DropdownMenu>
-              <DropdownTrigger render={<Button variant="ghost" size="xs" className="text-muted-foreground" />}>No date ({undated.length})</DropdownTrigger>
+              <DropdownTrigger render={<Button variant="ghost" size="compact" className={cn(BUTTON, "text-muted-foreground")} />}>No date ({undated.length})</DropdownTrigger>
               <DropdownContent align="end" className="max-h-80 w-64 overflow-y-auto">
                 {undated.map((row, i) => (
                   <MenuItem key={row.key} index={i} label={String(valueOf(row, "title") || "Untitled")} onSelect={() => props.open(row)} />
@@ -171,13 +171,13 @@ export function Timeline(props: ViewProps) {
             </DropdownMenu>
           )}
           <Pick className="w-28" label="Scale" value={spec.zoom} options={ZOOMS} onChange={(zoom) => changeView({ timeline: { start: spec.start.id, end: spec.end?.id, table: spec.table, zoom } })} />
-          <Button variant="ghost" size="icon-xs" aria-label="Earlier" onClick={() => page(-1)}>
+          <Button variant="ghost" size="icon-compact" aria-label="Earlier" onClick={() => page(-1)}>
             <ChevronLeftIcon />
           </Button>
-          <Button variant="ghost" size="xs" onClick={() => scrollTo(today)}>
+          <Button variant="ghost" size="compact" className={BUTTON} onClick={() => scrollTo(today)}>
             Today
           </Button>
-          <Button variant="ghost" size="icon-xs" aria-label="Later" onClick={() => page(1)}>
+          <Button variant="ghost" size="icon-compact" aria-label="Later" onClick={() => page(1)}>
             <ChevronRightIcon />
           </Button>
         </div>
@@ -252,7 +252,7 @@ export function Timeline(props: ViewProps) {
                     data-card
                     data-row-id={s.row.key}
                     className={cn(
-                      "group/bar absolute flex cursor-pointer items-center overflow-visible rounded-md border bg-card px-2 text-sm shadow-xs hover:border-foreground/20",
+                      "group/bar absolute z-[1] flex cursor-pointer items-center overflow-visible rounded-md border bg-card px-2 text-sm shadow-xs hover:border-foreground/20",
                       editable(spec.start) && "cursor-grab",
                       active && "cursor-grabbing border-foreground/30",
                     )}

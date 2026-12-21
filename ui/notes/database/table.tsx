@@ -75,7 +75,7 @@ export function RowColors({ rows, view }: Pick<ViewProps, "rows" | "view">) {
 }
 
 const TINT =
-  "[&_tr[data-row-id]>td]:bg-[color-mix(in_oklab,var(--row-tint,transparent)_16%,transparent)] [&_[data-card]]:bg-[color-mix(in_oklab,var(--row-tint,transparent)_16%,var(--color-card))]";
+  "[&_tr[data-row-id]>td]:bg-[color-mix(in_oklab,var(--row-tint,transparent)_16%,transparent)] [&_[data-card]]:bg-[color-mix(in_oklab,var(--row-tint,var(--color-card))_16%,var(--color-card))]";
 export const TINTED = TINT;
 
 /** The table layout: one table, or one per group under its heading (a row with several values shows under each). */

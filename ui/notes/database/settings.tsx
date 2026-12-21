@@ -13,7 +13,7 @@ import {
   PaintBucketIcon,
   PlusIcon,
   SquareStackIcon,
-  Table2Icon,
+  ChartColumnIcon,
   Trash2Icon,
   XIcon,
   type LucideIcon,
@@ -31,14 +31,15 @@ import { choices, columnIcon, nextColor, optionLabel, TYPE_ICONS, TYPE_NAMES } f
 import { Button } from "@/components/fluid/button";
 import { DataTableFilterChips, DataTableFilters, useDataTable } from "@/components/fluid/data-table";
 import { Input } from "@/components/fluid/input";
+import { typeClass } from "@/lib/size-context";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/fluid/select";
 import { Switch } from "@/components/fluid/switch";
 import { cn } from "@/lib/utils";
 
 type Pane = "main" | "properties" | "group" | "colors" | "chart" | "timeline" | "sources" | "edit";
 
-const ROW = "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none";
-const LABEL = "px-2 pt-3 pb-1 font-medium text-muted-foreground text-xs";
+const ROW = "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none";
+const LABEL = cn("px-2 pt-3 pb-1 font-medium text-muted-foreground", typeClass("caption", "compact"));
 
 function Row({ icon: Icon, label, value, onClick }: { icon: LucideIcon; label: string; value?: ReactNode; onClick(): void }) {
   return (
@@ -62,19 +63,28 @@ function Head({ title, back }: { title: string; back(): void }) {
   );
 }
 
+const EMPTY = "__none";
+// A button's own label size is the app's larger one; in a panel it takes the panel's compact body text, like the controls beside it.
+export const BUTTON = "text-[length:var(--fs-body-compact,12px)] leading-[var(--lh-body-compact,18px)] sm:text-[length:var(--fs-body-compact,12px)]";
+
 /** A compact pick from a short list. */
 export function Pick<T extends string>({ value, options, onChange, label, className }: { value: T; options: { value: T; label: string; icon?: LucideIcon }[]; onChange(v: T): void; label: string; className?: string }) {
+  // The trigger sits in a column of its own, so its width and place in the row go on a box around it; the trigger fills
+  // that box at the control's own height.
   return (
-    <Select size="compact" value={value} onValueChange={(v) => v != null && onChange(v as T)}>
-      <SelectTrigger aria-label={label} className={cn("min-w-0", className)} />
-      <SelectContent>
-        {options.map((o, i) => (
-          <SelectItem key={o.value} value={o.value} index={i} icon={o.icon}>
-            {o.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <div className={cn("min-w-0", className)}>
+      {/* The select reads "" as nothing chosen, so an option whose value is "" (None, Same day) goes by a stand-in. */}
+      <Select size="compact" value={value || EMPTY} onValueChange={(v) => v != null && onChange((v === EMPTY ? "" : v) as T)}>
+        <SelectTrigger aria-label={label} className="w-full min-w-0" />
+        <SelectContent>
+          {options.map((o, i) => (
+            <SelectItem key={o.value || EMPTY} value={o.value || EMPTY} index={i} icon={o.icon}>
+              {o.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
@@ -117,7 +127,7 @@ export function Settings(props: ViewProps & { onDeleted(): void; onDuplicated(id
             key={l.id}
             type="button"
             aria-pressed={view.layout === l.id}
-            className="grid place-items-center gap-1 rounded-md border px-1 py-1.5 text-muted-foreground text-xs hover:bg-accent aria-pressed:border-brand aria-pressed:text-foreground"
+            className="grid place-items-center gap-1 rounded-md border px-1 py-1.5 text-muted-foreground hover:bg-accent aria-pressed:border-brand aria-pressed:text-foreground"
             onClick={() => changeView({ layout: l.id, ...(l.id === "chart" && !view.chart ? { chart: { type: "bar", x: columns.find((c) => c.type === "select" || c.type === "multi")?.id ?? "platform" } } : {}) })}
           >
             <l.icon className="size-4" />
@@ -127,7 +137,7 @@ export function Settings(props: ViewProps & { onDeleted(): void; onDuplicated(id
       </div>
       <div className="mt-1" />
       {view.layout !== "chart" && view.layout !== "timeline" && <Row icon={EyeIcon} label="Properties" value={`${props.shown.length} shown`} onClick={() => setPane("properties")} />}
-      {view.layout === "chart" && <Row icon={Table2Icon} label="Chart" value={CHART_TYPES.find((t) => t.value === (view.chart?.type ?? "bar"))!.label} onClick={() => setPane("chart")} />}
+      {view.layout === "chart" && <Row icon={ChartColumnIcon} label="Chart" value={CHART_TYPES.find((t) => t.value === (view.chart?.type ?? "bar"))!.label} onClick={() => setPane("chart")} />}
       {view.layout === "timeline" && (
         <Row icon={CalendarRangeIcon} label="Dates" value={(() => { const t = timelineSpec(view, columns); return t.end ? `${t.start.name} to ${t.end.name}` : t.start.name; })()} onClick={() => setPane("timeline")} />
       )}
@@ -231,7 +241,7 @@ function Properties({ view, columns, shown, changeView, back }: ViewProps & { ba
           </div>
         );
       })}
-      {view.layout === "table" && <p className="px-2 pt-2 text-muted-foreground text-xs">Drag a column's header to move it, or its edge to resize it.</p>}
+      {view.layout === "table" && <p className="px-2 pt-2 text-muted-foreground">Drag a column's header to move it, or its edge to resize it.</p>}
     </div>
   );
 }
@@ -339,11 +349,11 @@ function Colors(props: ViewProps & { back(): void }) {
               </Button>
             </div>
             <Condition key={`${r.id}:${column.id}`} column={column} value={r.value} props={props} onChange={(value) => at(r.id, (x) => ({ ...x, value }))} />
-            <span className="flex items-center gap-1.5 text-muted-foreground text-xs">{colorSwatch(r.color)} Rows matching this take its colour.</span>
+            <span className="flex items-center gap-1.5 text-muted-foreground">{colorSwatch(r.color)} Rows matching this take its colour.</span>
           </div>
         );
       })}
-      <Button variant="secondary" size="compact" leadingIcon={PlusIcon} onClick={() => {
+      <Button variant="secondary" size="compact" className={BUTTON} leadingIcon={PlusIcon} onClick={() => {
         // The id is made once, so replaying this change (after a conflict) adds the same rule a later edit names.
         const id = crypto.randomUUID();
         edit((all) => [...all, { id, property: first.id, value: emptyCondition(first), color: nextColor(all.length) }]);
@@ -419,7 +429,7 @@ export function SortPanel({ view, columns, changeView }: ViewProps) {
         </div>
       ))}
       {free.length > 0 && (
-        <Button variant="secondary" size="compact" leadingIcon={PlusIcon} onClick={() => edit((all) => [...all, { id: free[0]!.id, desc: free[0]!.type === "date" }])}>
+        <Button variant="secondary" size="compact" className={BUTTON} leadingIcon={PlusIcon} onClick={() => edit((all) => [...all, { id: free[0]!.id, desc: free[0]!.type === "date" }])}>
           Add a sort
         </Button>
       )}
@@ -476,7 +486,7 @@ function LibrarySource({ source, facets, onChange, onRemove }: { source: Extract
         {!chips.length && <DataTableFilters table={table} size="compact" add />}
       </div>
       <div className="flex items-center gap-2">
-        <span className="text-muted-foreground text-xs">{source.filters.length || source.q ? "Matching bookmarks" : "Every bookmark"}</span>
+        <span className="text-muted-foreground">{source.filters.length || source.q ? "Matching bookmarks" : "Every bookmark"}</span>
         <Pick className="ms-auto w-36" label="How many" value={String(source.limit ?? 500)} options={SOURCE_LIMITS} onChange={(n) => onChange({ ...source, limit: Number(n) })} />
       </div>
     </div>
@@ -506,7 +516,7 @@ function Sources({ id, db, change, back }: ViewProps & { back(): void }) {
         ),
       )}
       <div className="grid grid-cols-2 gap-1">
-        <Button variant="secondary" size="compact" leadingIcon={LibraryIcon} onClick={() => {
+        <Button variant="secondary" size="compact" className={BUTTON} leadingIcon={LibraryIcon} onClick={() => {
           const id = crypto.randomUUID();
           set((all) => [...all, { id, kind: "library", filters: [] }]);
         }}>
@@ -515,6 +525,7 @@ function Sources({ id, db, change, back }: ViewProps & { back(): void }) {
         <Button
           variant="secondary"
           size="compact"
+          className={BUTTON}
           leadingIcon={DatabaseIcon}
           disabled={!databases.length}
           onClick={() => {
@@ -525,13 +536,13 @@ function Sources({ id, db, change, back }: ViewProps & { back(): void }) {
           Database
         </Button>
       </div>
-      <p className="px-2 text-muted-foreground text-xs">
+      <p className="px-2 text-muted-foreground">
         {db.items.length ? `${db.items.length} added by hand. ` : ""}
         {db.removed?.length ? `${db.removed.length} taken out of the sources. ` : ""}
         Add one bookmark from New's menu.
       </p>
       {!!db.removed?.length && (
-        <Button variant="ghost" size="compact" onClick={() => change((d) => ({ ...d, removed: [] }))}>
+        <Button variant="ghost" size="compact" className={BUTTON} onClick={() => change((d) => ({ ...d, removed: [] }))}>
           Bring back the ones taken out
         </Button>
       )}
@@ -616,7 +627,7 @@ function EditProperties({ db, change, back }: ViewProps & { back(): void }) {
             <button type="button" className={ROW} onClick={() => setOpen(open === p.id ? undefined : p.id)} aria-expanded={open === p.id}>
               <Icon className="size-4 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="text-muted-foreground text-xs">{TYPE_NAMES[p.type]}</span>
+              <span className="text-muted-foreground">{TYPE_NAMES[p.type]}</span>
               <ChevronRightIcon className={cn("size-4 text-muted-foreground transition-transform", open === p.id && "rotate-90")} />
             </button>
             {open === p.id && <PropertyEditor property={p} onChange={(patch) => at(p.id, patch)} onDelete={() => change((d) => withoutProperty(d, p.id))} />}
@@ -626,6 +637,7 @@ function EditProperties({ db, change, back }: ViewProps & { back(): void }) {
       <Button
         variant="secondary"
         size="compact"
+        className={BUTTON}
         leadingIcon={PlusIcon}
         onClick={() => {
           const id = crypto.randomUUID();
@@ -676,7 +688,7 @@ function PropertyEditor({ property: p, onChange, onDelete }: { property: DbPrope
           <Input size="compact" maxLength={200} placeholder="Add an option…" aria-label="Add an option" value={option} onChange={(e) => setOption(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addOption()} onBlur={addOption} />
         </div>
       )}
-      <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="text-destructive-foreground" onClick={onDelete}>
+      <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className={cn(BUTTON, "text-destructive-foreground")} onClick={onDelete}>
         Delete property
       </Button>
     </div>

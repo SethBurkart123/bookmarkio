@@ -1,4 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
+import { Input } from "@/components/fluid/input";
+import { SizeProvider, typeClass } from "@/lib/size-context";
 import {
   ArrowUpDownIcon,
   ChartColumnIcon,
@@ -252,7 +254,7 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
           })}
           {!only && (
             <DropdownMenu>
-              <DropdownTrigger render={<Button variant="ghost" size="icon-xs" aria-label="Add a view" title="Add a view" className="text-muted-foreground" />}>
+              <DropdownTrigger render={<Button variant="ghost" size="icon-compact" aria-label="Add a view" title="Add a view" className="text-muted-foreground" />}>
                 <PlusIcon />
               </DropdownTrigger>
               <DropdownContent align="start" className="w-44">
@@ -275,12 +277,13 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
             <SortPanel {...props} />
           </Panel>
           {searching || search ? (
-            <input
+            <Input
+              size="compact"
               autoFocus
               value={search}
               placeholder="Search…"
               aria-label="Search this view"
-              className="h-7 w-40 rounded-md border bg-transparent px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="w-40"
               onChange={(e) => setSearch(e.target.value)}
               onBlur={() => setSearching(false)}
               onKeyDown={(e) => e.key === "Escape" && (setSearch(""), setSearching(false))}
@@ -320,11 +323,13 @@ export function Panel({ label, icon: Icon, active, wide, children }: { label: st
         <Popover.Positioner sideOffset={6} align="end" className="z-50">
           <Popover.Popup
             className={cn(
-              "max-h-[min(36rem,var(--available-height))] overflow-y-auto overscroll-contain rounded-xl border bg-popover p-2 text-popover-foreground text-sm shadow-lg outline-none",
+              "max-h-[min(36rem,var(--available-height))] overflow-y-auto overscroll-contain rounded-xl border bg-popover p-2 text-popover-foreground shadow-lg outline-none",
+              // Rows, labels and controls share one step of the size ladder, so text and heights line up.
+              typeClass("body", "compact"),
               wide ? "w-80" : "w-72",
             )}
           >
-            {children}
+            <SizeProvider size="compact">{children}</SizeProvider>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -337,11 +342,11 @@ function NewButton(props: ViewProps) {
   const [adding, setAdding] = useState(false);
   return (
     <div className="ms-1 flex">
-      <Button size="xs" className="rounded-e-none" onClick={() => props.newPage()}>
+      <Button size="compact" className="rounded-e-none" onClick={() => props.newPage()}>
         New
       </Button>
       <DropdownMenu>
-        <DropdownTrigger render={<Button size="xs" aria-label="More to add" className="rounded-s-none border-s border-foreground/10 px-1" />}>
+        <DropdownTrigger render={<Button size="compact" aria-label="More to add" className="rounded-s-none border-s border-foreground/10 px-1.5" />}>
           <ChevronDownIcon />
         </DropdownTrigger>
         <DropdownContent align="end" className="w-52">
