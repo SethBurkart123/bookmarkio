@@ -184,6 +184,7 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 [data-hover-card] .plugin-body[data-view="card"] .text { display: block; }
 
 /* Live pages: other people's carets, selections and avatars, each in the colour their account picked. */
+/* Someone else's caret: a line in their colour with a dot on top; the dot opens into their name on hover. */
 .live-caret {
   position: relative;
   margin-inline: -1px;
@@ -191,27 +192,45 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
   word-break: normal;
   pointer-events: none;
 }
-.live-caret-label {
+/* The name tag: a hover target a little larger than the dot, holding the dot that becomes the name. */
+.live-caret-tag {
   position: absolute;
-  bottom: 100%;
-  left: -2px;
-  margin-bottom: 1px;
-  padding: 1px 6px;
-  border-radius: 4px 4px 4px 0;
+  /* The line is the 2px border just left of this box; the tag's padding keeps the dot centred on its top end. */
+  left: -10px;
+  bottom: calc(100% - 9px);
+  z-index: 1;
+  padding: 6px;
+  pointer-events: auto;
+  cursor: default;
+  transition: left 0.16s ease, bottom 0.16s ease;
+}
+.live-caret-label {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 6px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 9999px;
   background: var(--person);
-  color: white;
-  font: 600 11px/16px var(--font-sans, system-ui);
+  color: transparent;
+  font: 600 11px/1 var(--font-sans, system-ui);
   letter-spacing: 0.01em;
   white-space: nowrap;
   user-select: none;
-  /* A caret is redrawn each time its person moves or types, so the name shows on every move and fades when they settle. */
-  animation: live-caret-label 3.5s ease forwards;
+  transition: max-width 0.2s ease, height 0.16s ease, padding 0.16s ease, border-radius 0.16s ease, color 0.1s ease;
 }
-.live-caret:hover .live-caret-label,
-.ProseMirror:has(.live-caret:hover) .live-caret-label { animation: none; opacity: 1; }
-@keyframes live-caret-label {
-  0%, 70% { opacity: 1; }
-  100% { opacity: 0; }
+/* Open: a tab whose lower-left corner joins the top of the caret line. */
+.live-caret-tag:hover { left: -8px; bottom: calc(100% - 6px); }
+.live-caret-tag:hover .live-caret-label {
+  max-width: 16rem;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px 4px 4px 0;
+  color: white;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-caret-tag, .live-caret-label { transition: none; }
 }
 .live-selection { background: color-mix(in oklab, var(--person) 22%, transparent); border-radius: 2px; }
 .presence-avatar { background: var(--person); }

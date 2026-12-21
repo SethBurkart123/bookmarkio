@@ -165,7 +165,9 @@ export function caret(user: Record<string, unknown>) {
   const el = document.createElement("span");
   el.className = "live-caret";
   el.style.setProperty("--person", String(user.color ?? fallback.color));
-  const label = el.appendChild(document.createElement("span"));
+  const tag = el.appendChild(document.createElement("span"));
+  tag.className = "live-caret-tag";
+  const label = tag.appendChild(document.createElement("span"));
   label.className = "live-caret-label";
   label.textContent = String(user.name ?? "Someone");
   return el;
