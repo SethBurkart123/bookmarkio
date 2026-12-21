@@ -186,10 +186,17 @@ private struct PagePublish: View {
         Task {
             defer { busy = false }
             do {
-                share = try await client.send("POST", "/api/device-sync/shares", json: ["kind": "page", "targetId": pageID, "title": title])
+                share = try await client.send("POST", "/api/device-sync/shares", json: ["kind": "page", "targetId": pageID, "title": Self.publicationTitle(title)])
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch { model.report(error) }
         }
+    }
+
+    /// The server keeps a published page's title to 256 UTF-16 units (a page's own title can run to 500), so a long one is cut.
+    static func publicationTitle(_ title: String) -> String {
+        var cut = title
+        while cut.utf16.count > 256 { cut.removeLast() }
+        return cut
     }
 
     private func unpublish() {

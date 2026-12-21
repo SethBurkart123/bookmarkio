@@ -240,7 +240,11 @@ struct FilteredLibrary: View {
             .confirmationDialog("Delete this post?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { bookmark in
                 Button("Delete", role: .destructive) {
                     feed.remove(bookmark.id)
-                    Task { if let client { do { try await BookmarkActions.delete(bookmark, client: client) } catch { model.report(error) } } }
+                    Task {
+                        guard let client else { return }
+                        // A delete the server didn't take puts the post back: the list reloads as it stands.
+                        do { try await BookmarkActions.delete(bookmark, client: client) } catch { model.report(error); model.libraryVersion += 1 }
+                    }
                 }
             }
     }
