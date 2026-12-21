@@ -2,10 +2,7 @@ import SwiftUI
 
 /// Pages and folders, as the desktop's notes tree: a folder opens as its own list, a page in the editor.
 struct PagesView: View {
-    @Environment(PagesStore.self) private var store
     @State private var path = NavigationPath()
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -13,10 +10,6 @@ struct PagesView: View {
                 .withRoutes()
         }
         .environment(\.openRoute, OpenRouteAction { path.append($0) })
-        .task(id: model.pagesVersion) {
-            guard let client else { return }
-            do { try await store.reload(client: client) } catch { model.report(error) }
-        }
     }
 }
 

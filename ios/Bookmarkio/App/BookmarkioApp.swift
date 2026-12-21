@@ -45,6 +45,7 @@ struct RootView: View {
 
 struct MainTabs: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.client) private var client
     @State private var tab: AppTab = .library
     /// Shared by every tab: a folder can open from search as well as from Pages.
     @State private var pages = PagesStore()
@@ -67,6 +68,11 @@ struct MainTabs: View {
         .tabViewStyle(.sidebarAdaptable)
         .environment(pages)
         .task { await model.loadFacets() }
+        // The page tree reloads here, above every tab, so a folder opened from Search refreshes after an edit too.
+        .task(id: model.pagesVersion) {
+            guard let client else { return }
+            do { try await pages.reload(client: client) } catch { model.report(error) }
+        }
     }
 }
 
