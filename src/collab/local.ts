@@ -10,6 +10,7 @@ import type { Database } from "bun:sqlite";
 import type { ServerWebSocket } from "bun";
 import * as Y from "yjs";
 import { docMarkdown, mergeText, seedId, seedUpdate, setDocMarkdown } from "./markdown";
+import { CLOSE } from "./close";
 import { Room, type Peer, type PresenceUser } from "./room";
 import { DocStore, fromBase64, toBase64 } from "./store";
 
@@ -20,7 +21,6 @@ const FIRST_FETCH_MS = 3000;
 const FROM_MARKDOWN = "markdown";
 /** A document whose history began before this server knew it: the server takes it, or answers with a conflict. */
 const UNKNOWN_LINEAGE = 0;
-export const RELOAD = 4409; // the editor must start over from the room's document
 
 export type Remote = { url: string; token: string; binding: string };
 /** A page in someone else's library that they shared: `<ownerUserId>/<pageId>`. It lives on the server; this app caches it. */
@@ -234,7 +234,7 @@ export function localCollab(
         entry.room.leave(up.peer);
         up.socket = undefined;
         up.synced = false;
-        if (event.code === 4401) return; // signed out: the app's sign-in state handles it
+        if (event.code === CLOSE.signedOut) return; // the app's sign-in state handles it
         retry();
       };
     };
@@ -297,7 +297,7 @@ export function localCollab(
           // Open editors hold the old first state: they start again from this one.
           rooms.delete(page);
           disconnect(live);
-          for (const peer of live.room.peers) (peer as Peer & { socket?: LocalSocket }).socket?.close(RELOAD, "Page updated");
+          for (const peer of live.room.peers) (peer as Peer & { socket?: LocalSocket }).socket?.close(CLOSE.reload, "Page updated");
           live.room.destroy();
         }
         fresh.destroy();
@@ -332,7 +332,7 @@ export function localCollab(
       idleTimeout: 0,
       open(ws: LocalSocket) {
         const entry = rooms.get(ws.data.page);
-        if (!entry) return ws.close(RELOAD, "Page closed");
+        if (!entry) return ws.close(CLOSE.reload, "Page closed");
         clearTimeout(entry.idle);
         // Who is typing here, read on each presence update, so a new name or colour shows at once.
         const peer = { send: (data: Uint8Array) => void ws.sendBinary(data), get user() { return deps.me(); }, socket: ws };

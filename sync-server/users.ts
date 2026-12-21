@@ -1,15 +1,16 @@
 import type { Database } from "bun:sqlite";
 import { randomInt } from "node:crypto";
 import { digest } from "./accounts";
+import type { SyncDevice, SyncInvite, SyncPerson, SyncPersonDetail, SyncRegistration, SyncRole, SyncServerSettings } from "../src/contracts";
 import { WriteError } from "./writes";
 
 /** Presence colours: readable as a caret on white and on the dark theme, and far enough apart for a few people. */
 export const PERSON_COLORS = ["#2563eb", "#db2777", "#059669", "#d97706", "#7c3aed", "#dc2626", "#0891b2", "#65a30d", "#c026d3", "#ea580c"] as const;
-export type Registration = "open" | "invite" | "closed";
-export type Role = "admin" | "member";
-export type Profile = { id: string; email: string; name: string; color: string; role: Role };
-export type Device = { id: string; name: string; createdAt: number; lastSeen: number; current: boolean };
+export type Registration = SyncRegistration;
+type Role = SyncRole;
+type Profile = SyncPerson;
 
+const SESSION_MS = 90 * 86_400_000;
 const INVITE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // no 0/O, 1/I
 const label = (value: unknown, name: string, max: number) => {
   if (typeof value !== "string" || value.includes("\0") || !value.trim() || value.trim().length > max) throw new WriteError(400, `Enter a ${name} of up to ${max} characters`);
@@ -51,6 +52,9 @@ export function userStore(db: Database, options: { registration?: Registration; 
   const row = db.query<{ id: number; email: string; name: string | null; color: string | null; role: Role }, [number]>(
     "SELECT id,email,name,color,role FROM users WHERE id=?",
   );
+  const findSession = db.query<{ owner: number; email: string }, [string, number]>(
+    "SELECT owner,email FROM sessions JOIN users ON users.id=sessions.owner WHERE digest=? AND expires>?",
+  );
   const toProfile = (u: { id: number; email: string; name: string | null; color: string | null; role: Role }): Profile => ({
     id: userId(u.id),
     email: u.email,
@@ -71,7 +75,7 @@ export function userStore(db: Database, options: { registration?: Registration; 
     registration,
     userCount,
     serverName: () => setting("name") || options.name || "Bookmarkio",
-    settings(): { name: string; registration: Registration; registrationLocked: boolean } {
+    settings(): SyncServerSettings {
       return { name: setting("name") || options.name || "Bookmarkio", registration: registration(), registrationLocked: !!process.env.SYNC_REGISTRATION };
     },
     updateSettings(data: { name?: unknown; registration?: unknown }) {
@@ -123,7 +127,7 @@ export function userStore(db: Database, options: { registration?: Registration; 
       const u = db.query<{ id: number }, [string]>("SELECT id FROM users WHERE email=?").get(email.trim().toLowerCase());
       return u ? toProfile(row.get(u.id)!) : undefined;
     },
-    users(): (Profile & { createdAt: number | null; lastSeen: number | null })[] {
+    users(): SyncPersonDetail[] {
       return db
         .query<{ id: number; email: string; name: string | null; color: string | null; role: Role; createdAt: number | null; lastSeen: number | null }, []>(
           "SELECT id,email,name,color,role,createdAt,(SELECT max(lastSeen) FROM sessions WHERE owner=users.id) lastSeen FROM users ORDER BY createdAt,email",
@@ -131,26 +135,40 @@ export function userStore(db: Database, options: { registration?: Registration; 
         .all()
         .map((u) => ({ ...toProfile(u), createdAt: u.createdAt, lastSeen: u.lastSeen }));
     },
-    setRole(actor: number, target: number, role: unknown) {
+    setRole(target: number, role: unknown) {
       if (role !== "admin" && role !== "member") throw new WriteError(400, "A role is admin or member");
       if (!row.get(target)) throw new WriteError(404, "No such person");
       db.transaction(() => {
         db.query("UPDATE users SET role=? WHERE id=?").run(role, target);
         if (!db.query("SELECT 1 FROM users WHERE role='admin'").get()) throw new WriteError(409, "A server keeps at least one admin");
       }).immediate();
-      void actor;
     },
     isAdmin: (owner: number) => row.get(owner)?.role === "admin",
+    exists: (owner: number) => !!row.get(owner),
 
-    /** A named device for this sign-in; lastSeen moves at most once a minute. */
-    signedIn(token: string, device: unknown) {
+    /**
+     * Starts a sign-in for owner as a named device, if the password hash checked a moment ago is still the account's
+     * (a password change in between wins). Expired sign-ins are cleared on the way.
+     */
+    startSession(token: string, owner: number, passwordHash: string, device: unknown) {
+      const now = Date.now();
       const name = typeof device === "string" && device.trim() ? device.trim().slice(0, 80) : "Unknown device";
-      db.query("UPDATE sessions SET device=?, createdAt=?, lastSeen=? WHERE digest=?").run(name, Date.now(), Date.now(), digest(token));
+      db.query("DELETE FROM sessions WHERE expires<=?").run(now);
+      const started = db
+        .query("INSERT INTO sessions(digest,owner,expires,device,createdAt,lastSeen) SELECT ?,id,?,?,?,? FROM users WHERE id=? AND password=?")
+        .run(digest(token), now + SESSION_MS, name, now, now, owner, passwordHash);
+      if (!started.changes) throw new WriteError(401, "Sign in again");
     },
+    /** Who a sign-in's key (the digest of its token) belongs to, while it lasts. */
+    session: (key: string) => findSession.get(key, Date.now()) ?? undefined,
+    endSession(key: string) {
+      db.query("DELETE FROM sessions WHERE digest=?").run(key);
+    },
+    /** lastSeen moves at most once a minute. */
     seen(key: string) {
       db.query("UPDATE sessions SET lastSeen=? WHERE digest=? AND (lastSeen IS NULL OR lastSeen<?)").run(Date.now(), key, Date.now() - 60_000);
     },
-    devices(owner: number, currentKey: string): Device[] {
+    devices(owner: number, currentKey: string): SyncDevice[] {
       return db
         .query<{ digest: string; device: string | null; createdAt: number | null; lastSeen: number | null }, [number, number]>(
           "SELECT digest,device,createdAt,lastSeen FROM sessions WHERE owner=? AND expires>? ORDER BY lastSeen DESC",
@@ -158,16 +176,15 @@ export function userStore(db: Database, options: { registration?: Registration; 
         .all(owner, Date.now())
         .map((s) => ({ id: s.digest.slice(0, 16), name: s.device || "Unknown device", createdAt: s.createdAt ?? 0, lastSeen: s.lastSeen ?? 0, current: s.digest === currentKey }));
     },
-    /** Returns the session's key, so its live connections can close too. */
-    signOutDevice(owner: number, id: string): string {
+    /** The key of one of owner's sign-ins, by the device id the Devices list shows. */
+    deviceSession(owner: number, id: string): string {
       if (!/^[0-9a-f]{16}$/.test(id)) throw new WriteError(400, "Invalid device");
       const found = db.query<{ digest: string }, [number, string]>("SELECT digest FROM sessions WHERE owner=? AND substr(digest,1,16)=?").get(owner, id);
       if (!found) throw new WriteError(404, "That device is already signed out");
-      db.query("DELETE FROM sessions WHERE digest=?").run(found.digest);
       return found.digest;
     },
 
-    createInvite(owner: number, data: { maxUses?: unknown; days?: unknown }) {
+    createInvite(owner: number, data: { maxUses?: unknown; days?: unknown }): SyncInvite {
       const maxUses = data.maxUses === undefined ? 1 : Number(data.maxUses);
       const days = data.days === undefined ? 7 : Number(data.days);
       if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 100) throw new WriteError(400, "An invite works 1 to 100 times");
@@ -178,7 +195,7 @@ export function userStore(db: Database, options: { registration?: Registration; 
       db.query("INSERT INTO invites VALUES (?,?,?,?,?,?,?)").run(digest(raw), invite.hint, owner, invite.createdAt, invite.expires, 0, maxUses);
       return { id: digest(raw).slice(0, 16), code, ...invite };
     },
-    invites() {
+    invites(): SyncInvite[] {
       return db
         .query<{ digest: string; hint: string; createdAt: number; expires: number; uses: number; maxUses: number }, [number]>(
           "SELECT digest,hint,createdAt,expires,uses,maxUses FROM invites WHERE expires>? AND uses<maxUses ORDER BY createdAt DESC",

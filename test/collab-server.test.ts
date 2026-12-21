@@ -353,6 +353,58 @@ describe("background sync and older apps", () => {
     expect(docMarkdown(server)).toBe("Written on a plane");
   });
 
+  test("every way a sign-in or an account ends closes the pages it has open", async () => {
+    await post("/v1/admin/settings", { registration: "invite" }, ada.token, "PATCH");
+    const join = async (email: string) => {
+      const invite = await post("/v1/admin/invites", {}, ada.token);
+      return (await post("/v1/register", { email, password: "correct horse battery", invite: invite.body.code, device: "Phone" })).body as { token: string; user: { id: string } };
+    };
+    const signIn = async (email: string) => (await post("/v1/login", { email, password: "correct horse battery", device: "Laptop" })).body.token as string;
+    /** Opens room as token; once it is in step, gives the code its socket will first close with. */
+    async function opened(token: string, room: string) {
+      const { provider } = client(token, room);
+      await synced(provider);
+      return {
+        closed: new Promise<number>((done) => provider.once("connection-close", (event: CloseEvent | null) => {
+          provider.disconnect();
+          done(event?.code ?? 0);
+        })),
+      };
+    }
+    const lin = await join("lin@example.com");
+    await makePage(ada.token, "page-ends");
+    await post("/v1/page-access/me/page-ends/invite", { emails: ["lin@example.com"], role: "edit" }, ada.token);
+    const room = `${ada.user.id}/page-ends`;
+
+    // Signing a device out from the Devices list.
+    const laptop = await signIn("lin@example.com");
+    const onLaptop = await opened(laptop, room);
+    const other = (await get("/v1/devices", lin.token)).body.find((d: { current: boolean }) => !d.current);
+    expect((await post(`/v1/devices/${other.id}`, {}, lin.token, "DELETE")).status).toBe(204);
+    expect(await onLaptop.closed).toBe(4401);
+    expect((await get("/v1/devices", laptop)).status).toBe(401);
+
+    // Signing out on the device itself.
+    const tablet = await signIn("lin@example.com");
+    const onTablet = await opened(tablet, room);
+    expect((await post("/v1/logout", {}, tablet)).status).toBe(204);
+    expect(await onTablet.closed).toBe(4401);
+
+    // An admin removing the account: its pages close, and it leaves the pages it was a member of.
+    const onPhone = await opened(lin.token, room);
+    expect((await post(`/v1/admin/users/${lin.user.id}`, {}, ada.token, "DELETE")).status).toBe(204);
+    expect(await onPhone.closed).toBe(4401);
+    expect((await get("/v1/page-access/me/page-ends", ada.token)).body.people).toEqual([]);
+
+    // Deleting your own account.
+    const bo = await join("bo@example.com");
+    await makePage(bo.token, "bo-page");
+    const onOwn = await opened(bo.token, "bo-page");
+    expect((await post("/v1/account", { password: "correct horse battery" }, bo.token, "DELETE")).status).toBe(204);
+    expect(await onOwn.closed).toBe(4401);
+    expect((await get("/v1/me", bo.token)).status).toBe(401);
+  });
+
   test("someone without access gets nothing", async () => {
     expect((await post(`/v1/docs/${ada.user.id}/page-5/sync`, {}, grace.token)).status).toBe(404);
     expect((await post("/v1/docs/page-5/sync", {}, "x".repeat(43))).status).toBe(401);

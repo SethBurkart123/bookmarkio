@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { ServerWebSocket } from "bun";
 import * as Y from "yjs";
 import { docMarkdown, mergeText, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
+import { CLOSE } from "../src/collab/close";
 import { Room, type Peer, type PresenceUser } from "../src/collab/room";
 import { DocStore, fromBase64, toBase64 } from "../src/collab/store";
 import { canEdit, type ShareRole } from "../src/contracts";
@@ -265,7 +266,7 @@ export function collabService(
 
     /** Closes every live connection made with these sign-ins, or by this person, after a sign-out or a deleted account. */
     signOut(where: { sessions?: Set<string>; user?: number }) {
-      for (const socket of sockets((d) => d.user === where.user || !!where.sessions?.has(d.session))) socket.close(4401, "Signed out");
+      for (const socket of sockets((d) => d.user === where.user || !!where.sessions?.has(d.session))) socket.close(CLOSE.signedOut, "Signed out");
     },
 
     /**
@@ -275,9 +276,7 @@ export function collabService(
     recheck(owner: number, role: (page: string, user: number) => ShareRole | null) {
       for (const socket of sockets((d) => d.owner === owner && d.user !== owner)) {
         const now = role(socket.data.page, socket.data.user);
-        if (!now) socket.close(4403, "Access removed");
-        else if (!socket.data.peer?.readOnly && !canEdit(now)) socket.close(4409, "Now read only");
-        else if (socket.data.peer?.readOnly && canEdit(now)) socket.close(4403, "Access changed");
+        if (!now || canEdit(now) === !!socket.data.peer?.readOnly) socket.close(CLOSE.accessChanged, "Access changed");
       }
     },
 
@@ -286,7 +285,7 @@ export function collabService(
       this.signOut({ user: owner });
       for (const [key, entry] of rooms) {
         if (entry.owner !== owner) continue;
-        for (const peer of [...entry.room.peers]) (peer as SocketData["peer"])?.socket?.close(4410, "Account deleted");
+        for (const peer of [...entry.room.peers]) (peer as SocketData["peer"])?.socket?.close(CLOSE.accountDeleted, "Account deleted");
         clearTimeout(entry.idle);
         clearTimeout(entry.markdown);
         entry.room.destroy();

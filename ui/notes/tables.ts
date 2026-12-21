@@ -4,7 +4,7 @@ import { TableView } from "@tiptap/extension-table";
 import type { Node as Block } from "@tiptap/pm/model";
 import { Plugin, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
-import { htmlTables, table, TableCell, TableHeader, TableRow } from "../../src/collab/tables.ts";
+import { table, tableSchema } from "../../src/collab/tables.ts";
 
 
 const PLUS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M12 5v14"/></svg>`;
@@ -82,7 +82,7 @@ class TableBox extends TableView {
 }
 
 /** A click in a cell below its last block (a row made tall by its neighbour) puts the caret at the end of that cell, not in the cell beside it. */
-const cellClicks = Extension.create({
+export const cellClicks = Extension.create({
   name: "cellClicks",
   addProseMirrorPlugins: () => [
     new Plugin({
@@ -103,4 +103,7 @@ const cellClicks = Extension.create({
   ],
 });
 
-export const tables = [table.configure({ View: TableBox }), htmlTables, cellClicks, TableRow, TableHeader, TableCell];
+/** The shared table node with the editor's framed view; the editor passes it to schemaExtensions. */
+export const tableView = table.configure({ View: TableBox });
+/** The table schema as the editor runs it, with cell clicks beside it. */
+export const tables = [...tableSchema.map((e) => (e.name === tableView.name ? tableView : e)), cellClicks];

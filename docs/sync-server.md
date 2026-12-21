@@ -11,7 +11,11 @@ Clients: the desktop app, the hosted web app the server serves at `/`, and the i
 
 ## Running it
 
+Run it from a checkout of the whole repository, after `bun install` at its root. Live pages read and write documents
+with the same schema the editor uses (`src/collab`), so the server needs the root's packages, not only its own folder.
+
 ```sh
+bun install
 SYNC_DATABASE=/var/lib/bookmarkio/sync.sqlite HOST=0.0.0.0 PORT=4786 bun sync-server/index.ts
 ```
 

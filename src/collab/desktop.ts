@@ -1,11 +1,11 @@
 // The desktop app's one live-document service, shared by the page routes, the sync client and the local server.
 import { hostname, userInfo } from "node:os";
-import type { Page } from "../contracts";
+import type { Page, SyncRole } from "../contracts";
 import { db, emit, store } from "../store";
 import { localCollab, type Remote } from "./local";
 import type { PresenceUser } from "./room";
 
-export type Profile = PresenceUser & { email?: string; role?: "admin" | "member" };
+export type Profile = PresenceUser & { email?: string; role?: SyncRole };
 let remote: () => Remote | null = () => null;
 let syncedText: (page: string) => string | undefined = () => undefined;
 
