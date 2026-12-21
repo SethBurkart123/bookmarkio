@@ -3,6 +3,10 @@ import type { Database as PageDatabase, Page, PageSummary } from "../src/contrac
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { textDocument } from "./text";
 
+/** A page's revision guards its title and document: a database saved on its own (and the time it stamps) leaves it, as on the desktop. */
+export const documentRevision = (rows: { field: string; seq: number }[]) =>
+  rows.reduce((seq, r) => (r.field === "database" || r.field === "updatedAt" ? seq : Math.max(seq, r.seq)), 0);
+
 type Fields = Record<string, unknown>;
 type Cue = { start: number; end: number; text: string };
 type Key = { entity: string; id: string };
@@ -62,7 +66,7 @@ export function createLibrary(db: Database) {
         doc.destroy();
       }
     }
-    const revision = rows.reduce((seq, r) => Math.max(seq, r.seq), 0);
+    const revision = documentRevision(rows);
     if (entity === "page") {
       const markdown = string(f.markdown);
       const summary: PageSummary = {
@@ -79,7 +83,13 @@ export function createLibrary(db: Database) {
       };
       return {
         summary,
-        detail: { ...summary, markdown, ...(f.kind === "database" && f.database && typeof f.database === "object" ? { database: f.database as PageDatabase } : {}) },
+        detail: {
+          ...summary,
+          markdown,
+          ...(f.kind === "database" && f.database && typeof f.database === "object"
+            ? { database: f.database as PageDatabase, databaseRevision: rows.find((r) => r.field === "database")?.seq ?? 0 }
+            : {}),
+        },
         body: [f.title, markdown].join("\n"),
         sort: string(f.updatedAt),
         transcript: [],

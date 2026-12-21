@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { rowKey, type Database, type DbSource, type PageSummary, type RenderedBookmark } from "../../../src/contracts.ts";
-import { filterRows, type DbRow } from "../../../src/database.ts";
+import { filterRows, rowValues, type DbRow } from "../../../src/database.ts";
 import { api } from "../../api.ts";
 import { combine } from "../../filters.tsx";
 import { bookmark } from "../references.tsx";
@@ -44,7 +44,7 @@ async function sourced(db: Database, pages: PageSummary[], depth: number): Promi
       try {
         if (s.kind === "library") return await library(s);
         if (depth >= DEPTH) return [];
-        const other = await loadDatabasePage(s.database);
+        const other = await loadDatabasePage(s.database, pages.find((p) => p.id === s.database)?.updatedAt);
         if (!other?.database) return [];
         const rows = await rowsOf(other.database, other.id, pages, depth + 1);
         const view = other.database.views.find((v) => v.id === s.view) ?? other.database.views[0];
@@ -68,7 +68,7 @@ export async function rowsOf(db: Database, id: string, pages: PageSummary[], dep
     Promise.all(db.items.map((b) => bookmark(b).then((r) => (r && r !== "failed" ? r : undefined)))),
   ]);
   const fromSources = new Set(bookmarks.map((b) => b.id));
-  const values = (key: string) => db.values[key] ?? {};
+  const values = (key: string) => rowValues(db, key);
   const rows: DbRow[] = [
     ...bookmarks.map((b): DbRow => ({ key: rowKey("bookmark", b.id), kind: "bookmark", bookmark: b, values: values(rowKey("bookmark", b.id)) })),
     ...added.flatMap((b): DbRow[] =>
@@ -101,7 +101,9 @@ export function useRows(id: string, db: Database | undefined) {
   }, []);
   // The parts of the database the rows come from; a value, a view or a property changing only re-reads below.
   const shape = db && JSON.stringify([db.sources, db.items, db.removed]);
-  const kids = pages?.filter((p) => p.parentId === id).map((p) => `${p.id}:${p.updatedAt}:${p.position}`).join();
+  // Its own pages, and when it reads other databases, any page (their rows and settings can change too).
+  const reads = db?.sources.some((s) => s.kind === "database");
+  const kids = pages?.filter((p) => reads || p.parentId === id).map((p) => `${p.id}:${p.updatedAt}:${p.position}`).join();
   useEffect(() => {
     if (!db || !pages) return;
     let live = true;
@@ -110,6 +112,6 @@ export function useRows(id: string, db: Database | undefined) {
     return () => void (live = false);
   }, [shape, kids, version, !!pages]);
   // Values are read off the database as it is now, so an edit shows without loading anything.
-  const rows = useMemo(() => state?.rows.map((r) => ({ ...r, values: db?.values[r.key] ?? {} }) as DbRow), [state, db?.values]);
+  const rows = useMemo(() => state?.rows.map((r) => ({ ...r, values: db ? rowValues(db, r.key) : {} }) as DbRow), [state, db?.values, db?.properties]);
   return { rows, failed: state?.failed ?? false, loading: !state };
 }

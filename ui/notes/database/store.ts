@@ -2,45 +2,76 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { Database, Page } from "../../../src/contracts.ts";
 import { api } from "../../api.ts";
 import { usePages } from "../pages.ts";
+import { toastManager } from "@/components/ui/toast";
 
 // One copy of each open database, shared by every place showing it (its own page, an embed, a linked view), so an edit in
-// one shows in all at once. An edit applies here first and is saved after a short pause; saves go one at a time, the latest wins.
-type Entry = { page?: Page; failed?: boolean; listeners: Set<() => void>; timer?: ReturnType<typeof setTimeout>; saving?: Promise<unknown>; dirty?: boolean; loading?: Promise<void> };
+// one shows in all at once. An edit applies here first and is saved after a short pause, naming the copy it was made on.
+// When the server has a newer one (another window, another device, an AI connection), the edits not yet saved are made
+// again on that copy and sent once more: nothing saved elsewhere is overwritten unseen.
+type Change = (db: Database) => Database;
+type Entry = {
+  page?: Page; // what this window shows: the server's copy with the unsaved changes on it
+  base?: Page; // the server's copy the unsaved changes go on
+  pending: Change[];
+  failed?: boolean;
+  listeners: Set<() => void>;
+  timer?: ReturnType<typeof setTimeout>;
+  saving?: Promise<unknown>;
+  loads: number; // counts loads, so an answer that started before a newer one is dropped
+};
 const entries = new Map<string, Entry>();
-const entry = (id: string) => entries.get(id) ?? entries.set(id, { listeners: new Set() }).get(id)!;
+const entry = (id: string) => entries.get(id) ?? entries.set(id, { listeners: new Set(), pending: [], loads: 0 }).get(id)!;
 const tell = (e: Entry) => e.listeners.forEach((l) => l());
+const apply = (base: Page, changes: Change[]): Page => (base.database ? { ...base, database: changes.reduce((db, c) => c(db), base.database) } : base);
 
-function load(id: string) {
+/** Reads the server's copy and lays the unsaved changes over it. */
+async function load(id: string) {
   const e = entry(id);
-  return (e.loading ??= api("GET /api/pages/:id", { id }).then(
-    (p) => {
-      e.loading = undefined;
-      if (e.dirty) return; // an edit made meanwhile wins over the copy that was on its way
-      e.page = p;
-      e.failed = false;
-      tell(e);
-    },
-    () => {
-      e.loading = undefined;
-      e.failed = true;
-      tell(e);
-    },
-  ));
+  const n = ++e.loads;
+  try {
+    const p = await api("GET /api/pages/:id", { id });
+    if (n !== e.loads) return;
+    e.base = p;
+    e.page = apply(p, e.pending);
+    e.failed = false;
+  } catch {
+    if (n !== e.loads) return;
+    e.failed = true;
+  }
+  tell(e);
 }
 
 function save(id: string) {
   const e = entry(id);
   clearTimeout(e.timer);
-  const run = async () => {
-    if (!e.dirty || !e.page?.database) return;
-    e.dirty = false;
-    const sent = e.page.database;
+  e.timer = undefined;
+  const run = async (): Promise<void> => {
+    if (!e.pending.length || !e.base?.database) return;
+    const sent = e.pending.length;
+    const database = apply(e.base, e.pending).database!;
     try {
-      const saved = await api("PATCH /api/pages/:id", { id, body: { database: sent } });
-      if (!e.dirty) e.page = { ...saved, database: e.page.database };
+      const saved = await api("PATCH /api/pages/:id", { id, body: { database, databaseRevision: e.base.databaseRevision ?? 0 } });
+      e.loads++; // a load that started before this save answers with the copy this save replaced
+      e.base = saved;
+      e.pending = e.pending.slice(sent);
+      e.page = apply(saved, e.pending);
       known.set(id, saved.updatedAt);
-    } catch {
-      e.dirty = true; // tried again with the next edit, or when the page is left
+      tell(e);
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      if (status === 409) {
+        // Saved elsewhere since: the same edits again, on that copy.
+        await load(id);
+        return run();
+      }
+      if (status === 400 || status === 404) {
+        // The server will not take this database as it stands: these edits go, rather than every later one failing behind them.
+        e.pending = e.pending.slice(sent);
+        await load(id);
+        toastManager.add({ type: "error", title: "Couldn't save that change to the database.", description: (err as Error).message });
+        return;
+      }
+      toastManager.add({ type: "error", title: "Couldn't save the database. It will try again with your next change." });
     }
   };
   e.saving = (e.saving ?? Promise.resolve()).then(run);
@@ -64,13 +95,11 @@ export function useDatabasePage(id: string): Page | null | undefined {
   );
   const failed = entry(id).failed;
   useEffect(() => {
-    const e = entry(id);
-    if (!e.page && !e.loading) void load(id);
+    if (!entry(id).page) void load(id);
   }, [id]);
   useEffect(() => {
     const e = entry(id);
-    if (!summary || !e.page || e.dirty || e.timer) return;
-    if (summary.updatedAt > e.page.updatedAt && summary.updatedAt !== known.get(id)) void load(id);
+    if (summary && e.base && summary.updatedAt > e.base.updatedAt && summary.updatedAt !== known.get(id)) void load(id);
   }, [summary?.updatedAt]);
   if (pages && !summary && (page || failed)) return null; // deleted
   if (failed) return null;
@@ -78,27 +107,21 @@ export function useDatabasePage(id: string): Page | null | undefined {
 }
 
 /** Changes the database: shown everywhere at once, saved after a pause. */
-export function updateDatabase(id: string, change: (db: Database) => Database) {
+export function updateDatabase(id: string, change: Change) {
   const e = entry(id);
   if (!e.page?.database) return;
+  e.pending.push(change);
   e.page = { ...e.page, database: change(e.page.database) };
-  e.dirty = true;
   tell(e);
   clearTimeout(e.timer);
-  e.timer = setTimeout(() => {
-    e.timer = undefined;
-    void save(id);
-  }, 400);
+  e.timer = setTimeout(() => void save(id), 400);
 }
 
-/** Saves now (leaving the page, closing the window). */
-export const flushDatabase = (id: string) => (entry(id).dirty ? save(id) : Promise.resolve());
-
-/** A database page this window has, without subscribing (a source reading another database). */
-export const loadDatabasePage = async (id: string) => {
+/** A database page as this window has it, loaded first when it has none or the list of pages says there is a newer one (a source reading another database). */
+export const loadDatabasePage = async (id: string, updatedAt?: string) => {
   const e = entry(id);
-  if (!e.page) await load(id);
+  if (!e.page || (updatedAt && e.base && updatedAt > e.base.updatedAt)) await load(id);
   return e.page;
 };
 
-addEventListener("pagehide", () => entries.forEach((e, id) => e.dirty && void save(id)));
+addEventListener("pagehide", () => entries.forEach((e, id) => e.pending.length && void save(id)));

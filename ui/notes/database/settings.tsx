@@ -102,6 +102,7 @@ export function Settings(props: ViewProps & { onDeleted(): void; onDuplicated(id
       <Input
         size="compact"
         value={name}
+        maxLength={200}
         aria-label="View name"
         onChange={(e) => setName(e.target.value)}
         onBlur={() => name.trim() && name !== view.name && changeView({ name: name.trim() })}
@@ -505,6 +506,24 @@ function DatabaseSource({ source, databases, onChange, onRemove }: { source: Ext
   );
 }
 
+/** The database without a property: its values, and every view's filter, sort, group, colour rule and chart that used it. */
+function withoutProperty(d: Db, id: string): Db {
+  const values = Object.fromEntries(Object.entries(d.values).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([p]) => p !== id))]));
+  return {
+    ...d,
+    properties: d.properties.filter((x) => x.id !== id),
+    values,
+    views: d.views.map((v) => ({
+      ...v,
+      filters: v.filters?.filter((f) => f.id !== id),
+      sort: v.sort?.filter((s) => s.id !== id),
+      group: v.group === id ? undefined : v.group,
+      colors: v.colors?.filter((c) => c.property !== id),
+      ...(v.chart && { chart: { ...v.chart, x: v.chart.x === id ? "type" : v.chart.x, y: v.chart.y?.property === id ? undefined : v.chart.y } }),
+    })),
+  };
+}
+
 const TYPES = (Object.keys(TYPE_NAMES) as DbPropertyType[]).map((t) => ({ value: t, label: TYPE_NAMES[t], icon: TYPE_ICONS[t] }));
 
 /** The database's own properties: add, rename, retype, their options, delete. */
@@ -526,7 +545,7 @@ function EditProperties({ db, change, back }: ViewProps & { back(): void }) {
               <span className="text-muted-foreground text-xs">{TYPE_NAMES[p.type]}</span>
               <ChevronRightIcon className={cn("size-4 text-muted-foreground transition-transform", open === p.id && "rotate-90")} />
             </button>
-            {open === p.id && <PropertyEditor property={p} onChange={(patch) => at(p.id, patch)} onDelete={() => change((d) => ({ ...d, properties: d.properties.filter((x) => x.id !== p.id), views: d.views.map((v) => ({ ...v, filters: v.filters?.filter((f) => f.id !== p.id), sort: v.sort?.filter((s) => s.id !== p.id), group: v.group === p.id ? undefined : v.group })) }))} />}
+            {open === p.id && <PropertyEditor property={p} onChange={(patch) => at(p.id, patch)} onDelete={() => change((d) => withoutProperty(d, p.id))} />}
           </div>
         );
       })}
@@ -557,7 +576,7 @@ function PropertyEditor({ property: p, onChange, onDelete }: { property: DbPrope
   };
   return (
     <div className="grid gap-1.5 border-t p-2">
-      <Input size="compact" value={name} aria-label="Property name" onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && onChange({ name: name.trim() })} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+      <Input size="compact" maxLength={200} value={name} aria-label="Property name" onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && onChange({ name: name.trim() })} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
       <Pick label="Type" value={p.type} options={TYPES} onChange={(type) => onChange({ type, options: type === "select" || type === "multi" ? options : undefined })} />
       {(p.type === "select" || p.type === "multi") && (
         <div className="grid gap-1">
@@ -579,7 +598,7 @@ function PropertyEditor({ property: p, onChange, onDelete }: { property: DbPrope
               </Button>
             </div>
           ))}
-          <Input size="compact" placeholder="Add an option…" aria-label="Add an option" value={option} onChange={(e) => setOption(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addOption()} onBlur={addOption} />
+          <Input size="compact" maxLength={200} placeholder="Add an option…" aria-label="Add an option" value={option} onChange={(e) => setOption(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addOption()} onBlur={addOption} />
         </div>
       )}
       <Button variant="ghost" size="compact" leadingIcon={Trash2Icon} className="text-destructive-foreground" onClick={onDelete}>

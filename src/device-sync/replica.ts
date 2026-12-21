@@ -384,7 +384,10 @@ export class Replica {
       )
         return false;
       const old = this.document("pages", id) as unknown as Page | undefined;
-      const database = f.database && typeof f.database === "object" ? { database: this.databaseIds(f.database as PageDatabase, false) } : {};
+      const incoming = f.database && typeof f.database === "object" ? this.databaseIds(f.database as PageDatabase, false) : undefined;
+      // Another device's database is a new copy: a save here made on the old one must read it first.
+      const changed = JSON.stringify(incoming) !== JSON.stringify(old?.database);
+      const database = incoming ? { database: incoming, databaseRevision: (old?.databaseRevision ?? 0) + (changed ? 1 : 0) } : {};
       this.db
         .query("INSERT OR REPLACE INTO pages VALUES (?,?)")
         .run(id, JSON.stringify({ id, ...pick(f, pageFields), ...database, revision: (old?.revision ?? 0) + 1 }));

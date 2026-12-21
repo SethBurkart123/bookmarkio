@@ -75,6 +75,7 @@ function AddOption({ options, onPick }: { options: string[]; onPick(v: string): 
         list={id}
         value={text}
         placeholder="Add…"
+        maxLength={200}
         aria-label="Add an option"
         className="h-6 w-24 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
         onChange={(e) => setText(e.target.value)}

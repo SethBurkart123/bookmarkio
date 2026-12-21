@@ -187,6 +187,13 @@ export function boardGroup(db: Pick<Database, "properties">, view: DbView): stri
   return view.group ?? db.properties.find((p) => p.type === "select" || p.type === "multi" || p.type === "checkbox")?.id ?? "type";
 }
 
+/** A row's values for the database's own properties: an untouched checkbox reads unchecked, as its group and its filter say. */
+export function rowValues(db: Pick<Database, "properties" | "values">, key: string): Record<string, unknown> {
+  const own = db.values[key] ?? {};
+  const unset = db.properties.filter((p) => p.type === "checkbox" && typeof own[p.id] !== "boolean");
+  return unset.length ? { ...own, ...Object.fromEntries(unset.map((p) => [p.id, false])) } : own;
+}
+
 /** A fresh database: no sources, no properties of its own, one table view. */
 export function newDatabase(): Database {
   return { sources: [], items: [], properties: [], values: {}, views: [{ id: crypto.randomUUID(), name: "Table", layout: "table" }] };
@@ -195,7 +202,8 @@ export function newDatabase(): Database {
 /** A library source's filters as the bookmark query the server takes: any scope, every tag, none of the left-out ones. */
 export function libraryQuery(filters: LibraryFilter[]) {
   const [not, is] = [filters.filter((f) => f.not), filters.filter((f) => !f.not)];
-  const scopes = (list: LibraryFilter[]) => [...new Set(list.flatMap((f) => (f.plugin && !f.author ? [f.collection ? `${f.plugin}/${f.collection}` : f.plugin] : [])))];
+  // As the library combines them: a creator's platform scopes its author too.
+  const scopes = (list: LibraryFilter[]) => [...new Set(list.flatMap((f) => (f.plugin ? [f.collection ? `${f.plugin}/${f.collection}` : f.plugin] : [])))];
   const one = <K extends "author" | "authorHas" | "posted" | "saved" | "status">(key: K) => filters.find((f) => f[key])?.[key];
   const some = <T,>(list: T[]) => (list.length ? list : undefined);
   return {

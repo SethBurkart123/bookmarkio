@@ -164,6 +164,8 @@ export function Database({ id, only }: { id: string; only?: string }) {
     }
     if (column.builtin) return;
     // A new option typed into a select or multi becomes one of the property's options.
+    // Options are names, so a long paste is cut to the 200 characters one may have.
+    if (column.type === "select" || column.type === "multi") value = Array.isArray(value) ? value.map((v) => String(v).slice(0, 200)) : typeof value === "string" ? value.slice(0, 200) : value;
     const typed = column.type === "select" || column.type === "multi" ? [value].flat().filter((v): v is string => typeof v === "string" && !!v) : [];
     change((d) => ({
       ...d,

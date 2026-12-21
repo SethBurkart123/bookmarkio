@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { editText, textDocument } from "./text";
 import { normalise, quickLink } from "./url";
 import { fetchTitle } from "./title";
+import { documentRevision } from "./library";
 
 type Entity = "bookmark" | "page";
 type Fields = Record<string, unknown>;
@@ -118,7 +119,7 @@ export function createWriter(db: Database, validate: (c: Change) => void, writeC
       for (const tag of names(data.removeTags, "tags")) changes["tag:" + tag] = null;
       if (data.note !== undefined) setText(fields, changes, "note", data.note, data.baseNote, creating);
     } else {
-      if (data.revision !== undefined && data.revision !== existing.reduce((seq, r) => Math.max(seq, r.seq), 0))
+      if (data.revision !== undefined && data.revision !== documentRevision(existing))
         throw new WriteError(409, "The page changed. Reload it before applying your edit.");
       if (creating) {
         if (data.kind !== undefined && data.kind !== "folder" && data.kind !== "database") throw new WriteError(400, "Invalid page kind");
@@ -167,8 +168,20 @@ export function createWriter(db: Database, validate: (c: Change) => void, writeC
       if (data.database !== undefined) {
         if ((changes.kind ?? fields.kind) !== "database") throw new WriteError(400, "Only a database has a database");
         const db = data.database as Record<string, unknown> | null;
-        if (!db || typeof db !== "object" || !["sources", "items", "properties", "views"].every((k) => Array.isArray(db[k])) || typeof db.values !== "object" || !(db.views as unknown[]).length)
+        const object = (v: unknown) => !!v && typeof v === "object" && !Array.isArray(v);
+        if (
+          !object(db) ||
+          !["sources", "items", "properties", "views"].every((k) => Array.isArray(db![k])) ||
+          !object(db!.values) ||
+          !Object.values(db!.values as object).every(object) ||
+          !(db!.views as unknown[]).length ||
+          ![...(db!.sources as unknown[]), ...(db!.properties as unknown[]), ...(db!.views as unknown[])].every(object) ||
+          !(db!.items as unknown[]).every((i) => typeof i === "string")
+        )
           throw new WriteError(400, "Invalid database");
+        const at = existing.find((r) => r.field === "database")?.seq ?? 0;
+        if (data.databaseRevision !== undefined && data.databaseRevision !== at)
+          throw new WriteError(409, "The database changed. Reload it before applying your edit.");
         if (JSON.stringify(db).length > 4_000_000) throw new WriteError(400, "Database too large");
         changes.database = db;
       }

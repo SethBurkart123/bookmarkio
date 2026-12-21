@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { keyed } from "./mcp";
 import type { Bookmark, Database, DbView, Page } from "../src/contracts";
-import { boardGroup, chartData, colorOf, columns, filterRows, groupRows, libraryQuery, matches, newDatabase, sortRows, valueOf, viewRows, type DbRow } from "../src/database";
+import { boardGroup, chartData, colorOf, columns, filterRows, groupRows, libraryQuery, matches, newDatabase, rowValues, sortRows, valueOf, viewRows, type DbRow } from "../src/database";
 import { pages } from "../src/pages";
 import { serve, type Deps } from "../src/server";
 import { store } from "../src/store";
@@ -152,4 +152,49 @@ test("query_database reads rows from sources, added bookmarks and child pages, a
   await client.close();
   pages.delete(made.id);
   for (const m of [a, b, c]) store.deleteBookmark(m);
+});
+
+test("an untouched checkbox reads unchecked: it filters, groups and colours as one", () => {
+  const withBox: Database = { ...newDatabase(), properties: [{ id: "box", name: "Done", type: "checkbox" }], values: { "page:a": { box: true } } };
+  const list = ["a", "b"].map((id) => pageRow(id, id, rowValues(withBox, `page:${id}`)));
+  expect(filterRows(list, { filters: [{ id: "box", value: { kind: "options", values: ["false"] } }] }).map((r) => r.key)).toEqual(["page:b"]);
+});
+
+test("a database save names the copy it changed: an older one is refused, a title save in between still lands", async () => {
+  const made = pages.create({ kind: "database", title: "Versions" });
+  const first = (await call("PATCH", `/api/pages/${made.id}`, { database: made.database, databaseRevision: 0 })).json as Page;
+  expect(first.databaseRevision).toBe(1);
+  expect((await call("PATCH", `/api/pages/${made.id}`, { database: made.database, databaseRevision: 0 })).status).toBe(409);
+  expect((await call("PATCH", `/api/pages/${made.id}`, { title: "Renamed", revision: made.revision })).status).toBe(200);
+  pages.delete(made.id);
+});
+
+test("a connection reads a database without hidden pages or, without bookmark access, bookmarks; its edit keeps them", () => {
+  const made = pages.create({ kind: "database", title: "Masked" });
+  const open = pages.create({ parentId: made.id, title: "Open" });
+  const secret = pages.create({ parentId: made.id, title: "Secret" });
+  pages.update(secret.id, { private: true });
+  const other = pages.create({ kind: "database", title: "Hidden source" });
+  pages.update(other.id, { private: true });
+  pages.update(made.id, {
+    database: {
+      ...made.database!,
+      sources: [{ id: "lib", kind: "library", filters: [] }, { id: "db", kind: "database", database: other.id }],
+      items: ["x:1"],
+      values: { [`page:${open.id}`]: { s: "a" }, [`page:${secret.id}`]: { s: "b" }, "bookmark:x:1": { s: "c" } },
+    },
+  });
+  const ai = { bookmarks: { read: false, create: false, edit: false }, notes: { read: true, create: true, edit: true, delete: false }, admin: false };
+  const read = pages.get(made.id, ai);
+  expect(read.database!.sources).toEqual([]);
+  expect(read.database!.items).toEqual([]);
+  expect(Object.keys(read.database!.values)).toEqual([`page:${open.id}`]);
+  expect(() => pages.update(made.id, { database: read.database }, ai)).toThrow(); // names no databaseRevision
+  pages.update(made.id, { database: { ...read.database!, values: { [`page:${open.id}`]: { s: "z" } } }, databaseRevision: read.databaseRevision }, ai);
+  const stored = pages.get(made.id).database!;
+  expect(stored.values).toEqual({ [`page:${open.id}`]: { s: "z" }, [`page:${secret.id}`]: { s: "b" }, "bookmark:x:1": { s: "c" } });
+  expect(stored.sources.map((s) => s.id).sort()).toEqual(["db", "lib"]);
+  expect(stored.items).toEqual(["x:1"]);
+  pages.delete(made.id);
+  pages.delete(other.id);
 });

@@ -30,7 +30,7 @@ export function hostedPages(db: Database, library: ReturnType<typeof createLibra
     if ((req.method === "POST" && !id) || (req.method === "PATCH" && id)) {
       const input = await body(req);
       const keys = req.method === "POST" ? ["parentId", "kind", "title", "icon", "markdown", "database"] :
-        ["parentId", "position", "title", "icon", "markdown", "database", "private", "revision"];
+        ["parentId", "position", "title", "icon", "markdown", "database", "databaseRevision", "private", "revision"];
       if (Object.keys(input).some(k => !keys.includes(k))) throw new WriteError(400, "Invalid page field");
       if (id && input.markdown !== undefined && input.revision === undefined)
         input.revision = get(owner, id).revision;
