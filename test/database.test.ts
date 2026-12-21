@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { keyed } from "./mcp";
 import type { Bookmark, Database, DbView, Page } from "../src/contracts";
-import { boardGroup, chartData, colorOf, columns, convertValue, filterRows, groupRows, libraryQuery, matches, newDatabase, retype, rowValues, sortRows, valueOf, viewRows, type DbRow } from "../src/database";
+import { boardGroup, chartData, colorOf, columns, convertValue, filterRows, groupRows, libraryQuery, matches, newDatabase, rebase, retype, rowValues, sortRows, valueOf, viewRows, type DbRow } from "../src/database";
 import { databaseRows, pages } from "../src/pages";
 import { isDatabase } from "../sync-server/page-model";
 import { serve, type Deps } from "../src/server";
@@ -269,4 +269,16 @@ test("a database arriving from elsewhere is checked for its shape before anythin
   expect(isDatabase({ ...ok, views: [] })).toBe(false);
   expect(isDatabase({ ...ok, values: { "page:a": { p: { nested: true } } } })).toBe(false);
   expect(isDatabase(null)).toBe(false);
+});
+
+test("an unsaved draft is made again on a newer copy: only what it changed, keeping what was saved meanwhile", () => {
+  const base: Database = { ...newDatabase(), items: ["a"], values: { "page:x": { p: "one", q: "keep" } } };
+  const draft: Database = { ...base, items: ["a", "b"], values: { "page:x": { p: "two", q: "keep" } }, views: [...base.views, { id: "v2", name: "Board", layout: "board" }] };
+  const current: Database = { ...base, items: ["a", "c"], values: { "page:x": { p: "one", q: "changed elsewhere" }, "page:y": { p: "new" } } };
+  const out = rebase(base, draft, current);
+  expect(out.items).toEqual(["a", "c", "b"]);
+  expect(out.values).toEqual({ "page:x": { p: "two", q: "changed elsewhere" }, "page:y": { p: "new" } });
+  expect(out.views.map((v) => v.id)).toEqual([...base.views.map((v) => v.id), "v2"]);
+  // A draft that already arrived changes nothing.
+  expect(rebase(base, draft, draft)).toEqual(draft);
 });

@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { Database, Page } from "../../../src/contracts.ts";
+import { rebase } from "../../../src/database.ts";
 import { api } from "../../api.ts";
 import { usePages } from "../pages.ts";
 import { runtime } from "../../runtime.ts";
@@ -26,7 +27,7 @@ const tell = (e: Entry) => e.listeners.forEach((l) => l());
 const apply = (base: Page, changes: Change[]): Page => (base.database ? { ...base, database: changes.reduce((db, c) => c(db), base.database) } : base);
 
 // Edits not yet saved when the window closes are sent once more as it goes, and kept here until a later start sees the server has them.
-type Stored = { database: Database; databaseRevision: number };
+type Stored = { base: Database; database: Database; databaseRevision: number };
 const STORE = runtime.hosted ? `bookmarkio:database-drafts:${runtime.email ?? "signed-out"}` : "bookmarkest:database-drafts";
 const stored = (): Record<string, Stored> => {
   try {
@@ -58,11 +59,15 @@ async function load(id: string): Promise<boolean> {
     const left = stored()[id];
     if (left) {
       keep(id);
-      // Still on the copy it was made on: that last send never arrived. On a newer copy, it did (or someone saved after it).
-      if (left.databaseRevision === (p.databaseRevision ?? 0) && !e.pending.length) {
-        e.pending.push(() => left.database);
-        clearTimeout(e.timer);
-        e.timer = setTimeout(() => void save(id), 0);
+      // What that window changed from the copy it had is made again on this one: a part that did arrive changes nothing,
+      // and what others saved meanwhile stays.
+      if (left.base && p.database) {
+        const change = (db: Database) => rebase(left.base, left.database, db);
+        if (JSON.stringify(change(p.database)) !== JSON.stringify(p.database)) {
+          e.pending.unshift(change);
+          clearTimeout(e.timer);
+          e.timer = setTimeout(() => void save(id), 0);
+        }
       }
     }
     e.base = p;
@@ -167,9 +172,9 @@ export const loadDatabasePage = async (id: string, updatedAt?: string) => {
 addEventListener("pagehide", () =>
   entries.forEach((e, id) => {
     if (!e.pending.length || !e.base?.database) return;
-    const draft: Stored = { database: apply(e.base, e.pending).database!, databaseRevision: e.base.databaseRevision ?? 0 };
+    const draft: Stored = { base: e.base.database, database: apply(e.base, e.pending).database!, databaseRevision: e.base.databaseRevision ?? 0 };
     keep(id, draft);
-    const body = JSON.stringify(draft);
+    const body = JSON.stringify({ database: draft.database, databaseRevision: draft.databaseRevision });
     // Browsers refuse a keepalive body over 64 KB; then what is kept above is sent on the next start.
     void fetch(`/api/pages/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body, keepalive: body.length < 60_000 }).catch(() => {});
   }),

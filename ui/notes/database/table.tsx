@@ -206,7 +206,9 @@ function Table(props: ViewProps & { groupValue?: { column: DbColumn; key: string
         onRowClick={(row) => props.open(row.original)}
         onCellEdit={({ row, columnId, value }) => {
           const c = columns.find((x) => x.id === columnId);
-          if (c) setValue(row.original, c, value instanceof Date ? value.toISOString().slice(0, 10) : value);
+          // The day picked, as the calendar here reads it (not the UTC day of its midnight).
+          const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+          if (c) setValue(row.original, c, value instanceof Date ? day(value) : value);
         }}
       />
       <button

@@ -265,3 +265,44 @@ export function retype(db: Database, id: string, type: DbPropertyType): Database
   });
   return { ...db, properties, values };
 }
+
+/** What changed from base to draft, made again on current: each value, each source, property and view (by id) and each
+ * hand-added or taken-out bookmark that the draft changed, and nothing else, so changes saved meanwhile stay. */
+export function rebase(base: Database, draft: Database, current: Database): Database {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const byId = <T extends { id: string }>(was: T[], now: T[], into: T[]): T[] => {
+    let out = into.filter((x) => !was.some((w) => w.id === x.id) || now.some((n) => n.id === x.id));
+    for (const n of now) {
+      const w = was.find((x) => x.id === n.id);
+      if (w && same(w, n)) continue;
+      out = out.some((x) => x.id === n.id) ? out.map((x) => (x.id === n.id ? n : x)) : [...out, n];
+    }
+    return out;
+  };
+  const strings = (was: string[] = [], now: string[] = [], into: string[] = []) => [
+    ...into.filter((x) => !(was.includes(x) && !now.includes(x))),
+    ...now.filter((x) => !was.includes(x) && !into.includes(x)),
+  ];
+  const values: Database["values"] = { ...current.values };
+  for (const key of new Set([...Object.keys(base.values), ...Object.keys(draft.values)])) {
+    const was = base.values[key] ?? {};
+    const now = draft.values[key] ?? {};
+    for (const p of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      if (same(was[p], now[p])) continue;
+      const row = { ...values[key] };
+      if (p in now) row[p] = now[p]!;
+      else delete row[p];
+      values[key] = row;
+    }
+  }
+  const removed = strings(base.removed, draft.removed, current.removed);
+  return {
+    ...current,
+    sources: byId(base.sources, draft.sources, current.sources),
+    items: strings(base.items, draft.items, current.items),
+    ...(removed.length || current.removed ? { removed } : {}),
+    properties: byId(base.properties, draft.properties, current.properties),
+    values,
+    views: byId(base.views, draft.views, current.views),
+  };
+}
