@@ -23,6 +23,14 @@ const day = 86400_000;
 samples.forEach((b: any, i: number) => {
   const id = `${b.plugin}-acct:${b.externalId}`;
   put(id, { $alive: true, plugin: b.plugin, accountId: `${b.plugin}-acct`, externalId: b.externalId, url: b.url, text: b.text ?? "", title: b.title ?? null, author: b.author ?? null, createdAt: b.createdAt ?? null, savedAt: new Date(Date.now() - i * 3600_000).toISOString(), meta: b.meta ?? {}, attachments: b.attachments ?? [], ["tag:" + ["design", "research", "watch later", "to read", "ideas"][i % 5]]: true });
+  // A transcript, so a video post shows one and search can land on a moment in it.
+  if (b.plugin === "youtube") put(id, { transcript: [
+    { start: 0, text: "Today we're looking at a fast erosion filter for terrain." },
+    { start: 14, text: "Real erosion simulates water flowing downhill for thousands of steps." },
+    { start: 95, text: "This filter gets a similar look in a single pass over the heightmap." },
+    { start: 754, text: "The trick is to carve gullies along the slope with a noise pattern." },
+    { start: 1210, text: "Thanks for watching, the shader is linked below." },
+  ] });
 });
 const sites = [
   ["Designing calm software: notes on slowness, attention and interfaces that wait for you", "craigmod.com", "Craig Mod"],
@@ -52,6 +60,14 @@ await page({ parentId: folder.id, title: "A page with a really long title that g
 await page({ title: "Reading list", icon: "📚", markdown: "1. Local-first software\n2. CRDTs: the hard parts\n3. How NAT traversal works\n" });
 await page({ title: "", markdown: "An untitled page with only a body." });
 await page({ title: "Trip to Kyoto 🇯🇵", icon: "✈️", markdown: "| Day | Plan |\n| --- | --- |\n| 1 | Fushimi Inari |\n| 2 | Arashiyama |\n" });
+// A database of a few posts with a status and a rating, and a page that shows it inside its text.
+const values = Object.fromEntries(["item-1", "item-2", "item-3", "item-4"].map((item, i) => [`bookmark:web-acct:${item}`, { status: ["To read", "Reading", "Done", "Done"][i], rating: i + 2 }]));
+const tracker = await page({ kind: "database", title: "Reading tracker", icon: "🗂️", database: {
+  sources: [], items: ["web-acct:item-1", "web-acct:item-2", "web-acct:item-3", "web-acct:item-4"], values,
+  properties: [{ id: "status", name: "Status", type: "select", options: [{ value: "To read" }, { value: "Reading" }, { value: "Done" }] }, { id: "rating", name: "Rating", type: "number" }],
+  views: [{ id: "table", name: "Table", layout: "table" }, { id: "board", name: "Board", layout: "board", group: "status" }],
+} });
+await page({ title: "Weekly review", icon: "🗓️", markdown: `What I read this week.\n\n![[page:${tracker.id}]]\n\nNext week: finish the CRDT paper.\n` });
 const sub = await page({ kind: "folder", parentId: folder.id, title: "Archive" });
 await page({ parentId: sub.id, title: "Old notes", markdown: "Nothing much." });
 console.log(`Seeded ${S} as ${email}.\nBOOKMARKIO_TOKEN=${auth.token}`);
