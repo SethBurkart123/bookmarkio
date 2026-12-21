@@ -32,6 +32,16 @@ export function PersonAvatar({ name, color, size = "md", className }: { name: st
   );
 }
 
+/** A row label with a quieter second line, as every two-line row on these screens shows it. */
+function TwoLine({ title, detail, mono }: { title: ReactNode; detail?: ReactNode; mono?: boolean }) {
+  return (
+    <span className="grid leading-5">
+      <span className={cn("truncate", mono && "font-mono text-[13px]")}>{title}</span>
+      {detail && <span className="truncate text-muted-foreground text-xs">{detail}</span>}
+    </span>
+  );
+}
+
 // ---- signed out: join a server, or host one here ----
 
 /** Signed out: the two ways to start syncing, each a short form. */
@@ -59,11 +69,11 @@ function Choice({ icon, title, detail, checked, onSelect }: { icon: ReactNode; t
       aria-checked={checked}
       onClick={onSelect}
       className={cn(
-        "flex items-start gap-3 rounded-xl border bg-card p-4 text-start shadow-xs/5 outline-none transition-[border-color,box-shadow] hover:border-ring/40 focus-visible:ring-2 focus-visible:ring-ring",
-        checked && "border-brand ring-1 ring-brand",
+        "flex items-start gap-3 rounded-xl border bg-card p-4 text-start shadow-xs/5 outline-none transition-[border-color,background-color] hover:border-ring/40 focus-visible:ring-2 focus-visible:ring-ring",
+        checked && "border-brand bg-brand/[0.04] hover:border-brand",
       )}
     >
-      <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg border bg-background [&_svg]:size-4.5", checked ? "text-brand" : "text-muted-foreground")}>{icon}</span>
+      <span className={cn("mt-px shrink-0 [&_svg]:size-4.5", checked ? "text-brand" : "text-muted-foreground")}>{icon}</span>
       <span className="grid gap-0.5">
         <span className="font-medium text-sm">{title}</span>
         <span className="text-muted-foreground text-sm">{detail}</span>
@@ -137,7 +147,7 @@ function Join({ onDone }: { onDone(): void }) {
     const email = e.currentTarget.form!.elements.namedItem("email") as HTMLInputElement;
     if (!email.reportValidity()) return;
     setBusy("reset");
-    api("POST /api/device-sync/password-reset", { body: { remote: address.trim(), email: email.value.trim() } })
+    api("POST /api/device-sync/password-reset", { body: { remote: found?.remote ?? address.trim(), email: email.value.trim() } })
       .then(() => toastManager.add({ type: "success", title: "Check your email", description: "If that account exists, a reset link is on its way." }), fail)
       .finally(() => setBusy(undefined));
   };
@@ -207,24 +217,21 @@ function Host({ onDone }: { onDone(): void }) {
   const reach = hosting?.addresses.filter((a) => a.kind !== "local") ?? [];
   return (
     <form className="grid gap-4 rounded-xl border bg-card p-5 shadow-xs/5" onSubmit={submit}>
-      <div className="grid gap-1">
-        <p className="font-medium text-sm">This computer becomes your sync server</p>
-        <p className="text-muted-foreground text-sm">
-          Your phone and other computers connect to it on the same Wi-Fi or over Tailscale, while Bookmarkio is open here. You can move to a separate server later.
-        </p>
-      </div>
+      <p className="text-muted-foreground text-sm">
+        Other devices connect on the same Wi-Fi or over Tailscale while Bookmarkio is open here. You can move to a separate server later.
+      </p>
       {reach.length > 0 && (
-        <ul className="grid gap-1 rounded-lg bg-muted/60 px-3 py-2 text-sm">
+        <ul className="grid gap-1.5 rounded-lg bg-muted/60 px-3 py-2.5">
           {reach.slice(0, 3).map((a) => (
-            <li key={a.url} className="flex items-center gap-2">
-              {a.kind.startsWith("tailscale") ? <ShieldIcon className="size-3.5 text-muted-foreground" /> : <WifiIcon className="size-3.5 text-muted-foreground" />}
-              <span className="font-mono text-xs">{a.url}</span>
-              <span className="text-muted-foreground text-xs">{a.label}</span>
+            <li key={a.url} className="flex items-center gap-2 text-xs [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
+              {a.kind.startsWith("tailscale") ? <ShieldIcon /> : <WifiIcon />}
+              <span className="font-mono">{a.url}</span>
+              <span className="ms-auto text-muted-foreground">{a.label}</span>
             </li>
           ))}
         </ul>
       )}
-      <p className="text-muted-foreground text-xs">Create your account on it. You'll be its admin, and your other devices sign in with it.</p>
+      <p className="text-muted-foreground text-sm">Create your account on it. You'll be its admin, and your other devices sign in with it.</p>
       <div className="grid gap-3">
         <Field label="Your name" hint="Shown to others beside your cursor"><Input name="name" required maxLength={60} autoComplete="name" placeholder="Ada Lovelace" /></Field>
         <Field label="Email"><Input name="email" type="email" required autoComplete="username" placeholder="you@example.com" /></Field>
@@ -289,12 +296,12 @@ export function HostedHere({ onStopped }: { onStopped(): void }) {
     <Section title="This computer's server">
       {hosting.error && <SettingRow icon={<RouterIcon />} label={<span className="text-destructive-foreground">{hosting.error}</span>} />}
       {reach.map((a) => (
-        <SettingRow key={a.url} icon={a.kind.startsWith("tailscale") ? <ShieldIcon /> : <WifiIcon />} label={<span className="grid"><span className="font-mono text-[13px]">{a.url}</span><span className="text-muted-foreground text-xs">{a.label}</span></span>} className="min-h-14">
+        <SettingRow key={a.url} icon={a.kind.startsWith("tailscale") ? <ShieldIcon /> : <WifiIcon />} label={<TwoLine mono title={a.url} detail={a.label} />} className="min-h-14">
           <CopyButton size="compact" variant="ghost" text={() => a.url}>Copy</CopyButton>
         </SettingRow>
       ))}
       {!reach.length && <SettingRow icon={<WifiIcon />} label={<span className="text-muted-foreground">Connect to Wi-Fi or Tailscale to reach this server from other devices.</span>} />}
-      <p className="px-4 py-3 text-muted-foreground text-sm">On your phone or another computer, sign in to one of these addresses with your email and password. Keep Bookmarkio open here for them to sync.</p>
+      <p className="px-4 py-3 text-muted-foreground text-xs leading-5">Sign in at one of these addresses on your phone or another computer. Keep Bookmarkio open here while they sync.</p>
       <SettingRow icon={<RouterIcon />} label={<>Hosting <span className="text-muted-foreground">on port {hosting.port}</span></>}>
         <Confirm text="Stop hosting" label="Stop hosting" question="Stop hosting sync on this computer?" description="Other devices stop syncing with it. Their libraries, and this one, stay as they are." onConfirm={() => api("PUT /api/hosting", { body: { enabled: false } }).then(onStopped, fail)} />
       </SettingRow>
@@ -307,13 +314,13 @@ const deviceIcon = (name: string) => (/iphone|android|phone|pixel|ipad/i.test(na
 /** Every device signed in to this account, newest first; any but this one can be signed out. */
 export function SignedInDevices() {
   const [list, setList] = useState<SyncDevice[]>();
-  const load = () => api("GET /api/device-sync/devices").then(setList, () => setList([]));
+  const load = () => api("GET /api/device-sync/devices").then((all) => setList([...all].sort((a, b) => Number(b.current) - Number(a.current))), () => setList([]));
   useEffect(() => void load(), []);
   if (!list?.length) return null;
   return (
     <Section title="Signed-in devices">
       {list.map((d) => (
-        <SettingRow key={d.id} icon={deviceIcon(d.name)} label={<>{d.name} <span className="text-muted-foreground">{d.current ? "This device" : d.lastSeen ? `active ${ago(new Date(d.lastSeen).toISOString())}` : ""}</span></>}>
+        <SettingRow key={d.id} icon={deviceIcon(d.name)} label={<TwoLine title={d.name} detail={d.current ? "This device" : d.lastSeen ? `Active ${ago(new Date(d.lastSeen).toISOString())}` : "Signed in"} />} className="min-h-14">
           {!d.current && <Confirm text="Sign out" label={`Sign out ${d.name}`} question={`Sign out ${d.name}?`} description="It stops syncing until someone signs in on it again. Its library stays on it." onConfirm={() => api("DELETE /api/device-sync/devices/:id", { id: d.id }).then(load, fail)} />}
         </SettingRow>
       ))}
@@ -344,17 +351,27 @@ export function People({ sync, me }: { sync: DeviceSyncState; me: SyncPerson }) 
       .finally(() => setInviting(false));
   };
   const server = sync.server?.name ?? "this server";
+  // Hosted on this computer, the app reaches its server on loopback: an invite gives the address others can reach.
+  const [reachable, setReachable] = useState<string>();
+  const loopback = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(sync.remote ?? "");
+  useEffect(() => {
+    if (loopback) void api("GET /api/hosting").then((h) => setReachable(h.addresses.find((a) => a.kind !== "local")?.url), () => {});
+  }, [loopback]);
   return (
     <Section title={`People on ${server}`} action={<Button size="compact" variant="ghost" leadingIcon={PlusIcon} loading={inviting} onClick={invite}>Invite someone</Button>}>
-      {fresh?.code && <InviteCode invite={fresh} remote={sync.remote ?? ""} onClose={() => setFresh(undefined)} />}
+      {fresh?.code && <InviteCode invite={fresh} remote={(loopback ? reachable : sync.remote) ?? sync.remote ?? ""} onClose={() => setFresh(undefined)} />}
       {people.map((p) => (
-        <SettingRow key={p.id} icon={<PersonAvatar name={p.name} color={p.color} size="sm" />} label={<span className="grid"><span>{p.name}{p.id === me.id && <span className="text-muted-foreground"> (you)</span>}</span><span className="text-muted-foreground text-xs">{p.email}{p.lastSeen ? ` · active ${ago(new Date(p.lastSeen).toISOString())}` : ""}</span></span>} className="min-h-14">
+        <SettingRow key={p.id} icon={<PersonAvatar name={p.name} color={p.color} size="sm" />} label={<TwoLine title={<>{p.name}{p.id === me.id && <span className="text-muted-foreground"> (you)</span>}</>} detail={<>{p.email}{p.lastSeen ? ` · active ${ago(new Date(p.lastSeen).toISOString())}` : ""}</>} />} className="min-h-14">
           {p.id === me.id ? (
-            <span className="text-muted-foreground text-sm">{p.role === "admin" ? "Admin" : "Member"}</span>
+            // Lined up with the role menus and remove buttons on the other rows.
+            <>
+              <span className="w-32 ps-3 text-muted-foreground text-sm">{p.role === "admin" ? "Admin" : "Member"}</span>
+              <span aria-hidden className="size-8 sm:size-7" />
+            </>
           ) : (
             <>
               <Select size="compact" value={p.role} onValueChange={(role) => role && role !== p.role && void api("PATCH /api/device-sync/people/:id", { id: p.id, body: { role: role as "admin" | "member" } }).then(load, fail)}>
-                <SelectTrigger aria-label={`${p.name}'s role`} className="w-28" />
+                <SelectTrigger aria-label={`${p.name}'s role`} className="w-32" />
                 <SelectContent>
                   <SelectItem value="member" index={0}>Member</SelectItem>
                   <SelectItem value="admin" index={1}>Admin</SelectItem>
@@ -366,7 +383,7 @@ export function People({ sync, me }: { sync: DeviceSyncState; me: SyncPerson }) 
         </SettingRow>
       ))}
       {invites.filter((i) => i.id !== fresh?.id).map((i) => (
-        <SettingRow key={i.id} icon={<TicketIcon />} label={<>Invite ending in {i.hint} <span className="text-muted-foreground">{i.maxUses > 1 ? `${i.uses} of ${i.maxUses} used, ` : "Unused, "}expires {new Date(i.expires).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span></>}>
+        <SettingRow key={i.id} icon={<TicketIcon />} label={<TwoLine title={<>Invite <span className="text-muted-foreground">ending in <span className="font-mono text-[13px]">{i.hint}</span></span></>} detail={`${i.maxUses > 1 ? `${i.uses} of ${i.maxUses} used` : "Not used yet"} · expires ${new Date(i.expires).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`} />} className="min-h-14">
           <Confirm label="Revoke invite" question="Revoke this invite?" description="Its code stops working." onConfirm={() => api("DELETE /api/device-sync/invites/:id", { id: i.id }).then(load, fail)} />
         </SettingRow>
       ))}
@@ -390,18 +407,18 @@ export function People({ sync, me }: { sync: DeviceSyncState; me: SyncPerson }) 
 function InviteCode({ invite, remote, onClose }: { invite: SyncInvite; remote: string; onClose(): void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), []);
-  const message = `Join me on Bookmarkio. Server: ${remote}  Invite code: ${invite.code}`;
+  const message = `Join me on Bookmarkio.\nServer: ${remote}\nInvite code: ${invite.code}`;
   return (
-    <div ref={ref} className="grid gap-3 bg-brand/5 px-4 py-4">
-      <div className="flex flex-wrap items-center gap-4">
-        <span className="font-mono font-semibold text-2xl tracking-[0.2em]" aria-label={`Invite code ${invite.code}`}>{invite.code}</span>
-        <span className="text-muted-foreground text-sm">Works once, for 7 days. It's shown only now.</span>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <CopyButton size="compact" variant="tertiary" text={() => invite.code!}>Copy code</CopyButton>
-        <CopyButton size="compact" variant="ghost" text={() => message}>Copy invite message</CopyButton>
-        <Button size="compact" variant="ghost" className="ms-auto" onClick={onClose}>Done</Button>
-      </div>
+    <div ref={ref} className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-brand/[0.04] px-4 py-3">
+      <span className="grid gap-0.5">
+        <span className="font-mono font-semibold text-xl tracking-[0.12em]" aria-label={`Invite code ${invite.code}`}>{invite.code}</span>
+        <span className="text-muted-foreground text-xs">Works once, for 7 days. It's shown only now.</span>
+      </span>
+      <span className="ms-auto flex items-center gap-2">
+        <CopyButton size="compact" variant="tertiary" text={() => message}>Copy invite</CopyButton>
+        <CopyButton size="compact" variant="ghost" text={() => invite.code!}>Copy code</CopyButton>
+        <Button size="compact" variant="ghost" onClick={onClose}>Done</Button>
+      </span>
     </div>
   );
 }

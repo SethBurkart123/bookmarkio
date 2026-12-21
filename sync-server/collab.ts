@@ -49,6 +49,7 @@ export function collabService(
       return entry;
     }
     let doc = store.load(key);
+    let untexted = false;
     if (!doc) {
       doc = new Y.Doc({ gc: true });
       const legacy = deps.legacyText(owner, page);
@@ -56,6 +57,7 @@ export function collabService(
       Y.applyUpdate(doc, first ?? seedUpdate(page, legacy ?? ""));
       store.save(key, doc);
       setBase(key, legacy ?? safeMarkdown(doc) ?? "");
+      untexted = legacy === undefined;
     }
     const created: Open = {
       owner,
@@ -69,7 +71,7 @@ export function collabService(
       }),
     };
     rooms.set(key, created);
-    if (first) reconcile(created);
+    if (first || untexted) reconcile(created); // the change log gets this page's text now, not at its first edit
     return created;
   }
 
@@ -254,6 +256,11 @@ export function collabService(
     /** What Bun's upgrade needs to put this person, signed in with this session (or let in by this link), in this page's room. */
     socketData(owner: number, page: string, user: number, session: string, presence: PresenceUser, readOnly: boolean, link?: string): SocketData {
       return { key: keyOf(owner, page), owner, page, user, session, link, peer: { send() {}, readOnly, user: presence } };
+    },
+
+    /** This person changed their name or colour: their open pages show the new one from their next presence update. */
+    renamed(user: number, presence: PresenceUser) {
+      for (const socket of sockets((d) => d.user === user)) if (socket.data.peer) socket.data.peer.user = presence;
     },
 
     /** Closes user's connections to owner's page, after their access changed: they reconnect with what they have now. */

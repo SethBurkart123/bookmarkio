@@ -29,7 +29,12 @@ function placeholder(file: File, src: string | undefined) {
 
 /** Uploads each file into a block of its own: in place of the line at $at when it is empty, else below it. */
 function uploadFiles(view: EditorView, files: File[], $at: ResolvedPos) {
-  const at = !$at.depth ? $at.pos : $at.parent.content.size ? $at.after() : $at.before();
+  // Between two cells or two rows (a drop on a cell's edge, a selection of whole cells), the cell there takes the files.
+  const role = () => $at.parent.type.spec.tableRole as string | undefined;
+  // One way only, so an empty row (one a rowspan covers) cannot turn the walk back on itself.
+  const step = $at.nodeBefore ? -1 : 1;
+  for (let n = 0; (role() === "row" || role() === "table") && n <= view.state.doc.content.size; n++) $at = view.state.doc.resolve($at.pos + step);
+  const at = !$at.depth || role()?.endsWith("cell") ? $at.pos : $at.parent.content.size ? $at.after() : $at.before();
   const widgets = files.map((file, i) => {
     const src = file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
     const { box, bar } = placeholder(file, src);

@@ -46,11 +46,12 @@ export function SwapIcon({ from: From, to: To, copied }: { from: LucideIcon; to:
 }
 
 /** A settings pane: a header (icon tile, title, an optional line under it, actions) that scrolls with the settings. */
-export function Pane({ icon, title, meta, actions, children }: { icon: ReactNode; title: string; meta?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+/** A settings page: its header (an icon in a tile, or `avatar` standing on its own) and its sections. */
+export function Pane({ icon, avatar, title, meta, actions, children }: { icon?: ReactNode; avatar?: ReactNode; title: string; meta?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
     <ScrollArea className="min-h-0 flex-1" viewportClassName="overscroll-contain">
       <header className="flex shrink-0 flex-wrap items-center gap-3 px-6 pt-6 pb-4 max-sm:px-4 max-sm:pt-1 sm:pe-16">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl border bg-card shadow-xs/5 *:size-5! [&>svg]:text-muted-foreground">{icon}</span>
+        {avatar ?? <span className="grid size-10 shrink-0 place-items-center rounded-xl border bg-card shadow-xs/5 *:size-5! [&>svg]:text-muted-foreground">{icon}</span>}
         <div className="grid min-w-40 flex-1 grid-cols-1 justify-items-start gap-0.5 *:max-w-full">
           <h2 className="truncate font-semibold text-lg leading-6">{title}</h2>
           {meta}

@@ -175,20 +175,21 @@ export class DeviceSync {
 
   async connect(remote: string, email: string, password: string, register: boolean, extra: { name?: string; invite?: string } = {}) {
     if (this.loginPending) throw new Error("A sign-in is already in progress");
-    const info = await probe(remote);
-    remote = info.remote;
-    if (this.session && (this.session.remote !== remote || this.session.email !== email.trim().toLowerCase())) throw new Error("Disconnect before changing sync accounts");
-    this.loginPending = true;
+    this.loginPending = true; // before the probe: two sign-ins at once must not both get through
     const signal = this.controller.signal;
     try {
+      const info = await probe(remote);
+      remote = info.remote;
+      if (this.session && (this.session.remote !== remote || this.session.email !== email.trim().toLowerCase())) throw new Error("Disconnect before changing sync accounts");
       const res = await request(remote, register ? "/v1/register" : "/v1/login", post({ email, password, device: deviceName(), ...extra }), undefined, signal);
       const auth = z.object({ token: z.string().min(1), email: z.email(), user: person.optional() }).parse(await res.json());
       signal.throwIfAborted();
       const binding = JSON.stringify([remote,auth.email]);
       if (store.setting<string | null>("deviceSync.binding", null) !== binding) {
         db.transaction(() => {
-          this.local().reset();
+          // Before the replica forgets what it last exchanged: that text is what a server's copy is merged against.
           collab.rebind(); // documents here are news to this server or account
+          this.local().reset();
           store.setSetting("deviceSync.binding", binding);
           store.setSetting("deviceSync.lastSync", null);
         })();

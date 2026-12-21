@@ -471,11 +471,91 @@ export type RenderedBookmark = Bookmark & { view: SerializedView; loadingFullPos
 export type BulkEdit = { ids: string[]; archived?: boolean; addTags?: string[]; removeTags?: string[]; delete?: boolean };
 export type BookmarkSort = "posted" | "saved" | "title" | "author";
 
+/** One pick of the library's filters, as the sidebar and the filter chips make them: a platform or one of its collections, a
+ * tag, an author (exact, or part of a name), days posted or saved ("<from>..<to>"), a kind of media, inbox or archive. */
+export type LibraryFilter = {
+  plugin?: string; collection?: string; tag?: string; author?: string; not?: boolean; authorHas?: string; posted?: string; saved?: string; media?: Attachment["type"];
+  status?: "inbox" | "archive";
+};
+
+// ---- databases ----
+
+/** A database's own columns. Built-in ones (title, platform, tags, saved, …) come from the rows themselves and need no entry. */
+export type DbPropertyType = "text" | "number" | "select" | "multi" | "date" | "checkbox" | "url";
+export interface DbProperty {
+  id: string; // never reused, so a removed column's values can't turn up under a new one
+  name: string;
+  type: DbPropertyType;
+  options?: { value: string; color?: TagColor }[]; // select and multi
+}
+/**
+ * Where a database's bookmarks come from, besides the ones added by hand:
+ * library: what the library shows for these filters and search, newest saved first, at most `limit` (500 by default);
+ * database: another database's rows, as one of its views filters them (its first view without `view`).
+ */
+export type DbSource =
+  | { id: string; kind: "library"; filters: LibraryFilter[]; q?: string; limit?: number }
+  | { id: string; kind: "database"; database: string; view?: string };
+/** A view's filter on one property, as the data table's filter chips set it. */
+export type DbFilterValue =
+  | { kind: "text"; query: string; op?: "is" | "is not" | "contains" | "does not contain" | "starts with" | "ends with" | "is empty" | "is not empty" }
+  | { kind: "options"; values: string[]; op?: "is" | "is not" }
+  | { kind: "number"; min?: number; max?: number }
+  | { kind: "date"; op?: "between" | "from" | "to"; from?: string; to?: string };
+/** Rows matching it take its colour: the first rule that matches wins. */
+export interface DbColorRule {
+  id: string;
+  property: string;
+  value: DbFilterValue;
+  color: TagColor;
+}
+export type DbLayout = "table" | "board" | "gallery" | "list" | "chart" | "timeline";
+export interface DbView {
+  id: string;
+  name: string;
+  layout: DbLayout;
+  filters?: { id: string; value: DbFilterValue }[]; // every one must match
+  sort?: { id: string; desc: boolean }[]; // the first decides, the next breaks its ties
+  group?: string; // a property id; a board always groups (by its first select-like property when unset)
+  hiddenGroups?: string[]; // group values left out (board columns, table and gallery sections)
+  collapsed?: string[]; // sections shown folded
+  hidden?: string[]; // property ids not shown
+  order?: string[]; // property ids in the order shown; ones left out follow in their own order
+  widths?: Record<string, number>; // table column widths, px
+  lines?: Record<string, 1 | 2 | "wrap">; // table text fitting
+  colors?: DbColorRule[];
+  /** Gallery and board cards: the post's own card or the page's start, or none; and the gallery's tile size. */
+  preview?: "content" | "none";
+  size?: "small" | "medium" | "large";
+  /** A chart counts rows per value of x (or adds up, averages, … a number property). */
+  chart?: { type: "bar" | "hbar" | "line" | "area" | "pie" | "donut"; x: string; y?: { property: string; agg: "sum" | "avg" | "min" | "max" } };
+  /** A timeline draws each row as a bar from its start date to its end date (a day when it has none), at a day, week, month or year scale. */
+  timeline?: { start: string; end?: string; zoom?: "week" | "month" | "quarter" | "year"; table?: boolean };
+}
+/** A page of kind "database": its rows are bookmarks (from sources and added by hand) and its own child pages. */
+export interface Database {
+  sources: DbSource[];
+  items: string[]; // bookmark ids added by hand, in the order added
+  removed?: string[]; // bookmark ids a source brings that the user took out
+  properties: DbProperty[];
+  /** Values of the database's own properties, by row ("bookmark:<id>" or "page:<id>") then property id. */
+  values: Record<string, Record<string, unknown>>;
+  views: DbView[]; // at least one
+}
+export const rowKey = (kind: "bookmark" | "page", id: string) => `${kind}:${id}`;
+
 /** A note page. Pages nest to any depth through parentId. */
 export interface Page {
   id: string;
   parentId?: string; // absent: top level
-  kind?: "folder"; // set at creation, never changes; a folder holds children and no document (markdown ""). Absent: a page
+  /** Set at creation, never changes. A folder holds children and no document (markdown ""). A database holds `database`, and
+   * its child pages are its page rows. Absent: a page. */
+  kind?: "folder" | "database";
+  database?: Database; // a database's, and only its
+  /** Counts saves of `database`; a save that names an older one is refused (409), so two editors never overwrite each other's changes unseen. */
+  databaseRevision?: number;
+  /** For a connection that may not see all of a database: names what was left out of this read; its edit sends it back. */
+  databaseMask?: string;
   title: string; // "" is shown as "Untitled"
   icon?: string; // an emoji
   markdown: string; // the document; search matches it
@@ -486,7 +566,7 @@ export interface Page {
   private?: true; // hidden, with every page under it, from AI connections other than admin
 }
 /** excerpt: the first ~200 characters of the page's plain text (markdown syntax stripped, inline references read as their titles, block ones dropped, whitespace collapsed); "" for a folder. */
-export type PageSummary = Omit<Page, "markdown"> & { excerpt: string };
+export type PageSummary = Omit<Page, "markdown" | "database" | "databaseRevision" | "databaseMask"> & { excerpt: string };
 export interface PageGraph {
   nodes: ({ kind: "page"; id: string; title: string; icon?: string } | { kind: "bookmark"; id: string; title: string; plugin: string })[];
   /** from is always a page id; to is a page id or a bookmark id as kind says. */
@@ -603,7 +683,7 @@ export type SharedPage = { ownerId: number; ownerEmail: string; role: ShareRole;
 
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp (Bearer key of a Connection). */
 /** Where the app runs: this computer's library, or the hosted web app of a sync server and who is signed in to it. */
-export type Runtime = { hosted: false } | { hosted: true; authenticated: boolean; email: string | null; registrationOpen: boolean; passwordResetEnabled: boolean };
+export type Runtime = { hosted: false } | { hosted: true; authenticated: boolean; email: string | null; registrationOpen: boolean; inviteRequired?: boolean; passwordResetEnabled: boolean };
 
 // ---- browser capture ----
 
@@ -765,10 +845,10 @@ export interface Api {
   "GET /api/pages/graph": { query: { bookmarks?: boolean }; out: PageGraph };
   "GET /api/pages/:id": { out: Page };
   /** Added last among its siblings. */
-  "POST /api/pages": { in: { parentId?: string; kind?: "folder"; title?: string; icon?: string; markdown?: string }; out: Page };
+  "POST /api/pages": { in: { parentId?: string; kind?: "folder" | "database"; title?: string; icon?: string; markdown?: string; database?: Database }; out: Page };
   /** Each key optional. icon null clears it; parentId null moves it to the top level; 400 when the new parent is the page itself or under it, or markdown on a folder. */
   /** revision: refused (409) unless the page is still at it. */
-  "PATCH /api/pages/:id": { in: { title?: string; icon?: string | null; markdown?: string; parentId?: string | null; position?: number; private?: boolean; revision?: number }; out: Page };
+  "PATCH /api/pages/:id": { in: { title?: string; icon?: string | null; markdown?: string; database?: Database; databaseRevision?: number; databaseMask?: string; parentId?: string | null; position?: number; private?: boolean; revision?: number }; out: Page };
   /** Removes the page and every page under it; ids lists all of them. */
   "DELETE /api/pages/:id": { out: { ids: string[] } };
   "GET /api/connections": { out: Connection[] };

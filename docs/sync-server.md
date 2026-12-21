@@ -21,6 +21,7 @@ SYNC_DATABASE=/var/lib/bookmarkio/sync.sqlite HOST=0.0.0.0 PORT=4786 bun sync-se
 | `SYNC_BLOBS` | | Blob folder, if elsewhere |
 | `HOST`, `PORT` | `127.0.0.1`, `4786` | Use `0.0.0.0` (or the Tailscale IP) to reach it from other devices |
 | `SYNC_REGISTRATION` | | `open`, `invite` or `closed`. When set, admins can't change it |
+| `SYNC_ADMIN_EMAIL` | | Makes that account an admin. Needed once when a server from before roles has several accounts |
 | `SYNC_NAME` | `Bookmarkio` | Server name shown to apps until an admin renames it |
 | `SYNC_PUBLIC_ORIGIN` | | Public origin when TLS ends at a proxy |
 | `SYNC_MAIL_WEBHOOK` | | Enables password reset mail |
@@ -33,7 +34,9 @@ internet, put the server behind a TLS proxy (Caddy, or `tailscale serve`/`funnel
 
 ## People and accounts
 
-- The **first account** made on a server is its **admin**. After that, registration follows the server's setting:
+- The **first account** made on a server is its **admin**. A server upgraded from before roles makes its account the
+  admin if it has exactly one; with several, it picks nobody, and the operator names one with `SYNC_ADMIN_EMAIL`.
+  After that, registration follows the server's setting:
   `open` (anyone who can reach the server), `invite` (needs a code an admin made; the default inside the desktop app),
   or `closed`.
 - Each person has a display **name** and a **colour** (presence carets and avatars). Defaults: a name from the email,

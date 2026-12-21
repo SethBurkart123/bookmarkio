@@ -38,12 +38,17 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
   const syncing = sync.status === "syncing";
   return (
     <Pane
-      icon={user ? <PersonAvatar name={user.name} color={user.color} size="lg" className="size-full! rounded-xl text-sm" /> : <MonitorSmartphoneIcon />}
+      icon={<MonitorSmartphoneIcon />}
+      avatar={user && <PersonAvatar name={user.name} color={user.color} size="lg" />}
       title="Devices"
       meta={
-        <span className="grid w-full text-muted-foreground text-sm *:truncate">
-          <span>{sync.email} on {sync.server?.name ?? (sync.remote && new URL(sync.remote).host)}{user?.role === "admin" ? ", admin" : ""}{sync.server && !sync.server.live ? " (no live editing on this server)" : ""}</span>
-          {sync.status !== "error" && <span>{sync.lastSync ? `Synced ${ago(new Date(sync.lastSync).toISOString())}` : "Not synced yet"}</span>}
+        <span className="grid w-full text-muted-foreground text-sm leading-5 *:truncate">
+          <span>{sync.email}</span>
+          <span>
+            {sync.server?.name ?? (sync.remote && new URL(sync.remote).host)}
+            {sync.status !== "error" && ` · ${sync.lastSync ? `synced ${ago(new Date(sync.lastSync).toISOString())}` : "not synced yet"}`}
+            {sync.server && !sync.server.live && " · no live editing"}
+          </span>
         </span>
       }
       actions={

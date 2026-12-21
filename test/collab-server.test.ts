@@ -46,7 +46,7 @@ async function makePage(token: string, id: string, title = "Plan") {
   expect((await post("/v1/exchange", { cursor: 0, changes }, token)).status).toBe(200);
 }
 /** A y-websocket client, as the editor and the iOS app connect. */
-function client(token: string, room: string, name = "client") {
+function client(token: string, room: string, name = "client", params: Record<string, string> = {}) {
   const doc = new Y.Doc();
   const headers = { authorization: "Bearer " + token };
   class Socket extends WebSocket {
@@ -54,7 +54,7 @@ function client(token: string, room: string, name = "client") {
       super(url, { headers } as unknown as string[]);
     }
   }
-  const provider = new WebsocketProvider(sync.url.replace("http", "ws") + "/v1/collab", room, doc, { WebSocketPolyfill: Socket as typeof WebSocket, disableBc: true });
+  const provider = new WebsocketProvider(sync.url.replace("http", "ws") + "/v1/collab", room, doc, { WebSocketPolyfill: Socket as typeof WebSocket, disableBc: true, params });
   provider.awareness.setLocalStateField("user", { id: "spoof", name: "Not " + name, color: "#000000" });
   providers.push(provider);
   return { doc, provider, text: () => docMarkdown(doc) };
@@ -103,6 +103,14 @@ describe("accounts", () => {
     // used up
     expect((await post("/v1/register", { email: "x@example.com", password: "correct horse battery", invite: invite.body.code })).status).toBe(403);
     expect((await post("/v1/admin/invites", {}, grace.token)).status).toBe(403);
+
+    // The web app's sign-up takes an invite too.
+    const web = (body: unknown) => fetch(sync.url + "/web/register", { method: "POST", headers: { "content-type": "application/json", origin: sync.url }, body: JSON.stringify(body) });
+    expect((await web({ email: "web@example.com", password: "correct horse battery" })).status).toBe(403);
+    const second = await post("/v1/admin/invites", { maxUses: 1 }, ada.token);
+    const joined = await web({ email: "web@example.com", password: "correct horse battery", invite: second.body.code });
+    expect(joined.status).toBe(200);
+    expect(joined.headers.get("set-cookie")).toBeTruthy();
   });
 
   test("profiles, devices and the people list", async () => {
@@ -110,7 +118,7 @@ describe("accounts", () => {
     const devices = await get("/v1/devices", grace.token);
     expect(devices.body).toEqual([expect.objectContaining({ name: "Grace's iPhone", current: true })]);
     const people = await get("/v1/admin/users", ada.token);
-    expect(people.body.map((u: { name: string }) => u.name).sort()).toEqual(["Ada Lovelace", "Grace Hopper"]);
+    expect(people.body.map((u: { name: string }) => u.name).sort()).toEqual(["Ada Lovelace", "Grace Hopper", "Web"]); // the web sign-up has no name yet: it shows the start of its email
   });
 
   test("an admin can close registration", async () => {
@@ -150,6 +158,11 @@ describe("live documents", () => {
     await until(() => [...a.provider.awareness.getStates().values()].some((s) => s.cursor));
     const theirs = [...a.provider.awareness.getStates().entries()].find(([id]) => id === b.doc.clientID)![1];
     expect(theirs.user).toEqual({ id: ada.user.id, name: "Ada Lovelace", color: ada.user.color });
+    // A new name shows on open pages from the next presence update, without reconnecting.
+    await post("/v1/me", { name: "Ada K." }, ada.token, "PATCH");
+    b.provider.awareness.setLocalStateField("cursor", { anchor: 2, head: 2 });
+    await until(() => a.provider.awareness.getStates().get(b.doc.clientID)?.user?.name === "Ada K.");
+    await post("/v1/me", { name: "Ada Lovelace" }, ada.token, "PATCH");
     b.provider.destroy();
     await until(() => !a.provider.awareness.getStates().has(b.doc.clientID));
   });
@@ -166,6 +179,7 @@ describe("live documents", () => {
     await until(() => !!graceInAda());
     expect(graceInAda()!.user.name).toBe("Grace Hopper");
     expect((await get("/v1/shared", grace.token)).body).toEqual([expect.objectContaining({ page: "page-1", role: "edit", title: "Plan" })]);
+    expect((await get("/api/device-sync/shared", grace.token)).body).toEqual((await get("/v1/shared", grace.token)).body); // the web app's path
 
     // Down to view: her socket reconnects read-only and her edits go nowhere.
     await post("/v1/pages/page-1/members", { email: "grace@example.com", role: "view" }, ada.token);
@@ -281,6 +295,39 @@ describe("background sync and older apps", () => {
       const doc = textDocument(fields, "markdown");
       return doc.getText("body").toString().endsWith("From the new editor");
     });
+  });
+
+  test("a page opened live before it has any text still reaches other devices, with empty text", async () => {
+    await makePage(ada.token, "blank-1", "Untitled");
+    const a = client(ada.token, "blank-1");
+    await synced(a.provider);
+    await until(async () => {
+      const fields: string[] = [];
+      for (let cursor = 0, more = true; more; ) {
+        const { body } = await post("/v1/exchange", { cursor, changes: [] }, ada.token);
+        for (const c of body.changes) if (c.id === "blank-1") fields.push(c.field);
+        ({ cursor, more } = body);
+      }
+      return fields.some((f) => f.startsWith("markdown"));
+    });
+  });
+
+  test("the web app's stream of library changes is open to a signed-in browser", async () => {
+    const controller = new AbortController();
+    const res = await fetch(sync.url + "/api/events", { headers: { authorization: "Bearer " + ada.token }, signal: controller.signal });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    controller.abort();
+  });
+
+  test("a socket that names another account than its sign-in is refused", async () => {
+    const wrong = client(ada.token, "page-1", "tab", { account: "grace@example.com" });
+    await Bun.sleep(500);
+    expect(wrong.provider.synced).toBe(false);
+    wrong.provider.destroy();
+    const right = client(ada.token, "page-1", "tab", { account: "ada@example.com" });
+    await synced(right.provider);
+    right.provider.destroy();
   });
 
   test("HTTP sync sends what each side lacks", async () => {

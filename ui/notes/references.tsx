@@ -25,8 +25,9 @@ import { offerDisplays, switchDisplay } from "./paste.tsx";
 
 // One fetch per bookmark however many references a page has. Only answers are kept: a failure is retried on the next mount.
 const bookmarks = new Map<string, Promise<RenderedBookmark | null | "failed">>();
-export function bookmark(id: string) {
-  if (id.length > 512) return Promise.resolve(null);
+/** max: the longest id read, 512 for a reference in text; a database's hand-added bookmark can be as long as its schema allows. */
+export function bookmark(id: string, max = 512) {
+  if (id.length > max) return Promise.resolve(null);
   let b = bookmarks.get(id);
   if (!b) {
     b = api("GET /api/bookmarks/:id", { id, query: { view: "card" } }).catch((e: Error) => {
@@ -40,7 +41,7 @@ export function bookmark(id: string) {
 // pages.ts re-dispatches the server's bookmark events; a changed or deleted bookmark is fetched again.
 addEventListener("bookmarkest:bookmark", (e) => {
   const { type, id } = (e as CustomEvent<{ type: string; id: string }>).detail;
-  if (type === "account.deleted") bookmarks.clear();
+  if (type === "account.deleted" || type === "resync") bookmarks.clear();
   else bookmarks.delete(id);
 });
 let plugins: Promise<Plugin[]> | undefined;
@@ -54,7 +55,7 @@ function useBookmark(id: string) {
   useEffect(() => {
     const changed = (e: Event) => {
       const { type, id: changedId } = (e as CustomEvent<{ type: string; id: string }>).detail;
-      if (type === "account.deleted" || changedId === id) setVersion((v) => v + 1);
+      if (type === "account.deleted" || type === "resync" || changedId === id) setVersion((v) => v + 1);
     };
     addEventListener("bookmarkest:bookmark", changed);
     return () => removeEventListener("bookmarkest:bookmark", changed);
@@ -449,7 +450,7 @@ async function pageItems(query: string): Promise<MenuItem[]> {
   const open = new URLSearchParams(location.search).get("page");
   const pages = await api("GET /api/pages");
   return pages
-    .filter((p) => !p.kind && p.id !== open && words.every((w) => p.title.toLowerCase().includes(w)))
+    .filter((p) => p.kind !== "folder" && p.id !== open && words.every((w) => p.title.toLowerCase().includes(w)))
     .slice(0, 6)
     .map((p) => ({
       key: `page:${p.id}`,

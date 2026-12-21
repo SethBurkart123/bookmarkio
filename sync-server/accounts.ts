@@ -164,10 +164,11 @@ export function accountStore(db: Database, directory: (owner: number) => string)
       const key = digest(token);
       if (!query.get(key, Date.now())) throw new WriteError(400, "Invalid or expired reset token");
       const hash = await Bun.password.hash(next, "argon2id");
-      db.transaction(() => {
+      return db.transaction(() => {
         const reset = query.get(key, Date.now());
         if (!reset) throw new WriteError(400, "Invalid or expired reset token");
         replacePassword(reset.owner, hash);
+        return reset.owner;
       }).immediate();
     },
     collect(owner: number) {

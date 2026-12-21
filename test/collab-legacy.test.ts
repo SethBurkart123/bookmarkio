@@ -46,3 +46,62 @@ test("text merges keep both sides' separate edits, and put text that continues a
   expect(mergeText("Milk", "Milk\n\nEggs\n\nCoffee", "Milk and bread")).toBe("Milk and bread\n\nEggs\n\nCoffee");
   expect(mergeText("same", "same", "changed")).toBe("changed");
 });
+
+test("a server from before roles with several accounts promotes nobody until the operator names an admin", async () => {
+  const { Database } = await import("bun:sqlite");
+  const { userStore } = await import("../sync-server/users");
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, hash TEXT NOT NULL); CREATE TABLE sessions (digest TEXT PRIMARY KEY, owner INTEGER NOT NULL, expires INTEGER NOT NULL); CREATE TABLE changes (seq INTEGER PRIMARY KEY, owner INTEGER)");
+  db.exec("INSERT INTO users VALUES (7,'mallory@example.com','x'),(9,'owner@example.com','x'); INSERT INTO changes (owner) VALUES (7)");
+  userStore(db, {});
+  expect(db.query("SELECT count(*) n FROM users WHERE role='admin'").get()).toEqual({ n: 0 });
+  process.env.SYNC_ADMIN_EMAIL = "owner@example.com";
+  try {
+    userStore(db, {});
+  } finally {
+    delete process.env.SYNC_ADMIN_EMAIL;
+  }
+  expect(db.query("SELECT email FROM users WHERE role='admin'").all()).toEqual([{ email: "owner@example.com" }]);
+});
+
+test("the servers read and write every block the editor has: tables with blocks in cells, database embeds, raw HTML", async () => {
+  const Y = await import("yjs");
+  const { docMarkdown, setDocMarkdown } = await import("../src/collab/markdown");
+  const page = [
+    "| Day | Plan |",
+    "| --- | --- |",
+    "| Mon | Tram |",
+    "",
+    "<table>\n<tr>\n<td>\n\n- a list\n- in a cell\n\n</td>\n<td>\n\nPlain\n\n</td>\n</tr>\n</table>",
+    "",
+    "![[page:db-1|board]]",
+    "",
+    "<div>kept as written</div>",
+  ].join("\n");
+  const doc = new Y.Doc();
+  setDocMarkdown(doc, page);
+  const out = docMarkdown(doc);
+  expect(out).toContain("| Mon | Tram |");
+  expect(out).toContain("- a list");
+  expect(out).toContain("<table>");
+  expect(out).toContain("![[page:db-1|board]]");
+  expect(out).toContain("<div>kept as written</div>");
+  // And it reads back to the same text.
+  const again = new Y.Doc();
+  setDocMarkdown(again, out);
+  expect(docMarkdown(again)).toBe(out);
+});
+
+test("on a hosted service the first sign-up is not made an admin", async () => {
+  const { Database } = await import("bun:sqlite");
+  const { userStore } = await import("../sync-server/users");
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, hash TEXT NOT NULL); CREATE TABLE sessions (digest TEXT PRIMARY KEY, owner INTEGER NOT NULL, expires INTEGER NOT NULL); CREATE TABLE changes (seq INTEGER PRIMARY KEY, owner INTEGER)");
+  process.env.SYNC_BILLING = "enabled";
+  try {
+    expect(userStore(db, { registration: "open" }).admit(undefined)).toBe("member");
+  } finally {
+    delete process.env.SYNC_BILLING;
+  }
+  expect(userStore(db, { registration: "open" }).admit(undefined)).toBe("admin");
+});

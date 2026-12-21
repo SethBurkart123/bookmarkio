@@ -16,6 +16,7 @@ import { render, samples } from "./renderers.js";
 import { createLibrary } from "./library";
 import { createWriter, relayStamp, WriteError } from "./writes";
 import { webAsset, browserOrigin, sessionCookie } from "./web";
+import { isDatabase } from "./page-model";
 import { editText, textDocument } from "./text";
 import { userStore, userId, type Registration } from "./users";
 import { pageAccessStore, canEdit } from "./access";
@@ -114,8 +115,10 @@ const collab = collabService(db, {
     if (f.$alive !== true) return;
     const doc = textDocument(f, "markdown");
     try {
-      const current = Object.keys(f).some((k) => k.startsWith("markdown:")) ? doc.getText("body").toString() : String(f.markdown ?? "");
-      if (current === markdown) return;
+      const texts = Object.keys(f).some((k) => k.startsWith("markdown:"));
+      const current = texts ? doc.getText("body").toString() : f.markdown === undefined ? undefined : String(f.markdown);
+      // A page with no text field yet gets one even when empty: other devices only show a page that has its text.
+      if (current === markdown && (texts || f.markdown !== undefined)) return;
       const stamp = relayStamp(rows.reduce((max, r) => (r.stamp > max ? r.stamp : max), ""));
       bridging = true;
       db.transaction(() => {
@@ -244,7 +247,7 @@ const fields: Record<string, Set<string>> = {
   ]),
   view: new Set(["name", "query"]),
   collection: new Set(["name"]),
-  page: new Set(["parentId", "kind", "title", "icon", "markdown", "position", "createdAt", "updatedAt", "private"]),
+  page: new Set(["parentId", "kind", "title", "icon", "markdown", "database", "position", "createdAt", "updatedAt", "private"]),
   tag: new Set(["color", "icon"]),
 };
 function validate(c: Change) {
@@ -260,6 +263,8 @@ function validate(c: Change) {
     bad("Invalid change");
   if (c.field === "$alive") {
     if (typeof c.value !== "boolean") bad("Invalid existence flag");
+  } else if (c.entity === "page" && c.field === "database") {
+    if (c.value !== null && !isDatabase(c.value)) bad("Invalid database");
   } else if (
     (c.entity === "page" && c.field.startsWith("markdown:")) ||
     (c.entity === "bookmark" && c.field.startsWith("note:"))
@@ -480,7 +485,7 @@ const server = Bun.serve<CollabSocket["data"]>({
         limitAttempts(server.requestIP(req)?.address || "local");
         const data = await body(req);
         if (path.endsWith("/request")) await accounts.request(data.email);
-        else await accounts.confirm(data.token,data.newPassword);
+        else collab.signOut({ user: await accounts.confirm(data.token, data.newPassword) }); // open pages on old sign-ins close too
         return new Response(null,{status:204});
       }
       if (req.method === "POST" && ["/web/login", "/web/register"].includes(path)) {
@@ -505,9 +510,16 @@ const server = Bun.serve<CollabSocket["data"]>({
       if (!session || !token) throw new Failure(401, "Sign in required");
       const expectedAccount = req.headers.get("x-bookmarkio-account");
       if (expectedAccount && expectedAccount !== encodeURIComponent(session.email)) throw new Failure(401, "Account changed");
+      // A browser socket can't send that header: the web app names the account it opened the page as in the address.
+      const socketAccount = socket ? url.searchParams.get("account") : null;
+      if (socketAccount !== null && socketAccount !== session.email) throw new Failure(401, "Account changed");
       const { owner } = session;
       const key = digest(token);
       users.seen(key);
+      if (req.method === "GET" && path === "/api/events") {
+        server.timeout(req, 0); // a long-lived stream of library changes for the web app
+        return events(owner, req, () => findSession.get(key, Date.now())?.owner === owner);
+      }
 
       // Live page documents: the y-websocket protocol, one socket per page.
       const live = /^\/(?:v1|api)\/collab\/(.+)$/.exec(path);
@@ -535,7 +547,11 @@ const server = Bun.serve<CollabSocket["data"]>({
       // People: your profile, your signed-in devices, and for admins the server's people and invites.
       if (path === "/v1/me" || path === "/api/me") {
         if (req.method === "GET") return json(users.profile(owner));
-        if (req.method === "PATCH") return json(users.updateProfile(owner, await body(req)));
+        if (req.method === "PATCH") {
+          const profile = users.updateProfile(owner, await body(req));
+          collab.renamed(owner, { id: profile.id, name: profile.name, color: profile.color });
+          return json(profile);
+        }
       }
       if ((path === "/v1/devices" || path === "/api/devices") && req.method === "GET") return json(users.devices(owner, key));
       const device = /^\/(?:v1|api)\/devices\/([0-9a-f]{16})$/.exec(path);
@@ -587,7 +603,7 @@ const server = Bun.serve<CollabSocket["data"]>({
           return new Response(null, { status: 204 });
         }
       }
-      if ((path === "/v1/shared" || path === "/api/shared") && req.method === "GET")
+      if ((path === "/v1/shared" || path === "/api/shared" || path === "/api/device-sync/shared") && req.method === "GET")
         return json(pageAccess.sharedWith(owner).map((m) => ({ owner: users.profile(m.owner), page: m.page, role: m.role, title: library.document(m.owner, "page", m.page)?.summary.title ?? "" })));
 
       const directory = blobDirectory(owner);

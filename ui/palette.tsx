@@ -46,6 +46,7 @@ export function Palette({ facets, accounts, plugins, onAdd, onFilters, onSetting
     const list: CommandMenuItemData[] = [
       { value: "add:link", group: "Add", label: "Add link", icon: LinkIcon, shortcut: combo("add-link"), onSelect: onAdd },
       { value: "add:page", group: "Add", label: "Create new page", icon: FileTextIcon, shortcut: combo("add-page"), onSelect: () => createPage() },
+      { value: "add:database", group: "Add", label: "Create new database", icon: Table2Icon, onSelect: () => createPage(undefined, "database") },
       { value: "add:folder", group: "Add", label: "Create new folder", icon: FolderIcon, shortcut: combo("add-folder"), onSelect: () => createPage(undefined, "folder") },
       ...DOES.filter(([id]) => available.has(id)).map(([id, icon]): CommandMenuItemData => ({ value: `do:${id}`, group: "Do", label: ACTIONS.find((a) => a.id === id)!.label, icon, shortcut: combo(id), onSelect: () => run(id) })),
       { value: "go:all", group: "Go to", label: "Go to All posts", icon: LayersIcon, onSelect: () => onFilters([]) },
@@ -74,7 +75,7 @@ export function Palette({ facets, accounts, plugins, onAdd, onFilters, onSetting
         ...ownCollections(p).map((c) => ({ value: `plugin:${p.id}/${c.name}`, group: "Platforms", label: `Filter by ${c.name}`, description: p.name, icon: collectionIcon(c.name), onSelect: () => onFilters([{ plugin: p.id, collection: c.name }]) })),
       ]),
       ...(facets?.tags ?? []).filter((t) => t.count).map((t): CommandMenuItemData => ({ value: `tag:${t.name}`, group: "Tags", label: `Filter by tag ${t.name}`, icon: TagIcon, onSelect: () => onFilters([{ tag: t.name }]) })),
-      ...(pages ?? []).map((p): CommandMenuItemData => ({ value: `page:${p.id}`, group: "Notes", label: `Open ${p.kind === "folder" ? "folder" : "page"} ${pageTitle(p)}`, icon: p.kind === "folder" ? FolderIcon : FileTextIcon, onSelect: () => openPage(p.id) })),
+      ...(pages ?? []).map((p): CommandMenuItemData => ({ value: `page:${p.id}`, group: "Notes", label: `Open ${p.kind ?? "page"} ${pageTitle(p)}`, icon: p.kind === "folder" ? FolderIcon : p.kind === "database" ? Table2Icon : FileTextIcon, onSelect: () => openPage(p.id) })),
     ];
     return list;
   }, [facets, accounts, plugins, pages, bindings, available]); // the callbacks hold no state, so a new identity must not reset the highlight
