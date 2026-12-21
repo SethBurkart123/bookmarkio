@@ -64,9 +64,12 @@ class TableBox extends TableView {
     bar("Add row", () => this.contentDOM.lastElementChild!, "addRowAfter");
 
     // Dragging either side handle moves both sides; letting go saves the width shown, none when it is back to the column's.
+    // A new width is a new node: the view is made again from it, so undo and other devices' changes show at once.
     const save = (px: number | null) => {
       const pos = view.posAtDOM(this.contentDOM, 0) - 1;
-      if (view.state.doc.nodeAt(pos)?.type.name !== "table") return;
+      const table = view.state.doc.nodeAt(pos);
+      // A click with no drag (the first of a double-click) changes nothing and leaves no undo step.
+      if (table?.type.name !== "table" || table.attrs.width === px) return;
       view.dispatch(view.state.tr.setNodeAttribute(pos, "width", px));
     };
     for (const side of [-1, 1]) {
@@ -104,10 +107,14 @@ function oneLine(cell: JSONContent) {
   return !rest.length && !spans && (!only || (only.type === "paragraph" && !only.content?.some((n) => n.type === "hardBreak")));
 }
 
-/** A pipe table holds one header row on top and one line of text per cell, at the column's width. */
+/** A pipe table holds one header row on top, one line of text per cell, one alignment per column, at the column's width. */
 const piped = (table: JSONContent) =>
   !table.attrs?.width &&
-  table.content?.every((row, r) => row.content?.every((cell) => (cell.type === "tableHeader") === !r && oneLine(cell)));
+  table.content?.every(
+    (row, r) =>
+      row.content?.length === table.content![0]!.content?.length &&
+      row.content?.every((cell, c) => (cell.type === "tableHeader") === !r && oneLine(cell) && align(cell.attrs?.align) === align(table.content![0]!.content![c]!.attrs?.align)),
+  );
 
 function renderHtmlTable(node: JSONContent, h: MarkdownRendererHelpers) {
   const width = Number(node.attrs?.width) || 0;

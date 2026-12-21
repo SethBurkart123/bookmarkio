@@ -156,6 +156,13 @@ describe("blocks in cells", () => {
     roundTrip(doc(nameNotes([cell(inner), cell(p(text("out")))])));
   });
 
+  test("cells of one column aligned differently keep their own alignment", () => {
+    const md = roundTrip(doc(table(row({ type: "tableHeader", attrs: { align: "left" }, content: [p(text("H"))] }), row({ type: "tableCell", attrs: { align: "right" }, content: [p(text("1"))] }), row(cell(p(text("2")))))));
+    expect(md.startsWith("<table>")).toBe(true);
+    const same = roundTrip(doc(table(row({ type: "tableHeader", attrs: { align: "center" }, content: [p(text("H"))] }), row({ type: "tableCell", attrs: { align: "center" }, content: [p(text("1"))] }))));
+    expect(same.startsWith("|")).toBe(true);
+  });
+
   test("text around the table, and two tables in a row", () => {
     const rich = nameNotes([cell(p(text("Cat"))), cell(list("one"))]);
     roundTrip(doc(p(text("before")), rich, p(text("between")), rich, rich, p(text("after"))));
