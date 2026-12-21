@@ -31,7 +31,7 @@ export const BUILTIN: DbColumn[] = [
   { id: "status", name: "Archive", type: "select", options: STATUS_OPTIONS, builtin: true, bookmarkOnly: true },
 ];
 /** Shown in a new view until the user picks: the name, where it's from, its tags and when it was added, then every own property. */
-export const DEFAULT_SHOWN = ["title", "platform", "tags", "saved"];
+export const DEFAULT_SHOWN = ["title", "tags", "saved"]; // the name cell already carries the platform's icon
 
 export const columns = (db: Pick<Database, "properties">): DbColumn[] => [...BUILTIN, ...db.properties];
 
@@ -218,4 +218,50 @@ export function libraryQuery(filters: LibraryFilter[]) {
     media: some([...new Set(filters.flatMap((f) => f.media ?? []))]),
     status: one("status"),
   };
+}
+
+/** A value of one property type read as another: text keeps its words, a single choice becomes a list of one and back, numbers and
+ * days keep what reads as one; what can't be carried over is dropped, so no row holds a value its property can't show. */
+export function convertValue(value: unknown, to: DbPropertyType): unknown {
+  if (value === null || value === undefined) return undefined;
+  const list = Array.isArray(value) ? value.map(String).filter(Boolean) : typeof value === "boolean" ? [] : [String(value)].filter(Boolean);
+  switch (to) {
+    case "multi": return list.length ? list : undefined;
+    case "select": return list[0];
+    case "text":
+    case "url": return list.length ? list.join(", ") : undefined;
+    case "number": {
+      const n = typeof value === "number" ? value : Number(list[0]);
+      return list.length && Number.isFinite(n) ? n : undefined;
+    }
+    case "checkbox": return typeof value === "boolean" ? value : list[0] === "true" ? true : undefined;
+    case "date": return list[0] && !Number.isNaN(new Date(list[0]).getTime()) ? list[0] : undefined;
+  }
+}
+
+/** The database with a property's type changed: every row's value converted, and a choice property's options covering them. */
+export function retype(db: Database, id: string, type: DbPropertyType): Database {
+  const values: Database["values"] = {};
+  const seen = new Set<string>();
+  for (const [key, row] of Object.entries(db.values)) {
+    if (!(id in row)) {
+      values[key] = row;
+      continue;
+    }
+    const { [id]: old, ...rest } = row;
+    const next = convertValue(old, type);
+    if (next !== undefined) {
+      rest[id] = next as never;
+      for (const v of [next].flat()) if (typeof v === "string") seen.add(v);
+    }
+    values[key] = rest;
+  }
+  const properties = db.properties.map((p) => {
+    if (p.id !== id) return p;
+    if (type !== "select" && type !== "multi") return { ...p, type, options: undefined };
+    const options = p.options ?? [];
+    const added = [...seen].filter((v) => v.length <= 200 && !options.some((o) => o.value === v)).map((value) => ({ value }));
+    return { ...p, type, options: [...options, ...added].slice(0, 500) };
+  });
+  return { ...db, properties, values };
 }

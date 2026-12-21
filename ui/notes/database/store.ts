@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { Database, Page } from "../../../src/contracts.ts";
 import { api } from "../../api.ts";
 import { usePages } from "../pages.ts";
+import { runtime } from "../../runtime.ts";
 import { toastManager } from "@/components/ui/toast";
 
 // One copy of each open database, shared by every place showing it (its own page, an embed, a linked view), so an edit in
@@ -24,13 +25,46 @@ const entry = (id: string) => entries.get(id) ?? entries.set(id, { listeners: ne
 const tell = (e: Entry) => e.listeners.forEach((l) => l());
 const apply = (base: Page, changes: Change[]): Page => (base.database ? { ...base, database: changes.reduce((db, c) => c(db), base.database) } : base);
 
-/** Reads the server's copy and lays the unsaved changes over it. */
+// Edits not yet saved when the window closes are sent once more as it goes, and kept here until a later start sees the server has them.
+type Stored = { database: Database; databaseRevision: number };
+const STORE = runtime.hosted ? `bookmarkio:database-drafts:${runtime.email ?? "signed-out"}` : "bookmarkest:database-drafts";
+const stored = (): Record<string, Stored> => {
+  try {
+    return JSON.parse(localStorage.getItem(STORE) ?? "{}");
+  } catch {
+    return {};
+  }
+};
+function keep(id: string, draft?: Stored) {
+  const all = stored();
+  if (draft) all[id] = draft;
+  else if (!(id in all)) return;
+  else delete all[id];
+  try {
+    if (Object.keys(all).length) localStorage.setItem(STORE, JSON.stringify(all));
+    else localStorage.removeItem(STORE);
+  } catch {
+    // Full or blocked storage: the send on the way out is all there is.
+  }
+}
+
+/** Reads the server's copy and lays the unsaved changes over it, and over those any kept from a window that closed before saving. */
 async function load(id: string) {
   const e = entry(id);
   const n = ++e.loads;
   try {
     const p = await api("GET /api/pages/:id", { id });
     if (n !== e.loads) return;
+    const left = stored()[id];
+    if (left) {
+      keep(id);
+      // Still on the copy it was made on: that last send never arrived. On a newer copy, it did (or someone saved after it).
+      if (left.databaseRevision === (p.databaseRevision ?? 0) && !e.pending.length) {
+        e.pending.push(() => left.database);
+        clearTimeout(e.timer);
+        e.timer = setTimeout(() => void save(id), 0);
+      }
+    }
     e.base = p;
     e.page = apply(p, e.pending);
     e.failed = false;
@@ -56,6 +90,7 @@ function save(id: string) {
       e.pending = e.pending.slice(sent);
       e.page = apply(saved, e.pending);
       known.set(id, saved.updatedAt);
+      if (!e.pending.length) keep(id);
       tell(e);
     } catch (err) {
       const status = (err as { status?: number }).status;
@@ -124,4 +159,13 @@ export const loadDatabasePage = async (id: string, updatedAt?: string) => {
   return e.page;
 };
 
-addEventListener("pagehide", () => entries.forEach((e, id) => e.pending.length && void save(id)));
+addEventListener("pagehide", () =>
+  entries.forEach((e, id) => {
+    if (!e.pending.length || !e.base?.database) return;
+    const draft: Stored = { database: apply(e.base, e.pending).database!, databaseRevision: e.base.databaseRevision ?? 0 };
+    keep(id, draft);
+    const body = JSON.stringify(draft);
+    // Browsers refuse a keepalive body over 64 KB; then what is kept above is sent on the next start.
+    void fetch(`/api/pages/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body, keepalive: body.length < 60_000 }).catch(() => {});
+  }),
+);

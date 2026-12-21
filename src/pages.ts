@@ -310,7 +310,7 @@ const DatabaseSchema = z.strictObject({
   })).max(200),
   values: z.record(z.string(), z.record(z.string(), z.union([z.string().max(100000), z.number(), z.boolean(), z.array(z.string().max(1000)).max(500), z.null()]))),
   views: z.array(z.strictObject({
-    id: Key, name: z.string().max(200), layout: z.enum(["table", "board", "gallery", "list", "chart"]),
+    id: Key, name: z.string().max(200), layout: z.enum(["table", "board", "gallery", "list", "chart", "timeline"]),
     filters: z.array(z.strictObject({ id: Key, value: FilterValue })).max(100).optional(),
     sort: z.array(z.strictObject({ id: Key, desc: z.boolean() })).max(20).optional(),
     group: Key.optional(),
@@ -324,9 +324,10 @@ const DatabaseSchema = z.strictObject({
     preview: z.enum(["content", "none"]).optional(),
     size: z.enum(["small", "medium", "large"]).optional(),
     chart: z.strictObject({
-      type: z.enum(["bar", "line", "donut"]), x: Key,
+      type: z.enum(["bar", "hbar", "line", "area", "pie", "donut"]), x: Key,
       y: z.strictObject({ property: Key, agg: z.enum(["sum", "avg", "min", "max"]) }).optional(),
     }).optional(),
+    timeline: z.strictObject({ start: Key, end: Key.optional(), zoom: z.enum(["week", "month", "quarter", "year"]).optional(), table: z.boolean().optional() }).optional(),
   })).min(1).max(50),
 });
 const Icon = z.string().max(32); // one emoji, ZWJ sequences included

@@ -3,7 +3,7 @@ import { useMemo, useState, type CSSProperties, type DragEvent } from "react";
 import type { RenderedBookmark } from "../../../src/contracts.ts";
 import { boardGroup, colorOf, groupRows, valueOf, type DbColumn, type DbGroup, type DbRow } from "../../../src/database.ts";
 import { card } from "../../card.ts";
-import { PluginView } from "../../plugin-view.tsx";
+import { Tile } from "../../grid.tsx";
 import type { ViewProps } from "./database.tsx";
 import { groupStart, RowColors, RowTitle, TINTED } from "./table.tsx";
 import { GroupLabel, Value } from "./values.tsx";
@@ -15,12 +15,18 @@ const tint = (props: ViewProps, row: DbRow): CSSProperties | undefined => {
   return color ? ({ "--row-tint": `var(--tag-${color})` } as CSSProperties) : undefined;
 };
 
-/** The shown properties under a card's title, the empty ones left out. */
-function Fields({ props, row, skip }: { props: ViewProps; row: DbRow; skip?: string }) {
-  const fields = props.shown.filter((c) => c.id !== "title" && c.id !== skip);
-  const filled = fields.flatMap((c) => {
+/** What a post's library tile already shows (its name, platform, author, date and tags), so a gallery card doesn't repeat it. */
+const ON_TILE = new Set(["title", "type", "platform", "author", "posted", "saved", "tags", "media", "url"]);
+
+/** The shown properties under a card's title: the empty ones, unticked boxes and what the card already shows left out. */
+function Fields({ props, row, skip = [] }: { props: ViewProps; row: DbRow; skip?: Iterable<string> }) {
+  const left = new Set(["title", ...skip]);
+  // The platform's icon already leads a post's name.
+  if (row.kind === "bookmark") left.add("platform");
+  const filled = props.shown.flatMap((c) => {
+    if (left.has(c.id)) return [];
     const v = valueOf(row, c.id);
-    if (c.type !== "checkbox" && (v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length))) return [];
+    if (v === undefined || v === null || v === "" || v === false || (Array.isArray(v) && !v.length)) return [];
     return [{ c, v }];
   });
   if (!filled.length) return null;
@@ -38,17 +44,11 @@ function Fields({ props, row, skip }: { props: ViewProps; row: DbRow; skip?: str
   );
 }
 
-/** The start of a row: the post's own card (its plugin's rendering), or the page's opening text. */
-function Preview({ row, tall }: { row: DbRow; tall?: boolean }) {
-  if (row.kind === "page")
-    return row.page.excerpt ? <p className={cn("whitespace-pre-line text-muted-foreground text-sm leading-relaxed", tall ? "line-clamp-[9]" : "line-clamp-3")}>{row.page.excerpt}</p> : null;
-  const b = row.bookmark as RenderedBookmark;
-  if (!tall) {
-    const src = card(b).src;
-    return src ? <img src={src} alt="" loading="lazy" className="aspect-video w-full rounded-md bg-muted object-cover" /> : null;
-  }
-  if (!b.view) return null;
-  return <PluginView bookmark={b} mode="card" className="pointer-events-none text-sm [&_video]:hidden" />;
+/** A board card's picture: the post's own, or the page's opening lines. */
+function Preview({ row }: { row: DbRow }) {
+  if (row.kind === "page") return row.page.excerpt ? <p className="line-clamp-3 whitespace-pre-line text-muted-foreground text-sm">{row.page.excerpt}</p> : null;
+  const src = card(row.bookmark as RenderedBookmark).src;
+  return src ? <img src={src} alt="" loading="lazy" className="aspect-video w-full rounded-md bg-muted object-cover" /> : null;
 }
 
 const open = (props: ViewProps, row: DbRow) => (e: { target: EventTarget }) => !(e.target as Element).closest(INTERACTIVE) && props.open(row);
@@ -83,42 +83,47 @@ const Empty = ({ props }: { props: ViewProps }) =>
 
 const SIZES = { small: 200, medium: 260, large: 340 };
 
-/** Tiles of each row's preview over its name, in sections when grouped. */
+/** Each post as the library draws it, and each page as its name over its opening text; in sections when grouped. */
 export function Gallery(props: ViewProps) {
   const { column, groups } = useGroups(props);
   const width = SIZES[props.view.size ?? "medium"];
   const preview = props.view.preview !== "none";
+  const marks = useMemo(() => Object.fromEntries(props.ctx.tags.map((t) => [t.name, t])), [props.ctx.tags]);
   return (
     <div className={TINTED}>
       <RowColors {...props} />
       <Empty props={props} />
       {groups.map((g) => (
         <Section key={g.key} props={props} group={g} column={column}>
-          <div className="grid gap-3 py-1" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${width}px, 1fr))` }}>
+          <div className="grid items-start gap-2 py-1" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${width}px, 1fr))` }}>
             {g.rows.map((row) => (
-              <article
-                key={row.key}
-                data-card
-                data-row-id={row.key}
-                style={tint(props, row)}
-                className="group/card flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/20"
-                onClick={open(props, row)}
-              >
-                {preview && (
-                  <div className="h-44 overflow-hidden border-b bg-muted/32 px-4 pt-3 [mask-image:linear-gradient(#000_calc(100%-2.5rem),transparent)]">
-                    <Preview row={row} tall />
-                  </div>
+              <div key={row.key} data-card data-row-id={row.key} style={tint(props, row)} className="grid gap-1 rounded-xl bg-transparent pb-1">
+                {preview && row.kind === "bookmark" ? (
+                  <Tile
+                    b={row.bookmark as RenderedBookmark}
+                    position={0}
+                    selected={false}
+                    picked={false}
+                    marks={marks}
+                    platform={props.ctx.plugins.find((p) => p.id === row.bookmark.plugin)}
+                    onClick={() => props.open(row)}
+                    onTag={() => props.open(row)}
+                  />
+                ) : (
+                  <article className="grid cursor-pointer gap-1.5 rounded-xl p-2 hover:bg-sidebar-accent/50" onClick={open(props, row)}>
+                    <RowTitle row={row} ctx={props.ctx} className="[&>span:last-child]:line-clamp-2 [&>span:last-child]:whitespace-normal" />
+                    {preview && row.kind === "page" && row.page.excerpt && <p className="line-clamp-8 whitespace-pre-line text-muted-foreground text-sm">{row.page.excerpt}</p>}
+                  </article>
                 )}
-                <div className="grid gap-1.5 p-3">
-                  <RowTitle row={row} ctx={props.ctx} />
-                  <Fields props={props} row={row} />
+                <div className="px-2">
+                  <Fields props={props} row={row} skip={row.kind === "bookmark" && preview ? ON_TILE : []} />
                 </div>
-              </article>
+              </div>
             ))}
             {column && (
               <button
                 type="button"
-                className="flex min-h-24 items-center justify-center gap-2 rounded-xl border border-dashed text-muted-foreground text-sm hover:bg-accent hover:text-foreground"
+                className="flex min-h-16 items-center justify-center gap-2 rounded-xl text-muted-foreground text-sm hover:bg-accent hover:text-foreground"
                 onClick={() => props.newPage(groupStart(column, g.key))}
               >
                 <PlusIcon className="size-4" /> New page
@@ -230,7 +235,7 @@ export function Board(props: ViewProps) {
             >
               {preview && <Preview row={row} />}
               <RowTitle row={row} ctx={props.ctx} className="[&>span:last-child]:whitespace-normal [&>span:last-child]:line-clamp-3" />
-              <Fields props={props} row={row} skip={column.id} />
+              <Fields props={props} row={row} skip={[column.id]} />
             </article>
           ))}
           <button

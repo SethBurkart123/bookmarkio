@@ -1,4 +1,5 @@
 import {
+  CalendarRangeIcon,
   ArrowDownIcon,
   ArrowLeftIcon,
   ArrowUpIcon,
@@ -20,11 +21,12 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ColumnFiltersState } from "@tanstack/react-table";
 import { TAG_COLORS, type Database as Db, type DbColorRule, type DbFilterValue, type DbProperty, type DbPropertyType, type DbSource, type DbView, type Facets, type TagColor } from "../../../src/contracts.ts";
-import { boardGroup, type DbColumn } from "../../../src/database.ts";
+import { boardGroup, retype, type DbColumn } from "../../../src/database.ts";
 import { api } from "../../api.ts";
 import { libraryFilterColumns, toChips, toFilters } from "../../filterbar.tsx";
 import { pageTitle, usePages } from "../pages.ts";
 import { LAYOUTS, type ViewProps } from "./database.tsx";
+import { timelineSpec } from "./timeline.tsx";
 import { choices, columnIcon, nextColor, optionLabel, TYPE_ICONS, TYPE_NAMES } from "./values.tsx";
 import { Button } from "@/components/fluid/button";
 import { DataTableFilterChips, DataTableFilters, useDataTable } from "@/components/fluid/data-table";
@@ -33,7 +35,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/f
 import { Switch } from "@/components/fluid/switch";
 import { cn } from "@/lib/utils";
 
-type Pane = "main" | "properties" | "group" | "colors" | "chart" | "sources" | "edit";
+type Pane = "main" | "properties" | "group" | "colors" | "chart" | "timeline" | "sources" | "edit";
 
 const ROW = "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none";
 const LABEL = "px-2 pt-3 pb-1 font-medium text-muted-foreground text-xs";
@@ -63,7 +65,7 @@ function Head({ title, back }: { title: string; back(): void }) {
 /** A compact pick from a short list. */
 export function Pick<T extends string>({ value, options, onChange, label, className }: { value: T; options: { value: T; label: string; icon?: LucideIcon }[]; onChange(v: T): void; label: string; className?: string }) {
   return (
-    <Select size="compact" value={value} onValueChange={(v) => v && onChange(v as T)}>
+    <Select size="compact" value={value} onValueChange={(v) => v != null && onChange(v as T)}>
       <SelectTrigger aria-label={label} className={cn("min-w-0", className)} />
       <SelectContent>
         {options.map((o, i) => (
@@ -92,6 +94,7 @@ export function Settings(props: ViewProps & { onDeleted(): void; onDuplicated(id
   if (pane === "group") return <Group {...props} back={back} />;
   if (pane === "colors") return <Colors {...props} back={back} />;
   if (pane === "chart") return <ChartSettings {...props} back={back} />;
+  if (pane === "timeline") return <TimelineSettings {...props} back={back} />;
   if (pane === "sources") return <Sources {...props} back={back} />;
   if (pane === "edit") return <EditProperties {...props} back={back} />;
   const others = db.views.length > 1;
@@ -108,7 +111,7 @@ export function Settings(props: ViewProps & { onDeleted(): void; onDuplicated(id
         onBlur={() => name.trim() && name !== view.name && changeView({ name: name.trim() })}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
       />
-      <div className="mt-1 grid grid-cols-5 gap-1">
+      <div className="mt-1 grid grid-cols-3 gap-1">
         {LAYOUTS.map((l) => (
           <button
             key={l.id}
@@ -123,9 +126,12 @@ export function Settings(props: ViewProps & { onDeleted(): void; onDuplicated(id
         ))}
       </div>
       <div className="mt-1" />
-      {view.layout !== "chart" && <Row icon={EyeIcon} label="Properties" value={`${props.shown.length} shown`} onClick={() => setPane("properties")} />}
-      {view.layout === "chart" && <Row icon={Table2Icon} label="Chart" value={view.chart?.type ?? "bar"} onClick={() => setPane("chart")} />}
-      <Row icon={GroupIcon} label="Group" value={groupName ?? "None"} onClick={() => setPane("group")} />
+      {view.layout !== "chart" && view.layout !== "timeline" && <Row icon={EyeIcon} label="Properties" value={`${props.shown.length} shown`} onClick={() => setPane("properties")} />}
+      {view.layout === "chart" && <Row icon={Table2Icon} label="Chart" value={CHART_TYPES.find((t) => t.value === (view.chart?.type ?? "bar"))!.label} onClick={() => setPane("chart")} />}
+      {view.layout === "timeline" && (
+        <Row icon={CalendarRangeIcon} label="Dates" value={(() => { const t = timelineSpec(view, columns); return t.end ? `${t.start.name} to ${t.end.name}` : t.start.name; })()} onClick={() => setPane("timeline")} />
+      )}
+      {view.layout !== "chart" && view.layout !== "timeline" && <Row icon={GroupIcon} label="Group" value={groupName ?? "None"} onClick={() => setPane("group")} />}
       {view.layout !== "chart" && <Row icon={PaintBucketIcon} label="Conditional colour" value={view.colors?.length || undefined} onClick={() => setPane("colors")} />}
       {(view.layout === "gallery" || view.layout === "board") && (
         <Switch
@@ -342,6 +348,23 @@ function Colors(props: ViewProps & { back(): void }) {
   );
 }
 
+function TimelineSettings({ view, columns, changeView, back }: ViewProps & { back(): void }) {
+  const spec = timelineSpec(view, columns);
+  const dates = columns.filter((c) => c.type === "date").map((c) => ({ value: c.id, label: c.name, icon: columnIcon(c) }));
+  const set = (patch: Partial<NonNullable<DbView["timeline"]>>) => changeView({ timeline: { start: spec.start.id, end: spec.end?.id, zoom: spec.zoom, table: spec.table, ...patch } });
+  return (
+    <div className="grid gap-2">
+      <Head title="Dates" back={back} />
+      <div className="grid grid-cols-[5rem_1fr] items-center gap-2 px-2">
+        <span className="text-muted-foreground">Starts</span>
+        <Pick label="Start date" value={spec.start.id} options={dates} onChange={(start) => set({ start })} />
+        <span className="text-muted-foreground">Ends</span>
+        <Pick label="End date" value={spec.end?.id ?? ""} options={[{ value: "", label: "Same day" }, ...dates.filter((d) => d.value !== spec.start.id)]} onChange={(end) => set({ end: end || undefined })} />
+      </div>
+    </div>
+  );
+}
+
 function ChartSettings({ view, columns, changeView, back }: ViewProps & { back(): void }) {
   const spec = view.chart ?? { type: "bar" as const, x: "platform" };
   const numbers = columns.filter((c) => c.type === "number");
@@ -351,7 +374,7 @@ function ChartSettings({ view, columns, changeView, back }: ViewProps & { back()
       <Head title="Chart" back={back} />
       <div className="grid grid-cols-[5rem_1fr] items-center gap-2 px-2">
         <span className="text-muted-foreground">Type</span>
-        <Pick label="Chart type" value={spec.type} options={[{ value: "bar", label: "Columns" }, { value: "line", label: "Line" }, { value: "donut", label: "Donut" }]} onChange={(type) => set({ type })} />
+        <Pick label="Chart type" value={spec.type} options={CHART_TYPES} onChange={(type) => set({ type })} />
         <span className="text-muted-foreground">Across</span>
         <Pick label="Across" value={spec.x} options={columns.filter(groupable).map((c) => ({ value: c.id, label: c.name, icon: columnIcon(c) }))} onChange={(x) => set({ x })} />
         <span className="text-muted-foreground">Measure</span>
@@ -365,7 +388,6 @@ function ChartSettings({ view, columns, changeView, back }: ViewProps & { back()
           onChange={(v) => set({ y: v === "count" ? undefined : { agg: v.split(":")[0] as "sum", property: v.slice(v.indexOf(":") + 1) } })}
         />
       </div>
-      {!numbers.length && <p className="px-2 text-muted-foreground text-xs">Add a Number property to total or average it.</p>}
     </div>
   );
 }
@@ -397,6 +419,14 @@ export function SortPanel({ view, columns, changeView }: ViewProps) {
   );
 }
 
+const CHART_TYPES: { value: NonNullable<DbView["chart"]>["type"]; label: string }[] = [
+  { value: "bar", label: "Columns" },
+  { value: "hbar", label: "Bars" },
+  { value: "line", label: "Line" },
+  { value: "area", label: "Area" },
+  { value: "pie", label: "Pie" },
+  { value: "donut", label: "Donut" },
+];
 const SOURCE_LIMITS = [100, 250, 500, 1000, 2000].map((n) => ({ value: String(n), label: `Newest ${n}` }));
 
 /** One library source: the library's filter chips and a search, as the library itself takes them. */
@@ -529,7 +559,15 @@ const TYPES = (Object.keys(TYPE_NAMES) as DbPropertyType[]).map((t) => ({ value:
 /** The database's own properties: add, rename, retype, their options, delete. */
 function EditProperties({ db, change, back }: ViewProps & { back(): void }) {
   const set = (fn: (p: DbProperty[]) => DbProperty[]) => change((d: Db) => ({ ...d, properties: fn(d.properties) }));
-  const at = (id: string, patch: Partial<DbProperty>) => set((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  const at = (id: string, patch: Partial<DbProperty>) =>
+    patch.type && patch.type !== db.properties.find((p) => p.id === id)?.type
+      ? // A new type carries each row's value over (or drops it), and the filters and colour rules written for the old one go.
+        change((d: Db) => {
+          const next = retype(d, id, patch.type!);
+          const views = next.views.map((v) => ({ ...v, filters: v.filters?.filter((f) => f.id !== id), colors: v.colors?.filter((c) => c.property !== id) }));
+          return { ...next, views };
+        })
+      : set((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   const [open, setOpen] = useState<string>();
   return (
     <div className="grid gap-1">

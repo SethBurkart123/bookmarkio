@@ -505,7 +505,7 @@ export interface DbColorRule {
   value: DbFilterValue;
   color: TagColor;
 }
-export type DbLayout = "table" | "board" | "gallery" | "list" | "chart";
+export type DbLayout = "table" | "board" | "gallery" | "list" | "chart" | "timeline";
 export interface DbView {
   id: string;
   name: string;
@@ -524,7 +524,9 @@ export interface DbView {
   preview?: "content" | "none";
   size?: "small" | "medium" | "large";
   /** A chart counts rows per value of x (or adds up, averages, … a number property). */
-  chart?: { type: "bar" | "line" | "donut"; x: string; y?: { property: string; agg: "sum" | "avg" | "min" | "max" } };
+  chart?: { type: "bar" | "hbar" | "line" | "area" | "pie" | "donut"; x: string; y?: { property: string; agg: "sum" | "avg" | "min" | "max" } };
+  /** A timeline draws each row as a bar from its start date to its end date (a day when it has none), at a day, week, month or year scale. */
+  timeline?: { start: string; end?: string; zoom?: "week" | "month" | "quarter" | "year"; table?: boolean };
 }
 /** A page of kind "database": its rows are bookmarks (from sources and added by hand) and its own child pages. */
 export interface Database {

@@ -2,6 +2,7 @@ import { Popover } from "@base-ui/react/popover";
 import {
   ArrowUpDownIcon,
   ChartColumnIcon,
+  ChartGanttIcon,
   ChevronDownIcon,
   FilePlusIcon,
   KanbanIcon,
@@ -21,6 +22,7 @@ import type { Plugin } from "../../feed.tsx";
 import { AddBookmark } from "./add.tsx";
 import { Board, Gallery, List } from "./cards.tsx";
 import { Chart } from "./chart.tsx";
+import { Timeline } from "./timeline.tsx";
 import { useRows } from "./rows.ts";
 import { Settings, SortPanel } from "./settings.tsx";
 import { updateDatabase, useDatabasePage } from "./store.ts";
@@ -39,6 +41,7 @@ export const LAYOUTS: { id: DbLayout; label: string; icon: LucideIcon }[] = [
   { id: "gallery", label: "Gallery", icon: LayoutGridIcon },
   { id: "list", label: "List", icon: ListIcon },
   { id: "chart", label: "Chart", icon: ChartColumnIcon },
+  { id: "timeline", label: "Timeline", icon: ChartGanttIcon },
 ];
 export const layoutIcon = (layout: DbLayout) => LAYOUTS.find((l) => l.id === layout)!.icon;
 
@@ -84,11 +87,12 @@ export type ViewProps = {
   remove(rows: DbRow[]): void;
 };
 
-/** The properties a view shows, in its order: its own pick, else Name, Platform, Tags, Added, then the database's own. */
+/** The properties a view shows, in its order: its own pick, else for a table Name, Tags, Added and the database's own, and for
+ * cards (board, gallery, list) the name alone, as cards already show what they are. */
 export function shownColumns(columns: DbColumn[], view: DbView): DbColumn[] {
   const order = view.order ?? [];
   const sorted = [...order.flatMap((id) => columns.filter((c) => c.id === id)), ...columns.filter((c) => !order.includes(c.id))];
-  const hidden = view.hidden ?? columns.filter((c) => c.builtin && !DEFAULT_SHOWN.includes(c.id)).map((c) => c.id);
+  const hidden = view.hidden ?? columns.filter((c) => (view.layout === "table" ? c.builtin && !DEFAULT_SHOWN.includes(c.id) : true)).map((c) => c.id);
   return sorted.filter((c) => c.id === "title" || !hidden.includes(c.id));
 }
 
@@ -111,7 +115,7 @@ function filterKind(c: DbColumn, rows: DbRow[], ctx: Context): NonNullable<NonNu
  * A database: its views as tabs, the shown view's filters, sort and search, and the view itself. On its own page it fills
  * the page; in a document it is a block. With `only`, it shows that one view (a linked view in another page).
  */
-export function Database({ id, only }: { id: string; only?: string }) {
+export function Database({ id, only, embedded }: { id: string; only?: string; embedded?: boolean }) {
   const page = useDatabasePage(id);
   const db = page?.database;
   const ctx = useContext();
@@ -218,9 +222,9 @@ export function Database({ id, only }: { id: string; only?: string }) {
     setCurrent(made.id);
   };
 
-  const Body = { table: DatabaseTable, board: Board, gallery: Gallery, list: List, chart: Chart }[view.layout];
+  const Body = { table: DatabaseTable, board: Board, gallery: Gallery, list: List, chart: Chart, timeline: Timeline }[view.layout];
   return (
-    <div className="database grid min-w-0 gap-1" data-database={id}>
+    <div className="database group/db grid min-w-0 gap-1" data-database={id}>
       <div className="flex min-w-0 items-center gap-1 border-b pb-1">
         <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
           {(only ? [view] : db.views).map((v) => {
@@ -251,7 +255,13 @@ export function Database({ id, only }: { id: string; only?: string }) {
             </DropdownMenu>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+        {/* In another page the tools wait for the pointer, as the page around them is for reading. */}
+        <div
+          className={cn(
+            "flex shrink-0 items-center gap-0.5",
+            embedded && !search && !view.filters?.length && !view.sort?.length && "opacity-0 transition-opacity focus-within:opacity-100 group-hover/db:opacity-100 has-[[data-popup-open]]:opacity-100",
+          )}
+        >
           <DataTableFilters table={bar} size="compact" />
           <Panel label="Sort" icon={ArrowUpDownIcon} active={!!view.sort?.length}>
             <SortPanel {...props} />
@@ -281,7 +291,7 @@ export function Database({ id, only }: { id: string; only?: string }) {
       <DataTableFilterChips table={bar} size="compact" />
       {failed && <p className="text-muted-foreground text-xs">A source couldn't be read; its bookmarks are left out until it can.</p>}
       <div className="min-w-0">
-        <Body {...props} />
+        <Body key={view.id} {...props} />
       </div>
     </div>
   );

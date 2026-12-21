@@ -101,7 +101,7 @@ export function Value({ column, value, ctx, onToggle }: { column: DbColumn; valu
     case "multi":
       return (
         <span className="flex min-w-0 gap-1 overflow-hidden">
-          {(value as string[]).map((v) => (
+          {[value].flat().map((v) => String(v)).map((v) => (
             <Option key={v} column={column} value={v} ctx={ctx} />
           ))}
         </span>

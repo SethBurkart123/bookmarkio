@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { keyed } from "./mcp";
 import type { Bookmark, Database, DbView, Page } from "../src/contracts";
-import { boardGroup, chartData, colorOf, columns, filterRows, groupRows, libraryQuery, matches, newDatabase, rowValues, sortRows, valueOf, viewRows, type DbRow } from "../src/database";
+import { boardGroup, chartData, colorOf, columns, convertValue, filterRows, groupRows, libraryQuery, matches, newDatabase, retype, rowValues, sortRows, valueOf, viewRows, type DbRow } from "../src/database";
 import { pages } from "../src/pages";
 import { serve, type Deps } from "../src/server";
 import { store } from "../src/store";
@@ -197,4 +197,36 @@ test("a connection reads a database without hidden pages or, without bookmark ac
   expect(stored.items).toEqual(["x:1"]);
   pages.delete(made.id);
   pages.delete(other.id);
+});
+
+test("changing a property's type carries each value over or drops it, and a choice property gains options for them", () => {
+  const db: Database = {
+    ...newDatabase(),
+    properties: [{ id: "p", name: "Kind", type: "text" }],
+    values: { "page:a": { p: "Essay" }, "page:b": { p: "" }, "page:c": { other: 1 } },
+  };
+  const multi = retype(db, "p", "multi");
+  expect(multi.values["page:a"]).toEqual({ p: ["Essay"] });
+  expect(multi.values["page:b"]).toEqual({});
+  expect(multi.values["page:c"]).toEqual({ other: 1 });
+  expect(multi.properties[0]).toMatchObject({ type: "multi", options: [{ value: "Essay" }] });
+  expect(retype(multi, "p", "select").values["page:a"]).toEqual({ p: "Essay" });
+  expect(retype(multi, "p", "number").values["page:a"]).toEqual({});
+  expect(convertValue("12", "number")).toBe(12);
+  expect(convertValue(["a", "b"], "text")).toBe("a, b");
+  expect(convertValue(true, "select")).toBeUndefined();
+  expect(convertValue("2026-03-17", "date")).toBe("2026-03-17");
+});
+
+test("a database takes timeline views and every chart type", async () => {
+  const made = pages.create({ kind: "database", title: "Plans" });
+  const views = [
+    ...made.database!.views,
+    { id: "t", name: "Timeline", layout: "timeline" as const, timeline: { start: "saved", zoom: "quarter" as const } },
+    ...(["bar", "hbar", "line", "area", "pie", "donut"] as const).map((type) => ({ id: type, name: type, layout: "chart" as const, chart: { type, x: "type" } })),
+  ];
+  const res = await call("PATCH", `/api/pages/${made.id}`, { database: { ...made.database, views }, databaseRevision: 0 });
+  expect(res.status).toBe(200);
+  expect((res.json as Page).database!.views).toHaveLength(8);
+  pages.delete(made.id);
 });

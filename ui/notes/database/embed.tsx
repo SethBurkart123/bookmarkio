@@ -58,7 +58,7 @@ function Embed({ node, updateAttributes, deleteNode }: ReactNodeViewProps) {
       style={{ width: "min(calc(100cqw - 3rem), 72rem)", marginInline: "calc((100% - min(calc(100cqw - 3rem), 72rem)) / 2)" }}
     >
       <div className="flex items-center gap-1">
-        <button type="button" className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 font-semibold text-lg hover:bg-accent" onClick={() => openPage(id)}>
+        <button type="button" className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 font-medium hover:bg-accent" onClick={() => openPage(id)}>
           {page ? <PageIcon page={page} className="size-5" /> : <Table2Icon className="size-5 text-muted-foreground" />}
           <span className="truncate">{page ? pageTitle(page) : page === null ? "Removed database" : "Database"}</span>
         </button>
@@ -66,7 +66,7 @@ function Embed({ node, updateAttributes, deleteNode }: ReactNodeViewProps) {
           <Menu id={id} view={view} set={(v) => updateAttributes({ view: v ?? null })} remove={deleteNode} />
         </div>
       </div>
-      {page !== null && <Database id={id} only={view} />}
+      {page !== null && <Database id={id} only={view} embedded />}
     </NodeViewWrapper>
   );
 }
@@ -116,7 +116,7 @@ export async function databaseItems(query: string, parentId: string | undefined,
   if (!query.trim()) return fresh;
   const pages = await api("GET /api/pages").catch(() => []);
   const linked = pages
-    .filter((p) => p.kind === "database" && p.id !== parentId)
+    .filter((p) => p.kind === "database" && p.id !== parentId && pageTitle(p).toLowerCase().includes(query.trim().toLowerCase().replace(/^(view( of)?|linked|database|embed)\s*/, "")))
     .slice(0, 8)
     .map((p) => ({
       aliases: ["linked", "view", "database", "embed", pageTitle(p)],

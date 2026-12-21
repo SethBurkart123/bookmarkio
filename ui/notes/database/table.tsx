@@ -33,23 +33,26 @@ export function RowTitle({ row, ctx, className }: { row: DbRow; ctx: Context; cl
 
 /** How a column's cells edit: the database's own properties by their type, and a bookmark's tags. */
 function editorOf(c: DbColumn, rows: DbRow[], ctx: Context): DataTableEditor | undefined {
-  if (c.id === "tags") return { type: "tags", options: ctx.tags.map((t) => t.name), creatable: true };
+  // A post's tags read as the library shows them; they change on the post itself.
   if (c.builtin) return undefined;
+  // Empty cells stay empty, as in the library's table, rather than each asking to be filled.
   switch (c.type) {
-    case "text": return { type: "text" };
-    case "url": return { type: "text", link: true, placeholder: "https://" };
-    case "number": return { type: "number" };
-    case "date": return { type: "date" };
+    case "text": return { type: "text", placeholder: "" };
+    case "url": return { type: "text", link: true, placeholder: "" };
+    case "number": return { type: "number", placeholder: "" };
+    case "date": return { type: "date", placeholder: "" };
     case "select": return { type: "select", options: choices(c, rows, ctx).map((o) => ({ value: o.value, label: o.label, color: o.color })) };
-    case "multi": return { type: "tags", options: choices(c, rows, ctx).map((o) => o.value), creatable: true };
+    case "multi": return { type: "tags", options: choices(c, rows, ctx).map((o) => o.value), creatable: true, placeholder: "" };
   }
 }
 
 /** The rows matching a conditional colour, tinted: the table has no hook per row and the app's policy allows no style
  * element, so each drawn row gets its colour set on it after every render. */
-export function RowColors({ id, rows, view }: Pick<ViewProps, "id" | "rows" | "view">) {
+export function RowColors({ rows, view }: Pick<ViewProps, "rows" | "view">) {
+  // The rows this view draws: the ones inside its own box, not another view of the same database elsewhere on the page.
+  const anchor = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const roots = document.querySelectorAll(`[data-database="${CSS.escape(id)}"]`);
+    const roots = [anchor.current!.parentElement!];
     const colors = new Map(rows.map((r) => [r.key, colorOf(r, view.colors)]));
     const paint = () => {
       for (const root of roots)
@@ -64,8 +67,8 @@ export function RowColors({ id, rows, view }: Pick<ViewProps, "id" | "rows" | "v
     const watch = new MutationObserver(paint);
     for (const root of roots) watch.observe(root, { childList: true, subtree: true });
     return () => watch.disconnect();
-  }, [id, rows, view.colors]);
-  return null;
+  }, [rows, view.colors]);
+  return <span ref={anchor} hidden />;
 }
 
 const TINT =
@@ -193,7 +196,6 @@ function Table(props: ViewProps & { groupValue?: { column: DbColumn; key: string
     <div>
       <DataTable
         table={table}
-        size="compact"
         resizeColumns
         reorderColumns
         loading={props.loading && rows.length === 0}
