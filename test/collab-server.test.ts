@@ -353,6 +353,65 @@ describe("background sync and older apps", () => {
     expect(docMarkdown(server)).toBe("Written on a plane");
   });
 
+  test("a device's first copy of a page that has text but no document yet doesn't replace edits it never saw", async () => {
+    const device = "33333333-3333-4333-8333-333333333333";
+    const text = textDocument({}, "markdown");
+    const write = async (id: string, markdown: string) => {
+      const s = stamp(++clock, device);
+      const now = new Date().toISOString();
+      const fields = { $alive: true, title: "Trip", createdAt: now, updatedAt: now, position: 3, ["markdown:" + device]: editText(text, markdown) };
+      await post("/v1/exchange", { cursor: 0, changes: Object.entries(fields).map(([field, value]) => ({ entity: "page", id, field, value, stamp: s })) }, ada.token);
+    };
+    /** A desktop's first copy, made offline from text and then edited. */
+    const firstCopy = (id: string, from: string, to: string) => {
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, seedUpdate(id, from));
+      setDocMarkdown(doc, to);
+      return { update: toBase64(Y.encodeStateAsUpdate(doc)), seed: seedId(id, from) };
+    };
+
+    // Another app edited the text after the desktop made its copy: the desktop gets a conflict and merges by text.
+    await write("trip", "Pack the tent");
+    const behind = firstCopy("trip", "Pack the tent", "Pack the tent\n\nBuy fuel");
+    await write("trip", "Pack the tent and the stove");
+    const res = await post("/v1/docs/trip/sync", behind, ada.token);
+    expect(res.body.conflict).toBe(true);
+    const server = new Y.Doc();
+    Y.applyUpdate(server, Buffer.from(res.body.update, "base64"));
+    expect(docMarkdown(server)).toBe("Pack the tent and the stove");
+
+    // A first copy made from exactly the server's text is taken as it is.
+    await write("trip-2", "Water");
+    const current = await post("/v1/docs/trip-2/sync", firstCopy("trip-2", "Water", "Water\n\nSnacks"), ada.token);
+    expect(current.body.conflict).toBe(false);
+    expect((await get("/v1/docs/trip-2/markdown", ada.token)).body.markdown).toBe("Water\n\nSnacks");
+  });
+
+  test("deleting a page lets go of everyone who has it open, by the change log or the web app", async () => {
+    /** Opens room as Grace; once it is in step, gives the code its socket will first close with. */
+    const open = async (room: string) => {
+      const { provider } = client(grace.token, room);
+      await synced(provider);
+      return {
+        closed: new Promise<number>((done) => provider.once("connection-close", (event: CloseEvent | null) => {
+          provider.disconnect();
+          done(event?.code ?? 0);
+        })),
+      };
+    };
+    for (const [id, remove] of [
+      ["gone-1", (id: string) => post("/v1/exchange", { cursor: 0, changes: [{ entity: "page", id, field: "$alive", value: false, stamp: stamp(++clock) }] }, ada.token)],
+      ["gone-2", (id: string) => post(`/api/pages/${id}`, {}, ada.token, "DELETE")],
+    ] as const) {
+      await makePage(ada.token, id);
+      await post(`/v1/pages/${id}/members`, { email: "grace@example.com", role: "edit" }, ada.token);
+      const onGrace = await open(`${ada.user.id}/${id}`);
+      expect((await remove(id)).status).toBe(200);
+      expect(await onGrace.closed).toBe(4404);
+      expect((await post(`/v1/docs/${ada.user.id}/${id}/sync`, {}, grace.token)).status).toBe(404);
+    }
+  });
+
   test("every way a sign-in or an account ends closes the pages it has open", async () => {
     await post("/v1/admin/settings", { registration: "invite" }, ada.token, "PATCH");
     const join = async (email: string) => {

@@ -7,6 +7,8 @@ export const CLOSE = {
   signedOut: 4401,
   /** This person's role on the page changed: reconnect to get the new one. */
   accessChanged: 4403,
+  /** The page was deleted: someone it was shared with can't come back to it. */
+  pageDeleted: 4404,
   /** The page's document was replaced under the editor: start over from the room's copy. */
   reload: 4409,
   /** The account is gone. */

@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { ServerWebSocket } from "bun";
 import * as Y from "yjs";
-import { docMarkdown, mergeText, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
+import { docMarkdown, mergeText, seedId, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
 import { CLOSE } from "../src/collab/close";
 import { Room, type Peer, type PresenceUser } from "../src/collab/room";
 import { DocStore, fromBase64, toBase64 } from "../src/collab/store";
@@ -178,7 +178,10 @@ export function collabService(
       const exists = rooms.has(key) || store.has(key);
       if (!exists && data.peek === true) return { missing: true };
       let first: Uint8Array | undefined;
-      if (!exists && typeof data.seed === "number" && update?.byteLength) {
+      // A device's own first state is taken only when it began from the text the server has (or the server has none):
+      // otherwise the server's text may hold edits the device never saw, so the device gets a conflict and merges by text.
+      const text = exists ? undefined : deps.legacyText(owner, page);
+      if (!exists && typeof data.seed === "number" && update?.byteLength && (text === undefined || data.seed === seedId(page, text))) {
         if (!canEdit) throw new WriteError(403, "You can view this page but not edit it");
         try {
           const check = new Y.Doc();
@@ -266,6 +269,10 @@ export function collabService(
     /** Closes user's connections to owner's page, after their access changed: they reconnect with what they have now. */
     revoke(owner: number, page: string, user: number) {
       for (const socket of sockets((d) => d.owner === owner && d.page === page && d.user === user)) socket.close(CLOSE.accessChanged, "Access changed");
+    },
+    /** The page was deleted: everyone in it is let go. Its document stays, in case the page comes back. */
+    deleted(owner: number, page: string) {
+      for (const socket of sockets((d) => d.owner === owner && d.page === page)) socket.close(CLOSE.pageDeleted, "Page deleted");
     },
     /** Closes every live connection made with these sign-ins, or by this person, after a sign-out or a deleted account. */
     signOut(where: { sessions?: Set<string>; user?: number }) {
