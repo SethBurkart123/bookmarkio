@@ -250,3 +250,25 @@ test("an older sync server that asks for a sign-in on /v1/server still connects 
     old.stop(true);
   }
 }, 30_000);
+
+test("opening a page on an app whose copy of its text is behind takes the newer text, and doesn't undo it", async () => {
+  const server = await start(["sync-server/index.ts"], { HOST: "127.0.0.1", PORT: "0", SYNC_DATABASE: join(dir, "sync5.sqlite") });
+  const [one, two] = await Promise.all([app("stale-one"), app("stale-two")]);
+  const login = { remote: server.url, email: "sam@example.test", password: "temporary-login-123" };
+  await call(one.url, "/api/device-sync/connect", { ...login, register: true });
+  await call(two.url, "/api/device-sync/connect", { ...login, register: false });
+  const page = await call(one.url, "/api/pages", { title: "Agenda", markdown: "Item one" });
+  await call(one.url, "/api/device-sync/sync", {});
+  await call(two.url, "/api/device-sync/sync", {});
+  const a = editor(one.url, page.id);
+  await a.synced;
+  type(a.doc, ", then item two", 0);
+  await Bun.sleep(300);
+  // Two has not exchanged since, so its page still reads "Item one" when it opens the page live.
+  const b = editor(two.url, page.id);
+  await b.synced;
+  await until(() => b.text() === "Item one, then item two");
+  await Bun.sleep(1500);
+  expect(a.text()).toBe("Item one, then item two");
+  await until(async () => (await call(two.url, "/api/pages/" + page.id)).markdown === "Item one, then item two");
+}, 60_000);

@@ -103,6 +103,14 @@ describe("accounts", () => {
     // used up
     expect((await post("/v1/register", { email: "x@example.com", password: "correct horse battery", invite: invite.body.code })).status).toBe(403);
     expect((await post("/v1/admin/invites", {}, grace.token)).status).toBe(403);
+
+    // The web app's sign-up takes an invite too.
+    const web = (body: unknown) => fetch(sync.url + "/web/register", { method: "POST", headers: { "content-type": "application/json", origin: sync.url }, body: JSON.stringify(body) });
+    expect((await web({ email: "web@example.com", password: "correct horse battery" })).status).toBe(403);
+    const second = await post("/v1/admin/invites", { maxUses: 1 }, ada.token);
+    const joined = await web({ email: "web@example.com", password: "correct horse battery", invite: second.body.code });
+    expect(joined.status).toBe(200);
+    expect(joined.headers.get("set-cookie")).toBeTruthy();
   });
 
   test("profiles, devices and the people list", async () => {
@@ -110,7 +118,7 @@ describe("accounts", () => {
     const devices = await get("/v1/devices", grace.token);
     expect(devices.body).toEqual([expect.objectContaining({ name: "Grace's iPhone", current: true })]);
     const people = await get("/v1/admin/users", ada.token);
-    expect(people.body.map((u: { name: string }) => u.name).sort()).toEqual(["Ada Lovelace", "Grace Hopper"]);
+    expect(people.body.map((u: { name: string }) => u.name).sort()).toEqual(["Ada Lovelace", "Grace Hopper", "Web"]); // the web sign-up has no name yet: it shows the start of its email
   });
 
   test("an admin can close registration", async () => {
@@ -280,6 +288,21 @@ describe("background sync and older apps", () => {
       }
       const doc = textDocument(fields, "markdown");
       return doc.getText("body").toString().endsWith("From the new editor");
+    });
+  });
+
+  test("a page opened live before it has any text still reaches other devices, with empty text", async () => {
+    await makePage(ada.token, "blank-1", "Untitled");
+    const a = client(ada.token, "blank-1");
+    await synced(a.provider);
+    await until(async () => {
+      const fields: string[] = [];
+      for (let cursor = 0, more = true; more; ) {
+        const { body } = await post("/v1/exchange", { cursor, changes: [] }, ada.token);
+        for (const c of body.changes) if (c.id === "blank-1") fields.push(c.field);
+        ({ cursor, more } = body);
+      }
+      return fields.some((f) => f.startsWith("markdown"));
     });
   });
 

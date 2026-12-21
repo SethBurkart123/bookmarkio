@@ -48,6 +48,7 @@ export function collabService(
       return entry;
     }
     let doc = store.load(key);
+    let untexted = false;
     if (!doc) {
       doc = new Y.Doc({ gc: true });
       const legacy = deps.legacyText(owner, page);
@@ -55,6 +56,7 @@ export function collabService(
       Y.applyUpdate(doc, first ?? seedUpdate(page, legacy ?? ""));
       store.save(key, doc);
       setBase(key, legacy ?? safeMarkdown(doc) ?? "");
+      untexted = legacy === undefined;
     }
     const created: Open = {
       owner,
@@ -68,7 +70,7 @@ export function collabService(
       }),
     };
     rooms.set(key, created);
-    if (first) reconcile(created);
+    if (first || untexted) reconcile(created); // the change log gets this page's text now, not at its first edit
     return created;
   }
 

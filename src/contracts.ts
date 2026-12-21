@@ -578,7 +578,7 @@ export type CollectionShare = Required<ShareOptions> & {
 
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp (Bearer key of a Connection). */
 /** Where the app runs: this computer's library, or the hosted web app of a sync server and who is signed in to it. */
-export type Runtime = { hosted: false } | { hosted: true; authenticated: boolean; email: string | null; registrationOpen: boolean; passwordResetEnabled: boolean };
+export type Runtime = { hosted: false } | { hosted: true; authenticated: boolean; email: string | null; registrationOpen: boolean; inviteRequired?: boolean; passwordResetEnabled: boolean };
 
 // ---- browser capture ----
 

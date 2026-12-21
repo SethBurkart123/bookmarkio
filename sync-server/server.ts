@@ -113,8 +113,10 @@ const collab = collabService(db, {
     if (f.$alive !== true) return;
     const doc = textDocument(f, "markdown");
     try {
-      const current = Object.keys(f).some((k) => k.startsWith("markdown:")) ? doc.getText("body").toString() : String(f.markdown ?? "");
-      if (current === markdown) return;
+      const texts = Object.keys(f).some((k) => k.startsWith("markdown:"));
+      const current = texts ? doc.getText("body").toString() : f.markdown === undefined ? undefined : String(f.markdown);
+      // A page with no text field yet gets one even when empty: other devices only show a page that has its text.
+      if (current === markdown && (texts || f.markdown !== undefined)) return;
       const stamp = relayStamp(rows.reduce((max, r) => (r.stamp > max ? r.stamp : max), ""));
       bridging = true;
       db.transaction(() => {
@@ -418,7 +420,7 @@ const server = Bun.serve<CollabSocket["data"]>({
         limitAttempts(server.requestIP(req)?.address || "local");
         const data = await body(req);
         if (path.endsWith("/request")) await accounts.request(data.email);
-        else await accounts.confirm(data.token,data.newPassword);
+        else collab.signOut({ user: await accounts.confirm(data.token, data.newPassword) }); // open pages on old sign-ins close too
         return new Response(null,{status:204});
       }
       if (req.method === "POST" && ["/web/login", "/web/register"].includes(path)) {

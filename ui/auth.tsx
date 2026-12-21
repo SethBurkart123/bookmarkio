@@ -28,7 +28,7 @@ export function Auth({ runtime }: { runtime: Extract<Runtime, { hosted: true }> 
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const { email = "", password = "" } = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const { email = "", password = "", invite = "" } = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
     setBusy(true);
     setError(undefined);
     try {
@@ -41,7 +41,7 @@ export function Auth({ runtime }: { runtime: Extract<Runtime, { hosted: true }> 
         toastManager.add({ type: "success", title: "Password changed", description: "Sign in with your new password." });
         go("in");
       } else {
-        await send("POST", mode === "up" ? "/web/register" : "/web/login", { email: email.trim(), password });
+        await send("POST", mode === "up" ? "/web/register" : "/web/login", { email: email.trim(), password, ...(invite.trim() ? { invite: invite.trim() } : {}) });
         // A link shared while signed out is still waiting to be saved.
         location.replace(shared ? `/save?url=${encodeURIComponent(shared)}` : "/");
       }
@@ -73,6 +73,9 @@ export function Auth({ runtime }: { runtime: Extract<Runtime, { hosted: true }> 
             placeholder={mode === "in" ? "Password" : "Password, 10 characters or more"}
             autoComplete={mode === "in" ? "current-password" : "new-password"}
           />
+        )}
+        {mode === "up" && runtime.inviteRequired && (
+          <Input name="invite" required aria-label="Invite code" placeholder="Invite code, like ABCD-EFGH" autoComplete="off" autoCapitalize="characters" spellCheck={false} />
         )}
         {error && <p role="alert" className="text-destructive-foreground text-sm">{error}</p>}
         {sent ? (

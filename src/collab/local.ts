@@ -98,7 +98,8 @@ export function localCollab(
           const synced = deps.syncedText(page);
           if (!isShared(page) && server !== undefined && markdown !== server && synced !== markdown) setDocMarkdown(doc, mergeText(synced ?? server, markdown, server), FROM_MARKDOWN);
           store.save(page, doc);
-          mark(page, { seed: null, seedText: null, synced: remote.binding, dirty: 0, base: safeMarkdown(doc) ?? markdown });
+          // The page's own text is what both last agreed on, so the server's newer text reaches the page, not the reverse.
+          mark(page, { seed: null, seedText: null, synced: remote.binding, dirty: 0, base: markdown });
           return doc;
         }
       } catch {} // offline or slow: make it here

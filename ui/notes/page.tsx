@@ -36,10 +36,10 @@ function SharedPageView({ address }: { address: string }) {
       {live && <PresenceBar live={live} className="sticky top-0 z-10 float-right me-4 mt-3 h-9 rounded-full bg-background/80 px-1.5 backdrop-blur-sm" />}
       <div className="mx-auto min-h-full max-w-180 px-6 pt-14 pb-32 sm:px-12 sm:pt-16">
         <p className="mb-2 text-muted-foreground text-sm">
-          {info.owner}'s page{info.role === "view" ? " · view only" : ""}
+          {info.owner}'s page{info.role !== "edit" ? " · view only" : ""}
         </p>
         <h1 className="font-bold text-[40px] text-foreground leading-[1.15] tracking-tight">{info.title || "Untitled"}</h1>
-        <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} editable={!!info && info.role !== "view"} placeholder="Write, or press / for commands" />}</div>
+        <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} editable={info?.role === "edit"} placeholder="Write, or press / for commands" />}</div>
       </div>
     </div>
   );
