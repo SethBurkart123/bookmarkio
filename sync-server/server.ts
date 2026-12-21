@@ -448,6 +448,9 @@ const server = Bun.serve<CollabSocket["data"]>({
       if (!session || !token) throw new Failure(401, "Sign in required");
       const expectedAccount = req.headers.get("x-bookmarkio-account");
       if (expectedAccount && expectedAccount !== encodeURIComponent(session.email)) throw new Failure(401, "Account changed");
+      // A browser socket can't send that header: the web app names the account it opened the page as in the address.
+      const socketAccount = socket ? url.searchParams.get("account") : null;
+      if (socketAccount !== null && socketAccount !== session.email) throw new Failure(401, "Account changed");
       const { owner } = session;
       const key = digest(token);
       users.seen(key);

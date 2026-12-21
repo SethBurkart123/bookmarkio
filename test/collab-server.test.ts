@@ -46,7 +46,7 @@ async function makePage(token: string, id: string, title = "Plan") {
   expect((await post("/v1/exchange", { cursor: 0, changes }, token)).status).toBe(200);
 }
 /** A y-websocket client, as the editor and the iOS app connect. */
-function client(token: string, room: string, name = "client") {
+function client(token: string, room: string, name = "client", params: Record<string, string> = {}) {
   const doc = new Y.Doc();
   const headers = { authorization: "Bearer " + token };
   class Socket extends WebSocket {
@@ -54,7 +54,7 @@ function client(token: string, room: string, name = "client") {
       super(url, { headers } as unknown as string[]);
     }
   }
-  const provider = new WebsocketProvider(sync.url.replace("http", "ws") + "/v1/collab", room, doc, { WebSocketPolyfill: Socket as typeof WebSocket, disableBc: true });
+  const provider = new WebsocketProvider(sync.url.replace("http", "ws") + "/v1/collab", room, doc, { WebSocketPolyfill: Socket as typeof WebSocket, disableBc: true, params });
   provider.awareness.setLocalStateField("user", { id: "spoof", name: "Not " + name, color: "#000000" });
   providers.push(provider);
   return { doc, provider, text: () => docMarkdown(doc) };
@@ -318,6 +318,16 @@ describe("background sync and older apps", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/event-stream");
     controller.abort();
+  });
+
+  test("a socket that names another account than its sign-in is refused", async () => {
+    const wrong = client(ada.token, "page-1", "tab", { account: "grace@example.com" });
+    await Bun.sleep(500);
+    expect(wrong.provider.synced).toBe(false);
+    wrong.provider.destroy();
+    const right = client(ada.token, "page-1", "tab", { account: "ada@example.com" });
+    await synced(right.provider);
+    right.provider.destroy();
   });
 
   test("HTTP sync sends what each side lacks", async () => {

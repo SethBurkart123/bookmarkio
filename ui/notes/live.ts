@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
 import { api } from "../api.ts";
+import { runtime } from "../runtime.ts";
 
 export type Person = { id: string; name: string; color: string };
 export type Live = { page: string; doc: Y.Doc; provider: WebsocketProvider; me: Person; typing(): void };
@@ -56,7 +57,9 @@ function openLive(page: string, person: Person): Open {
   }
   const doc = new Y.Doc();
   const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/collab`;
-  const provider = new WebsocketProvider(url, encodeURIComponent(page), doc, { disableBc: true, maxBackoffTime: 5000 });
+  // In the web app, a reconnect after another tab signs in as someone else is refused, so this page's edits never land in their library.
+  const params: Record<string, string> = runtime.hosted && runtime.email ? { account: runtime.email } : {};
+  const provider = new WebsocketProvider(url, encodeURIComponent(page), doc, { disableBc: true, maxBackoffTime: 5000, params });
   let unsent = false;
   doc.on("update", (_: Uint8Array, origin: unknown) => {
     if (origin !== provider && !(provider.wsconnected && provider.synced)) unsent = true;
