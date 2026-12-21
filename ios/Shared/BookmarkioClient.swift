@@ -126,14 +126,15 @@ final class BookmarkioClient: @unchecked Sendable {
         try await send("GET", path, query: query)
     }
 
-    func send<T: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [], json: [String: Any]? = nil, as type: T.Type = T.self) async throws -> T {
+    /// Runs on the caller's actor, so a [String: Any] body never crosses to another one.
+    nonisolated(nonsending) func send<T: Decodable>(_ method: String, _ path: String, query: [URLQueryItem] = [], json: [String: Any]? = nil, as type: T.Type = T.self) async throws -> T {
         let body = try json.map { try JSONSerialization.data(withJSONObject: $0) }
         let (data, response) = try await session.data(for: request(method, path, query: query, body: body))
         try Self.check(data, response)
         return try JSONDecoder().decode(T.self, from: data.isEmpty ? Data("{}".utf8) : data)
     }
 
-    func perform(_ method: String, _ path: String, json: [String: Any]? = nil) async throws {
+    nonisolated(nonsending) func perform(_ method: String, _ path: String, json: [String: Any]? = nil) async throws {
         let body = try json.map { try JSONSerialization.data(withJSONObject: $0) }
         let (data, response) = try await session.data(for: request(method, path, body: body))
         try Self.check(data, response)
