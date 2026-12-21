@@ -113,9 +113,13 @@ export function pageSharing(db: Database, access: PageAccess, opts: {
       return browserBlob(req, opts.blobs(owner), blob, true);
     }
     const page = pages[0]!;
+    // The way back up, as far as the top page this reader was given and never past a page they can't open.
     const crumbs: SharedCrumb[] = [];
-    const topAt = pages.findIndex((p) => p.id === top);
-    for (const p of pages.slice(1, topAt < 0 ? 1 : topAt + 1).reverse()) crumbs.push({ title: p.title, icon: p.icon, href: reach(p.id) });
+    for (const p of pages.slice(1)) {
+      if (!roleOf(p.id)) break;
+      crumbs.unshift({ title: p.title, icon: p.icon, href: href(p.id) });
+      if (p.id === top) break;
+    }
     // A folder is its list of pages; it has no document.
     const data = projection?.data ?? { kind: "page" as const, title: page.title, items: [], markdown: "" };
     return new Response(req.method === "HEAD" ? null : renderSharedPage({
@@ -155,7 +159,10 @@ export function pageSharing(db: Database, access: PageAccess, opts: {
     const pages = Number.isSafeInteger(owner) && id ? access.chain(owner, id) : undefined;
     // The highest page on the way up that this person can open is where their breadcrumbs start.
     let top = id;
-    for (const p of pages ?? []) if (access.role(owner, p.id, viewer)) top = p.id;
+    for (const p of pages ?? []) {
+      if (!access.role(owner, p.id, viewer)) break;
+      top = p.id;
+    }
     const base = opts.origin(req) + "/page/" + owner;
     const res = pages && render(req, owner, id, (t) => access.role(owner, t, viewer), top, (target) => base + "/" + segment(target), m[3]);
     return res ?? notice(404, "This page isn't available", "It may have been deleted, or it isn't shared with " + session.email + ".");

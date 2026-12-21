@@ -128,8 +128,22 @@ const collab = collabService(db, {
 const write = db.query(`INSERT INTO changes(owner,entity,id,field,value,stamp) VALUES(?,?,?,?,?,?)
   ON CONFLICT(owner,entity,id,field) DO UPDATE SET seq=excluded.seq,value=excluded.value,stamp=excluded.stamp
   WHERE excluded.stamp > changes.stamp`);
+/** Who is on owner's live pages is checked again: after a sharing change, or a page moved, deleted or made private. */
+function recheck(owner: number) {
+  collab.recheck(owner, (page, user, link) => pageAccess.pageAccess(user, owner, page, link));
+}
+// A sync batch can move many pages; their owners are checked once, after it.
+const rechecks = new Set<number>();
+function recheckSoon(owner: number) {
+  if (!rechecks.size) queueMicrotask(() => {
+    for (const o of rechecks) recheck(o);
+    rechecks.clear();
+  });
+  rechecks.add(owner);
+}
 function writeChange(owner: number, c: Change) {
   const result = write.run(owner,c.entity,c.id,c.field,JSON.stringify(c.value),c.stamp);
+  if (result.changes && c.entity === "page" && (c.field === "private" || c.field === "parentId" || c.field === "$alive")) recheckSoon(owner);
   if (result.changes && c.entity === "tag" && c.field === "$alive" && c.value === false)
     db.query("DELETE FROM shares WHERE owner=? AND kind='tag' AND targetId=?").run(owner,c.id);
   // An older app's (or the hosted API's) edit to a page's text reaches its live document.
@@ -282,7 +296,7 @@ const sharing = pageSharing(db, pageAccess.sharing, {
   blobs: blobDirectory, origin: browserOrigin, body: (req) => body(req),
   profile: (email) => users.lookup(email),
   // Anyone whose access a change took away leaves the page's live document at once.
-  changed: (owner) => collab.recheck(owner, (page, user) => pageAccess.pageAccess(user, owner, page)),
+  changed: (owner) => recheck(owner),
 });
 async function publicShare(req: Request, path: string) {
   const sub = /^\/s\/([\w-]+)\/page\/([^/]+)(?:\/blob\/([a-f0-9]{64}))?\/?$/.exec(path);
@@ -370,6 +384,7 @@ const pages = hostedPages(db, library, mutate, (owner, id) => {
     "SELECT max(stamp) AS stamp FROM changes WHERE owner=? AND entity='page' AND id=?"
   ).get(owner, id)!;
   write.run(owner, "page", id, "$alive", "false", relayStamp(stamp));
+  recheckSoon(owner);
 }, body);
 const findSession = db.query<{ owner: number; email: string }, [string, number]>(
   "SELECT owner,email FROM sessions JOIN users ON users.id=sessions.owner WHERE digest=? AND expires>?",
@@ -392,8 +407,9 @@ function pageAddress(rest: string, me: number) {
   if (parts.length > 2 || !Number.isSafeInteger(owner) || !label(page, 8192)) throw new Failure(400, "Invalid page address");
   return { owner, page };
 }
-function access(user: number, owner: number, page: string) {
-  const role = pageAccess.pageAccess(user, owner, page);
+/** link: a share link's token (?link=), for someone signed in whom an editable or viewable link lets in. */
+function access(user: number, owner: number, page: string, link?: string | null) {
+  const role = pageAccess.pageAccess(user, owner, page, link);
   if (!role) throw new Failure(404, "Page unavailable");
   return role;
 }
@@ -486,21 +502,21 @@ const server = Bun.serve<CollabSocket["data"]>({
       if (live) {
         if (!socket) throw new Failure(426, "Connect with a WebSocket");
         const { owner: pageOwner, page } = pageAddress(live[1]!, owner);
-        const role = access(owner, pageOwner, page);
+        const role = access(owner, pageOwner, page, url.searchParams.get("link"));
         const { id, name, color } = users.profile(owner);
-        const data = collab.socketData(pageOwner, page, owner, { id, name, color }, !canEdit(role));
+        const data = collab.socketData(pageOwner, page, owner, { id, name, color }, !canEdit(role), url.searchParams.get("link") ?? undefined);
         if (server.upgrade(req, { data })) return undefined as unknown as Response;
         throw new Failure(400, "WebSocket upgrade failed");
       }
       const docSync = /^\/(?:v1|api)\/docs\/(.+)\/sync$/.exec(path);
       if (docSync && req.method === "POST") {
         const { owner: pageOwner, page } = pageAddress(docSync[1]!, owner);
-        const role = access(owner, pageOwner, page);
+        const role = access(owner, pageOwner, page, url.searchParams.get("link"));
         return json(collab.sync(pageOwner, page, await body(req), canEdit(role)));
       }
       if (req.method === "GET" && /^\/(?:v1|api)\/docs\/.+\/markdown$/.test(path)) {
         const { owner: pageOwner, page } = pageAddress(path.replace(/^\/(?:v1|api)\/docs\//, "").replace(/\/markdown$/, ""), owner);
-        access(owner, pageOwner, page);
+        access(owner, pageOwner, page, url.searchParams.get("link"));
         return json({ markdown: collab.markdown(pageOwner, page) ?? legacyText(pageOwner, page) ?? "" });
       }
 
@@ -549,7 +565,7 @@ const server = Bun.serve<CollabSocket["data"]>({
         if (req.method === "DELETE" && members[2]) {
           pageAccess.removeMember(owner, owner, page, Number(members[2]));
           // Removing someone here can take subpages from them too, so every open page of this library is checked.
-          collab.recheck(owner, (p, user) => pageAccess.pageAccess(user, owner, p));
+          recheck(owner);
           return new Response(null, { status: 204 });
         }
       }

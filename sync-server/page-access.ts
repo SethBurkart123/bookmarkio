@@ -385,8 +385,12 @@ export function pageAccess(db: Database) {
       const pages = chain(owner, page);
       if (!pages) continue;
       // List the highest page on the way up that this person can open, once.
+      // Walk up only while each page is open to them: a page in between that isn't keeps this one listed on its own.
       let top: PageInfo | undefined;
-      for (const p of pages) if (role(owner, p.id, viewer)) top = p;
+      for (const p of pages) {
+        if (!role(owner, p.id, viewer)) break;
+        top = p;
+      }
       if (!top) continue;
       const key = owner + ":" + top.id;
       if (listed.has(key)) continue;

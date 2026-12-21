@@ -15,11 +15,11 @@ export function pageAccessStore(db: Database, users: Users) {
   const sharing = sharingStore(db);
   const alive = db.query<{ value: string }, [number, string]>("SELECT value FROM changes WHERE owner=? AND entity='page' AND id=? AND field='$alive'");
   const exists = (owner: number, page: string) => alive.get(owner, page)?.value === "true";
-  const viewer = (user: number, link?: string) => ({ userId: user, email: users.profile(user).email, link });
+  const viewer = (user: number, link?: string | null) => ({ userId: user, email: users.profile(user).email, link: link ?? undefined });
   const emailOf = (user: number) => db.query<{ email: string }, [number]>("SELECT email FROM users WHERE id=?").get(user)?.email ?? "";
 
   /** The strongest role user has on owner's page, or null. A page not yet synced is its owner's to start. */
-  function pageAccess(user: number, owner: number, page: string, link?: string): PageRole | null {
+  function pageAccess(user: number, owner: number, page: string, link?: string | null): PageRole | null {
     if (user === owner) return "full";
     return sharing.role(owner, page, viewer(user, link));
   }
@@ -41,7 +41,8 @@ export function pageAccessStore(db: Database, users: Users) {
     addMember(user: number, owner: number, page: string, data: { email?: unknown; role?: unknown }) {
       const role = data.role ?? "edit";
       if (typeof role !== "string" || !(role in RANK)) throw new WriteError(400, "A role is full, edit, comment or view");
-      sharing.invite(owner, page, viewer(user), [data.email], role);
+      // This route sets the person's role here, up or down, as it always has; the Share panel's invite only adds.
+      sharing.setMember(owner, page, viewer(user), data.email, role);
       const person = typeof data.email === "string" ? users.lookup(data.email) : undefined;
       return { ...(person ?? { id: "", email: String(data.email).trim().toLowerCase(), name: "", color: "" }), role };
     },

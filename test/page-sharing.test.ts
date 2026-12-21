@@ -131,6 +131,28 @@ describe("people", () => {
     await ok(access("child", "members"), "PATCH", { email: "bob@example.test", role: "view" });
   });
 
+  test("a page shared on its own below one someone was removed from stays reachable, and the page between stays hidden", async () => {
+    await ok(access("root", "invite"), "POST", { emails: ["carol@example.test"], role: "view" });
+    await ok(access("child", "members"), "PATCH", { email: "carol@example.test", role: "remove" });
+    await ok(access("grandchild", "invite"), "POST", { emails: ["carol@example.test"], role: "view" });
+    const shared = (await ok("/v1/shared-pages", "GET", undefined, "carol")).map((s: { page: { id: string } }) => s.page.id);
+    expect(shared).toContain("root");
+    expect(shared).toContain("grandchild");
+    const page = await html(`/page/${users.owner!.id}/grandchild`, "carol");
+    expect(page.status).toBe(200);
+    expect(page.text).not.toContain("Day one");
+    expect(page.text).not.toContain("Trip plans");
+    for (const [id, role] of [["root", "remove"], ["child", "inherit"], ["grandchild", "remove"]])
+      await ok(access(id!, "members"), "PATCH", { email: "carol@example.test", role });
+  });
+
+  test("the members route sets a role down as well as up", async () => {
+    await ok("/v1/pages/child/members", "POST", { email: "carol@example.test", role: "edit" });
+    await ok("/v1/pages/child/members", "POST", { email: "carol@example.test", role: "view" });
+    expect((await ok(access("child", "", String(users.owner!.id)), "GET", undefined, "carol")).you.role).toBe("view");
+    await ok(access("child", "members"), "PATCH", { email: "carol@example.test", role: "remove" });
+  });
+
   test("private pages and their subpages can't be shared, even to the owner's own invites", async () => {
     expect((await request(access("secret", "invite"), "POST", { emails: ["bob@example.test"], role: "view" }, "owner")).status).toBe(409);
     expect((await request(access("secret", "general"), "PATCH", { audience: "link" }, "owner")).status).toBe(409);
@@ -209,6 +231,11 @@ describe("links", () => {
 
   test("an editable link edits only for someone signed in", async () => {
     await ok(access("root", "general"), "PATCH", { role: "edit" });
+    // The document routes take the link too, for someone signed in with nothing else.
+    const doc = `/v1/docs/${users.owner!.id}/root/markdown`;
+    expect((await request(doc, "GET", undefined, "carol")).status).toBe(404);
+    expect((await request(doc + "?link=" + token(), "GET", undefined, "carol")).status).toBe(200);
+    expect((await request(`/v1/docs/${users.owner!.id}/other/markdown?link=${token()}`, "GET", undefined, "carol")).status).toBe(404);
     expect((await html(new URL(link).pathname)).text).toContain("View only");
     expect((await html(new URL(link).pathname, "carol")).text).toContain("Can edit");
     await ok(access("root", "general"), "PATCH", { role: "view" });
