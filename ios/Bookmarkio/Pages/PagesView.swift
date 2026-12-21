@@ -100,7 +100,8 @@ struct PagesList: View {
             do { try await store.reload(client: client) } catch { model.report(error) }
         }
         .overlay {
-            if items.isEmpty {
+            // At the top, pages others share count too: their section shows even with none of your own.
+            if items.isEmpty && (folder != nil || store.shared.isEmpty) {
                 if !store.loaded {
                     ProgressView()
                 } else {

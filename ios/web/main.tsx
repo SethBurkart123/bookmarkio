@@ -28,6 +28,8 @@ createRoot(document.getElementById("root")!).render(
   <CSPProvider disableStyleElements>
     <FluidProvider>
       <ToastProvider>
+        {/* Plugin-drawn blocks (X articles, map cards) take their styles from the server, as on desktop. */}
+        <link rel="stylesheet" href="/plugins.css" precedence="plugins" />
         <Surface />
         {/* Tapping a photo in a post opens it full size, as on desktop. */}
         <MediaViewer />

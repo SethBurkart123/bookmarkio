@@ -12,9 +12,17 @@ enum URLPath {
     /// encodeURIComponent does on desktop (Foundation's .alphanumerics would let non-ASCII letters through).
     private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
-    /// One path segment or header value, percent-encoded.
+    /// One path segment, percent-encoded.
     static func segment(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? value
+    }
+
+    /// Exactly what JavaScript's encodeURIComponent leaves alone, for a value the server compares as encoded text
+    /// (the account header): an apostrophe in an email must stay as it is there, or the server reads another account.
+    private static let component = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+
+    static func encodeURIComponent(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: component) ?? value
     }
 }
 
@@ -111,7 +119,7 @@ final class BookmarkioClient: @unchecked Sendable {
     func authorize(_ request: inout URLRequest) {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         // The server refuses a request meant for another account, so a token left over from an old sign-in can't write here.
-        request.setValue(URLPath.segment(email), forHTTPHeaderField: "X-Bookmarkio-Account")
+        request.setValue(URLPath.encodeURIComponent(email), forHTTPHeaderField: "X-Bookmarkio-Account")
     }
 
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], as type: T.Type = T.self) async throws -> T {

@@ -11,6 +11,8 @@ struct SearchView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.client) private var client
 
+    private struct Reload: Hashable { var text: String; var library: Int; var pages: Int }
+
     private var query: LibraryQuery {
         var q = LibraryQuery()
         q.text = text
@@ -31,7 +33,8 @@ struct SearchView: View {
         }
         .environment(\.openRoute, OpenRouteAction { path.append($0) })
         .searchable(text: $text, placement: .automatic, prompt: "Posts, pages, transcripts")
-        .task(id: text) {
+        // An edit or delete made in a result's own screen bumps a version, so coming back shows the change.
+        .task(id: Reload(text: text, library: model.libraryVersion, pages: model.pagesVersion)) {
             let q = text.trimmingCharacters(in: .whitespaces)
             guard !q.isEmpty, let client else { pages = []; return }
             try? await Task.sleep(for: .milliseconds(250)) // typing pauses before a search goes out

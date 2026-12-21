@@ -63,22 +63,26 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
         if request.httpMethod == "GET" { request.httpBody = nil }
 
         do {
-            if path == "/api/events" {
-                // The server's event stream stays open: each chunk goes on to the page as it arrives.
-                request.timeoutInterval = .infinity
+            if request.httpMethod == "GET" {
+                // Reads stream on as they arrive: the event stream stays open and goes on line by line, and a saved
+                // video starts playing from its first chunk rather than after the whole range has downloaded.
+                let events = path == "/api/events"
+                if events { request.timeoutInterval = .infinity }
                 let (bytes, response) = try await client.session.bytes(for: request)
                 guard live(id) else { return }
                 start(task, response)
                 var chunk = Data()
+                chunk.reserveCapacity(Self.chunkSize)
                 for try await byte in bytes {
                     chunk.append(byte)
-                    if byte == 0x0A {
+                    if events ? byte == 0x0A : chunk.count >= Self.chunkSize {
                         guard live(id) else { return }
                         task.didReceive(chunk)
                         chunk.removeAll(keepingCapacity: true)
                     }
                 }
                 guard live(id) else { return }
+                if !chunk.isEmpty { task.didReceive(chunk) }
                 task.didFinish()
             } else {
                 let (data, response) = try await client.session.data(for: request)
@@ -114,6 +118,8 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
         task.didReceive(body)
         task.didFinish()
     }
+
+    private static let chunkSize = 256 * 1024
 
     private nonisolated static func read(_ stream: InputStream) -> Data {
         stream.open()
