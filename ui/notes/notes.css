@@ -53,6 +53,8 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .notes-editor :is(li, li > div) > :not(label) + *,
 .notes-editor blockquote > * + * { margin-top: 0.25rem; }
 .notes-editor p { margin: 0; padding: 0.0625rem 0; }
+/* Each line takes the direction of its own text, so Arabic or Hebrew starts on the right; a list item's stays beside its bullet. */
+.notes-editor :is(p, h1, h2, h3):not(li *) { unicode-bidi: plaintext; }
 
 .notes-editor h1, .notes-editor h2, .notes-editor h3 { font-weight: 600; letter-spacing: -0.01em; margin-bottom: 0.0625rem; }
 .notes-editor h1 { font-size: 1.875rem; line-height: 1.3; }
@@ -122,11 +124,43 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 .notes-editor pre code { background: none; padding: 0; font-size: inherit; color: inherit; }
 /* Markdown kept as source (an HTML block): quieter than a code block. */
 .notes-editor pre[data-raw] { background: none; border: 1px dashed var(--border); color: var(--muted-foreground); padding: 0.5rem 0.75rem; }
-/* Tables: the wrapper scrolls a table too wide for the page, with a "+" bar after its last column and under its last row. */
-.notes-editor .tableWrapper { display: grid; grid-template-columns: 1fr auto; gap: 0.25rem; overflow-x: auto; margin-right: -1.25rem; }
+/* Tables: a rounded frame that scrolls a table too wide for it, a "+" bar after its last column and under its last row, and a
+   handle on each side that widens it. */
+.notes-editor .tableWrapper { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem; margin-right: -1.25rem; }
+.notes-editor .table-frame { min-width: 0; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+/* Widened: centred on the column, never narrower than it, and never wider than the page's pane less its padding. */
+.notes-editor:not([data-compact]) .tableWrapper[data-wide] {
+  --w: max(100%, min(var(--table-width), 100cqw - 3rem));
+  width: calc(var(--w) + 1.25rem);
+  margin-left: calc((100% - var(--w)) / 2);
+}
+.notes-editor .table-resize {
+  position: absolute;
+  top: 0;
+  bottom: 1.25rem;
+  width: 0.75rem;
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.notes-editor .table-resize[data-side="left"] { left: -0.375rem; }
+.notes-editor .table-resize[data-side="right"] { right: 0.875rem; }
+.notes-editor .table-resize::before { content: ""; width: 0.375rem; height: min(3rem, 50%); border-radius: 9999px; background: white; box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px rgb(0 0 0 / 0.2); }
+.notes-editor .tableWrapper:hover .table-resize { opacity: 1; }
+.notes-editor:is([data-compact], :has(> .ProseMirror[contenteditable="false"])) .table-resize { display: none; }
 .notes-editor table { width: 100%; border-collapse: collapse; font-size: 0.875rem; line-height: 1.5; }
+.notes-editor .tableWrapper table { border-style: hidden; }
 .notes-editor :is(td, th) { position: relative; min-width: 6rem; padding: 0.5rem 0.75rem; border: 1px solid var(--border); vertical-align: top; text-align: start; }
 .notes-editor th { font-weight: 500; background: var(--muted); }
+/* A cell holds blocks: they sit flush with its padding, long words wrap, and a picture fills its column without setting how wide it is. */
+.notes-editor .tableWrapper :is(td, th) { min-width: 7rem; overflow-wrap: anywhere; }
+.notes-editor .tableWrapper :is(td, th) > :first-child, .notes-editor .tableWrapper :is(td, th) > :first-child > [data-ref] { margin-top: 0; }
+.notes-editor .tableWrapper :is(td, th) > :last-child, .notes-editor .tableWrapper :is(td, th) > :last-child > [data-ref] { margin-bottom: 0; }
+.notes-editor .tableWrapper :is(td, th) > .react-renderer:has(> [data-ref] > img) { contain: inline-size; min-width: min(12rem, 36cqw); }
+.notes-editor .tableWrapper :is(td, th) pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.625rem 0.75rem; }
 .notes-editor .selectedCell::after { content: ""; position: absolute; inset: 0; background: color-mix(in oklab, var(--brand) 12%, transparent); pointer-events: none; }
 .notes-editor .table-add {
   display: grid;
