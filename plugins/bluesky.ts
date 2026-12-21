@@ -1,3 +1,4 @@
+import { defineCapture, successful, visitRecords } from "bookmarkio/capture";
 import {
   blocks,
   definePlugin,
@@ -252,6 +253,55 @@ function postBlocks(p: Post, b: Bookmark<Meta>, view: "card" | "detail", clamp?:
     },
   );
 }
+
+export const capture = defineCapture({
+  cacheSize: 12,
+  matches: ["https://bsky.app/*"],
+  feeds: [{ id: "likes", name: "Likes" }, { id: "bookmarks", name: "Bookmarks" }, { id: "reposts", name: "Reposts" }],
+  responses: [
+    { id: "change", host: ".+", path: "^/xrpc/(com\\.atproto\\.repo\\.(createRecord|deleteRecord)|app\\.bsky\\.bookmark\\.(createBookmark|deleteBookmark))$", method: ["POST"], requestBody: ["record", "uri", "collection", "repo", "rkey"] },
+    { id: "posts", host: ".+", path: "^/xrpc/app\\.bsky\\.(feed\\.get\\w+|bookmark\\.getBookmarks)$" },
+  ],
+  setup(cap) {
+    const records = new Map<string, string>();
+    function track(uri: string, id: string) {
+      records.set(uri, id);
+      if (records.size > 200) records.delete(records.keys().next().value!);
+    }
+    cap.onResponse("posts", r => {
+      if (!successful(r)) return;
+      visitRecords(r.json(), row => {
+        if (!row.author?.handle || !row.record || !row.uri?.startsWith?.("at://") || !row.uri.includes("/app.bsky.feed.post/")) return;
+        const attachments: Attachment[] = [];
+        const { id, url, createdAt, ...meta } = parsePostView(row, attachments);
+        for (const uri of [row.viewer?.like, row.viewer?.repost]) if (uri) track(uri, id);
+        const feeds = [];
+        if (row.viewer?.like) feeds.push("likes");
+        if (row.viewer?.repost) feeds.push("reposts");
+        if (row.viewer?.bookmarked || new URL(r.url).pathname.endsWith(".getBookmarks")) feeds.push("bookmarks");
+        cap.seen({ externalId: id, url, createdAt, author: meta.author.name, creator: toAuthor(meta.author), text: meta.text, attachments, meta, partial: true }, false, feeds);
+        return true;
+      });
+    });
+    cap.onResponse("change", r => {
+      if (!successful(r)) return;
+      const req = r.requestJson() as Raw;
+      if (!req) return;
+      const bookmark = r.url.includes("app.bsky.bookmark.");
+      const feed = bookmark ? "bookmarks" : req.collection === "app.bsky.feed.like" ? "likes" : req.collection === "app.bsky.feed.repost" ? "reposts" : undefined;
+      if (!feed) return;
+      if (req.repo?.startsWith?.("did:")) cap.identify({ handle: req.repo });
+      const key = `at://${req.repo}/${req.collection}/${req.rkey}`;
+      const id = bookmark ? req.uri : req.record?.subject?.uri ?? records.get(key);
+      const match = typeof id === "string" && id.match(/^at:\/\/([^/]+)\/app\.bsky\.feed\.post\/([\w-]+)$/);
+      if (!match) return;
+      if (r.url.includes(".delete")) return cap.unsave(feed, id);
+      const uri = (r.json() as Raw)?.uri;
+      if (uri) track(uri, id);
+      cap.saveRef(feed, id, postUrl(id, match[1]!));
+    });
+  },
+});
 
 export default definePlugin<Meta>({
   id: "bluesky",

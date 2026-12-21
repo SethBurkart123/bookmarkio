@@ -48,6 +48,7 @@ type Post = {
 };
 export type Meta = Omit<Post, "id" | "url" | "createdAt" | "replies"> & {
   // text is the main post alone. Entity offsets are UTF-16 indices into each post's own text.
+  capturePreview?: true;
   parents?: Post[]; // Visible ancestors in a mixed-author conversation, root to direct parent.
   replies?: Post[]; // Replies returned in the loaded conversation pages.
   moreReplies?: boolean; // The initial response offered another page of replies.
@@ -502,16 +503,21 @@ async function readDetail(response: Pick<Response, "status" | "json">, id: strin
   const errors: Raw[] = json.errors ?? [];
   if (errors.some(e => [32, 89, 215].includes(e.code))) throw new NeedsAuth("X session expired");
   if (errors.some(e => e.code === 88)) throw new Error("X rate limit reached, stopped paging");
+  return collectDetail(json, id, tweets, ancestors, replyTweets);
+}
+
+function collectDetail(json: Raw, id: string, tweets: Map<string, Raw>, ancestors?: Raw[], replyTweets?: Map<string, Raw>) {
   const cursors = new Map<string, string>();
   const direct = unwrap(json.data?.tweet_result_by_rest_id?.result);
   const instructions = json.data?.threaded_conversation_with_injections_v2?.instructions;
   if (!Array.isArray(instructions)) {
     if (direct) {
-      if (!tweets.has(direct.rest_id)) tweets.set(direct.rest_id, direct);
+      tweets.set(direct.rest_id, direct);
       return { unavailable: false, cursors };
     }
+    const errors: Raw[] = json.errors ?? [];
     if (errors.some(e => [144, 179].includes(e.code))) return { unavailable: true, cursors };
-    throw new Error(`X TweetDetail expected conversation instructions, got data keys [${Object.keys(json.data ?? {})}] and error codes [${errors.map(e => e.code)}]`);
+    throw new Error(`X detail expected conversation instructions, got data keys [${Object.keys(json.data ?? {})}] and error codes [${errors.map(e => e.code)}]`);
   }
   let unavailable = false;
   let replyCursor: string | undefined;
@@ -527,10 +533,10 @@ async function readDetail(response: Pick<Response, "status" | "json">, id: strin
       if (conversation && previous === id && ["ShowMore", "ShowMoreThreads"].includes(cursorType))
         replyCursor ??= node.value;
       if (!node || node.promotedMetadata || node.promoted_metadata || itemType !== "TimelineTweet") continue;
-      if (!node.tweet_results) throw new Error("X TweetDetail expected tweet_results, got " + Object.keys(node));
+      if (!node.tweet_results) throw new Error("X detail expected tweet_results, got " + Object.keys(node));
       const tweet = unwrap(node.tweet_results.result);
       if (tweet) {
-        if (!tweets.has(tweet.rest_id)) tweets.set(tweet.rest_id, tweet);
+        tweets.set(tweet.rest_id, tweet);
         if (conversation) replyTweets?.set(tweet.rest_id, tweet);
       } else if (entryId === "tweet-" + id) unavailable = true;
       previous = tweet?.rest_id;
@@ -547,7 +553,8 @@ async function readDetail(response: Pick<Response, "status" | "json">, id: strin
       group(content?.items ?? [entry], /^(tweet|conversationthread)-/.test(entryId));
       const matchedId = /^tweet-(\d+)$/.exec(entryId)?.[1];
       const ancestor = matchedId && tweets.get(matchedId);
-      if (ancestor && !tweets.has(id)) ancestors?.push(ancestor);
+      // A standalone article payload can precede the focal timeline entry.
+      if (ancestor && !(replyTweets ?? tweets).has(id)) ancestors?.push(ancestor);
     }
     const moduleItems = instruction.moduleItems ?? instruction.module_items;
     const moduleEntryId: string | undefined = instruction.moduleEntryId ?? instruction.module_entry_id;
@@ -568,7 +575,7 @@ async function readCursor(page: Page, response: Response, cursor: string, id: st
 
 function chain(focal: Raw, tweets: Map<string, Raw>) {
   const owner = authorId(focal);
-  if (!owner) throw new Error("X TweetDetail expected author ID, got none");
+  if (!owner) throw new Error("X detail expected author ID, got none");
   const own = [...tweets.values()].filter(t => authorId(t) === owner);
   const posts = [focal];
   let parent: Raw | undefined;
@@ -576,6 +583,38 @@ function chain(focal: Raw, tweets: Map<string, Raw>) {
   let child: Raw | undefined;
   while ((child = own.find(t => replyToStatusId(t) === posts.at(-1)!.rest_id)) && !posts.includes(child)) posts.push(child);
   return posts;
+}
+
+function mixedAuthors(focal: Raw, ancestors: Raw[]) {
+  return ancestors.some(t => authorId(t) !== authorId(focal)) || (!!replyToUserId(focal) && !selfReply(focal));
+}
+
+function addConversation(saved: Item<Meta>, focal: Raw, posts: Raw[], ancestors: Raw[], replyTweets: Map<string, Raw>, more: boolean, log: (message: string) => void) {
+  const mixed = mixedAuthors(focal, ancestors);
+  if (mixed) posts = posts.slice(posts.indexOf(focal));
+  const meta = saved.meta!;
+  meta.threadIndex = posts.findIndex(t => t.rest_id === focal.rest_id);
+  const related = (t: Raw) => {
+    const p = withQuote(t, saved.attachments!, log);
+    saved.text += attributed(p) + (p.quoted ? attributed(p.quoted) : "");
+    return p;
+  };
+  meta.thread = posts.filter(t => t.rest_id !== focal.rest_id).map(related);
+  if (mixed) meta.parents = ancestors.map(related);
+  if (meta.thread.length) meta.inThread = true;
+  meta.moreReplies = more;
+  const threadIds = new Set([focal.rest_id, ...posts.map(t => t.rest_id), ...ancestors.map(t => t.rest_id)]);
+  const children = Map.groupBy(
+    [...replyTweets.values()].filter(t => !threadIds.has(t.rest_id)),
+    t => replyToStatusId(t),
+  );
+  const saveReply = (t: Raw): Post => {
+    const reply = withQuote(t, saved.attachments!, log);
+    const nested = children.get(t.rest_id);
+    if (nested) reply.replies = nested.map(saveReply);
+    return reply;
+  };
+  meta.replies = [...threadIds].flatMap(id => children.get(id) ?? []).map(saveReply);
 }
 
 // ---- views ----
@@ -668,7 +707,8 @@ function mediaBlock(p: Post, b: Bookmark<Meta>, view: ViewMode): Block | undefin
       width,
       height,
       badge: gif ? "GIF" : m.durationMs ? formatDuration(Math.round(m.durationMs / 1000)) : undefined,
-      playAttachment: saved ? undefined : view === "detail" && a ? m.attachment : "",
+      playAttachment: saved ? undefined : view === "detail" && a && a.url !== p.url ? m.attachment : "",
+      url: a?.url === p.url ? p.url : undefined,
       loop: gif || undefined,
       muted: gif || undefined,
     };
@@ -773,14 +813,22 @@ const FEEDS = [
 
 const GRAPHQL_HOST = "^(api\\.)?(x|twitter)\\.com$";
 const operation = (url: string) => new URL(url).pathname.match(/\/graphql\/[^/]+\/(\w+)$/)?.[1];
-// The mutation behind each button, the feed it changes, and whether it adds or removes.
-const MUTATIONS: Record<string, [feed: string, added: boolean, idKey: string]> = {
-  CreateBookmark: ["bookmarks", true, "tweet_id"],
-  DeleteBookmark: ["bookmarks", false, "tweet_id"],
-  FavoriteTweet: ["likes", true, "tweet_id"],
-  UnfavoriteTweet: ["likes", false, "tweet_id"],
-  CreateRetweet: ["reposts", true, "tweet_id"],
-  DeleteRetweet: ["reposts", false, "source_tweet_id"],
+// Classic and Relay use different operation names and variable casing.
+const MUTATIONS: Record<string, [feed: string, added: boolean]> = {
+  CreateBookmark: ["bookmarks", true],
+  BookmarkAdd: ["bookmarks", true],
+  DeleteBookmark: ["bookmarks", false],
+  BookmarkDelete: ["bookmarks", false],
+  FavoriteTweet: ["likes", true],
+  intentModalFavoriteMutation: ["likes", true],
+  UnfavoriteTweet: ["likes", false],
+  likeButtonControlUnfavoriteMutation: ["likes", false],
+  CreateRetweet: ["reposts", true],
+  useRetweetMutation: ["reposts", true],
+  intentModalRetweetMutation: ["reposts", true],
+  repostQuotedPostMutation: ["reposts", true],
+  DeleteRetweet: ["reposts", false],
+  retweetButtonUnretweetMutation: ["reposts", false],
 };
 
 /** Every tweet in a GraphQL response, wherever X nested it. */
@@ -791,62 +839,185 @@ function tweetsIn(node: unknown, out: Raw[] = [], depth = 0): Raw[] {
     return out;
   }
   const o = node as Raw;
-  if (o.tweet_results?.result) {
-    try {
-      const t = unwrap(o.tweet_results.result);
-      if (t) out.push(t);
-    } catch { /* an unexpected result type is skipped, like sync does */ }
+  // Relay can return the tweet directly or under a query-specific result field.
+  if (o.rest_id && o.core?.user_results && (o.legacy || o.details)) {
+    out.push(o);
+    return out;
   }
-  for (const [key, value] of Object.entries(o)) if (key !== "tweet_results" && value && typeof value === "object") tweetsIn(value, out, depth + 1);
+  for (const value of Object.values(o)) if (value && typeof value === "object") tweetsIn(value, out, depth + 1);
   return out;
+}
+
+// A blob URL only works in X's tab. Keep its poster and link back to the post until a feed supplies the MP4.
+function previewMedia(target: Element, url: string) {
+  const attachments: Attachment[] = [];
+  const media: Media[] = [];
+  for (const el of target.querySelectorAll<HTMLVideoElement | HTMLImageElement>('video, img[src*="pbs.twimg.com/media/"], img[src*="_video_thumb/"]')) {
+    if (el.closest('article, [role="link"], [data-testid="card.wrapper"]') !== target) continue;
+    const src = el.currentSrc || el.src;
+    const preview = el instanceof HTMLVideoElement ? el.poster : src;
+    const photo = preview.startsWith("https://pbs.twimg.com/media/");
+    const poster = preview.startsWith("https://pbs.twimg.com/") ? preview : undefined;
+    const mp4 = /^https:\/\/video\.twimg\.com\/.*\.mp4(?:\?|$)/.test(src) ? src : undefined;
+    if (!poster && !mp4) continue;
+    const existing = poster && attachments.find(a => a.poster === poster || a.url === poster);
+    if (existing) {
+      if (mp4) existing.url = mp4;
+      continue;
+    }
+    media.push({ attachment: attachments.length, type: photo ? "photo" : "video" });
+    attachments.push(photo ? { type: "image", url: preview } : { type: "video", url: mp4 ?? url, poster });
+  }
+  return { attachments, media };
 }
 
 /** Passive capture: what you bookmark, like and repost on x.com, filed as you do it, with the same parser sync uses. */
 export const capture = defineCapture<Meta>({
+  cacheSize: 100,
   matches: ["https://x.com/*", "https://twitter.com/*", "https://mobile.x.com/*"],
   feeds: [...FEEDS],
-  identifies: true,
   backfill: [
     { feed: "bookmarks", url: "https://x.com/i/bookmarks", hint: "Scroll to the end once to back up older bookmarks" },
     { feed: "likes", url: "https://x.com/", hint: "Open your profile's Likes tab and scroll to back up older likes" },
   ],
   // The first rule a response matches wins, so the catch-all for sightings comes last.
   responses: [
-    { id: "mutation", host: GRAPHQL_HOST, path: `/graphql/[^/]+/(${Object.keys(MUTATIONS).join("|")})$`, method: ["POST"], requestBody: true },
+    { id: "mutation", host: GRAPHQL_HOST, path: `/graphql(?:/[^/]+/(${Object.keys(MUTATIONS).join("|")}))?$`, method: ["POST"], requestBody: ["operationName", "variables"] },
     { id: "bookmarks", host: GRAPHQL_HOST, path: `/graphql/[^/]+/(${FEED_OPS.bookmarks!.join("|")})$` },
     { id: "likes", host: GRAPHQL_HOST, path: `/graphql/[^/]+/(${FEED_OPS.likes!.join("|")})$` },
     { id: "graphql", host: GRAPHQL_HOST, path: "/graphql/[^/]+/\\w+$" },
   ],
+  reconcile(stored, fresh) {
+    const old = stored.meta;
+    const next = fresh.meta;
+    if (!old?.author) return fresh;
+    if (next?.capturePreview && !old.capturePreview) {
+      const changed = Object.entries(next.counts).some(([key, value]) => old.counts?.[key as keyof Post["counts"]] !== value);
+      return changed ? { ...stored, meta: { ...old, counts: { ...old.counts, ...next.counts } } } : stored;
+    }
+    if (old.capturePreview) {
+      if (!next?.capturePreview) return fresh;
+      if (old.media.length !== next.media.length) return old.media.length > next.media.length ? stored : fresh;
+      const improved = fresh.attachments?.some((a, i) => {
+        const prior = stored.attachments?.[i];
+        return (!prior?.poster && a.poster) || (prior?.url === stored.url && a.url !== fresh.url);
+      });
+      return improved || fresh.text.length > stored.text.length ? fresh : stored;
+    }
+    if (!next?.author) return stored;
+    const counts = { ...old.counts, ...next.counts };
+    // Media offsets in a conversation refer to that snapshot's attachment array.
+    const keep = (old.thread?.length ?? 0) > (next.thread?.length ?? 0)
+      || (old.parents?.length ?? 0) > (next.parents?.length ?? 0)
+      || (old.replies?.length ?? 0) > (next.replies?.length ?? 0)
+      || (old.media?.length ?? 0) > (next.media?.length ?? 0)
+      || (old.article?.body && !next.article?.body)
+      || (old.quoted && !next.quoted)
+      || (fresh.partial && !stored.partial && !next.thread);
+    const best = keep ? stored : fresh;
+    return { ...best, meta: { ...best.meta!, counts } };
+  },
   setup(cap) {
     let me: string | undefined;
     const { log } = cap;
     const parsed = (tweets: Raw[]) => tweets.flatMap((t) => { try { return item(t, log, "sync") ?? []; } catch { return []; } });
+
+    let current: { id: string; tweets: Map<string, Raw>; ancestors: Raw[]; replies: Map<string, Raw> } | undefined;
+    function remember(json: Raw, id?: string) {
+      const data = json?.data;
+      for (const tweet of tweetsIn(json).reverse()) {
+        const [it] = parsed([tweet]);
+        if (!it) continue;
+        const state = tweet.legacy ?? tweet;
+        const feeds = [];
+        if (state.bookmarked === true || tweet.viewer?.bookmarked === true) feeds.push("bookmarks");
+        if (state.favorited === true || tweet.viewer?.favorited === true) feeds.push("likes");
+        if (state.retweeted === true || tweet.viewer?.retweeted === true) feeds.push("reposts");
+        if (feeds.length || it.externalId !== id || !data?.threaded_conversation_with_injections_v2) cap.seen(it, false, feeds);
+      }
+      if (!id || !(data?.threaded_conversation_with_injections_v2 || data?.tweet_result_by_rest_id)) return;
+      if (current?.id !== id) current = { id, tweets: new Map(), ancestors: [], replies: new Map() };
+      const { tweets, ancestors, replies } = current;
+      const detail = collectDetail(json, id, tweets, ancestors, replies);
+      const focal = tweets.get(id);
+      if (!focal) return;
+      const article = data.tweet_result_by_rest_id?.result;
+      if (article?.rest_id === id && articleOf(article)?.plain_text) focal.article = article.article;
+      const saved = item(focal, log, "sync");
+      if (!saved) return;
+      addConversation(saved, focal, chain(focal, tweets), ancestors, replies, !!detail.replyCursor, log);
+      cap.seen(saved, true);
+    }
 
     // Likes that arrived before the page named its account wait for it.
     const waiting: (() => void)[] = [];
     const identify = (who: { handle: string; name?: string; avatar?: string }) => {
       const handle = who.handle.replace(/^@/, "");
       if (handle.toLowerCase() === me) return;
+      if (me) current = undefined;
       me = handle.toLowerCase();
       cap.identify({ ...who, handle: "@" + handle });
       waiting.splice(0).forEach((run) => run());
     };
 
-    cap.observe('a[data-testid="AppTabBar_Profile_Link"]', (link) => {
+    cap.observe('a[data-testid="AppTabBar_Profile_Link"], nav a[aria-label="Profile"]', (link) => {
       const handle = link.getAttribute("href")?.match(/^\/(\w+)$/)?.[1];
       if (handle) identify({ handle });
     });
+
+    // A feed response can precede the post scrolling into view by many screens.
+    if (typeof IntersectionObserver !== "undefined") {
+      const visible = new IntersectionObserver(entries => {
+        for (const { target, isIntersecting } of entries) {
+          if (!isIntersecting) continue;
+          const link = target.querySelector<HTMLAnchorElement>('a[href*="/status/"]:has(time), a[href*="/status/"][data-base-ui-tooltip-trigger], a[href*="/status/"][id$="-time"]');
+          if (!link) continue;
+          const url = new URL(link.href, location.href);
+          const post = postLink(url);
+          if (!post) continue;
+          const handle = url.pathname.split("/")[1]!;
+          const text = target.querySelector('[data-testid="tweetText"], [lang]')?.textContent || post.url;
+          const name = target.querySelector(`a[href="/${handle}"]:not(:empty)`)?.textContent?.trim();
+          const author = { name: name || handle, handle, verified: false };
+          const { attachments, media } = previewMedia(target, post.url);
+          const feeds = [];
+          const counts: Post["counts"] = {};
+          for (const [feed, test, label] of [["likes", "unlike", "Like"], ["bookmarks", "removeBookmark", "Bookmark"], ["reposts", "unretweet", "Repost"]] as const) {
+            const button = target.querySelector(`button[aria-pressed][aria-label*="${label}" i]`);
+            if (button?.getAttribute("aria-pressed") === "true" || target.querySelector(`[data-testid="${test}"]`)) feeds.push(feed);
+            const number = button?.getAttribute("aria-label")?.match(/^([0-9]+(?:,[0-9]{3})*)\s/);
+            if (number) counts[feed] = Number(number[1]!.replaceAll(",", ""));
+          }
+          cap.visible({
+            ...post, text, author: byline(author), partial: true, attachments,
+            meta: { author, text, entities: [], media, counts, capturePreview: true },
+          }, target, feeds);
+        }
+      });
+      cap.observe("article", article => visible.observe(article));
+      // Players can mount after the article has already entered the viewport.
+      cap.observe("video, img[src*='_video_thumb/']", el => {
+        const article = el.closest("article");
+        if (!article) return;
+        visible.unobserve(article);
+        visible.observe(article);
+      });
+    }
 
     // X's Relay client streams the first page of a feed, and who is signed in, into inline scripts it removes again
     // during hydration, the same payloads sync reads from the page's HTML.
     cap.observe("script", (script) => {
       const text = script.textContent ?? "";
-      if (!text.includes("Result.Ok")) return;
       const viewer = viewerFromText(text);
       if (viewer) identify(viewer);
+      if (!text.includes("Result.Ok") && !text.includes("kind:0")) return;
       const page = location.pathname.toLowerCase();
       const feed = page === "/i/bookmarks" ? "bookmarks" : page.endsWith("/likes") ? "likes" : undefined;
-      if (!feed) return;
+      if (!feed) {
+        const id = postLink(new URL(location.href))?.externalId;
+        for (const payload of parseTsrPayloadsFromText(text)) remember(payload, id);
+        return;
+      }
       const items = parseTsrPayloadsFromText(text).flatMap((payload) => parsed(listedTweets(extractTimeline(payload.data, feed))));
       if (!items.length) return;
       // A Likes page is yours only on your own profile; the page is the only owner a server-rendered list names.
@@ -859,13 +1030,19 @@ export const capture = defineCapture<Meta>({
     });
 
     cap.onResponse("mutation", (res) => {
-      const op = operation(res.url);
-      const known = op && MUTATIONS[op];
-      if (!known || res.status !== 200) return;
+      if (res.status !== 200) return;
+      const request = res.requestJson() as Raw | undefined;
+      const op = operation(res.url) ?? request?.operationName;
       const body = res.json() as Raw | undefined;
-      if (body?.errors?.length) return;
-      const [feed, added, key] = known;
-      const id = String((res.requestJson() as Raw | undefined)?.variables?.[key] ?? "");
+      // Relay also sends Home queries to the bare POST /graphql endpoint.
+      if (!Object.hasOwn(MUTATIONS, op)) {
+        if (body?.data) remember(body, request?.variables?.focalTweetId ?? request?.variables?.tweetId);
+        return;
+      }
+      if (!body?.data || body.errors?.length) return;
+      const [feed, added] = MUTATIONS[op]!;
+      const vars = request?.variables;
+      const id = String(vars?.tweetId ?? vars?.source_tweet_id ?? vars?.tweet_id ?? "");
       if (!/^\d+$/.test(id)) return;
       if (added) cap.saveRef(feed, id, `https://x.com/i/status/${id}`);
       else cap.unsave(feed, id);
@@ -879,9 +1056,9 @@ export const capture = defineCapture<Meta>({
     // Only your own Likes list holds your likes; anyone else's is a sighting. The request names whose list it is, and the
     // twid cookie names you; where either is missing, the page you're on decides, once the page has named your account.
     const ownId = () => decodeURIComponent(document.cookie.match(/(?:^|;\s*)twid=([^;]+)/)?.[1] ?? "").match(/u=(\d+)/)?.[1];
-    const listOwner = (url: string) => {
+    const variables = (url: string) => {
       try {
-        return String(JSON.parse(new URL(url).searchParams.get("variables") ?? "{}").userId ?? "") || undefined;
+        return JSON.parse(new URL(url).searchParams.get("variables") ?? "{}");
       } catch {
         return undefined;
       }
@@ -889,7 +1066,7 @@ export const capture = defineCapture<Meta>({
     cap.onResponse("likes", (res) => {
       if (res.status !== 200) return;
       const items = parsed(listedTweets(extractTimeline((res.json() as Raw)?.data, "likes")));
-      const owner = listOwner(res.url);
+      const owner = String(variables(res.url)?.userId ?? "");
       const mine = ownId();
       const page = location.pathname.toLowerCase();
       const file = () => {
@@ -902,7 +1079,9 @@ export const capture = defineCapture<Meta>({
 
     cap.onResponse("graphql", (res) => {
       if (res.status !== 200) return;
-      for (const it of parsed(tweetsIn(res.json()))) cap.seen(it);
+      const vars = variables(res.url);
+      const id = vars?.focalTweetId ?? vars?.tweetId ?? postLink(new URL(location.href))?.externalId;
+      remember(res.json() as Raw, id);
     });
   },
 });
@@ -967,7 +1146,7 @@ export default definePlugin<Meta>({
     }
     const replyCursor = detail.replyCursor;
     let posts = chain(focal, tweets);
-    const mixed = ancestors.some(t => authorId(t) !== authorId(focal)) || (!!replyToUserId(focal) && !selfReply(focal));
+    const mixed = mixedAuthors(focal, ancestors);
     const visited = new Set([link.externalId]);
     const usedCursors = new Set<string>();
     const pause = () => page.waitForTimeout(1200 + Math.random() * 800);
@@ -995,17 +1174,6 @@ export default definePlugin<Meta>({
       }
       posts = chain(focal, tweets);
     }
-    if (mixed) posts = posts.slice(posts.indexOf(focal));
-    const meta = saved.meta!;
-    meta.threadIndex = posts.findIndex(t => t.rest_id === focal.rest_id);
-    const related = (t: Raw) => {
-      const p = withQuote(t, saved.attachments!, log);
-      saved.text += attributed(p) + (p.quoted ? attributed(p.quoted) : "");
-      return p;
-    };
-    meta.thread = posts.filter(t => t.rest_id !== focal.rest_id).map(related);
-    if (mixed) meta.parents = ancestors.map(related);
-    if (meta.thread.length) meta.inThread = true;
     const more = replyCursor && !usedCursors.has(replyCursor);
     if (opts.replies && more) {
       await pause();
@@ -1023,19 +1191,7 @@ export default definePlugin<Meta>({
         if (resp) await readDetail(resp, link.externalId, new Map(), undefined, replyTweets);
       }
     }
-    meta.moreReplies = !!more && !opts.replies;
-    const threadIds = new Set([focal.rest_id, ...posts.map(t => t.rest_id), ...ancestors.map(t => t.rest_id)]);
-    const children = Map.groupBy(
-      [...replyTweets.values()].filter(t => !threadIds.has(t.rest_id)),
-      t => replyToStatusId(t),
-    );
-    const saveReply = (t: Raw): Post => {
-      const reply = withQuote(t, saved.attachments!, log);
-      const nested = children.get(t.rest_id);
-      if (nested) reply.replies = nested.map(saveReply);
-      return reply;
-    };
-    meta.replies = [...threadIds].flatMap(id => children.get(id) ?? []).map(saveReply);
+    addConversation(saved, focal, posts, ancestors, replyTweets, !!more && !opts.replies, log);
     return saved;
   },
   feeds: () => [...FEEDS],

@@ -1,3 +1,4 @@
+import { defineCapture, successful, visitRecords } from "bookmarkio/capture";
 import { createHash } from "node:crypto";
 import {
   blocks,
@@ -418,6 +419,69 @@ function linkedRuns(text: string): TextRun[] {
   }
   return runs;
 }
+
+export const capture = defineCapture({
+  cacheSize: 12,
+  matches: ["https://www.youtube.com/*", "https://m.youtube.com/*", "https://music.youtube.com/*"],
+  feeds: [{ id: "LL", name: "Liked videos" }, { id: "WL", name: "Watch later" }, { id: "playlist", name: "Playlists", lists: true }],
+  responses: [
+    { id: "action", path: "/youtubei/v1/(like/(like|removelike|dislike)|browse/edit_playlist|playlist/create)$", method: ["POST"], requestBody: ["target", "playlistId", "actions", "videoIds"] },
+    { id: "videos", path: "/youtubei/v1/(player|browse|next|search|account/account_menu|reel/reel_item_watch)$" },
+  ],
+  setup(cap) {
+    function remember(data: unknown) {
+      const list = location.pathname === "/playlist" && new URL(location.href).searchParams.get("list");
+      visitRecords(data, row => {
+        const header = row.activeAccountHeaderRenderer;
+        const handle = label(header?.channelHandle);
+        if (handle) cap.identify({ handle, name: label(header.accountName), avatar: largest(header.accountPhoto?.thumbnails) });
+        const v = row.videoDetails;
+        if (v?.videoId && v.title) {
+          const url = watch(v.videoId);
+          const poster = largest(v.thumbnail?.thumbnails);
+          cap.seen({ externalId: v.videoId, url, title: v.title, text: v.shortDescription ?? "", author: v.author,
+            attachments: [...(poster ? [{ type: "image" as const, url: poster }] : []), { type: "video", url, poster }],
+            meta: { channelId: v.channelId, durationSeconds: Number(v.lengthSeconds) || undefined, isLive: !!v.isLiveContent } }, true);
+        }
+        const renderer = row.videoRenderer ?? row.compactVideoRenderer;
+        if (renderer?.videoId || row.playlistVideoRenderer || row.lockupViewModel?.contentType === "LOCKUP_CONTENT_TYPE_VIDEO") {
+          const feeds = [];
+          if ((row.playlistVideoRenderer || row.lockupViewModel) && (list === "WL" || list === "LL")) feeds.push(list);
+          if (renderer?.likeStatus === "LIKE") feeds.push("LL");
+          const toggle = field(renderer?.thumbnailOverlays, "thumbnailOverlayToggleButtonRenderer");
+          if (toggle?.isToggled === true && toggle.untoggledIcon?.iconType === "WATCH_LATER") feeds.push("WL");
+          try { cap.seen(video(renderer ? { playlistVideoRenderer: renderer } : row, 1, false), false, feeds); } catch { /* unavailable video */ }
+          return true;
+        }
+      });
+    }
+    cap.observe("script", el => {
+      const data = el.textContent?.match(/(?:var )?ytInitial(?:PlayerResponse|Data)\s*=\s*(\{.*\});?\s*$/s)?.[1];
+      if (data) remember(JSON.parse(data));
+    });
+    cap.onResponse("videos", r => { if (successful(r)) remember(r.json()); });
+    cap.onResponse("action", r => {
+      if (!successful(r)) return;
+      const req = r.requestJson() as Row;
+      const result = r.json() as Row;
+      if (!req || !result || result.status?.startsWith?.("STATUS_FAILED")) return;
+      const change = (feed: string, id: string, add: boolean) => {
+        if (typeof id !== "string" || !/^[\w-]{11}$/.test(id)) return;
+        if (add) cap.saveRef(feed, id, watch(id));
+        else cap.unsave(feed, id);
+      };
+      if (req.target?.videoId) change("LL", req.target.videoId, new URL(r.url).pathname.endsWith("/like"));
+      const list = req.playlistId ?? result.playlistId;
+      if (!list) return;
+      const feed = list === "WL" || list === "LL" ? list : "playlist/" + list;
+      for (const id of req.videoIds ?? []) change(feed, id, true);
+      for (const action of req.actions ?? []) {
+        if (action.action === "ACTION_ADD_VIDEO") change(feed, action.addedVideoId, true);
+        if (action.action === "ACTION_REMOVE_VIDEO" && action.removedVideoId) change(feed, action.removedVideoId, false);
+      }
+    });
+  },
+});
 
 export default definePlugin<Meta>({
   id: "youtube",

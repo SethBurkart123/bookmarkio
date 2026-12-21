@@ -66,6 +66,13 @@ export function AddPlatform({ search, plugins, accounts, open, signIn }: Props) 
           {p.state === "update" ? "Update" : "Install"}
         </Button>
       );
+    // Its pane recommends the extension first, before any background sign-in.
+    if (loaded?.canCapture && !accounts.some((a) => a.plugin === p.id))
+      return (
+        <Button variant="tertiary" size="compact" onClick={() => open(p.id)}>
+          Set up
+        </Button>
+      );
     if (loaded?.loginUrl && !accounts.some((a) => a.plugin === p.id))
       return (
         <SignInMenu plugin={p.id} accounts={accounts} plugins={plugins} onPick={(profile) => connect(p.id, profile)}>

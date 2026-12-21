@@ -37,6 +37,7 @@ export function startEnrich(index: SearchIndex, access: Access, pauseMs = PAUSE_
         const plugin = b && plugins.get(b.plugin);
         const pdf = b && !b.needsPageRead && !b.pdf && savedPdf(b);
         if (!b || !plugin || !(pdf || b.needsPageRead || plugin.enrich)) continue;
+        if (!pdf && (b.meta.passiveCapture || store.account(b.accountId)?.capture === "only")) continue;
         const host = URL.parse(b.url)?.hostname ?? b.plugin;
         const pending = !pdf && waiting.get(host);
         if (pending) {

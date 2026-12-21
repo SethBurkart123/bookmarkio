@@ -1,3 +1,4 @@
+import { defineCapture, onToggle } from "bookmarkio/capture";
 import { basename, extname } from "node:path";
 import { z } from "zod";
 import {
@@ -442,6 +443,49 @@ function renderPlace(b: Bookmark<Meta>, view: "card" | "detail"): View {
     ),
   };
 }
+
+export const capture = defineCapture({
+  matches: ["https://www.google.com/maps/*", "https://maps.google.com/*", "https://www.google.com.au/maps/*"],
+  feeds: [{ id: "lists", name: "Saved places", lists: true }],
+  responses: [],
+  setup(cap) {
+    // Only a list picker opened from this place’s Save control can file a place.
+    let saving: string | undefined;
+    document.addEventListener("click", event => {
+      if (event.isTrusted && event.composedPath().some(n => n instanceof Element && n.matches('[data-value="Save"], [data-value="Saved"], button[jsaction*="save" i], button[aria-label^="Save"]')))
+        saving = location.pathname;
+    }, { capture: true, passive: true });
+    const options = '[role="menuitemcheckbox"], [role="checkbox"], [role="option"][aria-selected]';
+    function place(el: Element) {
+      if (saving !== location.pathname || !location.pathname.includes("/place/") || !el.closest('[role="menu"], [role="listbox"], [role="dialog"]')) return;
+      const title = document.querySelector("h1")?.textContent?.trim();
+      const name = (el.getAttribute("aria-label") || (el as HTMLElement).innerText)?.trim().split("\n")[0];
+      const attr = el.hasAttribute("aria-checked") ? "aria-checked" : "aria-selected";
+      const before = el.getAttribute(attr);
+      if (!title || !name || !before) return;
+      const url = new URL(location.href);
+      url.search = url.hash = "";
+      const id = url.href;
+      const address = document.querySelector('[data-item-id="address"]')?.textContent?.trim();
+      return { before, attr, feed: "lists/" + name, item: { externalId: id, url: id, title, text: address || title, partial: true as const, meta: { place: { address } } } };
+    }
+    cap.observe(options, el => {
+      const entry = place(el);
+      if (entry?.before === "true") cap.save(entry.feed, entry.item);
+    });
+    onToggle(options, el => {
+      const entry = place(el);
+      if (!entry) return;
+      return () => {
+        const after = el.getAttribute(entry.attr);
+        if (after === entry.before || !after) return false;
+        if (after === "true") cap.save(entry.feed, entry.item, true);
+        else cap.unsave(entry.feed, entry.item.externalId);
+        return true;
+      };
+    });
+  },
+});
 
 export default definePlugin<Meta>({
   id: "googlemaps",

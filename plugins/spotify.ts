@@ -1,3 +1,4 @@
+import { defineCapture, successful, visitRecords } from "bookmarkio/capture";
 import { blocks, decodeHtml, definePlugin, mediaSrc, type IconName, type MetricItem } from "bookmarkio";
 
 type Kind = "track" | "album" | "playlist" | "episode" | "show" | "artist";
@@ -58,6 +59,68 @@ const KIND_ICON: Record<Kind, IconName> = {
 };
 
 /** A Spotify track, album, playlist, episode, show or artist from its public oEmbed and page metadata. Nothing to sign in to or sync. */
+export const capture = defineCapture({
+  cacheSize: 12,
+  matches: ["https://open.spotify.com/*"],
+  feeds: [{ id: "tracks", name: "Liked Songs" }, { id: "albums", name: "Albums" }, { id: "playlists", name: "Playlists" }, { id: "list", name: "Playlist tracks", lists: true }],
+  responses: [
+    { id: "query", host: "^api-partner\\.spotify\\.com$", path: "^/pathfinder/v\\d+/query$", method: ["POST"], requestBody: ["operationName", "variables", "ids", "tracks", "uris"] },
+    { id: "library", host: "^api\\.spotify\\.com$", path: "^/v1/(me/(tracks|albums)|playlists/[\\w]+/(followers|tracks))$", method: ["PUT", "DELETE", "POST"], requestBody: ["operationName", "variables", "ids", "tracks", "uris"] },
+  ],
+  setup(cap) {
+    function change(uri: string, add: boolean, playlist?: string) {
+      const match = /^spotify:(track|album|playlist):([a-zA-Z0-9]+)$/.exec(uri);
+      if (!match) return;
+      const [, kind, id] = match;
+      const feed = playlist ? "list/" + playlist : kind + "s";
+      const key = kind + ":" + id;
+      if (add) cap.saveRef(feed, key, "https://open.spotify.com/" + kind + "/" + id);
+      else cap.unsave(feed, key);
+    }
+    cap.onResponse("query", r => {
+      const req = r.requestJson() as Record<string, any>;
+      const data = (r.json() as Record<string, any>)?.data;
+      if (!successful(r) || !req || !data) return;
+      const { operationName: op, variables: vars } = req;
+      if (data.me?.profile?.username) cap.identify({ handle: data.me.profile.username, name: data.me.profile.name });
+      if (op === "addToLibrary" || op === "removeFromLibrary") {
+        for (const uri of vars.uris ?? []) change(uri, op === "addToLibrary");
+      } else if (op === "addToPlaylist" || op === "removeFromPlaylist") {
+        const list = vars.playlistUri?.split(":").pop();
+        if (list) for (const item of vars.uris ?? vars.items ?? []) change(item.uri ?? item, op === "addToPlaylist", list);
+      }
+      if (!/^(?:get|query|fetch|search|home|profile|album|artist|playlist|track|library)/i.test(op)) return;
+      visitRecords(data, v => {
+        const match = /^spotify:(track|album|playlist):([a-zA-Z0-9]+)$/.exec(v.uri);
+        if (!match || !v.name) return;
+        const [, kind, id] = match;
+        const artist = v.artists?.items?.[0]?.profile?.name;
+        const cover = (v.albumOfTrack ?? v).coverArt?.sources?.[0]?.url ?? v.images?.items?.[0]?.sources?.[0]?.url;
+        const inLibrary = v.isInLibrary === true || v.saved === true ||
+          (kind === "track" && /^(?:fetchLibraryTracks|getLikedTracks|libraryTracks)$/i.test(op)) ||
+          (kind === "album" && /^(?:fetchLibraryAlbums|libraryAlbums)$/i.test(op));
+        cap.seen({ externalId: kind + ":" + id, url: "https://open.spotify.com/" + kind + "/" + id,
+          title: v.name, author: artist, text: v.name, meta: { kind, artist, album: v.albumOfTrack?.name },
+          attachments: cover ? [{ type: "image", url: cover }] : [], partial: true }, false, inLibrary ? [kind + "s"] : []);
+      });
+    });
+    cap.onResponse("library", r => {
+      if (!successful(r)) return;
+      const url = new URL(r.url);
+      const req = r.requestJson() as Record<string, any>;
+      const list = url.pathname.split("/")[3];
+      const add = r.method !== "DELETE";
+      if (url.pathname.endsWith("/followers")) return change("spotify:playlist:" + list, add);
+      if (url.pathname.includes("/playlists/")) {
+        for (const item of req?.uris ?? req?.tracks ?? []) change(item.uri ?? item, add, list);
+      } else {
+        const kind = url.pathname.endsWith("/albums") ? "album" : "track";
+        for (const id of req?.ids ?? url.searchParams.get("ids")?.split(",") ?? []) change("spotify:" + kind + ":" + id, add);
+      }
+    });
+  },
+});
+
 export default definePlugin<Meta>({
   id: "spotify",
   name: "Spotify",

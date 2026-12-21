@@ -3,7 +3,7 @@ import { ago } from "../../../ui/api";
 import { isOn, updateCapture, type Status } from "../../lib/capture";
 import { ask } from "../../lib/messages";
 import { useStatus } from "../../lib/use-status";
-import { Button, Card, Mark } from "../../components/ui";
+import { Button, Card, Mark, Switch } from "../../components/ui";
 import { Connect } from "./Connect";
 import { Picker, UserScriptsGuide } from "./Guide";
 import { detectBrowser, type BrowserId } from "../../lib/browsers";
@@ -48,6 +48,12 @@ export function Settings({ focus, onSetup }: { focus?: "scripts"; onSetup(): voi
               </li>
             )}
             {anyOn && <Activity status={status} />}
+            {anyOn && (
+              <li className="flex items-center gap-4 px-4 py-3">
+                <span className="flex-1 font-medium">Show capture debug overlay</span>
+                <Switch label="Show capture debug overlay" checked={!!status.capture.debug} onChange={(debug) => void updateCapture((c) => ({ ...c, debug }))} />
+              </li>
+            )}
           </Card>
         )}
       </main>

@@ -8,7 +8,7 @@ import type { ResponseRule } from "../../src/capture/types";
 
 export default defineUnlistedScript(() => {
   const MAX_BODY = 8 * 1024 * 1024;
-  type Rule = { plugin: string; id: string; path: RegExp; host?: RegExp; methods: Set<string>; requestBody: boolean };
+  type Rule = { plugin: string; id: string; path: RegExp; host?: RegExp; methods: Set<string>; requestBody: ResponseRule["requestBody"] };
   const rules: Rule[] = [];
   const plugins = new Set<string>();
 
@@ -21,7 +21,7 @@ export default defineUnlistedScript(() => {
       for (const r of responses)
         rules.push({
           plugin, id: r.id, path: new RegExp(r.path), host: r.host ? new RegExp(r.host) : undefined,
-          methods: new Set((r.method ?? ["GET", "POST"]).map((m) => m.toUpperCase())), requestBody: !!r.requestBody,
+          methods: new Set((r.method ?? ["GET", "POST"]).map((m) => m.toUpperCase())), requestBody: r.requestBody,
         });
     } catch { /* a malformed announcement is ignored */ }
   });
@@ -41,9 +41,17 @@ export default defineUnlistedScript(() => {
     return out;
   }
 
+  function fields(body: string | undefined, allow: ResponseRule["requestBody"]) {
+    if (!body || !allow) return;
+    if (allow === true) return body;
+    let data: Record<string, unknown>;
+    try { data = JSON.parse(body); } catch { data = Object.fromEntries(new URLSearchParams(body)); }
+    if (data && typeof data === "object") return JSON.stringify(Object.fromEntries(allow.map(key => [key, data[key]])));
+  }
+
   function deliver(matched: Rule[], method: string, url: string, status: number, body: string, requestBody?: string) {
     for (const r of matched) {
-      const detail = JSON.stringify({ plugin: r.plugin, rule: r.id, method, url, status, body, requestBody: r.requestBody ? requestBody : undefined });
+      const detail = JSON.stringify({ plugin: r.plugin, rule: r.id, method, url, status, body, requestBody: fields(requestBody, r.requestBody) });
       document.dispatchEvent(new CustomEvent("bookmarkio:response", { detail }));
     }
   }
@@ -71,6 +79,16 @@ export default defineUnlistedScript(() => {
 
   const toUrl = (raw: unknown) => new URL(String(raw), location.href);
 
+  function requestText(body: unknown) {
+    if (typeof body === "string") return body;
+    if (body instanceof URLSearchParams) return body.toString();
+    if (body instanceof FormData) {
+      const form = new URLSearchParams();
+      for (const [key, value] of body) if (typeof value === "string") form.append(key, value);
+      return form.toString();
+    }
+  }
+
   // fetch: a Proxy keeps it looking native (name, length, toString).
   window.fetch = new Proxy(window.fetch, {
     apply(target, thisArg, args: Parameters<typeof fetch>) {
@@ -88,7 +106,7 @@ export default defineUnlistedScript(() => {
         // Read before the page's own request uses the body up.
         if (matched.some((r) => r.requestBody)) {
           const body = init?.body;
-          request = typeof body === "string" ? Promise.resolve(body) : req && !init?.body ? req.clone().text().catch(() => undefined) : Promise.resolve(undefined);
+          request = req && !body ? req.clone().text().catch(() => undefined) : Promise.resolve(requestText(body));
         }
       } catch {
         matched = [];
@@ -137,7 +155,7 @@ export default defineUnlistedScript(() => {
         const meta = opened.get(xhr);
         const matched = meta ? matching(meta.method, meta.url) : [];
         if (meta && matched.length) {
-          const requestBody = typeof args[0] === "string" ? args[0] : undefined;
+          const requestBody = matched.some(r => r.requestBody) ? requestText(args[0]) : undefined;
           onEnd = () => {
             pending.delete(xhr);
             try {

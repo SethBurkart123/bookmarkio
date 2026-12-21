@@ -448,7 +448,7 @@ export async function reclaimWebLinks(plugins?: Plugin<any>[]): Promise<number> 
 }
 
 /** File a claim without fetching the page or opening a signed-in session. */
-export async function fileHandoff(item: Handoff, account: Pick<Account, "id" | "plugin" | "uid">, collection: string, plugins: Plugin<any>[]) {
+export async function fileHandoff(item: Handoff, account: Pick<Account, "id" | "plugin" | "uid">, collection: string, plugins: Plugin<any>[], readPage = true) {
   const { bookmark } = await resolveLink(item.url, undefined, false, undefined, true, { item, plugins });
   if (account.uid && !stillOurs(account)) throw new Error("account deleted");
   const stored = store.claimed(bookmark.plugin, bookmark.externalId);
@@ -468,7 +468,7 @@ export async function fileHandoff(item: Handoff, account: Pick<Account, "id" | "
   if (item.savedAt && Number.isFinite(Date.parse(item.savedAt))) bookmark.savedAt = new Date(item.savedAt).toISOString();
   if (item.tags?.length) bookmark.tags = [...new Set(item.tags)];
   if (item.note) bookmark.note = item.note;
-  bookmark.needsPageRead = true;
+  if (readPage) bookmark.needsPageRead = true;
   store.saveBookmark(bookmark, filing);
   return { bookmark, fresh: true };
 }

@@ -63,6 +63,10 @@ addEventListener("popstate", () => {
   emit();
 });
 
+export function librarySort({ q, sort }: Nav): Sort {
+  return q || sort.sort ? sort : { ...sort, sort: "saved" };
+}
+
 export const useNav = () =>
   useSyncExternalStore(
     (listener) => (listeners.add(listener), () => void listeners.delete(listener)),

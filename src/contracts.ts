@@ -69,6 +69,7 @@ export interface Account {
   label?: string; // the user's own name for it
   /** "only": made by the browser extension the first time it saw this sign-in; it has no profile and headless sync skips it. */
   capture?: "only";
+  captureSession?: string; // Only the originating page can identify a provisional account.
 }
 
 /** How an account is named everywhere: the user's label, else who it is signed in as, else "<Platform> account <n>" in creation order. */
@@ -593,7 +594,7 @@ export interface Api {
   "DELETE /api/device-sync/shares/:id": {};
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
-  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canRefreshPublic?: boolean; canSync?: boolean; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };
+  "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canRefreshPublic?: boolean; canSync?: boolean; canCapture?: boolean; captureFeeds?: Feed[]; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };
   /** Any plugin with a settings declaration: a platform, a search engine or a reranker. Keys left out stay; 400 for an unknown key, a wrong type or a value outside a select's options. Out: every value. */
   "PUT /api/plugins/:id/settings": { in: Settings; out: Settings };
   "GET /api/search": { out: SearchState };

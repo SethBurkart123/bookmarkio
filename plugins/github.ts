@@ -1,3 +1,4 @@
+import { defineCapture, successful, onToggle } from "bookmarkio/capture";
 import {
   blocks,
   definePlugin,
@@ -163,6 +164,63 @@ function stateIndicator(kind: Kind, state = "open"): { icon: IconName; tone: Ton
   }
   if (kind === "release") return { icon: "tag", tone: "default" };
 }
+
+export const capture = defineCapture({
+  matches: ["https://github.com/*"],
+  feeds: [{ id: "stars", name: "Stars" }, { id: "lists", name: "Starred lists", lists: true }],
+  responses: [{ id: "star", path: "^/[\\w.-]+/[\\w.-]+/(un)?star/?$", method: ["POST", "PUT", "DELETE"] }],
+  setup(cap) {
+    cap.observe('meta[name="user-login"]', el => cap.identify({ handle: el.getAttribute("content") ?? "" }));
+    function repo(url: URL) {
+      const l = link(url);
+      if (l?.kind !== "repo") return;
+      const text = location.pathname.replace(/\/$/, "") === url.pathname ? document.querySelector('meta[name="description"]')?.getAttribute("content") : undefined;
+      return { externalId: l.id, url: l.url, title: l.repo, author: l.owner, text: text || l.repo!, partial: true as const, meta: { kind: "repo", repo: l.repo } };
+    }
+    // GitHub keeps both forms in the DOM. Only the active unstar form proves a star.
+    cap.observe('form[action$="/unstar"]', form => {
+      const container = form.closest(".starring-container");
+      if (container ? !container.classList.contains("on") : !form.checkVisibility()) return;
+      const action = new URL(form.getAttribute("action")!, location.origin);
+      action.pathname = action.pathname.slice(0, -7);
+      const item = repo(action);
+      if (item) cap.save("stars", item);
+    });
+    cap.observe('main h3 a[href], main [itemprop="name codeRepository"] a[href]', el => {
+      const viewer = document.querySelector('meta[name="user-login"]')?.getAttribute("content");
+      const stars = location.pathname.match(/^\/stars\/([^/]+)(?:\/lists\/([^/]+))?\/?$/);
+      if (!viewer || !stars || stars[1]!.toLowerCase() !== viewer.toLowerCase()) return;
+      const item = repo(new URL(el.getAttribute("href")!, location.origin));
+      const list = stars[2] && (document.querySelector("main h1")?.textContent?.trim() || stars[2]);
+      if (item) cap.seen(item, false, list ? ["stars", "lists/" + list] : ["stars"]);
+    });
+    cap.onResponse("star", r => {
+      if (!successful(r)) return;
+      const url = new URL(r.url);
+      const remove = r.method === "DELETE" || /\/unstar\/?$/.test(url.pathname);
+      url.pathname = url.pathname.replace(/\/(un)?star\/?$/, "");
+      const l = repo(url);
+      if (!l) return;
+      if (remove) cap.unsave("stars", l.externalId);
+      else cap.save("stars", l, true);
+    });
+    onToggle('[role="menuitemcheckbox"], [role="option"][aria-selected]', el => {
+      if (!el.closest('form[action*="/lists"], [data-target*="list-selector"], [aria-label*="lists" i]')) return;
+      const l = repo(new URL(location.href));
+      const name = el.textContent?.trim();
+      const attr = el.hasAttribute("aria-checked") ? "aria-checked" : "aria-selected";
+      const before = el.getAttribute(attr);
+      if (!l || !name || !before) return;
+      return () => {
+        const after = el.getAttribute(attr);
+        if (!after || after === before) return false;
+        if (before === "true") cap.unsave("lists/" + name, l.externalId);
+        else cap.save("lists/" + name, l, true);
+        return true;
+      };
+    });
+  },
+});
 
 export default definePlugin<Meta>({
   id: "github",

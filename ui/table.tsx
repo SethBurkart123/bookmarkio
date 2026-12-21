@@ -149,7 +149,7 @@ export function BookmarkTable({ t, edits, selected, picked, marks, platform, onS
   );
 
   const auto = Object.fromEntries(DROPS.filter(([, below]) => width < below).map(([id]) => [id, false]));
-  const sorting = [{ id: sort.sort ?? "posted", desc: sort.dir !== "asc" }]; // the server's default: newest posted first
+  const sorting = sort.sort ? [{ id: sort.sort, desc: sort.dir !== "asc" }] : [];
   // One click can change the selection twice (its box, then the shift-click's range): each change starts from the last one's result, not from the render's.
   const picks = useRef<Record<string, boolean>>({});
   picks.current = Object.fromEntries([...picked].map((id) => [id, true]));

@@ -64,9 +64,9 @@ function Panes({ accounts, plugins, apply, section }: Props) {
   // Platforms with an account first, then A to Z.
   const has = (p: { id: string }) => accounts.some((a) => a.plugin === p.id);
   const list = [...byId.values()].sort((a, b) => Number(has(b)) - Number(has(a)) || a.name.localeCompare(b.name));
-  // A browser reads local bookmarks. A platform signs in, syncs or imports, or already has an account; the rest only read a pasted link.
+  // A browser reads local bookmarks. A platform signs in, syncs, imports, captures in the extension, or already has an account; the rest only read a pasted link.
   const browsers = list.filter((p) => p.browser);
-  const platforms = list.filter((p) => !p.browser && (has(p) || p.loginUrl || p.canSync || p.canImport));
+  const platforms = list.filter((p) => !p.browser && (has(p) || p.loginUrl || p.canSync || p.canImport || p.canCapture));
   const handlers = list.filter((p) => !p.browser && !platforms.includes(p));
 
   const tab = section ?? "storage"; // the address holds it, so a reload or Back returns to the pane

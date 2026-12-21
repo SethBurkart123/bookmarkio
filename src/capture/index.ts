@@ -4,12 +4,12 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { Account, PairedBrowser, Plugin } from "../contracts";
 import { fileItem } from "../ingest";
-import { fileHandoff } from "../links";
+import { fileHandoff, merge } from "../links";
 import { capturePlugins, loadPlugins } from "../plugins";
 import { body, type Deps } from "../server/index";
-import { db, emit, store } from "../store";
+import { db, emit, store, subscribe } from "../store";
 import { buildCapture } from "./build";
-import { CAPTURE_RUNTIME, type CaptureSpec } from "./types";
+import { CAPTURE_RUNTIME, type CaptureSpec, type SavedGroup } from "./types";
 
 // A token is 256 random bits, so a plain SHA-256 of it is as hard to reverse as the token is to guess.
 db.run("CREATE TABLE IF NOT EXISTS capture_browsers (id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, doc TEXT NOT NULL)");
@@ -103,8 +103,8 @@ const Item = z.object({
 const Handoff = z.object({ handoff: z.literal(true), url: Text(8000), title: Text(2000).optional(), savedAt: Text(64).optional() });
 const Who = z.object({ handle: Text(300).min(1), name: Text(300).optional(), avatar: Text(4000).optional() });
 const RecordSchema = z.object({
-  id: Text(100).min(8), plugin: Text(80).regex(/^[a-z0-9-]+$/), at: Text(64), who: Who.optional(),
-  kind: z.enum(["save", "unsave", "identify"]), feed: Text(80).optional(),
+  id: Text(100).min(8), plugin: Text(80).regex(/^[a-z0-9-]+$/), at: Text(64), who: Who.optional(), session: Text(80).optional(),
+  kind: z.enum(["save", "unsave", "identify", "update"]), feed: Text(300).optional(),
   item: Item.optional(), handoff: Handoff.optional(), externalId: Text(500).optional(),
 });
 
@@ -112,40 +112,113 @@ const norm = (handle?: string) => handle?.replace(/^@/, "").toLowerCase();
 
 type Target = { account: Account } | { wait: string };
 
-/** The account a record files under: the one signed in as who, else a new capture-only one; with no who, the plugin's only account. */
-function accountFor(plugin: Plugin<any>, spec: CaptureSpec<any>, who?: z.infer<typeof Who>): Target {
+/** A missing identity belongs to this paired browser, never to its last signed-in user. */
+function accountFor(plugin: Plugin<any>, spec: CaptureSpec<any>, record: z.infer<typeof RecordSchema>, browser?: string): Target {
+  const { who, session } = record;
   const accounts = store.accounts().filter((a) => a.plugin === plugin.id);
-  if (!who) return accounts.length === 1 ? { account: accounts[0]! } : { wait: `waiting to learn which ${plugin.name} account is signed in` };
-  const known = accounts.find((a) => norm(a.identity?.handle) === norm(who.handle));
-  if (known) return { account: known };
-  // An account signed in on this computer but never synced has no identity yet: the first handle seen is its.
-  const identity = { name: who.name ?? who.handle, handle: who.handle, avatar: who.avatar };
-  if (accounts.length === 1 && !accounts[0]!.identity?.handle) return { account: store.updateAccount(accounts[0]!.id, { identity }) };
-  // Turning the platform on in the browser was the opt-in, so a sign-in with no account here gets a capture-only one.
+  const profile = browser && `capture-browser-${browser}-${plugin.id}`;
+  const pending = accounts.find(a => a.capture === "only" && a.profile === profile && !a.identity);
+  const identity = who && { name: who.name ?? who.handle, handle: who.handle, avatar: who.avatar };
+  if (who) {
+    const known = accounts.find(a => norm(a.identity?.handle) === norm(who.handle));
+    if (known) return { account: known };
+    if (pending && session && session === pending.captureSession)
+      return { account: store.updateAccount(pending.id, { identity, profile: `capture-${pending.id}`, captureSession: undefined }) };
+  } else if (!browser) {
+    return accounts.length === 1 ? { account: accounts[0]! } : { wait: "Missing paired browser" };
+  } else if (pending) {
+    // Once multiple pages have filed here, a single sign-in cannot identify the whole bucket.
+    if (record.kind === "save" && pending.captureSession && session !== pending.captureSession)
+      return { account: store.updateAccount(pending.id, { captureSession: undefined }) };
+    return { account: pending };
+  }
   let id = plugin.id;
   for (let n = 2; store.account(id); n++) id = `${plugin.id}-${n}`;
   const account: Account = {
-    id, plugin: plugin.id, profile: `capture-${id}`, status: "idle", enabled: true, uid: crypto.randomUUID(),
+    id, plugin: plugin.id, profile: identity ? `capture-${id}` : profile!, captureSession: identity ? undefined : session, status: "idle", enabled: true, uid: crypto.randomUUID(),
     capture: "only", identity, feeds: spec.feeds,
   };
   store.saveAccount(account);
   return { account };
 }
 
-type Outcome = { id: string; ok: true; bookmark?: string } | { id: string; ok: false; retry: boolean; error: string };
+// Reuse the account snapshot across tabs until library data or feed definitions change.
+const indexes = new Map<string, SavedGroup[]>();
+subscribe(e => {
+  if (e.type === "bookmark" || e.type === "account.deleted" || e.type === "plugins") indexes.clear();
+});
 
-async function fileRecord(deps: Deps, record: z.infer<typeof RecordSchema>, plugins: Map<string, { plugin: Plugin<any>; capture: CaptureSpec<any> }>): Promise<Outcome> {
+/** Include items filed by this account even when another account owns the bookmark. */
+function savedIndex(account: Account, spec: CaptureSpec<any>): SavedGroup[] {
+  const existing = indexes.get(account.id);
+  if (existing) return existing;
+  const groups = new Map<string, SavedGroup>();
+  const rows = db.query<{ id: string; partial: number; collections: string }, [string, string]>(`
+    SELECT b.doc->>'$.externalId' AS id,
+      CASE WHEN b.doc->>'$.meta.captureStub' THEN 2 ELSE coalesce(b.doc->>'$.partial', 0) END AS partial,
+      json_group_array(DISTINCT m.collection) AS collections
+    FROM memberships m JOIN bookmarks b ON b.id = m.bookmark
+    WHERE m.account = ? AND b.plugin = ? GROUP BY b.id`).all(account.id, account.plugin);
+  for (const row of rows) {
+    const key = row.partial + row.collections;
+    let group = groups.get(key);
+    if (!group) {
+      const feeds = (JSON.parse(row.collections) as string[]).flatMap(name => {
+        const feed = spec.feeds.find(f => name === f.name || (f.lists && name.startsWith(f.name + " › ")));
+        return feed ? [name === feed.name ? feed.id : feed.id + "/" + name.slice(feed.name.length + 3)] : [];
+      });
+      group = { feeds, partial: !!row.partial, stub: row.partial === 2, ids: [] };
+      groups.set(key, group);
+    }
+    group.ids.push(row.id);
+  }
+  const index = [...groups.values()];
+  indexes.set(account.id, index);
+  return index;
+}
+
+type Outcome = { id: string; ok: true; bookmark?: string; savedIndex?: SavedGroup[] } | { id: string; ok: false; retry: boolean; error: string };
+
+async function fileRecord(deps: Deps, record: z.infer<typeof RecordSchema>, plugins: Map<string, { plugin: Plugin<any>; capture: CaptureSpec<any> }>, browser?: string): Promise<Outcome> {
   const fail = (error: string, retry = false): Outcome => ({ id: record.id, ok: false, retry, error });
   const found = plugins.get(record.plugin);
   if (!found) return fail(`${record.plugin} has no browser capture`);
   const { plugin, capture } = found;
-  if (record.kind === "identify" && !record.who) return fail("identify without who");
-  const target = accountFor(plugin, capture, record.who);
+  if (record.kind === "identify" && !record.who && !browser) return fail("identify without who");
+  if (!record.who && record.kind !== "save" && browser && !store.accounts().some(a => a.profile === `capture-browser-${browser}-${plugin.id}`))
+    return { id: record.id, ok: true, savedIndex: [] };
+  const target = accountFor(plugin, capture, record, browser);
   if ("wait" in target) return fail(target.wait, true);
   const { account } = target;
-  if (record.kind === "identify") return { id: record.id, ok: true };
-  const feed = capture.feeds.find((f) => f.id === record.feed);
+  if (record.kind === "identify") {
+    return { id: record.id, ok: true, savedIndex: savedIndex(account, capture) };
+  }
+  if (record.kind === "update") {
+    const item = record.item;
+    if (!item || item.meta?.captureStub) return fail("Missing captured post");
+    const stored = store.bookmark(`${account.id}:${item.externalId}`) ?? store.claimed(plugin.id, item.externalId);
+    if (stored && stored.accountId !== account.id && !store.memberships(stored.id).some(m => m.account === account.id))
+      return { id: record.id, ok: true };
+    if (stored?.plugin === plugin.id && stored.externalId === item.externalId) {
+      // A compact feed card must not erase details already captured on the post page.
+      if (!capture.reconcile && item.partial && !stored.meta.captureStub &&
+        (!stored.partial || stored.attachments.length > (item.attachments?.length ?? 0) || stored.text.length > item.text.length))
+        return { id: record.id, ok: true };
+      const fresh = capture.reconcile?.(stored, item) ?? item;
+      if (fresh === stored) return { id: record.id, ok: true };
+      const updated = merge(stored, fresh, plugin);
+      if (plugin.enrich) updated.meta.passiveCapture = true;
+      if (JSON.stringify(updated) !== JSON.stringify(stored)) {
+        store.saveBookmark(updated);
+        if (updated.text !== stored.text || updated.title !== stored.title || updated.author !== stored.author || stored.meta.captureStub) void deps.index.upsert(updated).catch(() => {});
+      }
+    }
+    return { id: record.id, ok: true };
+  }
+  const feed = capture.feeds.find(f => f.id === record.feed || (f.lists && record.feed?.startsWith(f.id + "/")));
   if (!feed) return fail(`${plugin.name} has no feed ${record.feed}`);
+  const list = record.feed?.slice(feed.id.length + 1).trim();
+  const collection = list ? feed.name + " › " + list : feed.name;
   if (account.feedsOff?.includes(feed.id)) return { id: record.id, ok: true };
 
   if (record.kind === "unsave") {
@@ -154,30 +227,27 @@ async function fileRecord(deps: Deps, record: z.infer<typeof RecordSchema>, plug
     const b = store.bookmark(`${account.id}:${externalId}`) ?? store.claimed(plugin.id, externalId);
     if (!b) return { id: record.id, ok: true };
     // The bookmark stays (tags, notes, saved media); only this feed lets go of it.
-    db.query("DELETE FROM memberships WHERE bookmark = ? AND account = ? AND collection = ?").run(b.id, account.id, feed.name);
-    if (b.accountId === account.id && b.collections.includes(feed.name)) store.saveBookmark({ ...b, collections: b.collections.filter((c) => c !== feed.name) });
+    db.query("DELETE FROM memberships WHERE bookmark = ? AND account = ? AND collection = ?").run(b.id, account.id, collection);
+    if (b.accountId === account.id && b.collections.includes(collection)) store.saveBookmark({ ...b, collections: b.collections.filter((c) => c !== collection) });
     else emit({ type: "bookmark", id: b.id, accountId: account.id });
     return { id: record.id, ok: true, bookmark: b.id };
   }
 
   if (record.handoff) {
-    const { bookmark, fresh } = await fileHandoff(record.handoff, account, feed.name, await loadPlugins());
+    const { bookmark, fresh } = await fileHandoff(record.handoff, account, collection, await loadPlugins(), false);
     if (fresh) void deps.index.upsert(bookmark).catch(() => {});
     return { id: record.id, ok: true, bookmark: bookmark.id };
   }
   if (!record.item) return fail("save without item or handoff");
   const savedAt = Number.isFinite(Date.parse(record.at)) ? new Date(record.at).toISOString() : new Date().toISOString();
-  const filed = await fileItem(account, feed.name, record.item, { claimsLinks: !!(plugin.match || plugin.read), savedAt, plugin });
-  if ("bookmark" in filed) {
-    // A filled stub merges, and its media is new too; media already on disk is skipped.
-    void deps.media.save(filed.bookmark).catch(() => {});
-    void deps.index.upsert(filed.bookmark).catch(() => {});
-  }
-  return { id: record.id, ok: true, bookmark: "bookmark" in filed ? filed.bookmark.id : undefined };
+  if (plugin.enrich) record.item.meta = { ...record.item.meta, passiveCapture: true };
+  const filed = await fileItem(account, collection, record.item, { claimsLinks: !!(plugin.match || plugin.read), savedAt, plugin });
+  if ("bookmark" in filed) void deps.index.upsert(filed.bookmark).catch(() => {});
+  return { id: record.id, ok: true, bookmark: "bookmark" in filed && !filed.bookmark.meta.captureStub ? filed.bookmark.id : undefined };
 }
 
 /** Files a paired browser's records; a record id seen before is acknowledged again without filing twice. */
-export async function fileRecords(deps: Deps, records: unknown[]): Promise<Outcome[]> {
+export async function fileRecords(deps: Deps, records: unknown[], browser?: string): Promise<Outcome[]> {
   const plugins = new Map((await capturePlugins()).map((p) => [p.plugin.id, p]));
   const out: Outcome[] = [];
   db.query("DELETE FROM capture_records WHERE at < ?").run(Date.now() - KEEP_RECORD_IDS_MS);
@@ -197,7 +267,7 @@ export async function fileRecords(deps: Deps, records: unknown[]): Promise<Outco
       continue;
     }
     try {
-      const result = await fileRecord(deps, parsed.data, plugins);
+      const result = await fileRecord(deps, parsed.data, plugins, browser);
       if (result.ok) db.query("INSERT OR IGNORE INTO capture_records VALUES (?, ?)").run(parsed.data.id, Date.now());
       out.push(result);
     } catch (e) {
@@ -272,9 +342,12 @@ export function routes(app: Hono, deps: Deps) {
   });
 
   app.post("/api/capture/records", async (c) => {
-    requireBrowser(c);
+    const browser = requireBrowser(c);
     const { records } = await body(c, z.object({ records: z.array(z.unknown()).max(MAX_BATCH) }));
-    return c.json({ results: await fileRecords(deps, records) });
+    const results = await fileRecords(deps, records, browser.id);
+    if (results.some(r => r.ok && r.savedIndex?.length) && c.req.header("accept-encoding")?.includes("gzip"))
+      return new Response(Bun.gzipSync(JSON.stringify({ results })), { headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" } });
+    return c.json({ results });
   });
 }
 

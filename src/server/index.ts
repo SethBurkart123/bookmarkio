@@ -12,7 +12,7 @@ import { enrichFirst } from "../enrich";
 import { ADDED, fileHandoff, merge, readHandoff, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload, removeOrphanMedia } from "../media";
 import { PORT, paths } from "../paths";
-import { clearPluginCache, loadPlugin, loadPlugins, saveSettings, settingsOf, watchPlugins } from "../plugins";
+import { capturePlugins, clearPluginCache, loadPlugin, loadPlugins, saveSettings, settingsOf, watchPlugins } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
 import { encode as encodeReference, pages, routes } from "../pages";
 import { deviceSyncRoutes } from "../device-sync/routes";
@@ -369,13 +369,14 @@ export function serve(deps: Deps, port = PORT) {
     return new Response(blob, { headers }); // Bun answers Range requests for file bodies itself
   });
 
-  app.get("/api/plugins", async (c) =>
-    c.json((await loadPlugins()).map((p) => {
+  app.get("/api/plugins", async (c) => {
+    const feeds = new Map((await capturePlugins()).map(({ plugin, capture }) => [plugin.id, capture.feeds]));
+    return c.json((await loadPlugins()).map((p) => {
       const canPublic = !!p.read;
       const canRefreshPublic = canPublic && (p.refresh === "public" || p.refresh === "auto" || (!p.refresh && !p.fetch)) ? true : undefined;
-      return { id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canRefreshPublic, canSync: !!p.sync, canImport: !!p.importFile, browser: p.browser, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) };
-    })),
-  );
+      return { id: p.id, name: p.name, loginUrl: p.loginUrl, site: p.site, full: p.full, canFetch: !!p.fetch, canRefreshPublic, canCapture: feeds.has(p.id) || undefined, captureFeeds: feeds.get(p.id), canSync: !!p.sync, canImport: !!p.importFile, browser: p.browser, available: p.available?.() ?? true, settings: p.settings, values: p.settings && settingsOf(p) };
+    }));
+  });
   app.put("/api/plugins/:id/settings", async (c) => c.json(await saveSettingsOf(deps, c.req.param("id"), await body(c, SettingValues))));
 
   app.get("/api/search", async (c) => c.json(await deps.index.state()));

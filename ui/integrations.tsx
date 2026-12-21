@@ -40,6 +40,7 @@ import {
   PhoneIcon,
   PlayIcon,
   PlusIcon,
+  PuzzleIcon,
   QuoteIcon,
   RefreshCwIcon,
   ReplyIcon,
@@ -56,11 +57,12 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cloneElement, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
-import { accountName, COMPLETE_PER_RUN, type Account, type Api, type AppEvent, type IconName, type MediaPolicy, type SettingField, type Settings } from "../src/contracts.ts";
+import { accountName, COMPLETE_PER_RUN, type Account, type Api, type AppEvent, type Feed, type IconName, type MediaPolicy, type SettingField, type Settings } from "../src/contracts.ts";
 import { ago, api } from "./api.ts";
 import { Confirm, Fields, IconButton, MediaControls, Pane, Section, SettingRow, SwapIcon, SwitchRow } from "./controls.tsx";
 import { PlatformIcon } from "./filters.tsx";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/fluid/badge";
 import { Button } from "@/components/fluid/button";
 import { Card } from "@/components/fluid/card";
 import { Input } from "@/components/fluid/input";
@@ -73,7 +75,7 @@ import { Tooltip } from "@/components/fluid/tooltip";
 import { toastManager } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
-export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; canSync?: boolean; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings };
+export type Plugin = { id: string; name: string; loginUrl?: string; canFetch?: boolean; canSync?: boolean; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings; canCapture?: boolean; captureFeeds?: Feed[] };
 export type Update = (id: string, body: Api["PATCH /api/accounts/:id"]["in"]) => void;
 /** all and plugins: every platform's, to offer and show shared sign-ins. */
 type Props = { plugin: Plugin; accounts: Api["GET /api/accounts"]["out"]; all: Account[]; plugins: Plugin[]; waiting: string[]; update: Update; signIn(a: Account): void; apply(e: AppEvent): void };
@@ -140,6 +142,7 @@ const FEED_ICONS: Record<string, LucideIcon> = {
   WL: ClockIcon,
   LL: ThumbsUpIcon,
 };
+const feedIcon = (f: Feed) => (f.icon && ICONS[f.icon]) || FEED_ICONS[f.id] || ListIcon;
 
 /** One platform: what its account is doing, what it saves, its media rules and its accounts. */
 export function Platform({ plugin, accounts: own, all, plugins, waiting, update, signIn, apply }: Props) {
@@ -149,19 +152,40 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
   useEffect(() => void api("GET /api/media/policy").then(setGlobal), []);
   const a = own.find((x) => x.id === selected) ?? own[0];
   const connect = (profile?: string) => api("POST /api/accounts", { body: { plugin: plugin.id, profile } }).then(signIn);
-  const nameOf = (x: Account) => accountName(x, plugins.find((p) => p.id === x.plugin)?.name ?? x.plugin);
+  const nameOf = (x: Account) => (x.capture && !x.identity && !x.label ? "Unidentified browser" : accountName(x, plugins.find((p) => p.id === x.plugin)?.name ?? x.plugin));
 
   // A plugin reading this Mac has no sign-in: Connect makes its one account.
   const local = !plugin.loginUrl && !!plugin.canSync;
   const connectable = !!plugin.loginUrl || (local && plugin.available);
-  const connectButton = local ? (
-    <Button leadingIcon={PlusIcon} onClick={() => connect()}>
+  const connectButton = (props?: ComponentProps<typeof Button>) => local ? (
+    <Button {...props} leadingIcon={PlusIcon} onClick={() => connect()}>
       Connect
     </Button>
   ) : (
     <SignInMenu plugin={plugin.id} accounts={all} plugins={plugins} onPick={connect}>
-      <Button leadingIcon={LogInIcon}>Connect</Button>
+      <Button {...props} leadingIcon={LogInIcon}>Connect</Button>
     </SignInMenu>
+  );
+  // The extension is set up in its own settings; the app can only point there.
+  const extension = plugin.canCapture && (
+    <Section title="Browser extension" action={<Badge size="compact" color="accent">Recommended</Badge>}>
+      <SettingRow
+        icon={<PuzzleIcon />}
+        label={
+          <span className="block whitespace-normal py-1.5">
+            Backs up what you save on {plugin.name} as you browse, in the browser you are already signed in to. In the Bookmarkio extension’s settings, turn on {plugin.name} under “Back up what you save as you browse”. Paired browsers are listed under Devices.
+            {!!plugin.captureFeeds?.length && (
+              <span className="mt-1.5 flex flex-wrap gap-1">
+                {plugin.captureFeeds.map((f) => {
+                  const Icon = feedIcon(f);
+                  return <Chip key={f.id}><Icon />{f.name}</Chip>;
+                })}
+              </span>
+            )}
+          </span>
+        }
+      />
+    </Section>
   );
   // The plugin list reloads on window focus, which brings the saved values back.
   const settings = !!plugin.settings?.length && (
@@ -171,8 +195,16 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
   );
 
   if (!a)
-    return settings || plugin.canImport ? (
-      <Pane icon={<PlatformIcon plugin={plugin} />} title={plugin.name} actions={connectable && connectButton}>
+    return settings || plugin.canImport || extension ? (
+      <Pane icon={<PlatformIcon plugin={plugin} />} title={plugin.name} actions={!extension && connectable && connectButton()}>
+        {extension}
+        {extension && plugin.canSync && connectable && (
+          <Section title="Background sync">
+            <SettingRow icon={<RefreshCwIcon />} label={local ? "Read from this Mac about once a day" : `Sign in to ${plugin.name} here; it checks about once a day`}>
+              {connectButton({ size: "compact", variant: "tertiary" })}
+            </SettingRow>
+          </Section>
+        )}
         {plugin.canImport && (
           <Section title="Import">
             <ImportFile source={{ plugin: plugin.id }} />
@@ -187,7 +219,7 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
         </EmptyMedia>
         <EmptyTitle>{plugin.name}</EmptyTitle>
         {connectable ? (
-          <EmptyContent>{connectButton}</EmptyContent>
+          <EmptyContent>{connectButton()}</EmptyContent>
         ) : (
           <EmptyDescription>{local ? "Not found on this Mac" : "Links you add are saved here."}</EmptyDescription>
         )}
@@ -257,6 +289,11 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
                     </button>
                     {x.label && x.identity && <span className="truncate text-muted-foreground">{x.identity.handle ?? x.identity.name}</span>}
                     {!x.label && x.identity?.handle && <span className="truncate text-muted-foreground">{x.identity.handle}</span>}
+                    {x.capture && (
+                      <Cue label="Saved by the browser extension">
+                        <PuzzleIcon className="size-4 text-muted-foreground" />
+                      </Cue>
+                    )}
                     {shared.length > 0 && (
                       <Cue label={`Same sign-in as ${shared.map(nameOf).join(", ")}`}>
                         <Link2Icon className="size-4 text-muted-foreground" />
@@ -285,7 +322,7 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
             );
           })}
         </Card>
-        {!local && (
+        {plugin.canSync && plugin.loginUrl && (
           <SignInMenu plugin={plugin.id} accounts={all} plugins={plugins} onPick={connect}>
             <Button variant="ghost" size="compact" className="justify-self-start text-muted-foreground" leadingIcon={PlusIcon}>
               Add account
@@ -306,7 +343,9 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
         </Alert>
       )}
 
-      <Section title="Sync">
+      {extension}
+
+      {!a.capture && plugin.canSync && <Section title="Background sync">
         {plugin.loginUrl && (
           <SwitchRow label="Show browser during previews and sync" checked={!!a.showBrowser} onToggle={() => update(id, { showBrowser: !a.showBrowser })} />
         )}
@@ -337,12 +376,12 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
             </div>
           )}
         </SettingRow>
-      </Section>
+      </Section>}
 
       <Section title="What to save">
         {a.feeds?.length ? (
           a.feeds.map((f) => {
-            const Icon = (f.icon && ICONS[f.icon]) || FEED_ICONS[f.id] || ListIcon;
+            const Icon = feedIcon(f);
             return (
               <SwitchRow key={f.id} icon={<Icon />} label={f.name} checked={!a.feedsOff?.includes(f.id)} onToggle={() => toggleFeed(f.id, !!a.feedsOff?.includes(f.id))} />
             );
@@ -350,7 +389,7 @@ export function Platform({ plugin, accounts: own, all, plugins, waiting, update,
         ) : (
           <p className="px-4 py-3.5 text-muted-foreground text-sm">Lists appear after the first sync.</p>
         )}
-        {plugin.full && (
+        {plugin.full && !a.capture && (
           <SwitchRow
             icon={<ScrollTextIcon />}
             label={
@@ -462,7 +501,8 @@ const Cue = ({ label, children }: { label: string; children: ReactElement }) => 
 export function SignInMenu({ plugin, accounts, plugins, onPick, children }: { plugin: string; accounts: Account[]; plugins: Plugin[]; onPick(profile?: string): void; children: ReactElement<{ onClick?(): void }> }) {
   const platform = (id: string) => plugins.find((p) => p.id === id) ?? { id, name: id };
   const latest = (on: Account[]) => on.map((a) => a.lastSyncedAt ?? "").sort().at(-1)!;
-  const signIns = [...Map.groupBy(accounts, (a) => a.profile)]
+  // Capture-only accounts have no browser profile to sign in with.
+  const signIns = [...Map.groupBy(accounts.filter((a) => !a.capture), (a) => a.profile)]
     .filter(([, on]) => !on.some((a) => a.plugin === plugin))
     .sort(([, x], [, y]) => latest(y).localeCompare(latest(x)));
   if (!signIns.length) return cloneElement(children, { onClick: () => onPick() });

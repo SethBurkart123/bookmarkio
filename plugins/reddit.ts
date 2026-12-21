@@ -1,3 +1,4 @@
+import { defineCapture, successful } from "bookmarkio/capture";
 import { z } from "zod";
 import {
   articleContent,
@@ -562,6 +563,58 @@ function metricsBlock(b: Bookmark<Meta>, m: Meta, view: ViewMode): Block | undef
   ];
   return items.length ? { kind: "metrics", items } : undefined;
 }
+
+export const capture = defineCapture({
+  matches: ["https://www.reddit.com/*", "https://old.reddit.com/*", "https://reddit.com/*"],
+  feeds: [{ id: "saved", name: "Saved", icon: "bookmark" }, { id: "upvoted", name: "Upvoted", icon: "upvote" }],
+  responses: [{ id: "action", host: "^(?:[\\w-]+\\.)?reddit\\.com$", path: "^/(?:api/(?:un)?save|api/vote|svc/shreddit/graphql|graphql|)$", method: ["POST"], requestBody: ["operationName", "variables", "id", "dir", "direction"] }],
+  setup(cap) {
+    cap.observe('.user > a[href*="/user/"], shreddit-user-drawer', el => {
+      const handle = el.getAttribute("username") ?? el.getAttribute("href")?.match(/\/user\/([\w-]+)/)?.[1];
+      if (handle) cap.identify({ handle });
+    });
+    function read(el: Element) {
+      const id = el.getAttribute("data-fullname") || el.id;
+      if (!/^t[13]_[a-z0-9]+$/i.test(id)) return;
+      const path = el.getAttribute("permalink") ?? el.getAttribute("data-permalink") ?? el.querySelector("a.bylink")?.getAttribute("href");
+      const url = path && URL.parse(path, origin);
+      if (!url || !redditLink(url)) return;
+      const title = el.getAttribute("post-title") ?? el.querySelector("a.title")?.textContent?.trim();
+      const author = el.getAttribute("author") ?? el.getAttribute("data-author") ?? undefined;
+      const text = el.querySelector('[slot="text-body"], [slot="comment"], .usertext-body')?.textContent?.trim() ?? "";
+      return { externalId: id, url: url.href, title, author, text: text || title || url.href, partial: true as const,
+        meta: { kind: id.startsWith("t1") ? "comment" : "post", subreddit: el.getAttribute("subreddit-prefixed-name")?.replace(/^r\//, "") ?? "", markdown: text } };
+    }
+    cap.observe("shreddit-post, shreddit-comment, .thing[data-fullname]", el => {
+      const post = read(el);
+      if (!post) return;
+      const feeds = [];
+      if (el.getAttribute("saved") === "true" || el.classList.contains("saved") || el.querySelector(".save-button .unsave")) feeds.push("saved");
+      if (el.getAttribute("vote-state") === "UP" || el.classList.contains("likes")) feeds.push("upvoted");
+      cap.seen(post, false, feeds);
+    });
+    cap.onResponse("action", r => {
+      if (!successful(r)) return;
+      const req = r.requestJson() as Record<string, any>;
+      const input = req?.variables?.input ?? req?.variables ?? req;
+      const id = input?.id ?? input?.thingId ?? input?.postId ?? input?.commentId;
+      if (!/^t[13]_[a-z0-9]+$/i.test(id)) return;
+      const op = String(req.operationName ?? req.id ?? "").toLowerCase();
+      const path = new URL(r.url).pathname;
+      const vote = path === "/api/vote" || /^(?:client_)?(?:cast)?vote(?:post|comment)?(?:mutation)?$/.test(op);
+      if (!vote && !/\/api\/(un)?save$/.test(path) && !/^(?:client_)?(?:un)?save(post|comment|thing)?(mutation)?$/.test(op)) return;
+      const dir = input.dir ?? input.direction ?? input.voteState;
+      if (vote && dir == null) return;
+      const add = vote ? /^(1|up|upvote|upvoted)$/i.test(String(dir)) : !path.endsWith("/unsave") && !op.includes("unsave") && input.isSaved !== false;
+      const feed = vote ? "upvoted" : "saved";
+      if (!add) return cap.unsave(feed, id);
+      const el = document.getElementById(id) ?? document.querySelector('[data-fullname="' + id + '"]');
+      const post = el && read(el);
+      if (post) cap.save(feed, post, true);
+      else cap.saveRef(feed, id, origin + (id.startsWith("t3_") ? "/comments/" + id.slice(3) : "/api/info?id=" + id));
+    });
+  },
+});
 
 export default definePlugin<Meta>({
   id: "reddit",

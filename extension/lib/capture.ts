@@ -17,6 +17,7 @@ export interface CatalogPlugin {
 }
 
 export interface CaptureSettings {
+  debug?: boolean;
   /** Stops sending without unregistering anything. */
   paused: boolean;
   /** Each of the backend's plugins the user has switched on or off; one never chosen is missing. */
@@ -30,7 +31,8 @@ export interface CaptureRecord {
   plugin: string;
   at: string;
   who?: Who;
-  kind: "save" | "unsave" | "identify";
+  session?: string;
+  kind: "save" | "unsave" | "identify" | "update";
   feed?: string;
   item?: Item;
   handoff?: Handoff;

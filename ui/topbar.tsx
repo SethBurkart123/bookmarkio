@@ -8,6 +8,7 @@ import { TileSize } from "./grid.tsx";
 import { collectionIcon, combine, ownCollections, PlatformIcon, type Single } from "./filters.tsx";
 import { openPage, pageTitle } from "./notes/pages.ts";
 import { TagMark } from "./tags.tsx";
+import { SortButton } from "./sort.tsx";
 import { useNav } from "./url.ts";
 import {
   Autocomplete,
@@ -241,6 +242,7 @@ export function TopBar({ facets, plugins, filters: picked, onFilters, bar, view,
         </Autocomplete>
       </div>
       <div className="flex items-center gap-3 justify-self-end">
+        {view && <SortButton />}
         {bar && <DataTableFilters table={bar} size="compact" />}
         {/* A phone has no room for these; the sidebar and the Add menu make pages too. */}
         {trailing && <div className="flex items-center gap-3 max-sm:hidden">{trailing}</div>}

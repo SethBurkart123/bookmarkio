@@ -1,16 +1,16 @@
 import { address, api, ApiError, appendHighlight, LOCAL, pair, request, save, token } from "../lib/api";
 import {
   captureSettings, catalog, isOn, originsOf, userScriptsState,
-  type CaptureRecord, type CatalogPlugin, type Connection, type Request, type Status, type Who,
+  type CaptureRecord, type CaptureSettings, type CatalogPlugin, type Connection, type Request, type Status,
 } from "../lib/capture";
 import { BROWSERS, detectBrowser } from "../lib/browsers";
-import { CAPTURE_RUNTIME } from "../../src/capture/types";
+import { CAPTURE_RUNTIME, type SavedGroup } from "../../src/capture/types";
 
 const QUEUE_DAYS = 7;
 const BATCH = 100;
 const QUIET_MS = 2000;
 const MAX_RECORD = 2 * 1024 * 1024;
-const KINDS = new Set(["save", "unsave", "identify"]);
+const KINDS = new Set(["save", "unsave", "identify", "update"]);
 
 export default defineBackground(() => {
   // ---- saving: the context menu ----
@@ -196,7 +196,12 @@ export default defineBackground(() => {
   browser.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.server) void refresh();
-    else if (changes.capture) void register().then(() => flush()); // a resume sends what waited
+    else if (changes.capture) {
+      const settings = changes.capture.newValue as CaptureSettings | undefined;
+      for (const port of monitors.keys()) configure(port, settings);
+      if (settings?.debug !== (changes.capture.oldValue as CaptureSettings | undefined)?.debug) return;
+      void register().then(() => flush());
+    }
   });
   browser.permissions.onAdded.addListener(() => void register());
   // A site taken away in the browser's own settings stops that plugin instead of leaving it on with nothing running.
@@ -233,30 +238,71 @@ export default defineBackground(() => {
     return keys;
   }
 
+  // Only opaque record IDs cross the debug channel. Each tab resolves its own posts.
+  const monitors = new Map<Browser.runtime.Port, boolean>();
+  function configure(port: Browser.runtime.Port, settings?: CaptureSettings) {
+    if (!monitors.has(port)) return;
+    const enabled = !!(settings?.debug && isOn(settings, port.name));
+    monitors.set(port, enabled);
+    try { port.postMessage({ enabled }); } catch { monitors.delete(port); }
+  }
+  function monitor(port: Browser.runtime.Port) {
+    monitors.set(port, false);
+    port.onDisconnect.addListener(() => monitors.delete(port));
+    void captureSettings().then(settings => configure(port, settings));
+  }
+  function trace(record: CaptureRecord, label: string, error = false): undefined {
+    for (const [port, enabled] of monitors) {
+      if (!enabled || port.name !== record.plugin) continue;
+      try { port.postMessage({ id: record.id, label, error }); } catch { monitors.delete(port); }
+    }
+  }
+
   async function accept(record: CaptureRecord, world?: string, key?: string) {
     if (!record || typeof record !== "object" || !KINDS.has(record.kind) || typeof record.id !== "string") return;
     // A plugin speaks only for itself: Firefox names the sending world; Chrome doesn't, so there its key has to match.
     if (world !== undefined ? record.plugin !== world : !key || key !== (await pluginKeys([]))[record.plugin]) return;
     const settings = await captureSettings();
-    if (settings.paused || !isOn(settings, record.plugin)) return;
-    if (JSON.stringify(record).length > MAX_RECORD) return;
-    // Per plugin, so two plugins identifying at once can't overwrite each other.
-    const whoKey = `who:${record.plugin}`;
-    if (record.kind === "identify" && record.who) await browser.storage.local.set({ [whoKey]: record.who });
-    const stamped = { ...record, who: record.who ?? ((await browser.storage.local.get(whoKey))[whoKey] as Who | undefined), queuedAt: Date.now(), server: await address() };
+    if (settings.paused || !isOn(settings, record.plugin)) return trace(record, "Paused", true);
+    if (JSON.stringify(record).length > MAX_RECORD) return trace(record, "Too large", true);
+    const stamped = { ...record, queuedAt: Date.now(), server: await address() };
+    if (record.kind === "identify" && record.session && record.who) {
+      await withQueue(q => [q.map(r => r.server === stamped.server && r.plugin === record.plugin && r.session === record.session && !r.who
+        ? { ...r, who: record.who } : r), undefined]);
+    }
+    if (record.kind === "identify") {
+      // Return the saved IDs in the existing identification exchange. No browsing history goes to the server.
+      const result = await api<{ results: { savedIndex?: SavedGroup[] }[] }>("/api/capture/records", {
+        method: "POST", body: { records: [record] },
+      }, stamped.server).catch(() => undefined);
+      const index = result?.results[0]?.savedIndex;
+      if (index) {
+        const { queue = [] } = await browser.storage.local.get("queue") as { queue?: Queued[] };
+        for (const r of queue) {
+          if (r.kind === "save" && r.item && r.server === stamped.server && r.plugin === record.plugin && r.who?.handle === record.who?.handle)
+            index.push({ feeds: r.feed ? [r.feed] : [], partial: !!r.item.partial, ids: [r.item.externalId] });
+        }
+        return index;
+      }
+    }
     await withQueue((q) => [[...q, stamped], undefined]);
+    trace(record, "Queued");
     alarm("flush", 1); // retries while anything waits, until the queue is empty
     clearTimeout(timer);
     timer = setTimeout(() => void flush(), QUIET_MS);
   }
 
   type Sender = { id?: string; userScriptWorldId?: string };
-  const onRecord = (message: unknown, sender: Sender) => {
+  const onRecord = (message: unknown, sender: Sender, respond: (index?: SavedGroup[]) => void) => {
     const m = message as { type?: string; record?: CaptureRecord; key?: string };
-    if (m?.type === "record" && m.record) void accept(m.record, sender.userScriptWorldId || undefined, m.key);
+    if (m?.type !== "record" || !m.record) return;
+    void accept(m.record, sender.userScriptWorldId || undefined, m.key).then(respond, () => respond());
+    return true;
   };
   // On Firefox the event exists only once userScripts is granted, which setup does after this first ran.
   const listen = () => {
+    const ports = browser.runtime.onUserScriptConnect;
+    if (ports && !ports.hasListener(monitor)) ports.addListener(monitor);
     const event = browser.runtime.onUserScriptMessage;
     if (event && !event.hasListener(onRecord)) event.addListener(onRecord);
   };
@@ -289,23 +335,36 @@ export default defineBackground(() => {
           if (!waiting.size) await browser.alarms.clear("flush");
           return;
         }
-        let results: { id: string; ok: boolean; retry?: boolean; error?: string }[];
+        let results: { id: string; ok: boolean; bookmark?: string; retry?: boolean; error?: string }[];
         try {
+          for (const r of batch) trace(r, "Sending");
           // To the backend these records were captured for, even if the address changes meanwhile.
           results = (await api<{ results: typeof results }>("/api/capture/records", { method: "POST", body: { records: batch.map(({ queuedAt: _, server: __, ...r }) => r) } }, server)).results;
         } catch (e) {
+          for (const r of batch) trace(r, "Retry pending", true);
           await browser.storage.local.set({ lastError: e instanceof Error ? e.message : String(e) });
           if (e instanceof ApiError && e.status === 401) void refresh();
           return;
         }
+        const byId = new Map(results.map(r => [r.id, r]));
+        let saved = 0;
+        for (const r of batch) {
+          const result = byId.get(r.id);
+          if (result?.ok && result.bookmark && r.kind === "save") saved++;
+          if (!result?.ok) trace(r, result?.retry === false ? "Rejected" : "Retry pending", true);
+          else if (r.kind === "save") trace(r, result.bookmark ? "Saved" : r.item?.meta?.captureStub ? "ID only" : "Acknowledged");
+          else trace(r, "Sent");
+        }
         const done = new Set(results.filter((r) => r.ok || !r.retry).map((r) => r.id));
         // Everything else in the batch, answered or not, is passed over, so each pass sends new records or ends.
         for (const r of batch) if (!done.has(r.id)) waiting.add(r.id);
-        const sentOk = results.filter((r) => r.ok).length;
         await withQueue((q) => [q.filter((r) => !done.has(r.id)), undefined]);
-        const { sent = 0 } = (await browser.storage.local.get("sent")) as { sent?: number };
+        if (saved) {
+          const { savedCount = 0 } = await browser.storage.local.get("savedCount") as { savedCount?: number };
+          await browser.storage.local.set({ savedCount: savedCount + saved, lastSavedAt: new Date().toISOString() });
+        }
         const error = results.find((r) => !r.ok)?.error;
-        await browser.storage.local.set({ sent: sent + sentOk, lastSentAt: new Date().toISOString(), ...(error && { lastError: error }) });
+        if (error) await browser.storage.local.set({ lastError: error });
         // The error stays while records it held back still wait. Chrome's storage drops a key set to undefined rather
         // than clearing it.
         if (!error && !waiting.size) await browser.storage.local.remove("lastError");
@@ -326,8 +385,8 @@ export default defineBackground(() => {
     if (lastUserScripts !== undefined && scriptsNow !== lastUserScripts) await register().catch(() => {});
     lastUserScripts = scriptsNow;
     const server = await address();
-    const stored = (await browser.storage.local.get(["queue", "sent", "lastSentAt", "lastError", "setupDone", "registeredAt"])) as {
-      queue?: Queued[]; sent?: number; lastSentAt?: string; lastError?: string; setupDone?: boolean; registeredAt?: number;
+    const stored = (await browser.storage.local.get(["queue", "savedCount", "lastSavedAt", "lastError", "setupDone", "registeredAt"])) as {
+      queue?: Queued[]; savedCount?: number; lastSavedAt?: string; lastError?: string; setupDone?: boolean; registeredAt?: number;
     };
     const capture = await captureSettings();
     return {
@@ -342,8 +401,8 @@ export default defineBackground(() => {
       // Only what would go: a platform switched off holds its records until it's on again or they expire.
       queued: stored.queue?.filter((r) => r.server === server && isOn(capture, r.plugin)).length ?? 0,
       registeredAt: stored.registeredAt,
-      sent: stored.sent ?? 0,
-      lastSentAt: stored.lastSentAt,
+      sent: stored.savedCount ?? 0,
+      lastSentAt: stored.lastSavedAt,
       lastError: stored.lastError,
       setupDone: !!stored.setupDone,
     };

@@ -1,3 +1,4 @@
+import { defineCapture, successful, visitRecords } from "bookmarkio/capture";
 import { parseHTML } from "linkedom";
 import { blocks, definePlugin, mediaSrc, type Attachment, type Author, type PublicContext, type TextRun } from "bookmarkio";
 
@@ -62,6 +63,52 @@ const captionRuns = (text: string): TextRun[] =>
   );
 
 /** A TikTok video or photo post from its public oEmbed: caption, author and poster. Nothing to sign in to or sync. */
+export const capture = defineCapture({
+  cacheSize: 12,
+  matches: ["https://www.tiktok.com/*", "https://m.tiktok.com/*"],
+  feeds: [{ id: "likes", name: "Likes" }, { id: "favorites", name: "Favorites" }, { id: "collections", name: "Collections", lists: true }],
+  responses: [
+    { id: "action", path: "^/api/(commit/item/digg|commit/item/collect|collection/(add_items|remove_items))/?$", method: ["POST"], requestBody: ["item_id", "aweme_id", "item_ids", "collection_id", "type", "action"] },
+    { id: "posts", path: "^/api/(recommend|post|item|following|favorite|related)/(item_list|detail)/?$" },
+  ],
+  setup(cap) {
+    function remember(data: unknown) {
+      visitRecords(data, v => {
+        if (v["webapp.app-context"]?.user?.uniqueId) cap.identify({ handle: v["webapp.app-context"].user.uniqueId });
+        if (!v.author?.uniqueId || !/^\d+$/.test(v.id) || !(v.video || v.imagePost)) return;
+        const handle = v.author.uniqueId;
+        const kind = v.imagePost ? "photo" : "video";
+        const url = "https://www.tiktok.com/@" + handle + "/" + kind + "/" + v.id;
+        const poster = v.video?.cover ?? v.imagePost?.images?.[0]?.imageURL?.urlList?.[0];
+        const feeds = [];
+        if (v.digged === true) feeds.push("likes");
+        if (v.collected === true) feeds.push("favorites");
+        cap.seen({ externalId: v.id, url, text: v.desc ?? "", author: v.author.nickname ?? handle,
+          attachments: [...(poster ? [{ type: "image" as const, url: poster }] : []), ...(kind === "video" ? [{ type: "video" as const, url, poster }] : [])],
+          meta: { handle, kind, name: v.author.nickname, authorAvatar: v.author.avatarThumb } }, false, feeds);
+        return true;
+      });
+    }
+    cap.observe("script#__UNIVERSAL_DATA_FOR_REHYDRATION__, script#SIGI_STATE", el => remember(JSON.parse(el.textContent || "{}")));
+    cap.onResponse("posts", r => { if (successful(r)) remember(r.json()); });
+    cap.onResponse("action", r => {
+      const result = r.json() as Record<string, any>;
+      if (!successful(r) || (result?.status_code ?? result?.statusCode) !== 0) return;
+      const url = new URL(r.url);
+      const req = { ...Object.fromEntries(url.searchParams), ...r.requestJson() as Record<string, string> };
+      const list = req.collection_id;
+      const feed = list ? "collections/" + list : url.pathname.includes("digg") ? "likes" : "favorites";
+      const action = list ? (url.pathname.includes("remove") ? "0" : "1") : String(req.type ?? req.action);
+      if (!["0", "1"].includes(action)) return;
+      const ids = String(req.aweme_id ?? req.item_id ?? req.item_ids ?? "").match(/\d{5,}/g) ?? [];
+      for (const id of ids) {
+        if (action === "0") cap.unsave(feed, id);
+        else cap.saveRef(feed, id, "https://www.tiktok.com/share/video/" + id);
+      }
+    });
+  },
+});
+
 export default definePlugin<Meta>({
   id: "tiktok",
   name: "TikTok",

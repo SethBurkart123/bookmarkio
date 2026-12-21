@@ -42,10 +42,11 @@ function browserSafe(): BunPlugin {
       build.onResolve({ filter: /^bookmarkio\/capture$/ }, () => ({ path: TYPES }));
       build.onResolve({ filter: /^bookmarkio$/ }, () => ({ path: SDK }));
       // The browser has no node: modules or server packages; capture code must not use them, and the helpers that do are shaken out.
-      build.onResolve({ filter: SERVER_ONLY }, (args) => ({ path: args.path, namespace: "unavailable" }));
+      // Each importer needs its own stub. Another file may request different exports after the first stub is built.
+      build.onResolve({ filter: SERVER_ONLY }, (args) => ({ path: args.path + "|" + args.importer, namespace: "unavailable" }));
       // Inert rather than throwing: a shared helper's module-level setup (outbound's BlockList) must not stop the bundle loading.
       build.onLoad({ filter: /.*/, namespace: "unavailable" }, (args) => {
-        const names = [...(imported.get(args.path) ?? [])];
+        const names = [...(imported.get(args.path.split("|")[0]!) ?? [])];
         return {
           contents: [
             "const inert = new Proxy(function () {}, { get: (_, key) => key === Symbol.toPrimitive ? () => '' : inert, apply: () => inert, construct: () => inert });",

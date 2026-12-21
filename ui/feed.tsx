@@ -12,9 +12,10 @@ import { BookmarkGrid } from "./grid.tsx";
 import { endsWithMetrics, PluginView } from "./plugin-view.tsx";
 import { runtime } from "./runtime.ts";
 import { FilterBar } from "./filterbar.tsx";
+import { SortChip, useSort } from "./sort.tsx";
 import { BookmarkTable } from "./table.tsx";
 import type { View } from "./topbar.tsx";
-import { leave, navigate, useNav } from "./url.ts";
+import { leave, librarySort, navigate, useNav } from "./url.ts";
 import { TagPicker, TagPill, type Tag } from "./tags.tsx";
 import { Button } from "@/components/fluid/button";
 import { DataTableFilterChips } from "@/components/fluid/data-table";
@@ -63,7 +64,9 @@ const row = (id?: string) => (id ? document.querySelector<HTMLElement>(`article[
 /** The library: a column of posts with the opened one sliding in beside it (a sheet on narrow windows). */
 export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, view, onAdd }: Props) {
   // The search, the open post and the sort live in the address; a new filter or search closes the post there.
-  const { q, post: selected, sort } = useNav();
+  const nav = useNav();
+  const { q, post: selected } = nav;
+  const sort = librarySort(nav);
   const [reach, setReach] = useState<Reach>();
   const [edits, setEdits] = useState<Record<string, Bookmark>>({});
   const wide = useMediaQuery("(min-width: 1100px)");
@@ -186,6 +189,8 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
   }, [selected]);
 
   const bar = useContext(FilterBar)!;
+  const sorted = useSort().custom;
+  const filtered = bar.getState().columnFilters.length > 0 && !bar.filtersHidden;
   const platform = (id: string) => plugins.find((p) => p.id === id) ?? { id, name: id };
   const syncing = accounts.find((a) => a.status === "syncing");
   const open = wide && !!selected;
@@ -253,7 +258,11 @@ export function Feed({ plugins, accounts, filter, onFilter, facets, refresh, vie
         </div>
       )}
       {/* The chips sit under the post's pane, which slides over them and the list. The list never moves or resizes: opening a post only slides the pane in over the right. */}
-      <DataTableFilterChips table={bar} size="compact" className="min-h-11 shrink-0 border-b px-3 py-1.5" />
+      <div className={cn("flex shrink-0 items-center gap-2", (sorted || filtered) && "min-h-11 border-b px-3 py-1.5")}>
+        {sorted && <SortChip />}
+        {sorted && filtered && <span aria-hidden className="h-4 w-px shrink-0 bg-border" />}
+        <DataTableFilterChips table={bar} size="compact" />
+      </div>
       <Actions get={get} picked={picked} onPick={(ids) => setPicked(new Set(ids))} selected={selected} tags={tags}>
       <div
         className="relative min-h-0 flex-1"

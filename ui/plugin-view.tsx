@@ -416,12 +416,21 @@ function Block({ block }: { block: SerializedBlock }) {
         <div className={cls}>{inner}</div>
       );
     }
-    case "quote":
+    case "quote": {
+      const head = block.view.blocks[0];
+      const href = mode === "detail" && head?.kind === "header" ? safeHref(head.timeUrl) : undefined;
+      // Bare card area opens the quoted post; its own links, media, controls and text selections keep their behavior. Keyboard users have the timestamp link.
+      const open = (e: MouseEvent) => {
+        const control = (e.target as Element).closest("a, button, input, video, img, [tabindex], [role=button]");
+        if (e.currentTarget.contains(control) || getSelection()?.toString()) return;
+        window.open(href, "_blank", "noreferrer");
+      };
       return (
-        <div className="quote">
+        <div className={cn("quote", href && "cursor-pointer")} onClick={href ? open : undefined}>
           <ViewBody view={block.view} />
         </div>
       );
+    }
     case "poll":
       return (
         <div className="bmk-poll">
