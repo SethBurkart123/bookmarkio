@@ -64,7 +64,7 @@ test("/mcp refuses a missing, unknown, rotated or revoked key; a key is shown on
 test("tools follow the grant; an edited grant applies to the next request", async () => {
   const { json } = await call("POST", "/api/connections", { name: "scoped", grant: grant({ bookmarks: { read: true }, notes: { read: true } }) });
   const ai = await connect(json.connection.grant, json.key);
-  expect(await ai.names()).toEqual(["list_bookmarks", "list_pages", "page_graph", "query_database", "read_page"]);
+  expect(await ai.names()).toEqual(["list_bookmarks", "list_pages", "page_graph", "query_database", "read_bookmark", "read_page"]);
   expect((await ai.tool("browser_probe", { url: "https://example.org" })).error).toContain("not found");
   await call("PATCH", `/api/connections/${json.connection.id}`, { grant: grant({ bookmarks: { create: true } }) });
   expect(await ai.names()).toEqual(["add_bookmark"]);
@@ -216,7 +216,7 @@ test("save-only, edit-only and bookmark-only callers see nothing beyond their gr
   await tagger.close();
 
   const bookmarksOnly = await connect(grant({ bookmarks: { read: true } }));
-  expect(await bookmarksOnly.names()).toEqual(["list_bookmarks"]);
+  expect(await bookmarksOnly.names()).toEqual(["list_bookmarks", "read_bookmark"]);
   await bookmarksOnly.close();
   db.query("DELETE FROM bookmarks WHERE id = ?").run(saved.id);
 });

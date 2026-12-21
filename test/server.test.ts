@@ -410,7 +410,7 @@ test("MCP tools over HTTP", async () => {
 
   const { tools } = await client.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual(
-    ["add_bookmark", "add_file", "browser_probe", "create_page", "delete_page", "inspect", "list_bookmarks", "list_pages", "manage_account", "manage_search", "page_graph", "query_database", "read_page", "refresh_bookmark", "tag_bookmarks", "test_plugin", "update_page"],
+    ["add_bookmark", "add_file", "browser_probe", "create_page", "delete_page", "edit_bookmark", "inspect", "list_bookmarks", "list_pages", "manage_account", "manage_search", "page_graph", "query_database", "read_bookmark", "read_page", "refresh_bookmark", "tag_bookmarks", "test_plugin", "update_page", "upsert_database_rows"],
   );
 
   expect(text(await client.callTool({ name: "test_plugin", arguments: { accountId: "feed" } }))).toEqual({ feeds: [], log: ["fake test"] });
@@ -445,7 +445,12 @@ test("MCP tools over HTTP", async () => {
   expect((await list({ untagged: true })).map((r: any) => r.id)).toEqual(["mcp:3", "mcp:2"]);
   expect((await list({ untagged: true, offset: 1 })).map((r: any) => r.id)).toEqual(["mcp:2"]);
   expect((await list({ tag: "kept" }))[0].text).toHaveLength(300);
+  const page = { compact: true, containsAll: ["T"], containsAny: ["two", "three"], excludeAny: ["%"], limit: 1 };
+  expect(await list(page)).toEqual({ rows: [{ id: "mcp:3", preview: "three" }], nextOffset: 1 });
+  expect(await list({ ...page, offset: 1 })).toEqual({ rows: [{ id: "mcp:2", preview: "two" }], nextOffset: null });
+  expect(await list({ ...page, excludeAny: ["three"] })).toMatchObject({ rows: [{ id: "mcp:2" }], nextOffset: null });
 
+  expect(text(await client.callTool({ name: "read_bookmark", arguments: { id: "mcp:1" } })).text).toHaveLength(500);
   const tag = (args: Record<string, unknown>) => client.callTool({ name: "tag_bookmarks", arguments: args });
   expect(text(await tag({ ids: ["mcp:1", "mcp:2"], add: [" ai ", "ui"] }))).toEqual([{ id: "mcp:1", tags: ["kept", "ai", "ui"] }, { id: "mcp:2", tags: ["ai", "ui"] }]);
   expect(text(await tag({ ids: ["mcp:1"], remove: ["kept", "ai"] }))).toEqual([{ id: "mcp:1", tags: ["ui"] }]);

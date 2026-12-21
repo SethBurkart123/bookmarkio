@@ -151,6 +151,10 @@ test("query_database reads rows from sources, added bookmarks and child pages, a
   expect(everything.rows.map((r: { id: string }) => r.id)).toEqual([a.id, c.id, child.id]); // b was taken out
   const done = await tool({ id: made.id, view: "only-done" });
   expect(done.rows.map((r: { id: string; values: Record<string, unknown> }) => [r.id, r.values.Status])).toEqual([[a.id, "Done"], [child.id, "Done"]]);
+  const add = () => client.callTool({ name: "upsert_database_rows", arguments: { id: made.id, databaseRevision: 1, rows: [{ bookmarkId: b.id, values: { s: "Done" } }] } });
+  expect((await add()).isError).toBeFalsy();
+  expect((await add()).isError).toBe(true);
+  expect((await tool({ id: made.id, view: "only-done" })).rows.map((r: { id: string }) => r.id)).toEqual([b.id, a.id, child.id]);
   // Names that collide, even with another's "Name (id)" form, each keep their own key.
   pages.update(made.id, {
     database: {

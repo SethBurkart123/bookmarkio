@@ -402,7 +402,7 @@ export function tools(mcp: McpServer, who: Grant, find?: FindBookmarks) {
   mcp.registerTool(
     "create_page",
     {
-      description: `Create a note page, or a folder with kind "folder" (no markdown), last among its siblings (top level without parentId). ${SYNTAX} Returns the page.`,
+      description: `Create a database with kind "database", a note page, or a folder with kind "folder" (no markdown), last among its siblings (top level without parentId). ${SYNTAX} Returns the page.`,
       inputSchema: Create.shape,
     },
     async (input) => json(shown(pages.create(input, who))),
@@ -414,6 +414,34 @@ export function tools(mcp: McpServer, who: Grant, find?: FindBookmarks) {
       inputSchema: { id: z.string(), ...Patch.omit({ private: true }).shape, revision: z.number().int().min(0) },
     },
     async ({ id, ...patch }) => json(shown(pages.update(id, patch, who))),
+  );
+  mcp.registerTool(
+    "upsert_database_rows",
+    {
+      description: "Add existing bookmarks to a database or change their cells in batches. Use property IDs and databaseRevision from read_page (0 if absent). Omitted cells stay unchanged. Re-read on revision conflict.",
+      inputSchema: {
+        id: z.string(), databaseRevision: z.number().int().nonnegative().default(0),
+        rows: z.array(z.strictObject({ bookmarkId: z.string(), values: DatabaseSchema.shape.values.valueType.optional() })).min(1).max(200),
+      },
+    },
+    async ({ id, databaseRevision, rows }) => {
+      const { database, databaseMask } = pages.get(id, who);
+      if (!database) throw invalid("Not a database");
+      const added = new Set(rows.map((r) => r.bookmarkId));
+      for (const { bookmarkId, values } of rows) {
+        if (!store.has(bookmarkId)) throw invalid(`Unknown bookmark: ${bookmarkId}`);
+        if (!values) continue;
+        for (const key of Object.keys(values)) {
+          if (!database.properties.some((p) => p.id === key)) throw invalid(`Unknown property: ${key}`);
+        }
+        const key = rowKey("bookmark", bookmarkId);
+        database.values[key] = { ...database.values[key], ...values };
+      }
+      database.items = [...new Set([...database.items, ...added])];
+      if (database.removed) database.removed = database.removed.filter((key) => !added.has(key));
+      const saved = pages.update(id, { database: DatabaseSchema.parse(database), databaseRevision, databaseMask }, who);
+      return json({ id, databaseRevision: saved.databaseRevision });
+    },
   );
   mcp.registerTool(
     "page_graph",
