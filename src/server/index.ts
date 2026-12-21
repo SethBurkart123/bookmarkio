@@ -21,6 +21,9 @@ import { db, emit, store, subscribe } from "../store";
 import { createUpdater, type Updater } from "../updates";
 import { updateRoutes } from "../updates/routes";
 import { mcp } from "./mcp";
+import type { Server } from "bun";
+import { collab } from "../collab/desktop";
+import type { LocalSocket } from "../collab/local";
 import { SAMPLES } from "../samples";
 import { browserRoute, EXTENSION_ORIGIN, listen as listenForBrowsers, pairedBrowser, routes as captureRoutes } from "../capture";
 
@@ -792,8 +795,25 @@ export function serve(deps: Deps, port = PORT) {
     page.headers.set("X-Frame-Options", "DENY");
     return page;
   };
-  const server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 0, development: process.env.NODE_ENV !== "production" && { hmr: false }, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, fetch: app.fetch });
+  // Editor windows open a page's live document here: the loopback origin only, like every other route.
+  const live = async (req: Request, srv: Server<LocalSocket["data"]>) => {
+    const url = new URL(req.url);
+    const page = /^\/api\/collab\/([^/]+)$/.exec(url.pathname)?.[1];
+    if (!page || req.headers.get("upgrade")?.toLowerCase() !== "websocket") return app.fetch(req, { server: srv });
+    const host = req.headers.get("host");
+    if ((host !== `127.0.0.1:${srv.port}` && host !== `localhost:${srv.port}`) || req.headers.get("origin") !== `http://${host}`)
+      return Response.json({ error: "Forbidden origin" }, { status: 403 });
+    let id: string;
+    try {
+      id = decodeURIComponent(page);
+    } catch {
+      return Response.json({ error: "Invalid page ID" }, { status: 400 });
+    }
+    if (!(await collab.prepare(id))) return Response.json({ error: `Unknown page: ${id}` }, { status: 404 });
+    return srv.upgrade(req, { data: { page: id } }) ? undefined : Response.json({ error: "WebSocket upgrade failed" }, { status: 400 });
+  };
+  const server = Bun.serve<LocalSocket["data"]>({ hostname: "127.0.0.1", port, idleTimeout: 0, development: process.env.NODE_ENV !== "production" && { hmr: false }, maxRequestBodySize: 5 * MAX_FILE, routes: { [shell]: ui, "/": index }, websocket: collab.websocket, fetch: live as never });
   const stopWatching = watchPlugins();
   const stopListener = listenForBrowsers(app, () => server.port ?? port);
-  return { url: `http://127.0.0.1:${server.port}`, stop: () => { updater.stop(); stopDevices(); stopWatching(); stopListener(); return server.stop(true); } };
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => { updater.stop(); stopDevices(); stopWatching(); stopListener(); collab.flush(); return server.stop(true); } };
 }

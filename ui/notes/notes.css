@@ -216,3 +216,72 @@ img.ProseMirror-separator { display: inline !important; border: none !important;
 }
 /* A mention's hover card scrolls instead of clamping, so a long post reads in full. */
 [data-hover-card] .plugin-body[data-view="card"] .text { display: block; }
+
+/* Live pages: other people's carets, selections and avatars, each in the colour their account picked. */
+/* Someone else's caret: a line in their colour with a dot on top; the dot opens into their name on hover. */
+.live-caret {
+  position: relative;
+  margin-inline: -1px;
+  border-inline-start: 2px solid var(--person);
+  word-break: normal;
+  pointer-events: none;
+}
+/* The name tag: a hover target a little larger than the dot, holding the dot that becomes the name. */
+.live-caret-tag {
+  position: absolute;
+  /* The line is the 2px border just left of this box; the tag's padding keeps the dot centred on its top end. */
+  left: -10px;
+  bottom: calc(100% - 9px);
+  z-index: 1;
+  padding: 6px;
+  pointer-events: auto;
+  cursor: default;
+  transition: left 0.16s ease, bottom 0.16s ease;
+}
+.live-caret-label {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 6px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--person);
+  color: transparent;
+  font: 600 11px/1 var(--font-sans, system-ui);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  user-select: none;
+  transition: max-width 0.2s ease, height 0.16s ease, padding 0.16s ease, border-radius 0.16s ease, color 0.1s ease;
+}
+/* Open: a tab whose lower-left corner joins the top of the caret line. */
+.live-caret-tag:hover { left: -8px; bottom: calc(100% - 6px); }
+.live-caret-tag:hover .live-caret-label {
+  max-width: 16rem;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px 4px 4px 0;
+  color: white;
+}
+@media (prefers-reduced-motion: reduce) {
+  .live-caret-tag, .live-caret-label { transition: none; }
+}
+.live-selection { background: color-mix(in oklab, var(--person) 22%, transparent); border-radius: 2px; }
+.presence-avatar { background: var(--person); }
+.presence-typing i {
+  display: block;
+  width: 3px;
+  height: 3px;
+  border-radius: 9999px;
+  background: var(--muted-foreground);
+  animation: presence-typing 1s ease-in-out infinite;
+}
+.presence-typing i:nth-child(2) { animation-delay: 0.15s; }
+.presence-typing i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes presence-typing {
+  0%, 60%, 100% { opacity: 0.35; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .presence-typing i { animation: none; opacity: 0.7; }
+}

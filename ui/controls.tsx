@@ -46,11 +46,12 @@ export function SwapIcon({ from: From, to: To, copied }: { from: LucideIcon; to:
 }
 
 /** A settings pane: a header (icon tile, title, an optional line under it, actions) that scrolls with the settings. */
-export function Pane({ icon, title, meta, actions, children }: { icon: ReactNode; title: string; meta?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+/** A settings page: its header (an icon in a tile, or `avatar` standing on its own) and its sections. */
+export function Pane({ icon, avatar, title, meta, actions, children }: { icon?: ReactNode; avatar?: ReactNode; title: string; meta?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
     <ScrollArea className="min-h-0 flex-1" viewportClassName="overscroll-contain">
       <header className="flex shrink-0 flex-wrap items-center gap-3 px-6 pt-6 pb-4 max-sm:px-4 max-sm:pt-1 sm:pe-16">
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl border bg-card shadow-xs/5 *:size-5! [&>svg]:text-muted-foreground">{icon}</span>
+        {avatar ?? <span className="grid size-10 shrink-0 place-items-center rounded-xl border bg-card shadow-xs/5 *:size-5! [&>svg]:text-muted-foreground">{icon}</span>}
         <div className="grid min-w-40 flex-1 grid-cols-1 justify-items-start gap-0.5 *:max-w-full">
           <h2 className="truncate font-semibold text-lg leading-6">{title}</h2>
           {meta}
@@ -119,7 +120,7 @@ export function IconButton({ label, children, ...props }: { label: string; child
  * A quiet delete button that asks first; window.confirm is not reliable inside the desktop webview.
  * If onConfirm returns a promise, the dialog stays open with a spinner until it settles.
  */
-export function Confirm({ label, action, question, description, onConfirm }: { label: string; action?: ActionId; question: string; description?: string; onConfirm(): void | Promise<unknown> }) {
+export function Confirm({ label, action, question, description, onConfirm, text }: { label: string; action?: ActionId; question: string; description?: string; onConfirm(): void | Promise<unknown>; /** A worded button in place of the bin icon. */ text?: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const confirm = () => {
@@ -129,13 +130,11 @@ export function Confirm({ label, action, question, description, onConfirm }: { l
       setOpen(false);
     });
   };
-  const trigger: ReactElement = <Button variant="ghost" size="icon-compact" className="hover:text-destructive-foreground" aria-label={label} />;
+  const trigger: ReactElement = text ? <Button variant="ghost" size="compact" className="hover:text-destructive-foreground" /> : <Button variant="ghost" size="icon-compact" className="hover:text-destructive-foreground" aria-label={label} />;
   return (
     <AlertDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
       <Tooltip content={label} shortcut={useCaps(action, true)}>
-        <AlertDialogTrigger render={trigger}>
-          <Trash2Icon />
-        </AlertDialogTrigger>
+        <AlertDialogTrigger render={trigger}>{text ?? <Trash2Icon />}</AlertDialogTrigger>
       </Tooltip>
       <ConfirmPopup question={question} description={description} busy={busy}>
         <Button variant="destructive" loading={busy} onClick={confirm}>

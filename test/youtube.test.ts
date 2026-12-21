@@ -9,9 +9,14 @@ const never = new Promise<never>(() => {});
 
 /** A page whose document holds these scripts; waitForFunction resolves once its function returns something, as Playwright polls. */
 function fetchWith(scripts: string[], { loads = true } = {}) {
+  // The page's document only while its function runs: a global document left behind would look like a browser to later imports.
   const run = <T>(fn: (arg?: unknown) => T, arg?: unknown) => {
     (globalThis as any).document = { scripts: scripts.map((textContent) => ({ textContent })) };
-    return fn(arg);
+    try {
+      return fn(arg);
+    } finally {
+      delete (globalThis as any).document;
+    }
   };
   const page = {
     url: () => url.href,
