@@ -31,7 +31,9 @@ function placeholder(file: File, src: string | undefined) {
 function uploadFiles(view: EditorView, files: File[], $at: ResolvedPos) {
   // Between two cells or two rows (a drop on a cell's edge, a selection of whole cells), the cell there takes the files.
   const role = () => $at.parent.type.spec.tableRole as string | undefined;
-  while (role() === "row" || role() === "table") $at = view.state.doc.resolve($at.nodeBefore ? $at.pos - 1 : $at.pos + 1);
+  // One way only, so an empty row (one a rowspan covers) cannot turn the walk back on itself.
+  const step = $at.nodeBefore ? -1 : 1;
+  for (let n = 0; (role() === "row" || role() === "table") && n <= view.state.doc.content.size; n++) $at = view.state.doc.resolve($at.pos + step);
   const at = !$at.depth || role()?.endsWith("cell") ? $at.pos : $at.parent.content.size ? $at.after() : $at.before();
   const widgets = files.map((file, i) => {
     const src = file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;

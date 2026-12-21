@@ -129,7 +129,9 @@ function renderHtmlTable(node: JSONContent, h: MarkdownRendererHelpers) {
       const body = (cell.content ?? [])
         .map((child, i) => (child.type === "paragraph" && !child.content?.length ? "&nbsp;" : (h.renderChild?.(child, i) ?? h.renderChildren([child])).replace(/\s+$/, "")))
         .join("\n\n");
-      lines.push(body.replace(/&nbsp;/g, "").trim() ? `${open}\n\n${body}\n\n</${tag}>` : `${open}</${tag}>`);
+      // One empty line is an empty cell; more than one keeps its blank lines.
+      const empty = (cell.content?.length ?? 0) <= 1 && !body.replace(/&nbsp;/g, "").trim();
+      lines.push(empty ? `${open}</${tag}>` : `${open}\n\n${body}\n\n</${tag}>`);
     }
     lines.push("</tr>");
   }
@@ -148,9 +150,10 @@ const ATTR = /(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+))/g;
  * markdown between them taken as the cell's blocks. Anything else returns undefined and is kept as raw HTML.
  */
 function tokenizeHtmlTable(src: string, blockTokens: (src: string) => MarkdownToken[]): HtmlTable | undefined {
-  const lines = src.split("\n");
-  const open = TABLE.exec(lines[0]!);
+  // Marked asks at every block: anything not opening a table is turned down before the rest of the page is split.
+  const open = TABLE.exec(src.slice(0, src.indexOf("\n") + 1 || undefined));
   if (!open) return undefined;
+  const lines = src.split("\n");
   const rows: Cell[][] = [];
   let row: Cell[] | undefined;
   let cell: { header: boolean; attrs: Cell["attrs"]; lines: string[] } | undefined;
@@ -164,7 +167,11 @@ function tokenizeHtmlTable(src: string, blockTokens: (src: string) => MarkdownTo
         // A fence closes on a line of its own character, at least as long.
         const close = t.replace(/^(>\s*)+/, "");
         if (/^(`+|~+)$/.test(close) && close[0] === fence[0] && close.length >= fence.length) fence = undefined;
-      } else if (FENCE.test(line)) fence = FENCE.exec(line)![1];
+      } else if (FENCE.test(line)) {
+        const [whole, marker] = FENCE.exec(line)!;
+        // A backtick fence's info string has no backtick, so "```a`b``c```" is inline code, not a fence.
+        if (marker![0] === "~" || !line.slice(whole.length).includes("`")) fence = marker;
+      }
       else if (TABLE.test(t)) nested++;
       else if (/^<\/table>$/i.test(t) && nested) nested--;
       else if (!nested && new RegExp(`^</${cell.header ? "th" : "td"}>$`, "i").test(t)) {

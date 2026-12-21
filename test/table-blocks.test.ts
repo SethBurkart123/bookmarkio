@@ -130,6 +130,14 @@ describe("blocks in cells", () => {
     expect(md).toContain("<td>\n\nCat\n\n</td>");
   });
 
+  test("a cell of only empty lines keeps them all", () => {
+    roundTrip(doc(nameNotes([cell(p(), p()), cell(list("one"))])));
+  });
+
+  test("inline code fenced with three backticks is not a code block", () => {
+    roundTrip(doc(nameNotes([cell({ type: "paragraph", content: [{ type: "text", text: "a`b``c", marks: [{ type: "code" }] }] }), cell(list("one"))])));
+  });
+
   test("an empty cell is one line", () => {
     const md = roundTrip(doc(nameNotes([cell(p()), cell(list("one"))])));
     expect(md).toContain("<td></td>");
