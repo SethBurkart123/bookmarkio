@@ -448,6 +448,10 @@ const server = Bun.serve<CollabSocket["data"]>({
       const { owner } = session;
       const key = digest(token);
       users.seen(key);
+      if (req.method === "GET" && path === "/api/events") {
+        server.timeout(req, 0); // a long-lived stream of library changes for the web app
+        return events(owner, req, () => findSession.get(key, Date.now())?.owner === owner);
+      }
 
       // Live page documents: the y-websocket protocol, one socket per page.
       const live = /^\/(?:v1|api)\/collab\/(.+)$/.exec(path);
@@ -475,7 +479,11 @@ const server = Bun.serve<CollabSocket["data"]>({
       // People: your profile, your signed-in devices, and for admins the server's people and invites.
       if (path === "/v1/me" || path === "/api/me") {
         if (req.method === "GET") return json(users.profile(owner));
-        if (req.method === "PATCH") return json(users.updateProfile(owner, await body(req)));
+        if (req.method === "PATCH") {
+          const profile = users.updateProfile(owner, await body(req));
+          collab.renamed(owner, { id: profile.id, name: profile.name, color: profile.color });
+          return json(profile);
+        }
       }
       if ((path === "/v1/devices" || path === "/api/devices") && req.method === "GET") return json(users.devices(owner, key));
       const device = /^\/(?:v1|api)\/devices\/([0-9a-f]{16})$/.exec(path);

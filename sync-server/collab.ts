@@ -257,6 +257,11 @@ export function collabService(
       return { key: keyOf(owner, page), owner, page, user, session, peer: { send() {}, readOnly, user: presence } };
     },
 
+    /** This person changed their name or colour: their open pages show the new one from their next presence update. */
+    renamed(user: number, presence: PresenceUser) {
+      for (const socket of sockets((d) => d.user === user)) if (socket.data.peer) socket.data.peer.user = presence;
+    },
+
     /** Closes user's connections to owner's page, after their access changed: they reconnect with what they have now. */
     revoke(owner: number, page: string, user: number) {
       for (const socket of sockets((d) => d.owner === owner && d.page === page && d.user === user)) socket.close(4403, "Access changed");

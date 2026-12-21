@@ -323,7 +323,8 @@ export function localCollab(
         const entry = rooms.get(ws.data.page);
         if (!entry) return ws.close(RELOAD, "Page closed");
         clearTimeout(entry.idle);
-        const peer = { send: (data: Uint8Array) => void ws.sendBinary(data), user: deps.me(), socket: ws };
+        // Who is typing here, read on each presence update, so a new name or colour shows at once.
+        const peer = { send: (data: Uint8Array) => void ws.sendBinary(data), get user() { return deps.me(); }, socket: ws };
         ws.data.peer = peer;
         entry.room.join(peer);
         connect(entry);

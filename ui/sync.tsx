@@ -344,9 +344,15 @@ export function People({ sync, me }: { sync: DeviceSyncState; me: SyncPerson }) 
       .finally(() => setInviting(false));
   };
   const server = sync.server?.name ?? "this server";
+  // Hosted on this computer, the app reaches its server on loopback: an invite gives the address others can reach.
+  const [reachable, setReachable] = useState<string>();
+  const loopback = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(sync.remote ?? "");
+  useEffect(() => {
+    if (loopback) void api("GET /api/hosting").then((h) => setReachable(h.addresses.find((a) => a.kind !== "local")?.url), () => {});
+  }, [loopback]);
   return (
     <Section title={`People on ${server}`} action={<Button size="compact" variant="ghost" leadingIcon={PlusIcon} loading={inviting} onClick={invite}>Invite someone</Button>}>
-      {fresh?.code && <InviteCode invite={fresh} remote={sync.remote ?? ""} onClose={() => setFresh(undefined)} />}
+      {fresh?.code && <InviteCode invite={fresh} remote={(loopback ? reachable : sync.remote) ?? sync.remote ?? ""} onClose={() => setFresh(undefined)} />}
       {people.map((p) => (
         <SettingRow key={p.id} icon={<PersonAvatar name={p.name} color={p.color} size="sm" />} label={<span className="grid"><span>{p.name}{p.id === me.id && <span className="text-muted-foreground"> (you)</span>}</span><span className="text-muted-foreground text-xs">{p.email}{p.lastSeen ? ` · active ${ago(new Date(p.lastSeen).toISOString())}` : ""}</span></span>} className="min-h-14">
           {p.id === me.id ? (

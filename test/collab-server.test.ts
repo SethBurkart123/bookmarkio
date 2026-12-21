@@ -158,6 +158,11 @@ describe("live documents", () => {
     await until(() => [...a.provider.awareness.getStates().values()].some((s) => s.cursor));
     const theirs = [...a.provider.awareness.getStates().entries()].find(([id]) => id === b.doc.clientID)![1];
     expect(theirs.user).toEqual({ id: ada.user.id, name: "Ada Lovelace", color: ada.user.color });
+    // A new name shows on open pages from the next presence update, without reconnecting.
+    await post("/v1/me", { name: "Ada K." }, ada.token, "PATCH");
+    b.provider.awareness.setLocalStateField("cursor", { anchor: 2, head: 2 });
+    await until(() => a.provider.awareness.getStates().get(b.doc.clientID)?.user?.name === "Ada K.");
+    await post("/v1/me", { name: "Ada Lovelace" }, ada.token, "PATCH");
     b.provider.destroy();
     await until(() => !a.provider.awareness.getStates().has(b.doc.clientID));
   });
@@ -305,6 +310,14 @@ describe("background sync and older apps", () => {
       }
       return fields.some((f) => f.startsWith("markdown"));
     });
+  });
+
+  test("the web app's stream of library changes is open to a signed-in browser", async () => {
+    const controller = new AbortController();
+    const res = await fetch(sync.url + "/api/events", { headers: { authorization: "Bearer " + ada.token }, signal: controller.signal });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    controller.abort();
   });
 
   test("HTTP sync sends what each side lacks", async () => {

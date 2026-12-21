@@ -34,42 +34,91 @@ export async function refreshMe() {
   } catch {}
 }
 
+/**
+ * Edits typed while the connection is down live only in this window's document until it reconnects. A page closed in
+ * that state keeps its document here, still reconnecting, until the server has its edits; opening the page again picks
+ * it back up. Leaving the app meanwhile asks first.
+ */
+type Open = Live & { unsent: () => boolean };
+const lingering = new Map<string, Open>();
+const unsentAnywhere = () => [...lingering.values()].some((l) => l.unsent()) || [...current].some((l) => l.unsent());
+const current = new Set<Open>();
+if (typeof window !== "undefined")
+  window.addEventListener("beforeunload", (event) => {
+    if (unsentAnywhere()) event.preventDefault();
+  });
+
+function openLive(page: string, person: Person): Open {
+  const kept = lingering.get(page);
+  if (kept) {
+    lingering.delete(page);
+    return kept;
+  }
+  const doc = new Y.Doc();
+  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/collab`;
+  const provider = new WebsocketProvider(url, encodeURIComponent(page), doc, { disableBc: true, maxBackoffTime: 5000 });
+  let unsent = false;
+  doc.on("update", (_: Uint8Array, origin: unknown) => {
+    if (origin !== provider && !(provider.wsconnected && provider.synced)) unsent = true;
+  });
+  provider.on("sync", (synced: boolean) => {
+    if (synced) unsent = false; // a reconnect's sync carries everything the server lacks
+  });
+  let last = 0;
+  return {
+    page,
+    doc,
+    provider,
+    me: person,
+    unsent: () => unsent,
+    typing() {
+      const now = Date.now();
+      if (now - last < 1000) return;
+      last = now;
+      provider.awareness.setLocalStateField("typing", now);
+    },
+  };
+}
+
+function release(live: Open, replaced: boolean) {
+  const done = () => {
+    live.provider.destroy();
+    live.doc.destroy();
+  };
+  if (replaced || !live.unsent()) return done();
+  // Not on the server yet: keep reconnecting without showing this person in the page, then let it go.
+  live.provider.awareness.setLocalState(null);
+  lingering.set(live.page, live);
+  const synced = (ok: boolean) => {
+    if (!ok || lingering.get(live.page) !== live) return;
+    live.provider.off("sync", synced);
+    lingering.delete(live.page);
+    done();
+  };
+  live.provider.on("sync", synced);
+}
+
 /** Opens page's live document while the component is mounted; a new one when the server asks the editor to start over. */
 export function useLive(page: string | undefined): Live | undefined {
   const person = useMe();
   const [generation, setGeneration] = useState(0);
-  const live = useMemo(() => {
-    if (!page) return;
-    const doc = new Y.Doc();
-    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/collab`;
-    const provider = new WebsocketProvider(url, encodeURIComponent(page), doc, { disableBc: true, maxBackoffTime: 5000 });
-    let last = 0;
-    return {
-      page,
-      doc,
-      provider,
-      me: person,
-      typing() {
-        const now = Date.now();
-        if (now - last < 1000) return;
-        last = now;
-        provider.awareness.setLocalStateField("typing", now);
-      },
-    } satisfies Live;
-  }, [page, generation]);
+  const live = useMemo(() => (page ? openLive(page, person) : undefined), [page, generation]);
 
   useEffect(() => {
     if (!live) return;
+    current.add(live);
+    let replaced = false;
     const closed = (event: CloseEvent | null) => {
       if (event?.code !== RELOAD) return;
+      replaced = true;
       live.provider.disconnect(); // this copy is replaced: no reconnecting it
       setGeneration((n) => n + 1);
     };
     live.provider.on("connection-close", closed);
     return () => {
+      current.delete(live);
       live.provider.off("connection-close", closed);
-      live.provider.destroy();
-      live.doc.destroy();
+      release(live, replaced);
     };
   }, [live]);
 
