@@ -3,6 +3,11 @@ import { Database } from "bun:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { WebsocketProvider } from "y-websocket";
+import * as Y from "yjs";
+import { CLOSE } from "../src/collab/close";
+import { docMarkdown } from "../src/collab/markdown";
+import { toBase64 } from "../src/collab/store";
 
 // Page sharing on the sync server: who a grant or a link reaches, and that nothing reaches further.
 let dir: string, file: string, base: string, proc: Bun.Subprocess;
@@ -33,6 +38,37 @@ const html = async (path: string, who?: string) => {
   const res = await request(path, "GET", undefined, who, true);
   return { status: res.status, text: await res.text(), headers: res.headers };
 };
+/** A page's live document, as an editor opens it: with an account, or with neither account nor origin, as an app does. */
+const providers: WebsocketProvider[] = [];
+async function open(room: string, who?: string) {
+  const headers: Record<string, string> = who ? { authorization: "Bearer " + users[who]!.token } : {};
+  class Socket extends WebSocket {
+    constructor(url: string | URL) { super(url, { headers } as unknown as string[]); }
+  }
+  const doc = new Y.Doc();
+  const provider = new WebsocketProvider(base.replace("http", "ws") + "/v1/collab", room, doc, { WebSocketPolyfill: Socket as typeof WebSocket, disableBc: true });
+  providers.push(provider);
+  provider.awareness.setLocalStateField("user", { id: "spoof", name: "The owner", color: "#000000" });
+  const closed: number[] = [];
+  provider.on("connection-close", (e: CloseEvent | null) => { closed.push(e?.code ?? 0); provider.shouldConnect = false; }); // stays closed, so a test sees why
+  await until(() => provider.synced);
+  const type = (text: string) => {
+    const p = new Y.XmlElement("paragraph");
+    p.insert(0, [new Y.XmlText(text)]);
+    doc.getXmlFragment("default").push([p]);
+  };
+  const others = () => [...provider.awareness.getStates()].filter(([id]) => id !== doc.clientID).map(([, s]) => s.user);
+  return { doc, provider, closed, type, others, text: () => docMarkdown(doc) };
+}
+async function until(check: () => boolean | Promise<boolean>, ms = 5000) {
+  for (const end = Date.now() + ms; !(await check()); await Bun.sleep(20)) if (Date.now() > end) throw new Error("Timed out");
+}
+/** Whether the server refuses a socket to this page before it opens. */
+const refused = (room: string) => new Promise<boolean>((done) => {
+  const socket = new WebSocket(base.replace("http", "ws") + "/v1/collab/" + room);
+  socket.onopen = () => (socket.close(), done(false));
+  socket.onerror = () => done(true);
+});
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "bookmarkio-page-sharing-"));
@@ -69,6 +105,7 @@ beforeAll(async () => {
   await sync("owner", "bookmark", "pic", { $alive: true, title: "A photo", plugin: "web", url: "https://example.org/photo", attachments: [{ type: "image", sha256: hash }] });
 });
 afterAll(async () => {
+  for (const p of providers) p.destroy();
   proc?.kill();
   await proc?.exited;
   if (dir) await rm(dir, { recursive: true, force: true });
@@ -202,6 +239,7 @@ describe("links", () => {
     expect(text).not.toContain("Other");
     expect(text).not.toContain("Diary");
     expect(text).toContain("Can view");
+    expect(text).toContain(`href="bookmarkio://open?url=${encodeURIComponent(link + "/root")}"`); // the iPhone app opens it
     expect((await html(`/p/${token()}/child`)).text).toContain("Morning walk");
     expect((await html(`/p/${token()}/grandchild`)).status).toBe(200);
   });
@@ -233,8 +271,9 @@ describe("links", () => {
   test("a parent's view link never edits a subpage that has its own editable link", async () => {
     const own = (await ok(access("child", "general"), "PATCH", { audience: "link", role: "edit" })).general.link;
     const ownToken = own.match(/\/p\/([\w-]+)/)![1]!;
-    expect((await html(`/p/${token()}/child`, "carol")).text).toContain("Can view");
-    expect((await html(`/p/${ownToken}`, "carol")).text).toContain("Can edit");
+    expect((await html(`/p/${token()}/child`)).text).toContain("Can view");
+    expect((await ok(`/v1/links/${token()}/child`, "GET", undefined, null)).role).toBe("view");
+    expect((await ok(`/v1/links/${ownToken}`, "GET", undefined, null)).role).toBe("edit");
     await ok(access("child", "general"), "PATCH", { inherit: true });
   });
 
@@ -247,14 +286,126 @@ describe("links", () => {
     expect((await html(`/p/${token()}/child`)).status).toBe(200);
   });
 
-  test("an editable link edits only for someone signed in, and never opens a live document", async () => {
+  test("an editable link opens the editor for anyone, and what they type reaches the owner's document", async () => {
     await ok(access("root", "general"), "PATCH", { role: "edit" });
-    // Live documents open by invite only: a link's token on those routes counts for nothing.
-    const doc = `/v1/docs/${users.owner!.id}/root/markdown`;
-    expect((await request(doc, "GET", undefined, "carol")).status).toBe(404);
-    expect((await request(doc + "?link=" + token(), "GET", undefined, "carol")).status).toBe(404);
-    expect((await html(new URL(link).pathname)).text).toContain("Can view");
-    expect((await html(new URL(link).pathname, "carol")).text).toContain("Can edit");
+    const { text, headers } = await html(new URL(link).pathname);
+    expect(text).toContain('<div id="root"');
+    expect(headers.get("cache-control")).toBe("no-store");
+    expect(headers.get("referrer-policy")).toBe("no-referrer");
+    expect(headers.get("content-security-policy")).toContain("default-src 'none'; script-src 'self'; style-src 'self';");
+    const info = await ok(`/v1/links/${token()}`, "GET", undefined, null);
+    expect(info).toEqual({
+      owner: { name: "Owner", color: expect.stringMatching(/^#/) }, page: { id: "root", title: "Trip plans" }, role: "edit",
+      children: [{ id: "child", title: "Day one" }], url: `${base}/p/${token()}/root`,
+    });
+
+    const owner = await open("root", "owner");
+    const anyone = await open(encodeURIComponent(`link/${token()}/root`)); // as y-websocket's rooms are named
+    anyone.type("From someone with the link");
+    await until(() => owner.text().includes("From someone with the link"));
+    // They are a guest, whatever name they send, and nobody sees the token.
+    await until(() => owner.others().length === 1);
+    expect(owner.others()[0]).toEqual({ id: "guest", name: "Guest", color: expect.stringMatching(/^#/) });
+    expect(JSON.stringify([...owner.provider.awareness.getStates()])).not.toContain(token());
+    // Someone signed in keeps their name.
+    await open(`link/${token()}/root`, "carol");
+    await until(() => owner.others().some((u) => u.name === "Carol"));
+
+    // The background exchange, for an app with the page closed.
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(owner.doc));
+    doc.getXmlFragment("default").push([Object.assign(new Y.XmlElement("paragraph"))]);
+    const synced = await ok(`/v1/docs/link/${token()}/root/sync`, "POST", { update: toBase64(Y.encodeStateAsUpdate(doc)) }, null);
+    expect(synced.conflict).toBe(false);
+    expect((await ok(`/v1/docs/link/${token()}/root/markdown`, "GET", undefined, null)).markdown).toContain("From someone with the link");
+  });
+
+  test("a link gives its own pages only, on its own routes only", async () => {
+    for (const id of ["other", "secret", "missing", "..%2Fother"]) {
+      expect((await request(`/v1/links/${token()}/${id}`)).status).toBe(404);
+      expect((await request(`/v1/docs/link/${token()}/${id}/markdown`)).status).toBe(404);
+      expect((await request(`/v1/docs/link/${token()}/${id}/sync`, "POST", {})).status).toBe(404);
+      expect(await refused(`link/${token()}/${id}`)).toBe(true);
+    }
+    expect((await request(`/v1/links/${"x".repeat(32)}`)).status).toBe(404);
+    // Without an account the token opens nothing else, and the ordinary addresses stay closed.
+    for (const path of ["/v1/me", "/api/pages", "/api/pages/root", "/api/bookmarks/pic", "/media/" + hash, "/v1/blobs/" + hash, access("root", "", "link"), `/v1/page-access/link/${token()}`,
+      `/v1/docs/${users.owner!.id}/root/markdown`, `/v1/docs/${users.owner!.id}/root/markdown?link=${token()}`, "/v1/docs/root/markdown", "/v1/docs/link/markdown", "/v1/links/"])
+      expect({ path, status: (await request(path)).status }).toEqual({ path, status: 401 });
+    // Signed in, the token widens nothing but its own address.
+    expect((await request(`/v1/docs/${users.owner!.id}/root/markdown?link=${token()}`, "GET", undefined, "carol")).status).toBe(404);
+    // A page elsewhere can't open a socket or write with this browser's sign-in.
+    const elsewhere = { origin: "https://elsewhere.example", cookie: "bookmarkio_session=" + users.carol!.cookie, "content-type": "application/json" };
+    expect((await fetch(`${base}/v1/collab/link/${token()}`, { headers: { ...elsewhere, upgrade: "websocket", connection: "upgrade" } })).status).toBe(403);
+    expect((await fetch(`${base}/api/docs/link/${token()}/root/sync`, { method: "POST", headers: elsewhere, body: "{}" })).status).toBe(403);
+  });
+
+  test("a link shows the bookmarks of its page, pictures too, and no others", async () => {
+    await sync("owner", "bookmark", "diary-link", { $alive: true, title: "Not in any shared page", plugin: "web", url: "https://example.org/diary" });
+    const shown = await ok(`/api/links/${encodeURIComponent(token() + "/root")}/bookmarks/pic`, "GET", undefined, null);
+    expect(shown).toMatchObject({ title: "A photo", url: "https://example.org/photo", attachments: [{ type: "image" }] });
+    expect((await fetch(base + shown.attachments[0].url)).status).toBe(200);
+    for (const at of ["root/bookmarks/diary-link", "grandchild/bookmarks/pic", "other/bookmarks/pic"])
+      expect({ at, status: (await request(`/api/links/${token()}/${at}`)).status }).toEqual({ at, status: 404 });
+  });
+
+  test("a view link reads the live document and can't write it; a person's own higher role still counts", async () => {
+    const editing = await open(`link/${token()}/root`);
+    await ok(access("root", "general"), "PATCH", { role: "view" });
+    await until(() => editing.closed.length > 0);
+    expect(editing.closed).toEqual([CLOSE.accessChanged]); // comes back with what the link gives now
+
+    const owner = await open("root", "owner");
+    const reader = await open(`link/${token()}/root`);
+    expect(reader.text()).toContain("From someone with the link");
+    reader.type("A reader's words");
+    const update = toBase64(Y.encodeStateAsUpdate(reader.doc));
+    expect((await request(`/v1/docs/link/${token()}/root/sync`, "POST", { update })).status).toBe(403);
+
+    await ok(access("root", "members"), "PATCH", { email: "carol@example.test", role: "edit" });
+    expect((await ok(`/v1/links/${token()}`, "GET", undefined, "carol")).role).toBe("edit");
+    expect((await ok(`/v1/links/${token()}`, "GET", undefined, "owner")).role).toBe("full");
+    const carol = await open(`link/${token()}/root`, "carol");
+    carol.type("Carol's words");
+    await until(() => owner.text().includes("Carol's words"));
+    expect(owner.text()).not.toContain("A reader's words");
+    await ok(access("root", "members"), "PATCH", { email: "carol@example.test", role: "remove" });
+    await until(() => carol.closed.length > 0);
+  });
+
+  test("a link reset, switched off, expired or made private closes what it had open, and opens nothing again", async () => {
+    await ok(access("root", "general"), "PATCH", { role: "edit" });
+    const expire = () => {
+      const db = new Database(file);
+      db.query("UPDATE page_links SET expiresAt=? WHERE page='root'").run(Date.now() - 1);
+      db.close();
+    };
+    for (const [stop, status, again] of [
+      [() => ok(access("root", "general"), "PATCH", { audience: "invited" }), 404, () => ok(access("root", "general"), "PATCH", { audience: "link" })],
+      [expire, 410, () => ok(access("root", "general"), "PATCH", { expires: "never" })],
+      [() => sync("owner", "page", "root", { private: true }), 404, () => sync("owner", "page", "root", { private: false })],
+      [async () => void (link = (await ok(access("root", "reset-link"), "POST")).general.link), 404, async () => {}],
+    ] as const) {
+      const used = token();
+      const guest = await open(`link/${used}/child`);
+      const owner = await open("child", "owner");
+      await stop();
+      await until(() => guest.closed.length > 0);
+      expect(guest.closed).toEqual([CLOSE.accessChanged]);
+      expect(owner.closed).toEqual([]);
+      for (const path of [`/v1/links/${used}/child`, `/v1/docs/link/${used}/child/markdown`]) expect((await request(path)).status).toBe(status);
+      expect(await refused(`link/${used}/child`)).toBe(true);
+      await again();
+    }
+    // Someone else signing out leaves guests where they are; deleting the page doesn't.
+    const guest = await open(`link/${token()}/grandchild`);
+    await request("/v1/logout", "POST", {}, "dana");
+    await Bun.sleep(50);
+    expect(guest.closed).toEqual([]);
+    await sync("owner", "page", "grandchild", { $alive: false });
+    await until(() => guest.closed.length > 0);
+    expect(guest.closed).toEqual([CLOSE.pageDeleted]);
+    await sync("owner", "page", "grandchild", { $alive: true });
     await ok(access("root", "general"), "PATCH", { role: "view" });
   });
 

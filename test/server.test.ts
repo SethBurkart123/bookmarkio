@@ -531,3 +531,9 @@ test("auto-tag reviews existing tags and preserves later manual edits", async ()
     all.forEach(b => store.deleteBookmark(b));
   }
 });
+
+test("a bulk edit skips ids that are gone; deleting one that is gone is still a 404", async () => {
+  store.saveBookmark(bookmark("blk", "srv", 1, "bulk"));
+  expect(await (await post("/api/bookmarks/bulk", { ids: ["blk:1", "blk:2"], archived: true })).json()).toEqual({ count: 1 });
+  expect((await api("/api/bookmarks/blk:2", { method: "DELETE" })).status).toBe(404);
+});

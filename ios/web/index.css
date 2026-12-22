@@ -1,0 +1,115 @@
+/* The desktop app's stylesheet, so pages and posts look the same on the phone, then the touches that make it sit inside an iOS screen. */
+@import "../../ui/index.css";
+@source "../../ui";
+@source ".";
+
+:root {
+  /* The native navigation bar is above the page, so the document starts closer to it than on desktop. */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* The navigation bar's black, so no seam shows under it. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: -apple-system-background;
+  }
+}
+
+html,
+body {
+  background: var(--background);
+  overscroll-behavior-y: none;
+}
+
+/* Messages sit above the tab bar. */
+[data-slot="toast-viewport"] {
+  margin-bottom: env(safe-area-inset-bottom);
+}
+
+/* The page column: less air above the title than desktop, room for the formatting bar below. */
+[data-surface="page"] .min-h-full {
+  /* "Add icon", which touch screens always show, sits above the title of a page without one. */
+  padding-top: 3rem;
+  padding-inline: max(20px, env(safe-area-inset-left));
+  padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+}
+[data-surface="page"] .min-h-full:has([aria-label="Change icon"]) {
+  padding-top: 1rem;
+}
+[data-surface="page"] :is(h1.tracking-tight, textarea[aria-label="Title"]) {
+  font-size: 30px;
+}
+[data-surface="page"] [aria-label="Change icon"] {
+  font-size: 44px;
+}
+
+/* Text at iOS's sizes, and nothing to tap smaller than Apple's 44 points. */
+@media (pointer: coarse) {
+  .notes-editor .ProseMirror {
+    font-size: 17px;
+  }
+  :is(button, summary, [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]):not(p *, .table-add, [aria-label="Show as"], [role="checkbox"], [role="switch"], [role="radio"]) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  /* These lie among the text, so they stay small and take the touches around them. */
+  :is(.table-add, button[aria-label="Show as"]) {
+    position: relative;
+  }
+  :is(.table-add, button[aria-label="Show as"])::after {
+    content: "";
+    position: absolute;
+    inset: -8px -20px -20px -8px;
+  }
+  button[aria-label="Show as"] {
+    width: 28px;
+    height: 28px;
+  }
+  .notes-editor .table-resize {
+    display: none;
+  }
+  [data-cue-start] {
+    align-items: center;
+  }
+  [data-surface="page"] table {
+    --table-cell-py: 12px;
+    font-size: 15px;
+  }
+  /* Its buttons are the height already. */
+  [data-surface="page"] thead {
+    --table-cell-py: 0px;
+  }
+  /* A database inside a page looks as it does on its own page, not like the page's tables. */
+  .notes-editor .group\/db :is(td, th) {
+    padding-block: var(--table-cell-py);
+    border-width: 0 0 1px;
+    background: none;
+  }
+}
+
+/* At a large text size the date moves under the name instead of squeezing it. */
+.plugin-body .bmk-header {
+  flex-wrap: wrap;
+}
+.plugin-body .bmk-who {
+  flex-basis: 8em;
+}
+[data-surface="post"] {
+  padding-inline: 20px;
+}
+
+/* The app's server saves no video itself, so there is never a height to choose before saving one. */
+.plugin-body .bmk-quality {
+  display: none;
+}
+
+/* The post screen draws a PDF's first page itself (surfaces/post.tsx). */
+[data-surface="post"] iframe.bmk-pdf {
+  display: none;
+}
+
+.ios-format-bar {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+}

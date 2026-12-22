@@ -1,10 +1,13 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
+import { fromBase64, toBase64 } from "../src/collab/store";
 import { docMarkdown } from "../src/collab/markdown";
+import { collabService } from "../sync-server/collab";
 import { editText, textDocument } from "../sync-server/text";
 import { createSyncServer } from "../sync-server/server";
 
@@ -37,6 +40,40 @@ test("an older app's text edit and live typing during the merge delay both survi
   p.destroy();
   await sync.stop();
   expect(docMarkdown(doc)).toContain("Live typing");
+});
+
+test("the empty line the editor adds after a table is not an edit; words typed there are", () => {
+  let text = "| Day | Plan |\n| --- | --- |\n| 1 | Fushimi Inari |\n";
+  const written: string[] = [];
+  const collab = collabService(new Database(":memory:"), { legacyText: () => text, writeLegacy: (_owner, _page, markdown) => void written.push((text = markdown)) });
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, fromBase64(collab.sync(1, "p", {}, true).update));
+  const line = new Y.XmlElement("paragraph");
+  const send = (edit: () => void) => (edit(), collab.sync(1, "p", { update: toBase64(Y.encodeStateAsUpdate(doc)) }, true));
+  send(() => doc.getXmlFragment("default").push([line]));
+  expect(written).toEqual([]);
+  send(() => line.insert(0, [new Y.XmlText("Bring cash")]));
+  expect(written).toHaveLength(1);
+  expect(text).toContain("Bring cash");
+  collab.forget(1);
+});
+
+test("an edit that arrives as markdown lands whole in an open document that writes the same text another way", () => {
+  let text = "Watch first:\n\nsnake_case_name [[later]]";
+  const collab = collabService(new Database(":memory:"), { legacyText: () => text, writeLegacy: (_owner, _page, markdown) => void (text = markdown) });
+  const doc = new Y.Doc();
+  const receive = () => Y.applyUpdate(doc, fromBase64(collab.sync(1, "p", {}, true).update));
+  receive();
+  text = "Watch first:\n\n![[bookmark:some_case_id]]";
+  // Typed elsewhere in the page before the edit was seen.
+  const line = new Y.XmlElement("paragraph");
+  line.insert(0, [new Y.XmlText("Typed here")]);
+  doc.getXmlFragment("default").insert(0, [line]);
+  collab.sync(1, "p", { update: toBase64(Y.encodeStateAsUpdate(doc)) }, true);
+  expect(text).toBe("Typed here\n\nWatch first:\n\n![[bookmark:some_case_id]]");
+  receive();
+  expect(docMarkdown(doc)).toBe(text);
+  collab.forget(1);
 });
 
 test("text merges keep both sides' separate edits, and put text that continues a line before new blocks", async () => {

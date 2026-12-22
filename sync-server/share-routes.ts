@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
-import { ROLE_LABEL, type Database as PageDatabase } from "../src/contracts";
+import { canEdit, ROLE_LABEL, type Database as PageDatabase } from "../src/contracts";
 import { browserBlob } from "./blobs";
 import type { Permissions, Role, Viewer } from "./permissions";
-import { projectShare } from "./public-data";
+import { projectShare, type ShareTarget } from "./public-data";
 import { shareTarget, type publicationStore } from "./publications";
 import { collectionFeed } from "./rss";
 import { renderNotice, renderSharedPage, renderShowcase, type SharedCrumb } from "./showcase";
@@ -15,7 +15,9 @@ type Profile = { id: string; name: string; color: string };
 
 /** A page id as one path segment; parentheses too, as a page's address also goes into a markdown link. */
 export const segment = (id: string) => encodeURIComponent(id).replace(/[()']/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
-const decodeSegment = (s: string) => {
+/** The iPhone and iPad app opens a page's link; a server of one's own can't have universal links. */
+const appLink = (url: string) => "bookmarkio://open?url=" + encodeURIComponent(url);
+export const decodeSegment = (s: string) => {
   try {
     return decodeURIComponent(s);
   } catch {
@@ -43,6 +45,8 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
   blobs: (owner: number) => string; origin: (req: Request) => string; body: Body;
   /** The account behind an email, for names and colours in the panel. */
   profile?: (email: string) => Profile | undefined;
+  /** The web app's editor for a page opened by its link; none where the server doesn't serve the web app. */
+  editor?: () => Response;
   /** Called after a change to who can open an owner's pages. */
   changed?: (owner: number) => void;
   /** The bookmarks a database's library sources bring, for a shared database page. */
@@ -76,9 +80,33 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
     };
   }
 
-  // A collection's projection is reused while a visitor loads its thumbnails; any library change makes a new one.
+  // A projection is reused while a visitor loads its thumbnails; any library change makes a new one.
   const ownerVersion = db.query<{ seq: number }, [number]>("SELECT coalesce(max(seq),0) AS seq FROM changes WHERE owner=?");
-  const projections = new Map<string, { version: number; notes: boolean; result: ReturnType<typeof projectShare> }>();
+  const projections = new Map<string, { version: number; result: ReturnType<typeof projectShare> }>();
+  function project(owner: number, target: ShareTarget, notes: boolean) {
+    const key = JSON.stringify([owner, target, notes]);
+    const version = ownerVersion.get(owner)!.seq;
+    let cached = projections.get(key);
+    if (cached?.version !== version) {
+      cached = { version, result: projectShare(db, owner, target, notes) };
+      if (projections.size >= 8) projections.delete(projections.keys().next().value!);
+      projections.set(key, cached);
+    }
+    return cached.result;
+  }
+
+  /** A bookmark a page opened by its link shows, as the editor's card: only what the page itself gives its readers. */
+  function embedded(owner: number, page: string, link: string, id: string) {
+    const item = project(owner, { kind: "page", id: page }, false)?.item(id);
+    if (!item) throw new WriteError(404, "Unknown bookmark");
+    const { title, text, images, ...rest } = item;
+    const files = images.map((hash) => ({ type: "image" as const, url: `/p/${link}/${segment(page)}/blob/${hash}` }));
+    return { ...rest, title, text, meta: {}, attachments: files, view: { blocks: [
+      ...(title ? [{ kind: "title", text: title }] : []),
+      ...(text && text !== title ? [{ kind: "text", content: text }] : []),
+      ...(files.length ? [{ kind: "media", items: files.map((f) => ({ type: f.type, src: f.url })) }] : []),
+    ] } };
+  }
 
   async function api(req: Request, path: string, session: Session): Promise<Response | undefined> {
     const viewer = { userId: session.owner, email: session.email };
@@ -128,7 +156,6 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
     if (id && req.method === "PATCH") return json(dto(publications.update(owner, id, await opts.body(req))));
     if (id && req.method === "DELETE") {
       publications.revoke(owner, id);
-      projections.delete(id);
       return new Response(null, { status: 204 });
     }
   }
@@ -138,7 +165,7 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
    * and `href` gives the address of any page this reader can open.
    */
   function render(req: Request, owner: number, id: string, roleOf: (id: string) => Role | null, top: string, href: (id: string) => string,
-    blob?: string, extra?: { published?: boolean; index?: boolean; title?: string; description?: string; notes?: boolean }) {
+    blob?: string, extra?: { app?: string; published?: boolean; index?: boolean; title?: string; description?: string; notes?: boolean }) {
     const role = roleOf(id);
     if (!role) return;
     const pages = permissions.chain(owner, id)!;
@@ -162,7 +189,7 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
       title: (id === top && extra?.title) || page.title, icon: page.icon, crumbs, data,
       description: (id === top && extra?.description?.trim()) || undefined,
       children: permissions.children(owner, id, roleOf).map((c) => ({ title: c.title, icon: c.icon, href: href(c.id) })),
-      base: href(id), canonical: href(id), access: extra?.published ? "" : ROLE_LABEL[role], published: extra?.published,
+      base: href(id), canonical: href(id), app: extra?.app, access: extra?.published ? "" : ROLE_LABEL[role], published: extra?.published,
     }), { headers: shareHeaders(undefined, extra?.index) });
   }
 
@@ -188,14 +215,7 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
       if (!res) throw new WriteError(404, "Page unavailable");
       return res;
     }
-    const { seq } = ownerVersion.get(share.owner)!;
-    let cached = projections.get(share.id);
-    if (!cached || cached.version !== seq || cached.notes !== !!share.includeNotes) {
-      cached = { version: seq, notes: !!share.includeNotes, result: projectShare(db, share.owner, shareTarget(share), !!share.includeNotes) };
-      if (projections.size >= 8) projections.delete(projections.keys().next().value!);
-      projections.set(share.id, cached);
-    }
-    const projection = cached.result;
+    const projection = project(share.owner, shareTarget(share), !!share.includeNotes);
     if (!projection) throw new WriteError(404, "Share unavailable");
     const hash = route[3];
     if (hash) {
@@ -213,14 +233,19 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
     const m = /^\/p\/([\w-]{20,64})(?:\/([^/]+))?(?:\/blob\/([a-f0-9]{64}))?\/?$/.exec(path);
     const unavailable = () => notice(404, "This page isn't available", "The link may be wrong, or the page was deleted or isn't shared any more.");
     if (!m) return unavailable();
-    const row = permissions.byToken(m[1]!);
-    if (!row || row.audience !== "link") return unavailable();
-    if (row.expiresAt !== null && row.expiresAt <= Date.now()) return notice(410, "This link has expired", "Ask whoever shared it for a new link.");
+    const token = m[1]!;
+    const row = permissions.openLink(token);
+    if (!row) return unavailable();
+    if (row === "expired") return notice(410, "This link has expired", "Ask whoever shared it for a new link.");
     const id = m[2] ? decodeSegment(m[2]) : row.page;
-    const viewer: Viewer = { link: row.token, ...(session ? { userId: session.owner, email: session.email } : {}) };
-    const base = opts.origin(req) + "/p/" + row.token;
+    const viewer: Viewer = { link: token, ...(session ? { userId: session.owner, email: session.email } : {}) };
+    const base = opts.origin(req) + "/p/" + token;
     const href = (target: string) => base + "/" + segment(target);
-    return render(req, row.owner, id, (t) => permissions.role(row.owner, t, viewer), row.page, href, m[3]) ?? unavailable();
+    const roleOf = (t: string) => permissions.role(row.owner, t, viewer);
+    const role = roleOf(id);
+    // A folder or a database has no document to edit.
+    if (opts.editor && !m[3] && role && canEdit(role) && !permissions.info(row.owner, id)!.kind) return opts.editor();
+    return render(req, row.owner, id, roleOf, row.page, href, m[3], { app: appLink(href(id)) }) ?? unavailable();
   }
 
   /** /page/<owner>/<page>: a page shared with the signed-in person, by invite or as the owner. */
@@ -250,5 +275,5 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
     if (path.startsWith("/page/")) return byInvite(req, path, session);
   }
 
-  return { api, serve };
+  return { api, serve, embedded };
 }

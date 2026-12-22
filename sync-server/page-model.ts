@@ -54,6 +54,7 @@ export function excerpt(markdown: string, names: Map<string, string>): string {
     )
     .replace(/^\s*(```|~~~).*$/gm, " ")
     .replace(/^[ \t]*<\/?(table|thead|tbody|tfoot|tr|td|th)\b[^>]*>(?=[ \t]*$|.*<\/t[dh]>[ \t]*$)|<\/t[dh]>[ \t]*$|&nbsp;/gim, " ") // a table with blocks in its cells
+    .replace(/^[ \t]*\|.*\|[ \t]*$/gm, (row) => (/^[\s|:-]+$/.test(row) ? " " : row.replace(/(?<!\\)\|/g, " "))) // a plain table keeps its words
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ") // images
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // links keep their text
     .replace(/^\s*(#{1,6}|>|[-*+](\s+\[[ xX]\])?|\d+\.)\s+/gm, "")

@@ -5,9 +5,13 @@ import { render, catalog, timestampUrl } from "./renderers.js";
 import { encode } from "./page-model";
 import { suggestTags, tagSpelling, type Row } from "./tag-suggestions";
 import { quickLink } from "./url";
+import { fileBookmark, FILES, uploadTags } from "../src/media/upload";
+import { readPdf } from "../src/media/pdf";
 
 type Fields = Record<string, unknown>;
 type Change = { entity: string; id: string; field: string; value: unknown; stamp: string };
+type Blobs = { directory: (owner: number) => string; save: (owner: number, sha: string, data: Blob) => Promise<void> };
+const MAX_UPLOAD = 100 * 1024 * 1024, MAX_UPLOADS = 20;
 const json = (value: unknown, total?: number) => Response.json(value, { headers: {
   "cache-control": "private, no-store", ...(total === undefined ? {} : { "x-total-count": String(total) }),
 } });
@@ -36,7 +40,7 @@ function rendered(detail: Fields, view: "card" | "detail" = "detail") {
 }
 
 export function hostedLibrary(db: Database, library: ReturnType<typeof createLibrary>, mutate: ReturnType<typeof createWriter>,
-  write: (owner: number, change: Change) => void, body: (req: Request) => Promise<Fields>) {
+  write: (owner: number, change: Change) => void, body: (req: Request) => Promise<Fields>, blobs: Blobs) {
   const latest = db.query<{ stamp: string }, [number,string,string]>("SELECT max(stamp) AS stamp FROM changes WHERE owner=? AND entity=? AND id=?");
   const live = db.query("SELECT 1 FROM changes WHERE owner=? AND entity=? AND id=? AND field='$alive' AND value='true'");
   const change = (owner: number, entity: string, id: string, values: Fields) => {
@@ -57,10 +61,48 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
     WHERE owner=? AND entity='bookmark' AND field GLOB 'tag:*' AND value='true'
     UNION SELECT id FROM changes WHERE owner=? AND entity='tag' AND field='$alive' AND value='true'`).all(owner,owner).map(row=>row.name);
 
+  /** The bookmark the desktop would make and sync for these bytes, so either side's upload of one file is one post. */
+  async function addFile(owner: number, file: File, addTags: string[], note: string | undefined) {
+    const hash = new Bun.CryptoHasher("sha256");
+    for await (const chunk of file.stream()) hash.update(chunk);
+    const sha = hash.digest("hex");
+    await blobs.save(owner,sha,file);
+    const id = "bookmark:"+JSON.stringify([FILES,sha]);
+    if (!live.get(owner,"bookmark",id)) {
+      const { id: sourceId, tags: _, collections: __, attachments, ...fields } = await fileBookmark(file, (file.name || "file").slice(0,500), sha);
+      const pdf = file.type === "application/pdf" ? await readPdf(sha, blobs.directory(owner)) : undefined;
+      db.transaction(()=>change(owner,"bookmark",id,{
+        ...fields, ...(pdf && { pdf }), $alive: true, sourceId, archived: false, attachments: [{ ...attachments[0], sha256: sha }],
+        "collection:Added": true, ["filing:"+JSON.stringify([FILES,FILES,"Added",[]])]: true,
+      })).immediate();
+      if (addTags.length || note !== undefined) {
+        const current = library.document(owner,"bookmark",id)!.detail;
+        await mutate(owner,"bookmark",id,{ addTags: addTags.map(tagSpelling(knownTags(owner))), note, baseNote: "note" in current ? current.note : "" });
+      }
+    }
+    return bookmark(owner,id);
+  }
+  async function upload(owner: number, req: Request) {
+    // shortcut: the whole request is held in memory (Bun parses multipart no other way); parse the stream if large uploads strain the host.
+    const form = await req.formData().catch(() => { throw new WriteError(400,"Send the files as a multipart upload"); });
+    const files = form.getAll("file").filter((f): f is File => typeof f !== "string");
+    if (!files.length) throw new WriteError(400,"Choose a file to upload");
+    if (files.length > MAX_UPLOADS) throw new WriteError(400,"Upload at most "+MAX_UPLOADS+" files at once");
+    const big = files.find(f => f.size > MAX_UPLOAD);
+    if (big) throw new WriteError(413,big.name+" is over "+MAX_UPLOAD/1024/1024+" MB");
+    const tags = uploadTags(form.getAll("tags")), note = form.get("note");
+    if (tags.length > 256 || tags.some(t => t.length > 1024)) throw new WriteError(400,"Invalid tags");
+    if (typeof note === "string" && (note.length > 1_000_000 || note.includes("\0"))) throw new WriteError(400,"Invalid note");
+    const saved = [];
+    for (const file of files) saved.push(await addFile(owner, file, tags, typeof note === "string" && note ? note : undefined));
+    return json(saved);
+  }
+
   return async (owner: number, req: Request, url: URL) => {
     const [resource, raw, action, extra] = url.pathname.slice(5).split("/");
-    if (extra !== undefined || (action && (resource !== "bookmarks" || req.method !== "POST" || !["clips","media"].includes(action)))) return;
-    if (!["bookmarks","facets","tags","plugins","accounts","creators","search","auto-tags"].includes(resource ?? "")) return;
+    const qualities = resource === "bookmarks" && action === "media" && extra === "qualities" && req.method === "GET";
+    if (!qualities && (extra !== undefined || (action && (resource !== "bookmarks" || req.method !== "POST" || !["clips","media"].includes(action))))) return;
+    if (!["bookmarks","facets","tags","plugins","accounts","creators","search","auto-tags","files"].includes(resource ?? "")) return;
     if (raw && !["bookmarks","tags"].includes(resource!)) return;
     let id: string | undefined;
     try { id = raw && decodeURIComponent(raw); } catch { throw new WriteError(400,"Invalid URL encoding"); }
@@ -68,6 +110,12 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
     if (req.method === "GET") {
       library.refresh.immediate(owner);
       if (resource === "bookmarks") {
+        // A synced copy is the one file a device saved: there is no other height to choose here.
+        if (qualities) {
+          bookmark(owner,id!);
+          if (!/^\d+$/.test(params.get("index") ?? "")) throw new WriteError(400,"Unknown attachment");
+          return json([]);
+        }
         if (id) {
           const item = bookmark(owner,id,params.get("view") === "card" ? "card" : "detail");
           return json(item);
@@ -105,8 +153,10 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
         }
         return json({plugins,tags:[...tags.values()]});
       }
-      if (resource === "creators") return json(db.query(`SELECT summary->>'$.plugin' plugin,summary->>'$.author' author,count(*) count,null avatar FROM library_items
-        WHERE owner=? AND entity='bookmark' AND author<>'' AND instr(lower(author),lower(?)) GROUP BY plugin,author ORDER BY count DESC,author LIMIT ?`)
+      if (resource === "creators") return json(db.query(`SELECT summary->>'$.plugin' plugin,summary->>'$.author' author,count(*) count,
+        max(coalesce(m.value->>'$.author.avatar',m.value->>'$.avatar',m.value->>'$.channelAvatar',m.value->>'$.authorAvatar')) avatar
+        FROM library_items l LEFT JOIN changes m ON m.owner=l.owner AND m.entity=l.entity AND m.id=l.id AND m.field='meta'
+        WHERE l.owner=? AND l.entity='bookmark' AND author<>'' AND instr(lower(author),lower(?)) GROUP BY plugin,author ORDER BY count DESC,author LIMIT ?`)
         .all(owner,params.get("q") ?? "",Math.min(50,Math.max(1,Number(params.get("limit")) || 8))));
       if (resource === "auto-tags") {
         const rows = db.query<Row,[number]>(`SELECT id,summary->>'$.title' title,summary->>'$.text' text,summary->'$.tags' tags
@@ -165,6 +215,7 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
       }).immediate();
       return json({applied});
     }
+    if (resource === "files" && req.method === "POST") return upload(owner, req);
     if (resource !== "bookmarks") return;
     if (req.method === "DELETE" && id) { bookmark(owner,id); change(owner,"bookmark",id,{$alive:false}); return json({}); }
     const data = await body(req);
@@ -202,13 +253,12 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
         for (const tag of tags) values["tag:"+string(tag)] = value;
       }
       if (!Object.keys(values).length) throw new WriteError(400,"Missing bookmark action");
-      db.transaction(()=>{
-        for (const key of ids) {
-          if (!live.get(owner,"bookmark",key)) throw new WriteError(404,"Unknown bookmark");
-          change(owner,"bookmark",key,values);
-        }
-      }).immediate();
-      return json({count:ids.length});
+      // A post deleted on another device must not block the edit of the rest.
+      return json({count:db.transaction(()=>{
+        const present = ids.filter(key=>live.get(owner,"bookmark",key));
+        for (const key of present) change(owner,"bookmark",key,values);
+        return present.length;
+      }).immediate()});
     }
     if (id && req.method === "PATCH") {
       const current = library.document(owner,"bookmark",id)?.detail;

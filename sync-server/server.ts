@@ -2,7 +2,8 @@ import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { existsSync, renameSync } from "node:fs";
-import { browserBlob, serveBlob } from "./blobs";
+import { advertiser } from "./advertise";
+import { browserBlob, saveBlob, serveBlob } from "./blobs";
 import { accountStore, digest, secret } from "./accounts";
 import { createBilling } from "./billing";
 import { publicationStore } from "./publications";
@@ -12,7 +13,7 @@ import { hostedLibrary } from "./hosted-library";
 import { render, samples } from "./renderers.js";
 import { createLibrary } from "./library";
 import { createWriter, relayStamp, WriteError } from "./writes";
-import { webAsset, browserOrigin, sessionCookie } from "./web";
+import { webAsset, linkEditor, browserOrigin, sessionCookie, signedOut } from "./web";
 import { isDatabase } from "./page-model";
 import { editText, textDocument } from "./text";
 import { userStore, userId, type Registration } from "./users";
@@ -20,7 +21,7 @@ import { libraryQuery } from "../src/database";
 import { permissions as permissionStore } from "./permissions";
 import { shareRoutes } from "./share-routes";
 import { collabService, type CollabSocket } from "./collab";
-import { collabRoutes } from "./collab-routes";
+import { byLink, collabRoutes } from "./collab-routes";
 import { peopleRoutes } from "./people-routes";
 import { json, UPGRADED, type Routes } from "./routes";
 
@@ -137,8 +138,11 @@ export async function createSyncServer(options: SyncServerOptions) {
     WHERE excluded.stamp > changes.stamp`);
   /** Who is on owner's live pages is checked again: after a sharing change, or a page moved, deleted or made private. */
   function recheck(owner: number) {
-    collab.recheck(owner, (page, user) => permissions.roleOf(user, owner, page));
+    collab.recheck((d) => d.owner === owner && d.user !== owner, socketRole);
   }
+  const socketRole = (d: CollabSocket["data"]) => permissions.roleOf(d.user, d.owner, d.page, d.link);
+  // A link expires by time alone, with no change to check it on.
+  timers.push(setInterval(() => collab.recheck((d) => !!d.link, socketRole), 1000));
   // A sync batch can move many pages; their owners are checked once, after it.
   const rechecks = new Set<number>();
   function recheckSoon(owner: number) {
@@ -155,8 +159,9 @@ export async function createSyncServer(options: SyncServerOptions) {
       db.query("DELETE FROM shares WHERE owner=? AND kind='tag' AND targetId=?").run(owner,c.id);
     // A deleted page lets go of whoever has it open, however it was deleted.
     if (result.changes && c.entity === "page" && c.field === "$alive" && c.value === false) collab.deleted(owner, c.id);
-    // An older app's (or the hosted API's) edit to a page's text reaches its live document.
-    if (result.changes && !bridging && c.entity === "page" && (c.field.startsWith("markdown:") || c.field === "markdown"))
+    // An older app's (or the hosted API's) edit to a page's text reaches its live document. A page whose document came
+    // before it gets its text from that document now: other devices only show a page that has its text.
+    if (result.changes && !bridging && c.entity === "page" && (c.field.startsWith("markdown:") || c.field === "markdown" || (c.field === "$alive" && c.value === true)))
       collab.legacyChanged(owner, c.id);
   }
   const read = db.query<{ seq: number; entity: string; id: string; field: string; value: string; stamp: string }, [number, number]>(
@@ -183,9 +188,9 @@ export async function createSyncServer(options: SyncServerOptions) {
   const dummy = await Bun.password.hash(secret(), "argon2id");
   const attempts = new Map<string, number>();
   timers.push(setInterval(() => attempts.clear(), 60_000));
-  function limitAttempts(ip:string) {
+  function limitAttempts(ip: string, max = 30) {
     const count = attempts.get(ip) || 0;
-    if (count >= 30) throw new Failure(429, "Try again in a minute");
+    if (count >= max) throw new Failure(429, "Try again in a minute");
     attempts.set(ip, count + 1);
   }
   async function authenticate(register: boolean, data: any, ip: string) {
@@ -319,6 +324,7 @@ export async function createSyncServer(options: SyncServerOptions) {
   const library = createLibrary(db);
   const sharing = shareRoutes(db, permissions, publicationStore(db, accounts.share), {
     blobs: blobDirectory, origin: browserOrigin, body: (req) => body(req),
+    editor: options.web === false ? undefined : linkEditor,
     profile: (email) => users.lookup(email),
     // Anyone whose access a change took away leaves the page's live document at once.
     changed: (owner) => recheck(owner),
@@ -334,7 +340,10 @@ export async function createSyncServer(options: SyncServerOptions) {
   const hosted = hostedLibrary(db, library, mutate, (owner, change) => {
     validate(change);
     writeChange(owner,change);
-  }, body);
+  }, body, {
+    directory: blobDirectory,
+    save: (owner, sha, data) => saveBlob(blobDirectory(owner), sha, data, (part,path,bytes) => publishBlob(owner,part,path,bytes)),
+  });
   const pages = hostedPages(db, library, mutate, (owner, id) => {
     const { stamp } = db.query<{ stamp: string }, [number, string]>(
       "SELECT max(stamp) AS stamp FROM changes WHERE owner=? AND entity='page' AND id=?"
@@ -375,10 +384,11 @@ export async function createSyncServer(options: SyncServerOptions) {
     if (!/^\/v1\/(page-access\/|shared-pages$|shares(\/|$))|^\/api\/device-sync\/shares(\/|$)/.test(at)) return;
     return sharing.api(req, at, { owner, email: users.profile(owner).email });
   };
+  const livePages = collabRoutes({ collab, users, permissions, body, legacyText, embedded: sharing.embedded });
   /** The routes this server adds for people, live pages and sharing; each group answers what it knows. */
   const signedRoutes: Routes[] = [
-    collabRoutes({ collab, users, permissions, body, legacyText }),
-    peopleRoutes({ users, collab, body, endSession, deleteAccount }),
+      livePages,
+      peopleRoutes({ users, collab, body, endSession, deleteAccount, renamed: () => void announce(users.serverName()) }),
     sharingRoutes,
   ];
   const serverInfo = () => ({
@@ -425,11 +435,14 @@ export async function createSyncServer(options: SyncServerOptions) {
           const nativeReset = resetRoute && !["origin","cookie","sec-fetch-site"].some(name => req.headers.has(name));
           if (!nativeReset && (req.headers.get("origin") !== browserOrigin(req) || req.headers.get("sec-fetch-site") === "cross-site"))
             throw new Failure(403, "Request must come from this app");
-          if ((!path.startsWith("/api/") || req.body !== null) && req.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
-            throw new Failure(415, "Expected application/json");
+          const expected = path === "/api/files" ? "multipart/form-data" : "application/json"; // uploads are the one form post
+          if ((!path.startsWith("/api/") || req.body !== null) && req.headers.get("content-type")?.split(";")[0]?.trim() !== expected)
+            throw new Failure(415, "Expected " + expected);
         }
+        const linked = byLink(path);
         // A browser's WebSocket carries the cookie to any page that opens one, so a cookie socket must come from this app.
-        if (socket && !bearer && req.headers.get("origin") !== browserOrigin(req))
+        // Browsers always name an origin; an app opening a link without an account has neither.
+        if (socket && !bearer && !(linked && !req.headers.has("origin")) && req.headers.get("origin") !== browserOrigin(req))
           throw new Failure(403, "Request must come from this app");
         if (resetRoute && req.method === "POST") {
           limitAttempts(server.requestIP(req)?.address || "local");
@@ -457,6 +470,13 @@ export async function createSyncServer(options: SyncServerOptions) {
           } catch { return []; } // one renderer that throws loses its card, not the welcome's whole library
         }));
         if (req.method === "GET" && path === "/web/session") return json({ email: session?.email ?? null, registrationOpen, inviteRequired: users.registration() === "invite", passwordResetEnabled: Boolean(process.env.SYNC_MAIL_WEBHOOK) });
+        if (linked) {
+          // Counted apart from sign-ins, and far looser: an open page asks a few times a minute, and people share an address.
+          if (!session) limitAttempts("link " + (server.requestIP(req)?.address || "local"), 600);
+          const res = await livePages({ req, url, path, owner: session?.owner, key: session && token ? digest(token) : undefined, server });
+          if (res === UPGRADED) return undefined as unknown as Response;
+          if (res) return res;
+        }
         if (!session || !token) throw new Failure(401, "Sign in required");
         const expectedAccount = req.headers.get("x-bookmarkio-account");
         if (expectedAccount && expectedAccount !== encodeURIComponent(session.email)) throw new Failure(401, "Account changed");
@@ -477,6 +497,9 @@ export async function createSyncServer(options: SyncServerOptions) {
           if (res) return res;
         }
 
+        if (req.method === "GET" && path === "/api/media/usage") return json(accounts.usage(owner));
+        // It keeps what devices upload and downloads nothing itself, so every switch of the download policy is off.
+        if (req.method === "GET" && path === "/api/media/policy") return json({ enabled: false, images: false, videos: false, other: false, maxMb: 0 });
         const directory = blobDirectory(owner);
         if (path.startsWith("/api/")) {
           const res = await pages(owner, req, url) ?? await hosted(owner, req, url);
@@ -497,7 +520,7 @@ export async function createSyncServer(options: SyncServerOptions) {
                 throw new Failure(409, "Make someone else an admin before deleting the only admin account");
               await deleteAccount(owner, () => accounts.remove(owner, data.password, billing.close));
             }
-            return new Response(null,{status:204,headers:{"Set-Cookie":sessionCookie(req,"")}});
+            return new Response(null,{status:204,headers:signedOut(req)});
           }
         }
         if (safe && /^\/media\/[a-f0-9]{64}$/.test(path)) return await browserBlob(req, directory, path.slice(7));
@@ -507,7 +530,7 @@ export async function createSyncServer(options: SyncServerOptions) {
         }
         if (req.method === "POST" && path === "/web/logout") {
           endSession(key);
-          return new Response(null, {status: 204, headers: {"Set-Cookie": sessionCookie(req, ""), "Cache-Control": "no-store"}});
+          return new Response(null, {status: 204, headers: {...signedOut(req), "Cache-Control": "no-store"}});
         }
         if (req.method === "POST" && ["/v1/library/bookmarks", "/v1/library/pages"].includes(path)) {
           const data = await body(req);
@@ -545,6 +568,9 @@ export async function createSyncServer(options: SyncServerOptions) {
     },
   });
   if (!options.embedded) console.log("Bookmarkio sync listening at", server.url.href);
+  // Only a server others can reach is worth finding.
+  const announce = advertiser(server.port!, PROTOCOL);
+  if (!/^(127\.|localhost$|\[?::1\]?$)/.test(options.hostname ?? "127.0.0.1")) void announce(users.serverName());
 
   return {
     server,
@@ -556,6 +582,7 @@ export async function createSyncServer(options: SyncServerOptions) {
     async stop() {
       for (const t of timers) clearInterval(t);
       collab.flush();
+      await announce();
       await server.stop(true);
       db.close();
     },

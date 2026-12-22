@@ -149,5 +149,7 @@ export function projectShare(db: Database, owner: number, target: ShareTarget, i
   for (const [index, note] of notes) if (note) items[index]!.note = resolve(note, false);
   if (target.kind !== "page") items.sort((a,b) => b.savedAt.localeCompare(a.savedAt) || a.title.localeCompare(b.title));
   const data: PublicData = {kind: target.kind, title, items, ...(markdown === undefined ? {} : {markdown})};
-  return {data, hashes};
+  /** One of the target's bookmarks by its own id; nothing for any other. */
+  const item = (id: string): PublicItem | undefined => items[indices.get(id) ?? -1];
+  return {data, hashes, item};
 }

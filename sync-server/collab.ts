@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { ServerWebSocket } from "bun";
 import * as Y from "yjs";
-import { docMarkdown, mergeText, seedId, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
+import { asDocument, docMarkdown, mergeDocument, seedId, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
 import { CLOSE } from "../src/collab/close";
 import { Room, type Peer, type PresenceUser } from "../src/collab/room";
 import { DocStore, fromBase64, toBase64 } from "../src/collab/store";
@@ -14,9 +14,17 @@ const IDLE_MS = 30_000;
 const MARKDOWN_DELAY_MS = 800;
 const LEGACY = "legacy";
 
-export type SocketData = { key: string; owner: number; page: string; user: number; session: string; peer?: Peer & { socket?: CollabSocket } };
+/** Who opened a socket: an account and its sign-in, a page's link, or both. */
+export type SocketViewer = { user?: number; session?: string; link?: string };
+export type SocketData = SocketViewer & { key: string; owner: number; page: string; peer?: Peer & { socket?: CollabSocket } };
 export type CollabSocket = ServerWebSocket<SocketData>;
-type Open = { room: Room; owner: number; page: string; idle?: Timer; markdown?: Timer };
+type Open = {
+  room: Room;
+  owner: number;
+  page: string;
+  idle?: Timer;
+  markdown?: Timer;
+};
 
 /**
  * Pages' live documents on the sync server. A page is keyed by its owner and id: everyone editing it, from any
@@ -98,9 +106,10 @@ export function collabService(
     if (live === undefined) return;
     const legacy = deps.legacyText(entry.owner, entry.page);
     const base = baseOf(key) ?? legacy ?? live;
-    const merged = mergeText(base, live, legacy ?? base);
     try {
-      if (merged !== live) setDocMarkdown(entry.room.doc, merged, LEGACY);
+      const merged = mergeDocument(base, live, legacy ?? base);
+      // Not for something like the empty line the editor keeps after a table, which no markdown shows.
+      if (merged !== live && asDocument(merged) !== live) setDocMarkdown(entry.room.doc, merged, LEGACY);
       if (merged !== legacy) deps.writeLegacy(entry.owner, entry.page, merged);
       setBase(key, merged);
     } catch (e) {
@@ -257,9 +266,9 @@ export function collabService(
       },
     },
 
-    /** What Bun's upgrade needs to put this person, signed in with this session, in this page's room. */
-    socketData(owner: number, page: string, user: number, session: string, presence: PresenceUser, readOnly: boolean): SocketData {
-      return { key: keyOf(owner, page), owner, page, user, session, peer: { send() {}, readOnly, user: presence } };
+    /** What Bun's upgrade needs to put this person in this page's room. */
+    socketData(owner: number, page: string, viewer: SocketViewer, presence: PresenceUser, readOnly: boolean): SocketData {
+      return { ...viewer, key: keyOf(owner, page), owner, page, peer: { send() {}, readOnly, user: presence } };
     },
 
     /** This person changed their name or colour: their open pages show the new one from their next presence update. */
@@ -273,16 +282,16 @@ export function collabService(
     },
     /** Closes every live connection made with these sign-ins, or by this person, after a sign-out or a deleted account. */
     signOut(where: { sessions?: Set<string>; user?: number }) {
-      for (const socket of sockets((d) => d.user === where.user || !!where.sessions?.has(d.session))) socket.close(CLOSE.signedOut, "Signed out");
+      for (const socket of sockets((d) => (d.user !== undefined && d.user === where.user) || (d.session !== undefined && !!where.sessions?.has(d.session)))) socket.close(CLOSE.signedOut, "Signed out");
     },
 
     /**
-     * After sharing changes on owner's pages: closes every connection whose access changed, so it reconnects with what it
-     * has now (or can't). role answers for a page and a person as the server does.
+     * Closes every connection among these whose access changed, so it reconnects with what it has now (or can't). role
+     * answers for a connection as the server does.
      */
-    recheck(owner: number, role: (page: string, user: number) => ShareRole | null) {
-      for (const socket of sockets((d) => d.owner === owner && d.user !== owner)) {
-        const now = role(socket.data.page, socket.data.user);
+    recheck(where: (data: SocketData) => boolean, role: (data: SocketData) => ShareRole | null) {
+      for (const socket of sockets(where)) {
+        const now = role(socket.data);
         if (!now || canEdit(now) === !!socket.data.peer?.readOnly) socket.close(CLOSE.accessChanged, "Access changed");
       }
     },

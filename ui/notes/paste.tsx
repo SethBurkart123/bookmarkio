@@ -295,7 +295,7 @@ export const switchDisplay = Extension.create({
       // A mention's trigger follows its first line, which the hover card opens under, so the card never covers it; a card's sits in its top right corner.
       const place = () => {
         const r = inline ? anchor.getClientRects()[0]! : anchor.getBoundingClientRect();
-        Object.assign(el.style, inline ? { left: `${r.right + 2}px`, top: `${r.top + (r.height - el.offsetHeight) / 2}px` } : { left: `${r.right - el.offsetWidth - 8}px`, top: `${r.top + 8}px` });
+        Object.assign(el.style, inline ? { left: `${Math.min(r.right + 2, innerWidth - el.offsetWidth)}px`, top: `${r.top + (r.height - el.offsetHeight) / 2}px` } : { left: `${r.right - el.offsetWidth - 8}px`, top: `${r.top + 8}px` });
       };
       shown = { anchor, stop: autoUpdate(anchor, el, place) };
     }

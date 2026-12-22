@@ -10,8 +10,8 @@ export function savedPdf(b: Bookmark) {
 }
 
 /** The parser runs outside the server so a damaged document cannot stall uploads or search. */
-export async function readPdf(path: string): Promise<Pdf> {
-  const root = resolve(paths.media);
+export async function readPdf(path: string, media = paths.media): Promise<Pdf> {
+  const root = resolve(media);
   const file = resolve(root, path);
   if (!file.startsWith(root + sep) || Bun.file(file).size > 32 * 1024 * 1024) return unavailable;
   try {

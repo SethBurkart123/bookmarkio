@@ -15,7 +15,7 @@ import { AddMenu } from "./notes/add.tsx";
 import { Breadcrumb, Browse, Create } from "./notes/browse.tsx";
 import { Graph } from "./notes/graph.tsx";
 import { Held } from "./notes/held.tsx";
-import { PageView } from "./notes/page.tsx";
+import { PageView, SharedPageView } from "./notes/page.tsx";
 import { ShareButton } from "./sharing/share-panel.tsx";
 import { created, NEW, usePages } from "./notes/pages.ts";
 import { Pane } from "./notes/pane.tsx";
@@ -312,12 +312,35 @@ function Root() {
   );
 }
 
+/** /p/<token>[/<page>], where the server sends a link that can edit: that page alone, signed in or not. */
+const linked = /^\/p\/([\w-]+)(?:\/([^/]+))?\/?$/.exec(location.pathname);
+function LinkedPage({ token, page }: { token: string; page?: string }) {
+  useEffect(() => {
+    const open = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      const [, token, page = ""] = id.split("/");
+      // Anything but a page of this link is one of the person's own, mentioned here.
+      location.assign(id.startsWith("link/") ? `/p/${token}/${encodeURIComponent(page)}` : `/?page=${encodeURIComponent(id)}`);
+    };
+    addEventListener("bookmarkest:open-page", open);
+    return () => removeEventListener("bookmarkest:open-page", open);
+  }, []);
+  // Once the link stops working, the server's own page says why.
+  return (
+    <main className="h-svh">
+      <SharedPageView address={["link", token, ...(page ? [page] : [])].join("/")} onGone={() => location.reload()} />
+    </main>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
   // Base UI would inject a <style> tag, which the CSP blocks; index.css ships that rule instead.
   <CSPProvider disableStyleElements>
     <FluidProvider>
       <ToastProvider>
-        {runtime.hosted && (!runtime.authenticated || location.hash.startsWith("#/reset/")) ? (
+        {linked ? (
+          <LinkedPage token={linked[1]!} page={linked[2] && decodeURIComponent(linked[2])} />
+        ) : runtime.hosted && (!runtime.authenticated || location.hash.startsWith("#/reset/")) ? (
           <Auth runtime={runtime} />
         ) : (
           <Root />

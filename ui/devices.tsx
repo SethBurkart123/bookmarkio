@@ -14,13 +14,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/fluid/input";
 import { toastManager } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { Connect, HostedHere, People, PersonAvatar, Profile, SignedInDevices } from "./sync.tsx";
+import { Connect, ConnectQr, HostedHere, isLoopback, People, PersonAvatar, Profile, SignedInDevices } from "./sync.tsx";
 
 const fail = (e: Error) => void toastManager.add({ type: "error", title: e.message });
 
 /** Sign in to a sync server, then sync and manage what is shared as public links. */
 export function Devices({ plugins }: { plugins: Plugin[] }) {
   const { sync, setSync, loadError, load } = useDeviceSync();
+  const [invite, setInvite] = useState<string>();
 
   if (!sync || loadError) return (
     <Pane icon={<MonitorSmartphoneIcon />} title="Devices">
@@ -36,6 +37,8 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
   };
   const { remote, user } = sync;
   const syncing = sync.status === "syncing";
+  // Signed in to the server this computer hosts, which others reach at its network addresses instead.
+  const local = isLoopback(remote ?? "");
   return (
     <Pane
       icon={<MonitorSmartphoneIcon />}
@@ -69,8 +72,8 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
       )}
       {sync.progress && <SyncProgress progress={sync.progress} className="rounded-xl border px-4 py-3" />}
       {user && <Profile user={user} onChange={load} />}
-      {!runtime.hosted && <HostedHere onStopped={load} />}
-      {user?.role === "admin" && <People sync={sync} me={user} />}
+      {!runtime.hosted && <HostedHere invite={local ? invite : undefined} onStopped={load} />}
+      {user?.role === "admin" && <People sync={sync} me={user} onCode={setInvite} />}
       {sync.server?.live && <SignedInDevices key={`devices ${remote} ${sync.email}`} />}
       {remote && (
         <Section title="Web">
@@ -78,6 +81,7 @@ export function Devices({ plugins }: { plugins: Plugin[] }) {
             <CopyButton size="compact" variant="ghost" text={() => remote}>Copy link</CopyButton>
             <Button size="compact" variant="ghost" leadingIcon={ExternalLinkIcon} render={<a href={remote} target="_blank" rel="noreferrer" />}>Open</Button>
           </SettingRow>
+          {!local && <ConnectQr addresses={[{ url: remote }]} invite={invite} />}
         </Section>
       )}
       {!runtime.hosted && <Browsers />}

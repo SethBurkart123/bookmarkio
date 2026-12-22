@@ -17,6 +17,6 @@
       "bookmarkio/capture": ["./src/capture/types.ts"]
     }
   },
-  "include": ["src", "plugins", "ui", "test"],
+  "include": ["src", "plugins", "ui", "test", "ios/web"],
   "exclude": ["desktop", "node_modules"]
 }

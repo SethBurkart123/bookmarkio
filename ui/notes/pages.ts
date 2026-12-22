@@ -35,6 +35,13 @@ function subscribe(listener: () => void) {
       pending = undefined;
       set(mine.reduce(apply, snapshot));
     };
+    events.onerror = () => {
+      if (pages || pending) return;
+      // Refused for good (no account, on a page opened by its link): there are no pages to wait for.
+      if (events!.readyState === EventSource.CLOSED) set([]);
+      // Offline, the phone app still answers with the list it kept.
+      else api("GET /api/pages").then((kept) => pages || set(kept), () => {});
+    };
     events.onmessage = (m) => {
       const e: AppEvent = JSON.parse(m.data);
       if (e.type === "bookmark" || e.type === "account.deleted") dispatchEvent(new CustomEvent("bookmarkest:bookmark", { detail: e }));

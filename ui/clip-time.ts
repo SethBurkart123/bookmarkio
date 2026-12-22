@@ -12,6 +12,11 @@ export function openClip(link: HTMLAnchorElement) {
   return true;
 }
 
+/** A clip time that arrived from another view (the iOS app opens a cited post in a view of its own). */
+export function holdClipTime(id: string, seconds: number) {
+  pendingClip = { id, seconds };
+}
+
 export function takeClipTime(id: string) {
   if (pendingClip?.id !== id) return;
   const { seconds } = pendingClip;

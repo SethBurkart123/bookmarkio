@@ -9,7 +9,7 @@
 import type { Database } from "bun:sqlite";
 import type { ServerWebSocket } from "bun";
 import * as Y from "yjs";
-import { docMarkdown, mergeText, seedId, seedUpdate, setDocMarkdown } from "./markdown";
+import { asDocument, docMarkdown, mergeDocument, mergeText, seedId, seedUpdate, setDocMarkdown } from "./markdown";
 import { CLOSE } from "./close";
 import { Room, type Peer, type PresenceUser } from "./room";
 import { DocStore, fromBase64, toBase64 } from "./store";
@@ -41,6 +41,8 @@ function sharesHistory(doc: Y.Doc, stateVector: Uint8Array) {
 export function localCollab(
   db: Database,
   deps: {
+    /** Markdown with its posts named as every device knows them, which is how documents and all text here name them. */
+    wire(markdown: string): string;
     /** The page's stored markdown, or undefined when there is no such page (or it is a folder). */
     pageMarkdown(page: string): string | undefined;
     /** Writes the document's markdown into the page, for search, excerpts and the rest of the app. */
@@ -58,8 +60,10 @@ export function localCollab(
     if (!db.query("SELECT 1 FROM pragma_table_info('collab_local') WHERE name=?").get(column)) db.exec(`ALTER TABLE collab_local ADD COLUMN ${column} TEXT`);
   const store = new DocStore(db);
   const rooms = new Map<string, Open>();
-  const stateOf = (page: string): State =>
-    db.query<State, [string]>("SELECT seed,seedText,synced,dirty,base FROM collab_local WHERE page=?").get(page) ?? { seed: null, seedText: null, synced: null, dirty: 0, base: null };
+  const stateOf = (page: string): State => {
+    const s = db.query<State, [string]>("SELECT seed,seedText,synced,dirty,base FROM collab_local WHERE page=?").get(page) ?? { seed: null, seedText: null, synced: null, dirty: 0, base: null };
+    return { ...s, seedText: s.seedText && deps.wire(s.seedText), base: s.base && deps.wire(s.base) };
+  };
   const mark = (page: string, values: Partial<State>) => {
     const s = { ...stateOf(page), ...values };
     db.query("INSERT OR REPLACE INTO collab_local (page,seed,seedText,synced,dirty,base) VALUES (?,?,?,?,?,?)").run(page, s.seed, s.seedText, s.synced, s.dirty, s.base);
@@ -102,7 +106,7 @@ export function localCollab(
           // Text edited here that the server hasn't seen yet (typed into a new page, an MCP edit) is merged in.
           const server = safeMarkdown(doc);
           const synced = deps.syncedText(page);
-          if (!isShared(page) && server !== undefined && markdown !== server && synced !== markdown) setDocMarkdown(doc, mergeText(synced ?? server, markdown, server), FROM_MARKDOWN);
+          if (!isShared(page) && server !== undefined && markdown !== server && synced !== markdown) setDocMarkdown(doc, mergeDocument(synced ?? server, server, markdown), FROM_MARKDOWN);
           store.save(page, doc);
           // The page's own text is what both last agreed on, so the server's newer text reaches the page, not the reverse.
           mark(page, { seed: null, seedText: null, synced: remote.binding, dirty: 0, base: markdown });
@@ -171,12 +175,13 @@ export function localCollab(
     clearTimeout(entry.markdown);
     entry.markdown = undefined;
     if (isShared(entry.page)) return; // someone else's page: their library keeps its text
-    const live = safeMarkdown(entry.room.doc);
+    const written = safeMarkdown(entry.room.doc);
     const page = deps.pageMarkdown(entry.page);
-    if (live === undefined || page === undefined) return;
+    if (written === undefined || page === undefined) return;
+    const live = deps.wire(written); // a post just mentioned in an editor here still has this device's name
     const base = stateOf(entry.page).base ?? page;
-    const merged = mergeText(base, live, page);
-    if (merged !== live) setDocMarkdown(entry.room.doc, merged, FROM_MARKDOWN);
+    const merged = mergeDocument(base, live, page);
+    if (merged !== written && asDocument(merged) !== written) setDocMarkdown(entry.room.doc, merged, FROM_MARKDOWN);
     if (merged !== page) deps.writeMarkdown(entry.page, merged);
     if (merged !== base) mark(entry.page, { base: merged });
   }
@@ -287,11 +292,12 @@ export function localCollab(
         return syncOnce(page);
       }
       if (reply.conflict) {
-        const mine = safeMarkdown(doc);
+        const written = safeMarkdown(doc);
+        const mine = written === undefined ? undefined : deps.wire(written);
         const fresh = new Y.Doc({ gc: true });
         Y.applyUpdate(fresh, fromBase64(reply.update));
         const theirs = safeMarkdown(fresh);
-        if (mine !== undefined && theirs !== undefined && mine !== theirs) setDocMarkdown(fresh, mergeText(local.seedText ?? theirs, mine, theirs));
+        if (mine !== undefined && theirs !== undefined && mine !== theirs) setDocMarkdown(fresh, mergeText(local.seedText === null ? theirs : asDocument(local.seedText), mine, theirs));
         store.save(page, fresh);
         mark(page, { seed: null, seedText: null, synced: remote.binding, dirty: 1 });
         if (live) {

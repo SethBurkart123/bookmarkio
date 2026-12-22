@@ -40,6 +40,16 @@ export async function serveBlob(req: Request, userBlobDirectory: string, digest:
   }
 }
 
+/** Stores bytes already in hand under their digest; publish charges them to the account, as a PUT does. */
+export async function saveBlob(userBlobDirectory: string, digest: string, data: Blob, publish: (part:string,path:string,bytes:number) => void) {
+  await mkdir(userBlobDirectory, { recursive: true });
+  const part = join(userBlobDirectory, crypto.randomUUID() + ".part");
+  try {
+    await Bun.write(part, data);
+    publish(part, join(userBlobDirectory, digest), data.size);
+  } finally { await rm(part, { force: true }); }
+}
+
 function mediaType(head: Buffer) {
   const ascii = head.toString("latin1");
   if (head.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
@@ -60,7 +70,8 @@ export async function browserBlob(req: Request, directory: string, digest: strin
   const mime = mediaType(Buffer.from(await file.slice(0, 32).arrayBuffer()));
   if (imageOnly && !mime.startsWith("image/")) return new Response(null, { status: 404 });
   const headers = new Headers({ "Content-Type": mime, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff",
-    "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'self'",
+    // Named by its SHA-256, so a signed-in device keeps what it fetched once; a share's image goes when the share does.
+    "Cache-Control": imageOnly ? "no-store" : "private, max-age=31536000, immutable", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'self'",
     "Cross-Origin-Resource-Policy": "same-origin", "Content-Disposition": mime === "application/octet-stream" ? "attachment" : "inline" });
   const range = req.headers.get("Range");
   let start = 0, end = file.size - 1;

@@ -41,7 +41,7 @@ export function Graph({ current }: { current?: string }) {
 
   return (
     <div className="relative size-full">
-      <canvas ref={canvas} tabIndex={0} aria-label="Graph of pages, folders, and references" className="size-full touch-none outline-none" />
+      <canvas ref={canvas} tabIndex={0} aria-label="Graph of pages, folders, and references" className="size-full touch-none text-xs outline-none" />
       {pages?.length === 0 && (
         <Empty className="absolute inset-0">
           <EmptyHeader>
@@ -85,6 +85,7 @@ function mount(canvas: HTMLCanvasElement) {
   let hover: Node | undefined;
   let current: string | undefined;
   let press: { x: number; y: number; node?: Node; view: typeof view; moved?: boolean } | undefined;
+  const pointers = new Map<number, { x: number; y: number }>(); // the mouse button or the fingers held down
   let color: Record<"fg" | "muted" | "brand" | "bg", string>;
   let plugins: Plugin[] = [];
   const icons = new Map<string, HTMLImageElement>();
@@ -98,6 +99,7 @@ function mount(canvas: HTMLCanvasElement) {
   };
   const dark = matchMedia("(prefers-color-scheme: dark)");
   dark.addEventListener("change", theme);
+  const hovers = matchMedia("(hover: hover)").matches; // where nothing hovers to show one title, all of them show sooner
   const resize = new ResizeObserver(() => (fitting && fit(), wake())); // a pane that settles to its size still frames the layout
   resize.observe(canvas);
 
@@ -131,9 +133,11 @@ function mount(canvas: HTMLCanvasElement) {
       const f = ((d - LINK) / d) * 0.5 * alpha / Math.min(near.get(a)!.size, near.get(b)!.size);
       a.vx += dx * f, a.vy += dy * f, b.vx -= dx * f, b.vy -= dy * f;
     }
+    // The pull to the centre is weaker along the pane's longer side, so the layout takes the pane's shape.
+    const tall = Math.min(3, Math.max(1 / 3, canvas.clientHeight / canvas.clientWidth || 1));
     for (const n of nodes) {
-      n.vx = (n.vx - n.x * 0.02 * alpha) * 0.6;
-      n.vy = (n.vy - n.y * 0.02 * alpha) * 0.6;
+      n.vx = (n.vx - n.x * 0.02 * tall * alpha) * 0.6;
+      n.vy = (n.vy - (n.y * 0.02 * alpha) / tall) * 0.6;
       if (!n.held) n.x += n.vx, n.y += n.vy;
     }
   }
@@ -173,17 +177,18 @@ function mount(canvas: HTMLCanvasElement) {
     }
     // Titles in screen space, so they stay crisp; all of them fade in past a zoom, the hovered one always shows.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.font = `12px ${getComputedStyle(canvas).fontFamily}`;
+    const { fontSize, fontFamily } = getComputedStyle(canvas);
+    ctx.font = `${fontSize} ${fontFamily}`;
     ctx.textAlign = "center";
     ctx.lineWidth = 3;
     ctx.strokeStyle = color.bg;
-    const all = Math.min(1, Math.max(0, (view.k - 1.2) / 0.6));
+    const all = Math.min(1, Math.max(0, hovers ? (view.k - 1.2) / 0.6 : (view.k - 0.2) / 0.2));
     for (const n of nodes) {
       const x = n.x * view.k + view.x, y = (n.y + n.r) * view.k + view.y + 14;
       const opacity = n.kind === "folder" ? 1 : all;
       ctx.globalAlpha = n === hover ? 1 : shown(n) ? opacity : opacity * 0.2;
       if (!ctx.globalAlpha || x < -100 || x > w + 100 || y < 0 || y > h + 20) continue;
-      const title = n.title.length > 40 ? `${n.title.slice(0, 39)}…` : n.title || "Untitled";
+      const title = n.title.length > 28 ? `${n.title.slice(0, 27)}…` : n.title || "Untitled";
       ctx.fillStyle = n === hover ? color.fg : color.muted;
       ctx.strokeText(title, x, y);
       ctx.fillText(title, x, y);
@@ -225,7 +230,8 @@ function mount(canvas: HTMLCanvasElement) {
     if (!nodes.length) return;
     const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    const k = Math.min(2, (canvas.clientWidth - 96) / (x1 - x0 || 1), (canvas.clientHeight - 96) / (y1 - y0 || 1));
+    // Room beside the outermost nodes for half their titles.
+    const k = Math.min(2, (canvas.clientWidth - 176) / (x1 - x0 || 1), (canvas.clientHeight - 96) / (y1 - y0 || 1));
     view = { k, x: canvas.clientWidth / 2 - ((x0 + x1) / 2) * k, y: canvas.clientHeight / 2 - ((y0 + y1) / 2) * k };
     wake();
   }
@@ -235,15 +241,19 @@ function mount(canvas: HTMLCanvasElement) {
     fitting = false;
     wake();
   }
-  function at(e: { offsetX: number; offsetY: number }) {
+  function at(e: PointerEvent) {
     const x = (e.offsetX - view.x) / view.k, y = (e.offsetY - view.y) / view.k;
-    return nodes.findLast((n) => Math.hypot(n.x - x, n.y - y) < n.r + 4 / view.k);
+    const away = (n: Node) => Math.hypot(n.x - x, n.y - y) - n.r;
+    if (e.pointerType !== "touch") return nodes.findLast((n) => away(n) < 4 / view.k);
+    // A finger covers several small nodes: the nearest one is meant.
+    return nodes.filter((n) => away(n) < 20 / view.k).sort((a, b) => away(a) - away(b))[0];
   }
 
   const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void) => canvas.addEventListener(type, fn, { passive: false });
   on("pointerdown", (e) => {
     canvas.setPointerCapture(e.pointerId);
-    press = { x: e.offsetX, y: e.offsetY, node: at(e), view };
+    pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    if (pointers.size === 1) press = { x: e.offsetX, y: e.offsetY, node: at(e), view };
   });
   on("pointermove", (e) => {
     if (!press) {
@@ -255,22 +265,43 @@ function mount(canvas: HTMLCanvasElement) {
       }
       return;
     }
+    const was = pointers.get(e.pointerId);
+    if (!was) return;
+    pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    if (pointers.size > 1) return pinchFingers(e, was);
+    const touch = e.pointerType === "touch"; // a finger only pans and taps: under it a small node is easily grabbed by mistake
     const dx = e.offsetX - press.x, dy = e.offsetY - press.y;
-    if (!press.moved && Math.hypot(dx, dy) < 4) return;
+    if (!press.moved && Math.hypot(dx, dy) < (touch ? 10 : 4)) return;
     press.moved = true;
     fitting = false;
-    if (press.node) {
+    if (press.node && !touch) {
       press.node.held = true;
       press.node.x = (e.offsetX - view.x) / view.k;
       press.node.y = (e.offsetY - view.y) / view.k;
       heat(0.3);
     } else (view = { ...press.view, x: press.view.x + dx, y: press.view.y + dy }), wake();
   });
-  on("pointerup", () => {
+  // Scales by how far apart the two fingers move, and follows the point between them.
+  function pinchFingers(e: PointerEvent, was: { x: number; y: number }) {
+    const now = { x: e.offsetX, y: e.offsetY };
+    const other = [...pointers].find(([id]) => id !== e.pointerId)![1];
+    view = { ...view, x: view.x + (now.x - was.x) / 2, y: view.y + (now.y - was.y) / 2 };
+    const apart = (p: typeof now) => Math.hypot(p.x - other.x, p.y - other.y) || 1;
+    zoom((now.x + other.x) / 2, (now.y + other.y) / 2, apart(now) / apart(was));
+  }
+  // Lifting one of two fingers leaves the other panning on from where it is.
+  function lift(e: PointerEvent) {
+    pointers.delete(e.pointerId);
+    const [left] = pointers.values();
+    press = left && { ...left, view, moved: true };
+  }
+  on("pointercancel", lift);
+  on("pointerup", (e) => {
+    if (pointers.size > 1) return lift(e);
     const node = press?.node;
     if (node && !press!.moved) node.kind === "bookmark" ? dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: node.id })) : openPage(node.id);
     if (node) node.held = false;
-    press = undefined;
+    lift(e);
   });
   on("pointerleave", () => !press && hover && ((hover = undefined), wake()));
   on("wheel", (e) => {
@@ -282,6 +313,7 @@ function mount(canvas: HTMLCanvasElement) {
   on("gesturestart" as "wheel", (e) => (e.preventDefault(), (pinch = 1)));
   on("gesturechange" as "wheel", (e) => {
     e.preventDefault();
+    if (pointers.size) return; // fingers on a touch screen, which the pointer events above follow
     const scale = (e as unknown as { scale: number }).scale;
     zoom(e.offsetX, e.offsetY, scale / pinch);
     pinch = scale;
@@ -314,7 +346,7 @@ function mount(canvas: HTMLCanvasElement) {
       }
       near = new Map(nodes.map((n) => [n, new Set()]));
       for (const [a, b] of edges) near.get(a)!.add(b), near.get(b)!.add(a);
-      for (const n of nodes) n.r = (n.kind === "page" ? 4 : 5) + Math.sqrt(near.get(n)!.size) * 1.5;
+      for (const n of nodes) n.r = ((n.kind === "page" ? 4 : 5) + Math.sqrt(near.get(n)!.size) * 1.5) * (hovers ? 1 : 1.5);
       if (hover) hover = byId.get(hover.id);
       if (old.size) return heat(0.3);
       // The first layout runs to rest before anything is drawn, so the graph opens still and framed.

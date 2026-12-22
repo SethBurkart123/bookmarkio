@@ -173,14 +173,15 @@ export class Replica {
     return id;
   }
 
-  /** A page's text as this device last exchanged it, when it has. */
+  /** A page's text as this device last exchanged it, when it has, naming posts as the wire does. */
   syncedText(id: string): string | undefined {
     const row = this.db.query<{ doc: string }, [string]>("SELECT doc FROM replica_shadow WHERE entity='page' AND id=?").get(id);
     const markdown = row ? (JSON.parse(row.doc) as Fields).markdown : undefined;
-    return typeof markdown === "string" ? this.references(markdown, false) : undefined;
+    return typeof markdown === "string" ? markdown : undefined;
   }
 
-  private references(text: string, outbound: boolean) {
+  /** The text with each post it mentions named as the wire knows it (outbound), or as this device does. */
+  references(text: string, outbound: boolean) {
     return text.replace(/(\[\[bookmark:)([^\]|]+)(?=\||\]\])/g, (all, prefix, token: string) => {
       let id;
       try {

@@ -1,4 +1,4 @@
-import { ChevronRightIcon, PlusIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronRightIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import type { RenderedBookmark } from "../../../src/contracts.ts";
 import { boardGroup, colorOf, groupRows, valueOf, type DbColumn, type DbGroup, type DbRow } from "../../../src/database.ts";
@@ -6,7 +6,10 @@ import { card } from "../../card.ts";
 import { Tile } from "../../grid.tsx";
 import type { ViewProps } from "./database.tsx";
 import { groupStart, RowColors, RowTitle, rowName, CARD_BG, ROW_BG, tinted } from "./table.tsx";
-import { GroupLabel, Value } from "./values.tsx";
+import { GroupLabel, optionLabel, Value } from "./values.tsx";
+import { Button } from "@/components/fluid/button";
+import { DropdownContent, DropdownMenu, DropdownTrigger } from "@/components/fluid/dropdown";
+import { MenuItem } from "@/components/fluid/menu-item";
 import { cn } from "@/lib/utils";
 
 /** A card holds whatever a post or page brings: it never grows past its column, long words break, and what still doesn't fit is clipped. */
@@ -138,7 +141,7 @@ export function Gallery(props: ViewProps) {
       <Empty props={props} />
       {groups.map((g) => (
         <Section key={g.key} props={props} group={g} column={column}>
-          <div className="grid items-start gap-2 py-1" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${width}px, 1fr))` }}>
+          <div className="grid items-start gap-2 py-1" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${width}px), 1fr))` }}>
             <Shown items={g.rows} step={48} className="col-span-full" render={(row) => (
               <div
                 key={row.key}
@@ -227,20 +230,38 @@ export function List(props: ViewProps) {
   );
 }
 
-/** Whether a card can be dragged to another column: the database's own select, multi and checkbox, and a bookmark's tags. */
-const movable = (c: DbColumn) => (!c.builtin && (c.type === "select" || c.type === "multi" || c.type === "checkbox")) || c.id === "tags";
+/** Whether a card can move to another column: by the database's own select, multi and checkbox, and a bookmark's tags. */
+const movable = (c: DbColumn, row: DbRow) =>
+  (!c.builtin && (c.type === "select" || c.type === "multi" || c.type === "checkbox")) || (c.id === "tags" && row.kind === "bookmark");
 
-/** A column per value of the group property; dragging a card to another column gives it that value. */
+/** Where a finger moves a card: a menu of the other columns, on touch screens, which scroll the board rather than drag. */
+function MoveMenu({ row, columns, onMove }: { row: DbRow; columns: { key: string; label: string }[]; onMove(to: string): void }) {
+  return (
+    // The menu's own taps stay off the card, which would open.
+    <span className="absolute end-1 top-1 hidden pointer-coarse:block" onClick={(e) => e.stopPropagation()}>
+      <DropdownMenu>
+        <DropdownTrigger render={<Button variant="ghost" size="icon-compact" aria-label={`Move ${rowName(row)}`} className="text-muted-foreground" />}>
+          <EllipsisIcon />
+        </DropdownTrigger>
+        <DropdownContent align="end" className="max-h-80 w-56 overflow-y-auto">
+          {columns.map((c, i) => (
+            <MenuItem key={c.key} index={i} icon={ArrowRightIcon} label={c.label} onSelect={() => onMove(c.key)} />
+          ))}
+        </DropdownContent>
+      </DropdownMenu>
+    </span>
+  );
+}
+
+/** A column per value of the group property; dragging a card to another column gives it that value. On a phone the columns page sideways. */
 export function Board(props: ViewProps) {
   const { column, groups } = useGroups(props, boardGroup(props.db, props.view));
   const [dragging, setDragging] = useState<{ row: DbRow; from: string }>();
   const [over, setOver] = useState<string>();
   const preview = props.view.preview === "content";
   if (!column) return null;
-  const drop = (to: string) => {
-    setOver(undefined);
-    if (!dragging || dragging.from === to || !movable(column)) return;
-    const { row, from } = dragging;
+  const move = (row: DbRow, from: string, to: string) => {
+    if (from === to || !movable(column, row)) return;
     const now = valueOf(row, column.id);
     const value =
       column.type === "multi"
@@ -248,30 +269,30 @@ export function Board(props: ViewProps) {
         : column.type === "checkbox"
           ? to === "true"
           : to || null;
-    if (column.id === "tags" && row.kind === "page") return;
     props.setValue(row, column, value);
   };
   const target = (key: string) => ({
     onDragOver: (e: DragEvent) => {
-      if (!dragging || !movable(column)) return;
+      if (!dragging || !movable(column, dragging.row)) return;
       e.preventDefault();
       setOver(key);
     },
     onDragLeave: () => setOver((o) => (o === key ? undefined : o)),
     onDrop: (e: DragEvent) => {
       e.preventDefault();
-      drop(key);
+      setOver(undefined);
+      if (dragging) move(dragging.row, dragging.from, key);
     },
   });
   return (
-    <div className={cn("flex min-w-0 gap-3 overflow-x-auto pb-3", tinted(props.view))}>
+    <div className={cn("flex min-w-0 gap-3 overflow-x-auto pb-3 max-sm:snap-x max-sm:snap-mandatory", tinted(props.view))}>
       <RowColors {...props} />
       {groups.map((g) => (
         <div
           key={g.key}
           {...target(g.key)}
           data-over={over === g.key || undefined}
-          className="flex w-64 min-w-0 shrink-0 flex-col gap-2 rounded-xl bg-muted/48 p-2 transition-colors data-over:bg-accent"
+          className="flex w-64 min-w-0 shrink-0 snap-start flex-col max-sm:w-[calc(100%-2.5rem)] gap-2 rounded-xl bg-muted/48 p-2 transition-colors data-over:bg-accent"
         >
           <div className="flex min-w-0 items-center gap-2 px-1 pt-0.5 text-sm">
             <GroupLabel column={column} value={g.key} ctx={props.ctx} />
@@ -282,19 +303,26 @@ export function Board(props: ViewProps) {
               key={row.key}
               data-card
               data-row-id={row.key}
-              draggable={movable(column) && !(column.id === "tags" && row.kind === "page")}
+              draggable={movable(column, row)}
               onDragStart={(e) => {
                 e.dataTransfer.effectAllowed = "move";
                 setDragging({ row, from: g.key });
               }}
               onDragEnd={() => (setDragging(undefined), setOver(undefined))}
               style={tint(props, row)}
-              className={cn("grid cursor-pointer gap-1.5 rounded-lg border p-2.5 shadow-xs transition-colors hover:border-foreground/20", CARD_BG, CONTAIN)}
+              className={cn("relative grid cursor-pointer gap-1.5 rounded-lg border p-2.5 shadow-xs transition-colors hover:border-foreground/20", CARD_BG, CONTAIN)}
               onClick={open(props, row)}
             >
               {preview && <Preview row={row} />}
-              <Opener props={props} row={row} className="[&>span:last-child]:whitespace-normal [&>span:last-child]:line-clamp-3" />
+              <Opener props={props} row={row} className="pointer-coarse:pe-8 [&>span:last-child]:whitespace-normal [&>span:last-child]:line-clamp-3" />
               <Fields props={props} row={row} skip={[column.id]} />
+              {movable(column, row) && (
+                <MoveMenu
+                  row={row}
+                  columns={groups.filter((to) => to.key !== g.key).map((to) => ({ key: to.key, label: optionLabel(column, to.key, props.ctx) }))}
+                  onMove={(to) => move(row, g.key, to)}
+                />
+              )}
             </article>
           )} />
           <button

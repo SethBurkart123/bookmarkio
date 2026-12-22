@@ -305,3 +305,77 @@ test("signing in to the same server at another address keeps edits made while si
     return (await call(one.url, "/api/pages/" + page.id)).markdown === expected && b.text() === expected;
   }, 40_000);
 }, 90_000);
+
+test("a page's documents name posts as every device does, and each app's pages as that app does", async () => {
+  const server = await start(["sync-server/index.ts"], { HOST: "127.0.0.1", PORT: "0", SYNC_DATABASE: join(dir, "sync7.sqlite") });
+  const [one, two] = await Promise.all([app("names-one"), app("names-two")]);
+  const form = new FormData();
+  form.set("file", new File(["hello"], "note.txt", { type: "text/plain" }));
+  const post = (await (await fetch(one.url + "/api/files", { method: "POST", headers: { origin: one.url }, body: form })).json())[0].id as string;
+  const wire = `bookmark:["files","${post.split(":")[1]}"]`;
+  const page = await call(one.url, "/api/pages", { title: "Clips", markdown: `![[bookmark:${post}|compact]]\n\nNotes` });
+  // A document from before signing in, as one that is open all along.
+  const a = editor(one.url, page.id);
+  await a.synced;
+  const login = { remote: server.url, email: "kim@example.test", password: "temporary-login-123" };
+  await call(one.url, "/api/device-sync/connect", { ...login, register: true });
+  await call(two.url, "/api/device-sync/connect", { ...login, register: false });
+  await until(async () => {
+    for (const { url } of [one, two]) await call(url, "/api/device-sync/sync", {});
+    return (await fetch(two.url + "/api/pages/" + page.id)).ok;
+  });
+  const b = editor(two.url, page.id);
+  await b.synced;
+  const inDocument = `[[bookmark:${wire.replaceAll("]", "%5D")}`;
+  await until(() => b.text() === `!${inDocument}|compact]]\n\nNotes`);
+
+  // Resized on one, mentioned again under this app's name on the other: nothing is doubled or left in the wrong form.
+  const markdown = (size: string) => `![[bookmark:${post}|${size}]]\n\nNotes, see [[bookmark:${post}]]`;
+  await call(two.url, "/api/pages/" + page.id, { markdown: markdown("624"), revision: (await call(two.url, "/api/pages/" + page.id)).revision }, "PATCH");
+  await until(() => b.text() === `!${inDocument}|624]]\n\nNotes, see ${inDocument}]]`);
+  for (const { url } of [one, two]) await until(async () => (await call(url, "/api/pages/" + page.id)).markdown === markdown("624"));
+  expect((await call(one.url, "/api/bookmarks/" + encodeURIComponent(wire))).id).toBe(post);
+}, 60_000);
+
+test("a server upgraded to live pages after this app signed in goes live at the next start, without doubling what both have", async () => {
+  const server = await start(["sync-server/index.ts"], { HOST: "127.0.0.1", PORT: "0", SYNC_DATABASE: join(dir, "sync8.sqlite") });
+  let old = true;
+  const proxy = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch(req) {
+      const { pathname, search } = new URL(req.url);
+      return old && pathname === "/v1/server" ? new Response(null, { status: 401 }) : fetch(server.url + pathname + search, { method: req.method, headers: req.headers, body: req.body });
+    },
+  });
+  try {
+    const before = await app("upgraded");
+    const page = await call(before.url, "/api/pages", { title: "Plan", markdown: "One" });
+    const a = editor(before.url, page.id); // its document begins from "One"
+    await a.synced;
+    const login = { email: "lee@example.test", password: "temporary-login-123" };
+    await call(before.url, "/api/device-sync/connect", { ...login, remote: `http://127.0.0.1:${proxy.port}`, register: true });
+    expect((await call(before.url, "/api/device-sync")).server.live).toBe(false);
+    type(a.doc, " two");
+    await until(async () => (await call(before.url, "/api/pages/" + page.id)).markdown === "One two");
+    const { token } = await call(server.url, "/v1/login", login);
+    const there = async (init?: RequestInit) => (await fetch(server.url + "/api/pages/" + page.id, { ...init, headers: { authorization: "Bearer " + token, "content-type": "application/json" } })).json();
+    await until(async () => {
+      await call(before.url, "/api/device-sync/sync", {});
+      return (await there()).markdown === "One two";
+    });
+    before.child.kill();
+    await before.child.exited;
+
+    old = false;
+    await there({ method: "PATCH", body: JSON.stringify({ markdown: "One two\n\nThree", revision: (await there()).revision }) });
+    const after = await app("upgraded");
+    await until(async () => (await call(after.url, "/api/device-sync")).server.live);
+    const text = async () => (await call(after.url, "/api/pages/" + page.id)).markdown;
+    await until(async () => (await text()) !== "One two");
+    await Bun.sleep(500);
+    expect(await text()).toBe("One two\n\nThree");
+    expect((await there()).markdown).toBe("One two\n\nThree");
+  } finally {
+    proxy.stop(true);
+  }
+}, 60_000);

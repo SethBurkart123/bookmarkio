@@ -11,6 +11,7 @@ import { DEFAULT_MEDIA_POLICY, normalizeView, TAG_COLORS, type Access, type Acco
 import { enrichFirst } from "../enrich";
 import { ADDED, fileHandoff, merge, readHandoff, reload, resolveLink, stillOurs } from "../links";
 import { FILES, keepUpload, removeOrphanMedia } from "../media";
+import { fileBookmark, PASSIVE, uploadTags } from "../media/upload";
 import { PORT, paths } from "../paths";
 import { capturePlugins, clearPluginCache, loadPlugin, loadPlugins, saveSettings, settingsOf, watchPlugins } from "../plugins";
 import { addSource, install, refresh, removeSource, sources, uninstall } from "../sources";
@@ -62,11 +63,7 @@ function bookmarkQuery(params: URLSearchParams) {
   return parse(BookmarksQuery, { ...Object.fromEntries(params), ...Object.fromEntries(repeated) });
 }
 
-// What the UI and plugins show from saved media; SVG can run script, so it is not here. PDFs open in the browser's own viewer.
-const PASSIVE = /^(image\/(jpeg|png|gif|webp|avif)|video\/(mp4|webm|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm)|application\/pdf|text\/plain)(;|$)/;
-
 const MAX_FILE = 200 * 1024 * 1024;
-const MAX_TEXT = 200_000; // characters of an uploaded file's text kept for search
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -170,23 +167,16 @@ export async function add(deps: Deps, input: { url: string; plugin?: string; tag
   return saved;
 }
 
-/** Saves an uploaded file as a bookmark in Added (REST and MCP); the same bytes come back as the stored bookmark. */
-export async function addFile(deps: Deps, file: Blob, name: string) {
+/** Saves an uploaded file as a bookmark in Added (REST and MCP); the same bytes come back as the stored bookmark, which patch leaves alone. */
+export async function addFile(deps: Deps, file: Blob, name: string, patch: { addTags?: string[]; note?: string } = {}) {
   if (file.size > MAX_FILE) throw new HTTPException(413, { message: `${name} is over ${MAX_FILE / 1024 / 1024} MB` });
-  const { sha, path } = await keepUpload(file, name);
+  const { sha } = await keepUpload(file, name);
   const stored = store.bookmark(`${FILES}:${sha}`);
   if (stored) return stored;
-  const text = file.type.startsWith("text/") || /\.(md|markdown|txt)$/i.test(name) ? (await file.text()).slice(0, MAX_TEXT) : "";
-  const kind = PASSIVE.test(file.type) ? file.type.split("/")[0] : undefined; // an SVG is a download, not an image
-  const type = kind === "image" || kind === "video" ? kind : "other";
-  const b: Bookmark = {
-    id: `${FILES}:${sha}`, accountId: FILES, plugin: FILES, externalId: sha, url: `/media/${path}`, title: name, text,
-    savedAt: new Date().toISOString(), attachments: [{ type, url: `/media/${path}`, path, bytes: file.size }],
-    meta: { name, type: file.type, bytes: file.size }, collections: [ADDED], tags: [],
-  };
+  const b = await fileBookmark(file, name, sha);
   store.saveBookmark(b);
   await deps.index.upsert(b);
-  return b;
+  return patch.addTags?.length || patch.note ? edit(deps, b.id, patch) : b;
 }
 
 /** Re-reads a stored post through its plugin's fetch or public read and merges it in (REST and MCP); returns the detail view. */
@@ -512,7 +502,8 @@ export function serve(deps: Deps, port = PORT) {
   }).strict().refine(p => p.delete || p.archived !== undefined || p.addTags?.length || p.removeTags?.length, "Missing bookmark action");
   const bulkEdit = async (patch: z.infer<typeof bulkSchema>) => {
     const items = db.transaction(() => {
-      const items = [...new Set(patch.ids)].map(bookmark);
+      // A post deleted on another device must not block the edit of the rest.
+      const items = [...new Set(patch.ids)].flatMap(id => store.bookmark(id) ?? []);
       const tags = patch.addTags || patch.removeTags ? tagEditor() : undefined;
       for (const b of items) {
         if (patch.delete) {
@@ -552,7 +543,7 @@ export function serve(deps: Deps, port = PORT) {
     return c.json(await bulkEdit(patch));
   });
   app.delete("/api/bookmarks/:id", async c => {
-    await bulkEdit({ ids: [c.req.param("id")], delete: true });
+    await bulkEdit({ ids: [bookmark(c.req.param("id")).id], delete: true });
     return c.json({});
   });
 
@@ -676,11 +667,12 @@ export function serve(deps: Deps, port = PORT) {
   });
 
   app.post("/api/files", async (c) => {
-    const files = (await c.req.parseBody({ all: true })).file;
+    const { file: files, tags, note } = await c.req.parseBody({ all: true });
+    const patch = { addTags: uploadTags([tags].flat()), note: typeof note === "string" ? note : undefined };
     const list = (Array.isArray(files) ? files : [files]).filter((f) => f instanceof File);
     if (!list.length) throw new HTTPException(400, { message: "No file" });
     const saved = [];
-    for (const f of list) saved.push(await addFile(deps, f, f.name));
+    for (const f of list) saved.push(await addFile(deps, f, f.name, patch));
     return c.json(saved);
   });
 

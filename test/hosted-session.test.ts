@@ -36,7 +36,8 @@ test("the hosted browser session is same-origin, revocable and separate from des
     expect((await post("/v1/exchange", {cursor:0,changes:[]}, {cookie})).status).toBe(401);
     const {token} = await (await post("/v1/login", account)).json();
     expect((await post("/v1/exchange", {cursor:0,changes:[]}, {authorization:"Bearer " + token})).status).toBe(200);
-    expect((await post("/web/logout", {}, {cookie})).status).toBe(204);
+    const out = await post("/web/logout", {}, {cookie});
+    expect([out.status, out.headers.get("clear-site-data")]).toEqual([204, '"cache"']);
     expect((await session()).email).toBe(null);
     expect((await fetch(base + "/v1/library/bookmarks", {headers:{cookie}})).status).toBe(401);
   } finally {

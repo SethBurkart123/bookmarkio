@@ -1,6 +1,7 @@
 import { assets, shell } from "./assets.js";
+import { shareHeaders } from "./share-routes";
 
-const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 export function webAsset(path: string) {
   const entry = path === "/" || path === "/save";
@@ -21,6 +22,9 @@ export function webAsset(path: string) {
   } });
 }
 
+/** The web app for a page its link can edit: it shows that page alone (ui/main.tsx), under the stricter policy. */
+export const linkEditor = () => new Response(shell.get("index.html"), { headers: { ...shareHeaders(), "Content-Security-Policy": policy } });
+
 /** Configure the public origin for TLS termination on a proxy which rewrites Host. */
 export function browserOrigin(req: Request) {
   if (process.env.SYNC_PUBLIC_ORIGIN) return new URL(process.env.SYNC_PUBLIC_ORIGIN).origin;
@@ -28,6 +32,9 @@ export function browserOrigin(req: Request) {
   if (req.headers.get("x-forwarded-proto") === "https") url.protocol = "https:";
   return url.origin;
 }
+
+/** Ends the browser's sign-in: the cookie goes, and so does cached media, out of the next person's reach. */
+export const signedOut = (req: Request) => ({ "Set-Cookie": sessionCookie(req, ""), "Clear-Site-Data": '"cache"' });
 
 export function sessionCookie(req: Request, token: string) {
   const secure = browserOrigin(req).startsWith("https://") ? "; Secure" : "";

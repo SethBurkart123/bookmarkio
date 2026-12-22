@@ -4,10 +4,10 @@ import { bookmarkEmbed, bookmarkMention, pageLink, pageMention, referenceNode } 
 import { NodeSelection } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { BookmarkXIcon } from "lucide-react";
-import { type FC, type MouseEvent, type PointerEvent, type ReactElement, useEffect, useRef, useState } from "react";
+import { type FC, type MouseEvent, type PointerEvent, type ReactElement, createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Meta } from "../../plugins/files.ts";
-import { type Attachment, mediaSrc, type RenderedBookmark } from "../../src/contracts.ts";
+import { type Attachment, type LinkedPage, mediaSrc, type RenderedBookmark } from "../../src/contracts.ts";
 import { fileIcon } from "../add.tsx";
 import { ago, api } from "../api.ts";
 import { card } from "../card.ts";
@@ -25,16 +25,23 @@ import { offerDisplays, switchDisplay } from "./paste.tsx";
 
 // One fetch per bookmark however many references a page has. Only answers are kept: a failure is retried on the next mount.
 const bookmarks = new Map<string, Promise<RenderedBookmark | null | "failed">>();
-/** max: the longest id read, 512 for a reference in text; a database's hand-added bookmark can be as long as its schema allows. */
-export function bookmark(id: string, max = 512) {
+/** The link (`<token>[/<page>]`) a page was opened by: what it mentions is its owner's, not this person's. */
+export const PageLinkContext = createContext("");
+/**
+ * max: the longest id read, 512 for a reference in text; a database's hand-added bookmark can be as long as its schema allows.
+ * link: as PageLinkContext.
+ */
+export function bookmark(id: string, max = 512, link = "") {
   if (id.length > max) return Promise.resolve(null);
-  let b = bookmarks.get(id);
+  const key = link ? link + " " + id : id;
+  let b = bookmarks.get(key);
   if (!b) {
-    b = api("GET /api/bookmarks/:id", { id, query: { view: "card" } }).catch((e: Error) => {
-      bookmarks.delete(id);
+    const asked = link ? api("GET /api/links/:owner/bookmarks/:id", { owner: link, id }) : api("GET /api/bookmarks/:id", { id, query: { view: "card" } });
+    b = asked.catch((e: Error) => {
+      bookmarks.delete(key);
       return e.message.startsWith("Unknown bookmark") ? null : "failed";
     });
-    bookmarks.set(id, b);
+    bookmarks.set(key, b);
   }
   return b;
 }
@@ -50,23 +57,31 @@ const GLOBE: Plugin = { id: "", name: "" };
 
 /** undefined while loading, null when the bookmark is gone, "failed" when the server could not be asked. */
 function useBookmark(id: string) {
-  const [state, setState] = useState<{ b: RenderedBookmark; plugin: Plugin } | null | "failed">();
+  const link = useContext(PageLinkContext);
+  const [state, setState] = useState<{ b: RenderedBookmark; plugin: Plugin; open(): void } | null | "failed">();
   const [version, setVersion] = useState(0);
+  const here = useRef(id); // the desktop's own name for the post, which a page's document names as every device does
   useEffect(() => {
     const changed = (e: Event) => {
       const { type, id: changedId } = (e as CustomEvent<{ type: string; id: string }>).detail;
-      if (type === "account.deleted" || type === "resync" || changedId === id) setVersion((v) => v + 1);
+      if (changedId === here.current) bookmarks.delete(id);
+      if (type === "account.deleted" || type === "resync" || changedId === id || changedId === here.current) setVersion((v) => v + 1);
     };
     addEventListener("bookmarkest:bookmark", changed);
     return () => removeEventListener("bookmarkest:bookmark", changed);
   }, [id]);
   useEffect(() => {
     let live = true;
-    void Promise.all([bookmark(id), loadPlugins()]).then(([b, list]) => {
-      if (live) setState(b && b !== "failed" ? { b, plugin: list.find((p) => p.id === b.plugin) ?? GLOBE } : b);
+    void Promise.all([bookmark(id, undefined, link), loadPlugins()]).then(([b, list]) => {
+      if (!live) return;
+      if (!b || b === "failed") return setState(b);
+      here.current = b.id;
+      // Someone else's bookmark has no post here to open, only its address: as a clicked link, which the phone app hands to Safari.
+      const open = () => (link ? b.url && Object.assign(document.createElement("a"), { href: b.url, target: "_blank", rel: "noreferrer" }).click() : openPost(b.id));
+      setState({ b, plugin: list.find((p) => p.id === b.plugin) ?? GLOBE, open });
     });
     return () => void (live = false);
-  }, [id, version]);
+  }, [id, version, link]);
   return state;
 }
 
@@ -167,7 +182,8 @@ function Mention({ node }: ReactNodeViewProps) {
         tabIndex={-1}
         className="cursor-pointer rounded-sm px-0.5 transition-colors box-decoration-clone hover:bg-accent focus-visible:bg-accent focus-visible:outline-none data-removed:cursor-default data-removed:text-muted-foreground data-removed:hover:bg-transparent"
         data-removed={!found || undefined}
-        onClick={() => found && openPost(found.b.id)}
+        data-open
+        onClick={() => found?.open()}
         onPointerEnter={(e) => e.buttons === 0 && hover(true)} // not while a selection is being dragged
         onPointerLeave={() => hover(false)}
         onFocus={() => hover(true)}
@@ -184,7 +200,7 @@ function Mention({ node }: ReactNodeViewProps) {
         )}
       </span>
       {card && found && chip.current && (
-        <HoverCard anchor={chip.current} b={found.b} hover={hover} close={hide} open={() => openPost(found.b.id)} />
+        <HoverCard anchor={chip.current} b={found.b} hover={hover} close={hide} open={found.open} />
       )}
     </NodeViewWrapper>
   );
@@ -247,7 +263,8 @@ const MEDIA = "block w-full rounded-lg";
 
 /** An uploaded file itself, bare, for its full view: undefined when it has nothing to show but its tile. */
 function fileMedia(b: RenderedBookmark) {
-  const [file, preview] = b.attachments as [Attachment, Attachment?];
+  const [file, preview] = b.attachments as [Attachment?, Attachment?];
+  if (!file) return;
   const { name, type, preview: size } = b.meta as Meta;
   const src = mediaSrc(file);
   const poster = preview && mediaSrc(preview);
@@ -261,7 +278,7 @@ function fileMedia(b: RenderedBookmark) {
 }
 
 /** A file in full view: bare in the column, its edge handles resizing it about its centre from 80px to the column's width. */
-function Resizable({ node, selected, updateAttributes, children }: ReactNodeViewProps & { children: ReactElement }) {
+function Resizable({ node, selected, updateAttributes, open, children }: ReactNodeViewProps & { open(): void; children: ReactElement }) {
   const [width, setWidth] = useState<number>();
   const drag = useRef<{ x: number; w: number; max: number; side: number }>(undefined);
   const grab = (e: PointerEvent<HTMLButtonElement>) => {
@@ -287,13 +304,14 @@ function Resizable({ node, selected, updateAttributes, children }: ReactNodeView
       contentEditable={false}
       data-selected={(selected && width === undefined) || undefined}
       data-resizing={width !== undefined || undefined}
+      data-open
       // A picture keeps its own width until resized; everything else spans the column.
       className={cn(
         "group relative mx-auto my-2 max-w-full cursor-pointer select-none rounded-lg data-selected:outline-2 data-selected:outline-ring data-selected:outline-offset-2",
         children.type === "img" ? "w-fit" : "w-full",
       )}
       style={{ width: width ?? node.attrs.width ?? undefined }}
-      onClick={(e: MouseEvent) => !(e.target as Element).closest(INTERACTIVE) && openPost(node.attrs.id)}
+      onClick={(e: MouseEvent) => !(e.target as Element).closest(INTERACTIVE) && open()}
     >
       {children}
       {/* Not direct children: a selected reference's buttons take its fill. */}
@@ -317,7 +335,7 @@ function Embed(props: ReactNodeViewProps) {
   const gone = ref !== undefined && !found;
   const compact = node.attrs.view === "compact";
   const media = found?.b.plugin === "files" && !compact ? fileMedia(found.b) : undefined;
-  if (media) return <Resizable {...props}>{media}</Resizable>;
+  if (media) return <Resizable {...props} open={found!.open}>{media}</Resizable>;
   return (
     <NodeViewWrapper
       data-ref
@@ -327,7 +345,8 @@ function Embed(props: ReactNodeViewProps) {
         "my-2 cursor-pointer select-none rounded-xl border bg-card transition-colors hover:bg-accent/48",
         gone ? "cursor-default px-4 py-2.5 hover:bg-card" : compact ? "p-3" : "p-4",
       )}
-      onClick={(e: MouseEvent) => found && !(e.target as Element).closest(INTERACTIVE) && openPost(found.b.id)}
+      data-open
+      onClick={(e: MouseEvent) => !(e.target as Element).closest(INTERACTIVE) && found?.open()}
     >
       {ref === undefined ? (
         compact ? (
@@ -365,9 +384,23 @@ function Embed(props: ReactNodeViewProps) {
   );
 }
 
-function PageLink({ node }: ReactNodeViewProps) {
+/** A page mentioned in this one: undefined while loading, null when it is gone, or closed to whoever the link let in. */
+function usePage(id: string) {
+  const [token] = useContext(PageLinkContext).split("/");
   const pages = usePages();
-  const page = pages?.find((p) => p.id === node.attrs.id);
+  const [linked, setLinked] = useState<LinkedPage["page"] | null>();
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    api("GET /api/links/:id", { id: `${token}/${id}` }).then(({ page }) => live && setLinked(page), () => live && setLinked(null));
+    return () => void (live = false);
+  }, [token, id]);
+  if (token) return { page: linked, open: () => openPage(`link/${token}/${id}`), gone: "Restricted page" };
+  return { page: pages && (pages.find((p) => p.id === id) ?? null), open: () => openPage(id), gone: "Removed page" };
+}
+
+function PageLink({ node }: ReactNodeViewProps) {
+  const { page, open, gone } = usePage(node.attrs.id);
   return (
     <NodeViewWrapper data-ref data-drag-handle contentEditable={false} className="my-0.5 select-none">
       <button
@@ -375,15 +408,16 @@ function PageLink({ node }: ReactNodeViewProps) {
         tabIndex={-1}
         className="group/page flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-left transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:cursor-default disabled:hover:bg-transparent"
         disabled={!page}
-        onClick={() => page && openPage(page.id)}
+        data-open
+        onClick={open}
       >
         <PageIcon page={page ?? {}} className="size-5" />
-        {!pages ? (
+        {page === undefined ? (
           <Skeleton className="h-4 w-32" />
         ) : page ? (
           <span className="truncate font-medium underline decoration-border underline-offset-4 group-hover/page:decoration-foreground/40">{pageTitle(page)}</span>
         ) : (
-          <span className="text-muted-foreground">Removed page</span>
+          <span className="text-muted-foreground">{gone}</span>
         )}
       </button>
     </NodeViewWrapper>
@@ -392,18 +426,18 @@ function PageLink({ node }: ReactNodeViewProps) {
 
 /** The bookmark chip's sibling for a page inside text: its icon and live title. */
 function PageMention({ node }: ReactNodeViewProps) {
-  const pages = usePages();
-  const page = pages?.find((p) => p.id === node.attrs.id);
+  const { page, open, gone } = usePage(node.attrs.id);
   return (
     <NodeViewWrapper as="span" data-ref className="inline-flex max-w-full align-baseline">
       <button
         type="button"
         tabIndex={-1}
         className="inline-flex min-w-0 cursor-pointer items-baseline gap-1.5 rounded-sm px-0.5 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none data-removed:cursor-default data-removed:text-muted-foreground data-removed:hover:bg-transparent"
-        data-removed={(pages && !page) || undefined}
-        onClick={() => page && openPage(page.id)}
+        data-removed={page === null || undefined}
+        data-open
+        onClick={() => page && open()}
       >
-        {!pages ? (
+        {page === undefined ? (
           <Skeleton className="h-3 w-24 self-center" />
         ) : page ? (
           <>
@@ -411,7 +445,7 @@ function PageMention({ node }: ReactNodeViewProps) {
             <span className="max-w-[48ch] truncate font-medium underline decoration-border underline-offset-4">{pageTitle(page)}</span>
           </>
         ) : (
-          "Removed page"
+          gone
         )}
       </button>
     </NodeViewWrapper>
@@ -419,15 +453,15 @@ function PageMention({ node }: ReactNodeViewProps) {
 }
 
 const encode =(id: string) => id.replace(/[\s\]%|]/g, encodeURIComponent);
-/** A reference node from the shared schema, shown by view; Enter on a selected one opens it. */
-function reference(node: ReturnType<typeof referenceNode>, view: FC<ReactNodeViewProps>, open: (id: string) => void) {
+/** A reference node from the shared schema, shown by view; Enter on a selected one clicks what the view marks data-open. */
+function reference(node: ReturnType<typeof referenceNode>, view: FC<ReactNodeViewProps>) {
   return node.extend({
     addNodeView: () => ReactNodeViewRenderer(view),
     addKeyboardShortcuts: () => ({
       Enter: ({ editor }) => {
         const { selection } = editor.state;
         if (!(selection instanceof NodeSelection) || selection.node.type.name !== node.name) return false;
-        open(selection.node.attrs.id);
+        (editor.view.nodeDOM(selection.from) as HTMLElement).querySelector<HTMLElement>("[data-open]")?.click();
         return true;
       },
     }),
@@ -497,10 +531,10 @@ const bookmarkMenu = menu({
 
 /** The editor's views of the reference nodes in the shared schema; it passes these to schemaExtensions. */
 export const referenceViews: Extensions = [
-  reference(bookmarkMention, Mention, openPost),
-  reference(bookmarkEmbed, Embed, openPost),
-  reference(pageLink, PageLink, openPage),
-  reference(pageMention, PageMention, openPage),
+  reference(bookmarkMention, Mention),
+  reference(bookmarkEmbed, Embed),
+  reference(pageLink, PageLink),
+  reference(pageMention, PageMention),
   creatorMention,
 ];
 /** The "@" and "[[" menus and the display switcher, which add no node. */

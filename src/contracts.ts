@@ -699,6 +699,10 @@ export type PageAccessPanel = {
 };
 export type SharedPage = { ownerId: number; ownerEmail: string; ownerName?: string; role: ShareRole; page: PageRef; url: string };
 
+/** A page opened by its link: what it is, what this person may do, and the pages inside it that the link opens. url: its address in a browser. */
+export type LinkedPage = { owner: { name: string; color: string }; page: LinkedRef; role: ShareRole; children: LinkedRef[]; url: string };
+type LinkedRef = PageRef & Pick<Page, "kind">;
+
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp (Bearer key of a Connection). */
 /** Where the app runs: this computer's library, or the hosted web app of a sync server and who is signed in to it. */
 export type Runtime = { hosted: false } | { hosted: true; authenticated: boolean; email: string | null; registrationOpen: boolean; inviteRequired?: boolean; passwordResetEnabled: boolean };
@@ -772,6 +776,10 @@ export interface Api {
   "POST /api/device-sync/page-access/:owner/:id/leave": {};
   /** The top page of each tree other people shared with this person. */
   "GET /api/device-sync/shared-pages": { out: SharedPage[] };
+  /** A page by its link, signed in or not; the id is `<token>` or `<token>/<page>`. Its document is the page `link/<token>/<page>`. */
+  "GET /api/links/:id": { out: LinkedPage };
+  /** A bookmark that page shows, with what its readers see of it; owner is the link's `<token>[/<page>]`. */
+  "GET /api/links/:owner/bookmarks/:id": { out: RenderedBookmark };
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
   "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canRefreshPublic?: boolean; canSync?: boolean; canCapture?: boolean; captureFeeds?: Feed[]; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };
@@ -813,6 +821,7 @@ export interface Api {
   /** Untagged bookmarks with the existing tag that fits each best. */
   "GET /api/auto-tags": { out: { id: string; title: string; tag: string; score: number }[] };
   "POST /api/auto-tags": { in: { suggestions: { id: string; tag: string }[] }; out: { applied: number } };
+  /** Ids that no longer exist are skipped; count is how many were changed. */
   "POST /api/bookmarks/bulk": { in: BulkEdit; out: { count: number } };
   "DELETE /api/bookmarks/:id": {};
   "GET /api/bookmarks": {
@@ -840,13 +849,17 @@ export interface Api {
   "GET /api/bookmarks/:id/media/qualities": { query: { index: number }; out: number[] };
   /** Saves one attachment now, whatever the media switches say (play on demand); 502 { error } when it cannot be loaded. */
   "POST /api/bookmarks/:id/media": { in: { index: number; height?: number }; out: Attachment };
-  /** Multipart, one `file` field per file (at most 200 MB each): each becomes a bookmark of the files plugin in Added; the same bytes return the stored one. */
+  /**
+   * Multipart, one `file` field per file (at most 200 MB each; a sync server takes 100 MB and 20 files): each becomes a bookmark of
+   * the files plugin in Added; the same bytes return the stored one. `tags` (comma separated or repeated) and `note` go on the new ones.
+   */
   "POST /api/files": { out: Bookmark[] };
   "GET /api/facets": { out: Facets };
   /** A key left out stays as it is; null clears it. The tag need not be on any bookmark yet. */
   "PUT /api/tags/:name": { in: { color?: TagColor | null; icon?: string | null }; out: {} };
   "PATCH /api/tags/:id": { in: { name: string }; out: {} };
   "DELETE /api/tags/:name": {};
+  /** A sync server downloads no media itself: every switch is off and maxMb 0. It has no PUT or DELETE. */
   "GET /api/media/policy": { out: MediaPolicy };
   "PUT /api/media/policy": { in: MediaPolicy; out: MediaPolicy };
   "GET /api/media/usage": { out: { total: number; accounts: Record<string, number> } };

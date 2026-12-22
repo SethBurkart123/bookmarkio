@@ -125,30 +125,36 @@ export function Transcript({ b, transcript, body, onSaved }: { b: Bookmark; tran
     video.currentTime = start;
     void video.play().catch(() => {});
   };
+  // The line a citation or search result opened the post at: the transcript opens with it in view and marked.
+  const [at, setAt] = useState<number>();
+  const marked = useRef<HTMLLIElement>(null);
+  useEffect(() => marked.current?.scrollIntoView({ block: "center" }), [at]);
   useEffect(() => {
     if (!body || body.dataset.id !== b.id) return;
     const play = () => {
       const seconds = takeClipTime(b.id);
-      if (seconds !== undefined) seek(seconds);
+      if (seconds === undefined) return;
+      setAt(transcript.findLastIndex((c) => c.start <= seconds));
+      seek(seconds);
     };
     play();
     addEventListener("bookmarkest:seek-clip", play);
     return () => removeEventListener("bookmarkest:seek-clip", play);
   }, [b.id, body]);
   return (
-    <details className="group rounded-lg border">
+    <details className="group rounded-lg border" open={at !== undefined || undefined}>
       <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 font-medium text-sm [&::-webkit-details-marker]:hidden">
         <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
         {b.meta.autoCaptions ? "Transcript (auto-generated)" : "Transcript"}
       </summary>
-      <ol className="grid max-h-120 overflow-y-auto border-t px-1 py-1 text-sm">
+      <ol className="grid max-h-120 grid-cols-[auto_1fr_auto] gap-x-2 overflow-y-auto border-t px-1 py-1 text-sm">
         {transcript.map((c, i) => (
-          <li key={i} data-cue-start={c.start} className="group/line flex items-start gap-2 rounded-md px-2 py-1 hover:bg-muted">
-            <button type="button" className="shrink-0 text-muted-foreground tabular-nums hover:text-brand" onClick={() => seek(c.start)}>
+          <li key={i} ref={i === at ? marked : undefined} aria-current={i === at || undefined} data-cue-start={c.start} className="group/line col-span-full grid grid-cols-subgrid items-start rounded-md px-2 py-1 hover:bg-muted aria-current:bg-brand/15">
+            <button type="button" className="select-none text-left text-muted-foreground tabular-nums hover:text-brand" onClick={() => seek(c.start)}>
               {clock(c.start)}
             </button>
-            <span className="grow">{c.text}</span>
-            <IconButton label="Clip to note" className="-my-1 rounded-full opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100" onClick={() => void clip(b, c.text, { kind: "bookmark" }, onSaved, c.start)}>
+            <span>{c.text}</span>
+            <IconButton label="Clip to note" className="-my-1 rounded-full opacity-0 group-hover/line:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" onClick={() => void clip(b, c.text, { kind: "bookmark" }, onSaved, c.start)}>
               <ScissorsIcon />
             </IconButton>
           </li>

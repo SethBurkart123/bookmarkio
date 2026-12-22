@@ -145,6 +145,21 @@ export function setDocMarkdown(doc: Y.Doc, markdown: string, origin: unknown = n
   }, origin);
 }
 
+/** Markdown as a document writes it: the same text can be written otherwise (`a_b` as `a\_b`), which is not an edit. */
+export function asDocument(markdown: string): string {
+  const doc = new Y.Doc();
+  setDocMarkdown(doc, markdown);
+  const text = docMarkdown(doc);
+  doc.destroy();
+  return text;
+}
+
+/** An open document's text and the page's own, each edited since they agreed on base, as one. A side with no edits gives way whole. */
+export function mergeDocument(base: string, live: string, text: string): string {
+  const from = asDocument(base);
+  return live === from ? text : text === base ? live : mergeText(from, live, asDocument(text));
+}
+
 /** Bumped whenever the schema or the markdown reader changes what a page's first state holds. */
 const SEED_VERSION = 1;
 /**

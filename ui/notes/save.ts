@@ -154,7 +154,8 @@ addEventListener("online", () => drafts.forEach((_, key) => void flush(key).catc
 // longer what it was typed on, the draft stays held for the user. An unreachable server is asked again, never a reason to drop it.
 async function replay(key: string, d: Draft, wait = 2000) {
   if (drafts.get(key) !== d || d.held !== "checking") return;
-  const res = await fetch(d.url, { headers: accountHeaders }).catch(() => undefined);
+  // no-cache, as a header an app in between can see: only the server can say what it has, not a copy kept for reading offline.
+  const res = await fetch(d.url, { headers: { ...accountHeaders, "cache-control": "no-cache" } }).catch(() => undefined);
   const now: (Body & { revision?: number }) | undefined = res?.ok ? await res.json().catch(() => undefined) : undefined;
   if (drafts.get(key) !== d) return; // discarded meanwhile
   if (!res || (!now && res.status !== 404)) return void setTimeout(() => void replay(key, d, Math.min(wait * 2, 30_000)), wait);
@@ -189,13 +190,18 @@ export function discard(key: string) {
   location.reload();
 }
 
-try {
-  const stored: Record<string, Pick<Draft, "url" | "body" | "base" | "pageRevision" | "held">> = JSON.parse(localStorage.getItem(STORE) ?? "{}");
-  for (const [key, entry] of Object.entries(stored)) {
-    const d: Draft = { ...entry, held: entry.held ?? "checking", sends: 0, queue: Promise.resolve(), retry: 0 };
-    drafts.set(key, d);
-    written.set(key, JSON.stringify(entry));
-    if (d.held === "checking") void replay(key, d);
-  }
-  emit();
-} catch {}
+/** Takes on the drafts other windows left unsaved: on start, and when a window opened ahead of time gets something to show. */
+export function recover() {
+  try {
+    const stored: Record<string, Pick<Draft, "url" | "body" | "base" | "pageRevision" | "held">> = JSON.parse(localStorage.getItem(STORE) ?? "{}");
+    for (const [key, entry] of Object.entries(stored)) {
+      if (drafts.has(key)) continue;
+      const d: Draft = { ...entry, held: entry.held ?? "checking", sends: 0, queue: Promise.resolve(), retry: 0 };
+      drafts.set(key, d);
+      written.set(key, JSON.stringify(entry));
+      if (d.held === "checking") void replay(key, d);
+    }
+    emit();
+  } catch {}
+}
+recover();

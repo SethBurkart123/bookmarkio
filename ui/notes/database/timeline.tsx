@@ -278,7 +278,8 @@ export function Timeline(props: ViewProps) {
     return { ...s, to: Math.max(s.to + d, s.from) };
   };
   const startDrag = (e: ReactPointerEvent, s: Span, mode: Drag["mode"]) => {
-    if (e.button !== 0 || !can(mode, s)) return;
+    // A finger on a bar scrolls the timeline or opens the row, whose dates can be set there.
+    if (e.button !== 0 || e.pointerType === "touch" || !can(mode, s)) return;
     e.stopPropagation();
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     setDrag({ key: s.row.key, mode, x: e.clientX, delta: 0 });
@@ -304,7 +305,7 @@ export function Timeline(props: ViewProps) {
 
   return (
     <div ref={root} className="grid gap-2">
-      <div className="flex items-center gap-1 text-sm">
+      <div className="flex items-center gap-1 text-sm max-sm:flex-wrap">
         <span className="font-medium">{level === "year" ? centre.getUTCFullYear() : monthName.format(centre)}</span>
         <div className="ms-auto flex items-center gap-1">
           {undated.length > 0 && (
@@ -332,7 +333,7 @@ export function Timeline(props: ViewProps) {
       <div className={cn("flex min-w-0 border-t", tinted(props.view))}>
         <RowColors {...props} />
         {tableShown && (
-          <div className="w-60 shrink-0 border-e" data-card-list>
+          <div className="w-60 shrink-0 border-e max-sm:w-32" data-card-list>
             <div className="flex items-end justify-between border-b px-2 pb-2 text-muted-foreground text-sm" style={{ height: HEAD }}>
               <span>Name</span>
               <Button variant="ghost" size="icon-xs" aria-label="Hide the names" onClick={() => changeView({ timeline: { start: spec.start.id, end: spec.end?.id, zoom: spec.zoom, table: false } })}>

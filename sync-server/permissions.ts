@@ -130,6 +130,13 @@ export function permissions(db: Database) {
     return { value: false, from: undefined };
   }
 
+  /** The page a link was made for, "expired", or undefined for a token that opens nothing (wrong, reset or switched off). */
+  function openLink(token: string) {
+    const row = generalByToken.get(token);
+    if (!row || row.audience !== "link") return;
+    return expired(row) ? "expired" as const : { owner: row.owner, page: row.page };
+  }
+
   /** What a link opens on a page: its role, or null. A link set on a page reaches the pages under it until one sets its own general access. */
   function linkRole(owner: number, pages: PageInfo[], token: string): Role | null {
     const own = generalByToken.get(token);
@@ -154,12 +161,7 @@ export function permissions(db: Database) {
       const member = memberGrant(owner, pages, email);
       if (member && member.role !== "none") found = member.role;
     }
-    if (viewer.link) {
-      // An editable link gives edit only to someone signed in, so every edit has a name.
-      const byLink = linkRole(owner, pages, viewer.link);
-      found = best(found, byLink === "edit" && !viewer.userId ? "view" : byLink);
-    }
-    return found;
+    return viewer.link ? best(found, linkRole(owner, pages, viewer.link)) : found;
   }
 
   /** Throws unless the viewer has at least `need` on the page; returns the page chain and role. */
@@ -286,12 +288,12 @@ export function permissions(db: Database) {
   }
 
   /**
-   * The role a signed-in account has on a page: what every live-document route asks. The owner has full access to their
-   * own pages, including one not synced yet, which is theirs to start.
+   * The role an account, a link or both have on a page: what every live-document route asks. The owner has full access
+   * to their own pages, including one not synced yet, which is theirs to start.
    */
-  function roleOf(user: number, owner: number, id: string): Role | null {
+  function roleOf(user: number | undefined, owner: number, id: string, link?: string): Role | null {
     if (user === owner) return "full";
-    return role(owner, id, { userId: user, email: userById.get(user)?.email });
+    return role(owner, id, { userId: user, email: user === undefined ? undefined : userById.get(user)?.email, link });
   }
 
   function shareable(pages: PageInfo[]) {
@@ -456,6 +458,6 @@ export function permissions(db: Database) {
 
 
   return { leave, forgetOwner, info, chain, children, role, roleOf, published, require, describe, invite, setMember, setGeneral, resetLink,
-    setEditorsCanShare, restoreSubpage, sharedWith, descendants, forgetPage, byToken: (t: string) => generalByToken.get(t) };
+    setEditorsCanShare, restoreSubpage, sharedWith, descendants, forgetPage, openLink };
 }
 export type Permissions = ReturnType<typeof permissions>;

@@ -193,7 +193,7 @@ export type SharedPageView = {
   canonical: string;
   access: string; // "Can view", "Can edit"…
   description?: string; // for link previews; otherwise the start of the page
-  edit?: string; // where an editor continues in the app
+  app?: string; // opens this page in the iPhone and iPad app
   published?: boolean;
 };
 
@@ -216,7 +216,7 @@ export function renderSharedPage(view: SharedPageView): string {
   const description = view.description || clip((data.markdown ?? "").replace(/\[\[[^\]]*\]\]|\]\([^)]*\)|[#>*_`![\]]/g, "").replace(/\s+/g, " ").trim(), 200);
   const trail = [...view.crumbs, { title, icon: view.icon }];
   const bar = `<header class="sharebar"><nav class="crumbs" aria-label="Pages">${trail.map(crumb).join('<span class="sep" aria-hidden="true">/</span>')}</nav>
-${view.access ? `<span class="access">${esc(view.access)}</span>` : ""}${view.edit ? `<a class="edit" href="${esc(view.edit)}">Edit in Bookmarkio</a>` : ""}</header>`;
+${view.access ? `<span class="access">${esc(view.access)}</span>` : ""}${view.app ? `<a class="app" href="${esc(view.app)}">Open in the app</a>` : ""}</header>`;
   const body = markdown(data.markdown ?? "", data.items, view.base);
   const inside = view.children.length
     ? `<section class="subpages" aria-labelledby="inside"><h2 id="inside">Pages inside</h2><ul>${view.children.map((c) => `<li>${crumb({ ...c, icon: c.icon || "📄" })}</li>`).join("")}</ul></section>`
