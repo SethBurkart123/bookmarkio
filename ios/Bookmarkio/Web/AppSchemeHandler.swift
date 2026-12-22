@@ -2,12 +2,12 @@ import Foundation
 import UniformTypeIdentifiers
 import WebKit
 
-/// Serves bookmarkio://app/ to the web views: the bundled pages from the app, and /api, /media, /v1 and /plugins.css
+/// Serves bookmarkio://app/ to the web views: the bundled pages from the app, and /api, /media, /v1, /p (a linked page's pictures) and /plugins.css
 /// from the signed-in server with the session attached. The desktop UI's relative requests work unchanged, nothing
 /// crosses origins, and the session token never enters JavaScript.
 @MainActor
 final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
-    nonisolated static let scheme = "bookmarkio"
+    static let scheme = "bookmarkio"
     private let account: Account
     private var client: BookmarkioClient { account.client }
     private var store: DeviceStore { account.store }
@@ -27,7 +27,7 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
         guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
         let id = ObjectIdentifier(task)
         let path = url.path(percentEncoded: true)
-        let forwarded = path.hasPrefix("/api/") || path.hasPrefix("/media/") || path.hasPrefix("/v1/") || path == "/plugins.css"
+        let forwarded = path.hasPrefix("/api/") || path.hasPrefix("/media/") || path.hasPrefix("/v1/") || path.hasPrefix("/p/") || path == "/plugins.css"
         running[id] = Task { [weak self] in
             guard let self else { return }
             if let kept = store.keptMedia(path) { self.serveKept(task, id: id, file: kept) }

@@ -164,7 +164,8 @@ body.shared { min-height: 100svh; display: flex; flex-direction: column; }
 .crumbs .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumbs .sep { color: var(--line); flex: none; }
 .access { flex: none; color: var(--muted); padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 0.75rem; white-space: nowrap; }
-.edit { flex: none; padding: 6px 12px; border-radius: 8px; background: var(--text); color: var(--bg); text-decoration: none; font-weight: 600; font-size: 0.8125rem; white-space: nowrap; }
+.app { display: none; flex: none; padding: 6px 12px; border-radius: 8px; background: var(--text); color: var(--bg); text-decoration: none; font-weight: 600; font-size: 0.8125rem; white-space: nowrap; }
+@supports (-webkit-touch-callout: none) { .app { display: inline-block; } }
 main.page { width: 100%; max-width: 760px; padding-top: calc(48px + env(safe-area-inset-top)); flex: 1; }
 main.page .hero { margin-bottom: 20px; }
 .page-icon { margin: 0 0 8px; font-size: 3.5rem; line-height: 1; }

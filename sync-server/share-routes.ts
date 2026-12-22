@@ -15,6 +15,8 @@ type Profile = { id: string; name: string; color: string };
 
 /** A page id as one path segment; parentheses too, as a page's address also goes into a markdown link. */
 export const segment = (id: string) => encodeURIComponent(id).replace(/[()']/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+/** The iPhone and iPad app opens a page's link; a server of one's own can't have universal links. */
+const appLink = (url: string) => "bookmarkio://open?url=" + encodeURIComponent(url);
 export const decodeSegment = (s: string) => {
   try {
     return decodeURIComponent(s);
@@ -163,7 +165,7 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
    * and `href` gives the address of any page this reader can open.
    */
   function render(req: Request, owner: number, id: string, roleOf: (id: string) => Role | null, top: string, href: (id: string) => string,
-    blob?: string, extra?: { published?: boolean; index?: boolean; title?: string; description?: string; notes?: boolean }) {
+    blob?: string, extra?: { app?: string; published?: boolean; index?: boolean; title?: string; description?: string; notes?: boolean }) {
     const role = roleOf(id);
     if (!role) return;
     const pages = permissions.chain(owner, id)!;
@@ -187,7 +189,7 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
       title: (id === top && extra?.title) || page.title, icon: page.icon, crumbs, data,
       description: (id === top && extra?.description?.trim()) || undefined,
       children: permissions.children(owner, id, roleOf).map((c) => ({ title: c.title, icon: c.icon, href: href(c.id) })),
-      base: href(id), canonical: href(id), access: extra?.published ? "" : ROLE_LABEL[role], published: extra?.published,
+      base: href(id), canonical: href(id), app: extra?.app, access: extra?.published ? "" : ROLE_LABEL[role], published: extra?.published,
     }), { headers: shareHeaders(undefined, extra?.index) });
   }
 
@@ -243,7 +245,7 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
     const role = roleOf(id);
     // A folder or a database has no document to edit.
     if (opts.editor && !m[3] && role && canEdit(role) && !permissions.info(row.owner, id)!.kind) return opts.editor();
-    return render(req, row.owner, id, roleOf, row.page, href, m[3]) ?? unavailable();
+    return render(req, row.owner, id, roleOf, row.page, href, m[3], { app: appLink(href(id)) }) ?? unavailable();
   }
 
   /** /page/<owner>/<page>: a page shared with the signed-in person, by invite or as the owner. */

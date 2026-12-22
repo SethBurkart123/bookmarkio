@@ -77,6 +77,15 @@ export function SharedPageView({ address, onGone }: { address: string; onGone?: 
       <div className="mx-auto min-h-full max-w-180 px-6 pt-14 pb-32 sm:px-12 sm:pt-16">
         <p className="mb-2 text-muted-foreground text-sm">
           {info.owner}'s page · {ROLE_LABEL[info.role]}
+          {/* A link opened in an iPhone or iPad browser, not already inside the app. */}
+          {address.startsWith("link/") && !("bookmarkio" in window) && CSS.supports("-webkit-touch-callout", "none") && (
+            <>
+              {" · "}
+              <a href={"bookmarkio://open?url=" + encodeURIComponent(info.url)} className="font-medium text-foreground underline underline-offset-2">
+                Open in the app
+              </a>
+            </>
+          )}
         </p>
         <h1 className="font-bold text-[40px] text-foreground leading-[1.15] tracking-tight">{info.title || "Untitled"}</h1>
         {info.kind ? (

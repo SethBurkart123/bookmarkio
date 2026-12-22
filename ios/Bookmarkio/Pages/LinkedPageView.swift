@@ -3,7 +3,7 @@ import SwiftUI
 /// A page opened by its link, over whatever the app shows. With an account on the link's server it opens as that
 /// account; otherwise as a guest, whose session keeps nothing once this closes.
 struct LinkedPageCover: View {
-    let link: AppLink
+    let link: PageLink
     @State private var account: Account?
     /// Pages inside it, opened from there.
     @State private var path: [String] = []
@@ -35,7 +35,7 @@ struct LinkedPageCover: View {
 }
 
 private struct LinkedPageView: View {
-    let link: AppLink
+    let link: PageLink
     /// "link/<token>[/<page>]"
     let route: String
     @Binding var path: [String]

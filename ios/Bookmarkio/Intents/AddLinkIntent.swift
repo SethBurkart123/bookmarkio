@@ -13,7 +13,7 @@ struct AddLinkIntent: AppIntent {
     }
 }
 
-/// A link not yet acted on. Whoever acts on it clears it: MainTabs, once an account is signed in; ConnectFlow; OpensLinks.
+/// A link not yet acted on. Whoever acts on it clears it: RootView; MainTabs, once an account is signed in; ConnectFlow; OpensLinks.
 @MainActor @Observable
 final class Launch {
     static let shared = Launch()

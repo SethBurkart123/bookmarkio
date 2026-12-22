@@ -128,7 +128,7 @@ struct PagesList: View {
     }
 
     private func open(_ address: String) {
-        if let link = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap(AppLink.init) {
+        if let link = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap(PageLink.init) {
             openLink(link)
         } else {
             account.report(ServerError(status: 0, message: "That isn't a page's link."))

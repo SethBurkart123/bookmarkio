@@ -38,7 +38,7 @@ struct BookmarkioApp: App {
 struct RootView: View {
     /// What a window of its own shows; none for the app's tabs.
     var route: Route?
-    @State private var link: AppLink?
+    @State private var link: PageLink?
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -55,8 +55,12 @@ struct RootView: View {
         }
         .animation(.smooth, value: model.account == nil)
         .environment(\.openLink, OpenLinkAction { link = $0 })
-        .onOpenURL { if let next = AppLink($0) { link = next } }
         .fullScreenCover(item: $link) { LinkedPageCover(link: $0).id($0) }
+        .onChange(of: Launch.shared.link, initial: true) { _, next in
+            guard route == nil, case let .link(page) = next else { return }
+            Launch.shared.link = nil
+            link = page
+        }
         .alert(model.alert?.title ?? "", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -201,7 +205,7 @@ struct MainTabs: View {
         case .addLink: break
         case let .bookmark(id): show(.bookmark(id), in: .library(LibraryQuery()))
         case let .page(id): show(.page(id), in: .pages)
-        case .connect, .reset: return // OpensLinks asks about these
+        case .link, .connect, .reset: return // RootView opens the first, OpensLinks asks about the others
         }
         adding = link == .addLink
         Launch.shared.link = nil

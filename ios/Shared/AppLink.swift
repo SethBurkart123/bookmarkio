@@ -1,14 +1,15 @@
 import Foundation
 
-/// A bookmarkio:// address that opens something in the app: from the widget, the desktop's QR code or the reset mail.
+/// A bookmarkio:// address that opens something in the app: from the widget, the desktop's QR code, the reset mail or a shared page in a browser.
 enum AppLink: Hashable {
     case addLink
     case bookmark(String)
     case page(String)
+    case link(PageLink)
     case connect(server: String, invite: String)
     case reset(server: URL, token: String)
 
-    /// bookmarkio://add, post/<id>, page/<id>, connect?server=&invite= and reset?server=&token=
+    /// bookmarkio://add, post/<id>, page/<id>, open?url=<a page's link>, connect?server=&invite= and reset?server=&token=
     init?(_ url: URL) {
         guard url.scheme?.lowercased() == "bookmarkio", let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         let id = String(parts.path.dropFirst())
@@ -20,6 +21,9 @@ enum AppLink: Hashable {
             self = .bookmark(id)
         case "page" where !id.isEmpty:
             self = .page(id)
+        case "open":
+            guard let link = URL(string: value("url")).flatMap(PageLink.init) else { return nil }
+            self = .link(link)
         case "connect" where !value("server").isEmpty:
             self = .connect(server: value("server"), invite: value("invite"))
         case "reset" where !value("token").isEmpty:

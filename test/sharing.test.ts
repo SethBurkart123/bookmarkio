@@ -239,6 +239,7 @@ describe("links", () => {
     expect(text).not.toContain("Other");
     expect(text).not.toContain("Diary");
     expect(text).toContain("Can view");
+    expect(text).toContain(`href="bookmarkio://open?url=${encodeURIComponent(link + "/root")}"`); // the iPhone app opens it
     expect((await html(`/p/${token()}/child`)).text).toContain("Morning walk");
     expect((await html(`/p/${token()}/grandchild`)).status).toBe(200);
   });
