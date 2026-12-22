@@ -67,7 +67,7 @@ class StreamedEventSource extends EventTarget {
   private async connect() {
     while (this.readyState !== 2) {
       try {
-        const res = await fetch(this.url, { headers: { accept: "text/event-stream" }, signal: this.controller.signal, cache: "no-store" });
+        const res = await fetch(this.url, { headers: { accept: "text/event-stream", "cache-control": "no-cache" }, signal: this.controller.signal });
         if (!res.ok || !res.body) throw new Error(String(res.status));
         this.readyState = 1;
         this.emit(new Event("open"));

@@ -105,8 +105,8 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
                 if path == "/api/events" { request.timeoutInterval = .infinity }
                 // Answers from the server are kept, and the last one stands in when the server can't be reached: what
                 // was opened once opens offline, and the library downloads every post ahead (Library.prefetch).
-                // Asked for with no-store (EventSource; a draft checking what the server has), only the server will do.
-                let fresh = incoming.cachePolicy == .reloadIgnoringLocalCacheData
+                // Some only the server can answer: its event stream, and a draft checking what the server has (ui/notes/save.ts).
+                let fresh = incoming.value(forHTTPHeaderField: "Cache-Control") == "no-cache"
                 let keeps = !fresh && (path.hasPrefix("/api/") || path == "/plugins.css")
                 let address = (path.removingPercentEncoding ?? path) + (query.map { "?" + $0 } ?? "")
                 var answer = Data(), status = 0
