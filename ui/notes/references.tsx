@@ -60,10 +60,12 @@ function useBookmark(id: string) {
   const link = useContext(PageLinkContext);
   const [state, setState] = useState<{ b: RenderedBookmark; plugin: Plugin; open(): void } | null | "failed">();
   const [version, setVersion] = useState(0);
+  const here = useRef(id); // the desktop's own name for the post, which a page's document names as every device does
   useEffect(() => {
     const changed = (e: Event) => {
       const { type, id: changedId } = (e as CustomEvent<{ type: string; id: string }>).detail;
-      if (type === "account.deleted" || type === "resync" || changedId === id) setVersion((v) => v + 1);
+      if (changedId === here.current) bookmarks.delete(id);
+      if (type === "account.deleted" || type === "resync" || changedId === id || changedId === here.current) setVersion((v) => v + 1);
     };
     addEventListener("bookmarkest:bookmark", changed);
     return () => removeEventListener("bookmarkest:bookmark", changed);
@@ -73,8 +75,9 @@ function useBookmark(id: string) {
     void Promise.all([bookmark(id, undefined, link), loadPlugins()]).then(([b, list]) => {
       if (!live) return;
       if (!b || b === "failed") return setState(b);
+      here.current = b.id;
       // Someone else's bookmark has no post here to open, only its address: as a clicked link, which the phone app hands to Safari.
-      const open = () => (link ? b.url && Object.assign(document.createElement("a"), { href: b.url, target: "_blank", rel: "noreferrer" }).click() : openPost(id));
+      const open = () => (link ? b.url && Object.assign(document.createElement("a"), { href: b.url, target: "_blank", rel: "noreferrer" }).click() : openPost(b.id));
       setState({ b, plugin: list.find((p) => p.id === b.plugin) ?? GLOBE, open });
     });
     return () => void (live = false);

@@ -159,8 +159,9 @@ export async function createSyncServer(options: SyncServerOptions) {
       db.query("DELETE FROM shares WHERE owner=? AND kind='tag' AND targetId=?").run(owner,c.id);
     // A deleted page lets go of whoever has it open, however it was deleted.
     if (result.changes && c.entity === "page" && c.field === "$alive" && c.value === false) collab.deleted(owner, c.id);
-    // An older app's (or the hosted API's) edit to a page's text reaches its live document.
-    if (result.changes && !bridging && c.entity === "page" && (c.field.startsWith("markdown:") || c.field === "markdown"))
+    // An older app's (or the hosted API's) edit to a page's text reaches its live document. A page whose document came
+    // before it gets its text from that document now: other devices only show a page that has its text.
+    if (result.changes && !bridging && c.entity === "page" && (c.field.startsWith("markdown:") || c.field === "markdown" || (c.field === "$alive" && c.value === true)))
       collab.legacyChanged(owner, c.id);
   }
   const read = db.query<{ seq: number; entity: string; id: string; field: string; value: string; stamp: string }, [number, number]>(

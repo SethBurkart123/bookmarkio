@@ -265,9 +265,11 @@ export const store = {
     return db.query("SELECT 1 FROM bookmarks WHERE id = ?").get(bookmarkId) !== null;
   },
 
+  /** A post by its id here, or by its name on every device, bookmark:["<plugin>","<external id>"], as pages' documents have it. */
   bookmark(id: string): Bookmark | undefined {
+    const name = id.match(/^bookmark:\["([^"\\]+)",("(?:[^"\\]|\\.)*")\]$/);
     const row = db.query<Doc, [string]>("SELECT doc FROM bookmarks WHERE id = ?").get(id);
-    return row ? toBookmark(row) : undefined;
+    return row ? toBookmark(row) : name ? this.claimed(name[1]!, JSON.parse(name[2]!)) : undefined;
   },
 
   claimed(plugin: string, externalId: string): Bookmark | undefined {

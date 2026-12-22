@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Attachment, CollectionShare, DeviceSyncProgress, DeviceSyncState, SearchIndex, SyncPerson, SyncServerInfo } from "../contracts";
-import { collab, deviceName, setRemote, setSyncedText } from "../collab/desktop";
+import { collab, deviceName, setRemote, setReplica } from "../collab/desktop";
 import { notifyPage } from "../pages";
 import { db, emit, store, subscribe } from "../store";
 import { downloadAttachments, uploadAttachments } from "./blobs";
@@ -113,13 +113,13 @@ export class DeviceSync {
   private failures = 0;
 
   constructor(private index: SearchIndex) {
-    setSyncedText((page) => this.local().syncedText(page));
+    setReplica(() => this.local());
     setRemote(() => this.session?.live ? { url: this.session.remote, token: this.session.token, binding: JSON.stringify([this.session.remote, this.session.email]) } : null);
     this.unsubscribe = subscribe(event => {
       if (["bookmark","page","page.deleted","account.deleted","tags"].includes(event.type) && this.session && !this.run && !this.failures) this.schedule(500);
     });
     if (this.session) this.schedule(0);
-    if (this.session && this.session.live === undefined) void this.upgrade().catch(() => {});
+    if (this.session && !this.session.live) void this.upgrade().catch(() => {});
   }
 
   state(): DeviceSyncState {
@@ -130,12 +130,14 @@ export class DeviceSync {
       server: this.session ? { name: this.session.server ?? new URL(this.session.remote).hostname, live: !!this.session.live } : null };
   }
 
-  /** A session from before live documents: asks the server once whether it has them now. */
+  /** A server without live documents when this app signed in may have been upgraded since: asks again at each start. */
   private async upgrade() {
     const session = this.session!;
     const info = await probe(session.remote);
     if (this.session !== session) return;
-    this.session = { ...session, live: info.protocol >= 2 && info.features.includes("collab"), server: info.name };
+    const live = info.protocol >= 2 && info.features.includes("collab");
+    if (live) collab.rebind(); // documents here merge from the text last exchanged, not from what they began as
+    this.session = { ...session, live, server: info.name };
     store.setSetting("deviceSync.session", this.session);
     collab.remoteChanged();
     if (this.session.live) await this.refreshProfile();
