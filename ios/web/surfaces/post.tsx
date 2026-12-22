@@ -30,6 +30,13 @@ export function PostSurface({ id }: { id: string }) {
   useEffect(() => {
     exposed.flush = () => flush(`note:${id}`);
     void load();
+    // Changed on another device: read again, quietly, since what is shown still stands if that fails.
+    const changed = (e: Event) => {
+      const { type, id: other } = (e as CustomEvent<{ type: string; id?: string }>).detail;
+      if (type !== "bookmark" || other === id) load().catch(() => {});
+    };
+    addEventListener("bookmarkest:bookmark", changed);
+    return () => removeEventListener("bookmarkest:bookmark", changed);
   }, [id]);
 
   // Transcript text that is selected gets "Clip to Page" in the app's edit menu, with the time its first line is said.

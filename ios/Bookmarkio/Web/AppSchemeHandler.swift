@@ -110,24 +110,27 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
                 // shortcut: a video plays in parts, which aren't kept; download it whole beside if people miss it offline after Remove Downloads.
                 let keeps = !fresh && (path.hasPrefix("/api/") || path.hasPrefix("/media/") || path == "/plugins.css")
                 let address = (path.removingPercentEncoding ?? path) + (query.map { "?" + $0 } ?? "")
-                var answer = Data(), status = 0
+                var answer = Data(), status = 0, kept: Data?
                 let download = session.dataTask(with: request)
                 await withTaskCancellationHandler {
                     await withCheckedContinuation { (ended: CheckedContinuation<Void, Never>) in
                         download.delegate = Pipe(
                             response: { [weak self] in
                                 status = ($0 as? HTTPURLResponse)?.statusCode ?? 0
-                                if self?.live(id) == true { self?.start(task, $0) }
+                                // A proxy whose server is gone answers for it: as unreachable as no answer at all.
+                                if keeps, ServerError(status: status, message: "").isUnreachable { kept = self?.store.answer(for: address) }
+                                if kept == nil, self?.live(id) == true { self?.start(task, $0) }
                             },
                             data: { [weak self] in
-                                if keeps { answer.append($0) }
-                                if self?.live(id) == true { task.didReceive($0) }
+                                if keeps, status == 200 { answer.append($0) }
+                                if kept == nil, self?.live(id) == true { task.didReceive($0) }
                             },
                             end: { [weak self] error in
                                 defer { ended.resume() }
                                 guard let self, live(id) else { return }
                                 if error == nil, keeps, status == 200 { try? store.keep(answer: answer, for: address) }
-                                if error != nil, status == 0, keeps, let kept = store.answer(for: address) {
+                                if error != nil, status == 0, keeps { kept = store.answer(for: address) }
+                                if let kept {
                                     respond(task, id: id, status: 200, headers: ["Content-Type": path == "/plugins.css" ? "text/css" : "application/json"], body: kept)
                                 } else if let error { task.didFailWithError(error) } else { task.didFinish() }
                             })
