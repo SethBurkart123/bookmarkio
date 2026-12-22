@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		B0C0FFEE0000000000000015 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B0C0FFEE0000000000000007 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		B0C0FFEE0000000000000038 /* Widget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B0C0FFEE0000000000000030 /* Widget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -17,6 +18,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = B0C0FFEE0000000000000005;
 			remoteInfo = ShareExtension;
+		};
+		B0C0FFEE000000000000003A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B0C0FFEE0000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = B0C0FFEE0000000000000034;
+			remoteInfo = Widget;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -28,6 +36,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				B0C0FFEE0000000000000015 /* ShareExtension.appex in Embed Foundation Extensions */,
+				B0C0FFEE0000000000000038 /* Widget.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -37,6 +46,7 @@
 /* Begin PBXFileReference section */
 		B0C0FFEE0000000000000006 /* Bookmarkio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Bookmarkio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B0C0FFEE0000000000000007 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B0C0FFEE0000000000000030 /* Widget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Widget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -56,6 +66,21 @@
 			);
 			target = B0C0FFEE0000000000000005 /* ShareExtension */;
 		};
+		B0C0FFEE0000000000000032 /* Exceptions for "Widget" folder in "Widget" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				Widget.entitlements,
+			);
+			target = B0C0FFEE0000000000000034 /* Widget */;
+		};
+		B0C0FFEE0000000000000033 /* Exceptions for "Bookmarkio" folder in "Widget" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Intents/AddLinkIntent.swift,
+			);
+			target = B0C0FFEE0000000000000034 /* Widget */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -63,6 +88,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				B0C0FFEE000000000000000B /* Exceptions for "Bookmarkio" folder in "Bookmarkio" target */,
+				B0C0FFEE0000000000000033 /* Exceptions for "Bookmarkio" folder in "Widget" target */,
 			);
 			path = Bookmarkio;
 			sourceTree = "<group>";
@@ -78,6 +104,14 @@
 		B0C0FFEE000000000000000A /* Shared */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Shared;
+			sourceTree = "<group>";
+		};
+		B0C0FFEE0000000000000031 /* Widget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				B0C0FFEE0000000000000032 /* Exceptions for "Widget" folder in "Widget" target */,
+			);
+			path = Widget;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -97,6 +131,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B0C0FFEE0000000000000036 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -105,6 +146,7 @@
 			children = (
 				B0C0FFEE0000000000000008 /* Bookmarkio */,
 				B0C0FFEE0000000000000009 /* ShareExtension */,
+				B0C0FFEE0000000000000031 /* Widget */,
 				B0C0FFEE000000000000000A /* Shared */,
 				B0C0FFEE0000000000000003 /* Products */,
 			);
@@ -115,6 +157,7 @@
 			children = (
 				B0C0FFEE0000000000000006 /* Bookmarkio.app */,
 				B0C0FFEE0000000000000007 /* ShareExtension.appex */,
+				B0C0FFEE0000000000000030 /* Widget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -136,6 +179,7 @@
 			);
 			dependencies = (
 				B0C0FFEE0000000000000016 /* PBXTargetDependency */,
+				B0C0FFEE0000000000000039 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				B0C0FFEE0000000000000008 /* Bookmarkio */,
@@ -171,6 +215,29 @@
 			productReference = B0C0FFEE0000000000000007 /* ShareExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		B0C0FFEE0000000000000034 /* Widget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B0C0FFEE000000000000003B /* Build configuration list for PBXNativeTarget "Widget" */;
+			buildPhases = (
+				B0C0FFEE0000000000000035 /* Sources */,
+				B0C0FFEE0000000000000036 /* Frameworks */,
+				B0C0FFEE0000000000000037 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B0C0FFEE0000000000000031 /* Widget */,
+				B0C0FFEE000000000000000A /* Shared */,
+			);
+			name = Widget;
+			packageProductDependencies = (
+			);
+			productName = Widget;
+			productReference = B0C0FFEE0000000000000030 /* Widget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -185,6 +252,9 @@
 						CreatedOnToolsVersion = 26.0;
 					};
 					B0C0FFEE0000000000000005 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					B0C0FFEE0000000000000034 = {
 						CreatedOnToolsVersion = 26.0;
 					};
 				};
@@ -205,6 +275,7 @@
 			targets = (
 				B0C0FFEE0000000000000004 /* Bookmarkio */,
 				B0C0FFEE0000000000000005 /* ShareExtension */,
+				B0C0FFEE0000000000000034 /* Widget */,
 			);
 		};
 /* End PBXProject section */
@@ -218,6 +289,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B0C0FFEE0000000000000014 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B0C0FFEE0000000000000037 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -263,6 +341,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B0C0FFEE0000000000000035 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -270,6 +355,11 @@
 			isa = PBXTargetDependency;
 			target = B0C0FFEE0000000000000005 /* ShareExtension */;
 			targetProxy = B0C0FFEE0000000000000017 /* PBXContainerItemProxy */;
+		};
+		B0C0FFEE0000000000000039 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = B0C0FFEE0000000000000034 /* Widget */;
+			targetProxy = B0C0FFEE000000000000003A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -442,6 +532,56 @@
 			};
 			name = Release;
 		};
+		B0C0FFEE000000000000003C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Widget/Widget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Widget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Bookmarkio;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.bookmarkio.ios.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B0C0FFEE000000000000003D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Widget/Widget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Widget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Bookmarkio;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.bookmarkio.ios.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -468,6 +608,15 @@
 			buildConfigurations = (
 				B0C0FFEE000000000000001F /* Debug */,
 				B0C0FFEE0000000000000020 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B0C0FFEE000000000000003B /* Build configuration list for PBXNativeTarget "Widget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B0C0FFEE000000000000003C /* Debug */,
+				B0C0FFEE000000000000003D /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

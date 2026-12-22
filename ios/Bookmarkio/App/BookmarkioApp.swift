@@ -1,4 +1,6 @@
+import CoreSpotlight
 import SwiftUI
+import WidgetKit
 
 @main
 struct BookmarkioApp: App {
@@ -15,10 +17,17 @@ struct BookmarkioApp: App {
             RootView()
                 .environment(model)
                 .tint(Theme.brand)
+                .onOpenURL { Launch.shared.link = AppLink($0) }
+                .onContinueUserActivity(CSSearchableItemActionType) { found in
+                    Launch.shared.link = (found.userInfo?[CSSearchableItemActivityIdentifier] as? String).map(AppLink.bookmark)
+                }
         }
         .commands { AppCommands() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { model.account?.stopSync() }
+            if phase == .background {
+                model.account?.stopSync()
+                WidgetCenter.shared.reloadAllTimelines()
+            }
             if phase == .active { model.account?.startSync() }
         }
         WindowGroup(for: Route.self) { $route in
@@ -134,6 +143,11 @@ struct MainTabs: View {
             Button("Create") { create(kind: "folder", title: folderName.trimmingCharacters(in: .whitespaces)) }
         }
         .task { WebPage.prepare(account) }
+        .onChange(of: Launch.shared.link, initial: true) { _, link in
+            guard let link else { return }
+            Launch.shared.link = nil
+            follow(link)
+        }
     }
 
     private func library(_ name: String, _ icon: Image, _ query: LibraryQuery) -> some TabContent<AppTab> {
@@ -158,13 +172,27 @@ struct MainTabs: View {
         }
     }
 
+    /// Opens what the widget, Spotlight or a shortcut asked for, over what its tab has open.
+    private func follow(_ link: AppLink) {
+        adding = link == .addLink
+        switch link {
+        case .addLink: break
+        case let .bookmark(id): show(.bookmark(id), in: .library(LibraryQuery()))
+        case let .page(id): show(.page(id), in: .pages)
+        }
+    }
+
+    private func show(_ route: Route, in next: AppTab) {
+        tab = next
+        open[next] = Opened(selection: route)
+    }
+
     /// Makes a page or folder at the top level and opens it in Pages.
     private func create(kind: String? = nil, title: String = "") {
         Task {
             do {
                 let page = try await account.pages.create(in: nil, kind: kind, title: title)
-                tab = .pages
-                open[.pages] = Opened(selection: Route(page))
+                show(Route(page), in: .pages)
             } catch { account.report(error) }
         }
     }

@@ -20,7 +20,7 @@ final class AppModel {
     }
 
     private func use(_ session: StoredSession) {
-        account = Account(client: BookmarkioClient(server: session.server, email: session.email, token: session.token), app: self)
+        account = Account(client: BookmarkioClient(session), app: self)
         account?.startSync()
     }
 
@@ -30,6 +30,7 @@ final class AppModel {
         guard let old = account else { return }
         old.stopSync()
         old.store.forget()
+        Spotlight.clear()
         SessionStore.clear()
         WebPage.discardSpare()
         account = nil

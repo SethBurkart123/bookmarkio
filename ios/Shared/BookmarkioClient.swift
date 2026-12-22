@@ -1,10 +1,12 @@
 import CryptoKit
 import Foundation
 
-struct ServerError: LocalizedError {
+struct ServerError: LocalizedError, CustomLocalizedStringResourceConvertible {
     let status: Int
     let message: String
     var errorDescription: String? { message }
+    /// What Shortcuts and Siri say.
+    var localizedStringResource: LocalizedStringResource { "\(message)" }
     var signedOut: Bool { status == 401 }
 }
 
@@ -60,6 +62,16 @@ final class BookmarkioClient: @unchecked Sendable {
         config.httpCookieStorage = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: config)
+    }
+
+    convenience init(_ session: StoredSession) {
+        self.init(server: session.server, email: session.email, token: session.token)
+    }
+
+    /// The account the app is signed in to, for what runs outside its screens: the widget and shortcuts.
+    static func signedIn() throws -> BookmarkioClient {
+        guard let session = SessionStore.load() else { throw ServerError(status: 401, message: "Open Bookmarkio and sign in to your server first.") }
+        return BookmarkioClient(session)
     }
 
     // MARK: Before signing in

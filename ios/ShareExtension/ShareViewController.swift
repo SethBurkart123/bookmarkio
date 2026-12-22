@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import WidgetKit
 
 /// "Bookmarkio" in the share sheet: saves the shared link to the signed-in server, with tags and a note if wanted.
 final class ShareViewController: UIViewController {
@@ -61,7 +62,7 @@ final class ShareModel {
     func save() {
         guard let session, let link, state != .saving, state != .saved else { return }
         state = .saving
-        let client = BookmarkioClient(server: session.server, email: session.email, token: session.token)
+        let client = BookmarkioClient(session)
         var body: [String: Any] = ["url": link.absoluteString]
         let tagList = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if !tagList.isEmpty { body["tags"] = tagList }
@@ -70,6 +71,7 @@ final class ShareModel {
             do {
                 try await client.addBookmark(body)
                 state = .saved
+                WidgetCenter.shared.reloadAllTimelines()
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 try? await Task.sleep(for: .milliseconds(700))
                 context?.completeRequest(returningItems: nil, completionHandler: nil)

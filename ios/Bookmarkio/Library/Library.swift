@@ -92,7 +92,7 @@ final class Library {
         unsent.append(edit)
         for id in edit.ids { posts[id] = posts[id].flatMap(edit.applied) }
         store.keep(unsent, as: "edits")
-        changed()
+        changed(edit.ids)
         send()
     }
 
@@ -127,7 +127,7 @@ final class Library {
     /// A post the server just answered with, such as a link saved here.
     func put(_ post: Bookmark) {
         posts[post.id] = pending(post)
-        changed()
+        changed([post.id])
     }
 
     /// Takes these posts again from the server; one it no longer has leaves.
@@ -139,7 +139,7 @@ final class Library {
                 posts[id] = nil
             }
         }
-        if !ids.isEmpty { changed() }
+        if !ids.isEmpty { changed(ids) }
     }
 
     /// Keeps this copy in step with the server until cancelled or cut off: downloads it the first time, then applies
@@ -231,14 +231,19 @@ final class Library {
             if page.items.isEmpty { break }
             offset += page.items.count
         }
+        let gone = posts.keys.filter { all[$0] == nil }
         posts = all
         ready = true
-        changed()
+        changed(gone)
+        Task.detached(priority: .utility) { Spotlight.index(Array(all.values)) }
     }
 
-    private func changed() {
+    /// Tells what shows the library, with the posts that changed or left for iOS's own search.
+    private func changed(_ ids: some Collection<String> = []) {
         revision += 1
         save()
+        Spotlight.index(ids.compactMap { posts[$0] })
+        Spotlight.remove(ids.filter { posts[$0] == nil })
     }
 
     /// One write at a time, each of the library as it then is, so an older copy never lands on a newer one.

@@ -25,9 +25,10 @@ enum Route: Hashable, Codable {
 }
 
 extension View {
-    /// Where a tap on a post, a page or a folder goes, wherever it is in the app.
+    /// Where a tap on a post, a page or a folder goes, wherever it is in the app. One route put in another's place is
+    /// another screen, not that one updated.
     func withRoutes() -> some View {
-        navigationDestination(for: Route.self) { $0.screen }
+        navigationDestination(for: Route.self) { $0.screen.id($0) }
     }
 }
 
