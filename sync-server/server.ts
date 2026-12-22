@@ -481,6 +481,9 @@ export async function createSyncServer(options: SyncServerOptions) {
           if (res) return res;
         }
 
+        if (req.method === "GET" && path === "/api/media/usage") return json(accounts.usage(owner));
+        // It keeps what devices upload and downloads nothing itself, so every switch of the download policy is off.
+        if (req.method === "GET" && path === "/api/media/policy") return json({ enabled: false, images: false, videos: false, other: false, maxMb: 0 });
         const directory = blobDirectory(owner);
         if (path.startsWith("/api/")) {
           const res = await pages(owner, req, url) ?? await hosted(owner, req, url);

@@ -73,3 +73,10 @@ test("a synced copy has no qualities to choose from", async () => {
   expect((await request(at + "x")).status).toBe(400);
   expect((await request("/api/bookmarks/bookmark%3Agone/media/qualities?index=0")).status).toBe(404);
 });
+
+test("storage reports the blobs kept, by source account", async () => {
+  const usage = await get("/api/media/usage");
+  expect(usage.accounts.files).toBeGreaterThan(png.length);
+  expect(usage.total).toBeGreaterThanOrEqual(usage.accounts.files);
+  expect(await get("/api/media/policy")).toEqual({ enabled: false, images: false, videos: false, other: false, maxMb: 0 });
+});

@@ -851,6 +851,7 @@ export interface Api {
   "PUT /api/tags/:name": { in: { color?: TagColor | null; icon?: string | null }; out: {} };
   "PATCH /api/tags/:id": { in: { name: string }; out: {} };
   "DELETE /api/tags/:name": {};
+  /** A sync server downloads no media itself: every switch is off and maxMb 0. It has no PUT or DELETE. */
   "GET /api/media/policy": { out: MediaPolicy };
   "PUT /api/media/policy": { in: MediaPolicy; out: MediaPolicy };
   "GET /api/media/usage": { out: { total: number; accounts: Record<string, number> } };

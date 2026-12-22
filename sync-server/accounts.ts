@@ -83,7 +83,28 @@ export function accountStore(db: Database, directory: (owner: number) => string)
   function unchanged(owner: number, hash: string) {
     if (byId.get(owner)?.password !== hash) throw new WriteError(401, "Sign in again");
   }
+  /** The blob bytes kept for an account, and each source account's share of them (a shared file counts once). */
+  function usage(owner: number) {
+    const dir = directory(owner);
+    const sizes = new Map<string, number>();
+    for (const name of existsSync(dir) ? readdirSync(dir) : [])
+      if (/^[0-9a-f]{64}$/.test(name)) sizes.set(name, statSync(join(dir, name), { throwIfNoEntry: false })?.size ?? 0);
+    const total = [...sizes.values()].reduce((sum, n) => sum + n, 0);
+    const accounts: Record<string, number> = {};
+    for (const { account, sha } of db.query<{ account: string; sha: string }, [number]>(`
+      SELECT i.value->>'$' AS account, a.value->>'$.sha256' AS sha FROM (SELECT c.owner, c.id, j.value FROM changes c, json_each(c.value) j
+        WHERE c.owner=? AND c.entity='bookmark' AND c.field='attachments') a
+      JOIN changes i ON i.owner=a.owner AND i.entity='bookmark' AND i.id=a.id AND i.field='accountId'
+      JOIN changes alive ON alive.owner=a.owner AND alive.entity='bookmark' AND alive.id=a.id AND alive.field='$alive' AND alive.value='true'`).all(owner)) {
+      const bytes = sizes.get(sha);
+      if (bytes === undefined) continue;
+      accounts[account] = (accounts[account] ?? 0) + bytes;
+      sizes.delete(sha);
+    }
+    return { total, accounts };
+  }
   return {
+    usage,
     limits,
     trial: () => (billingEnabled && trialDays ? Date.now() + trialDays * day : null),
     info: (owner: number) => ({ ...limits(owner), shareCount: shareCount(owner) }),
