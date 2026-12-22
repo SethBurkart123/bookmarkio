@@ -383,7 +383,7 @@ export async function createSyncServer(options: SyncServerOptions) {
     if (!/^\/v1\/(page-access\/|shared-pages$|shares(\/|$))|^\/api\/device-sync\/shares(\/|$)/.test(at)) return;
     return sharing.api(req, at, { owner, email: users.profile(owner).email });
   };
-  const livePages = collabRoutes({ collab, users, permissions, body, legacyText });
+  const livePages = collabRoutes({ collab, users, permissions, body, legacyText, embedded: sharing.embedded });
   /** The routes this server adds for people, live pages and sharing; each group answers what it knows. */
   const signedRoutes: Routes[] = [
       livePages,

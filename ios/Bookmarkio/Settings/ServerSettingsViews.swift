@@ -76,8 +76,10 @@ private struct DownloadsSection: View {
                 .disabled(kept == 0)
                 .confirmationDialog("Remove downloaded files?", isPresented: $confirming, titleVisibility: .visible) {
                     Button("Remove Downloads", role: .destructive) {
-                        account.store.removeMedia()
-                        kept = account.store.mediaSize()
+                        Task {
+                            await account.removeDownloads()
+                            kept = account.store.mediaSize()
+                        }
                     }
                 } message: {
                     Text("Your library and changes not yet sent stay. Images and videos come from the server when you next open them.")

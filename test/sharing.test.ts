@@ -339,6 +339,15 @@ describe("links", () => {
     expect((await fetch(`${base}/api/docs/link/${token()}/root/sync`, { method: "POST", headers: elsewhere, body: "{}" })).status).toBe(403);
   });
 
+  test("a link shows the bookmarks of its page, pictures too, and no others", async () => {
+    await sync("owner", "bookmark", "diary-link", { $alive: true, title: "Not in any shared page", plugin: "web", url: "https://example.org/diary" });
+    const shown = await ok(`/api/links/${encodeURIComponent(token() + "/root")}/bookmarks/pic`, "GET", undefined, null);
+    expect(shown).toMatchObject({ title: "A photo", url: "https://example.org/photo", attachments: [{ type: "image" }] });
+    expect((await fetch(base + shown.attachments[0].url)).status).toBe(200);
+    for (const at of ["root/bookmarks/diary-link", "grandchild/bookmarks/pic", "other/bookmarks/pic"])
+      expect({ at, status: (await request(`/api/links/${token()}/${at}`)).status }).toEqual({ at, status: 404 });
+  });
+
   test("a view link reads the live document and can't write it; a person's own higher role still counts", async () => {
     const editing = await open(`link/${token()}/root`);
     await ok(access("root", "general"), "PATCH", { role: "view" });

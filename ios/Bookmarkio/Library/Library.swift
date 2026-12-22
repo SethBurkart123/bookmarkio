@@ -234,6 +234,12 @@ final class Library {
         }
     }
 
+    /// Counts every post as downloaded, so only later changes are fetched ahead.
+    func skipPrefetch() {
+        downloaded = posts.mapValues(\.revision)
+        save()
+    }
+
     private struct Event: Decodable {
         let type: String
         let id: String?

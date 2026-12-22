@@ -2,7 +2,7 @@ import { canEdit } from "../src/contracts";
 import type { PageInfo, Permissions } from "./permissions";
 import type { collabService } from "./collab";
 import { json, route, UPGRADED, type Anyone, type ReadBody, type Routes } from "./routes";
-import { segment } from "./share-routes";
+import { decodeSegment, segment } from "./share-routes";
 import { PERSON_COLORS, type Users } from "./users";
 import { browserOrigin } from "./web";
 import { WriteError } from "./writes";
@@ -20,6 +20,7 @@ const guest = () => ({ id: "guest", name: "Guest", color: PERSON_COLORS[Math.flo
 export function collabRoutes(deps: {
   collab: ReturnType<typeof collabService>; users: Users; permissions: Permissions; body: ReadBody;
   legacyText(owner: number, page: string): string | undefined;
+  embedded(owner: number, page: string, link: string, bookmark: string): unknown;
 }): Routes<Anyone> {
   const { collab, users, permissions, body } = deps;
 
@@ -66,6 +67,11 @@ export function collabRoutes(deps: {
     if (markdown && req.method === "GET") {
       const { owner, page } = open(markdown[1]!, me);
       return json({ markdown: collab.markdown(owner, page) ?? deps.legacyText(owner, page) ?? "" });
+    }
+    const embedded = route(path, "links/(.+)/bookmarks/([^/]+)");
+    if (embedded && req.method === "GET") {
+      const { owner, page, link } = open("link/" + embedded[1]!, me);
+      return json(deps.embedded(owner, page, link!, decodeSegment(embedded[2]!)));
     }
     const linked = route(path, "links/(.+)");
     if (linked && req.method === "GET") {

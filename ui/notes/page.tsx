@@ -12,6 +12,7 @@ import { Editor, focusEnd } from "./editor.tsx";
 import { useLive } from "./live.ts";
 import { PresenceBar } from "./presence.tsx";
 import { created, NEW, openPage, pageTitle, usePages } from "./pages.ts";
+import { PageLinkContext } from "./references.tsx";
 import { draft, flush, loaded, pending, revision } from "./save.ts";
 import { cn } from "@/lib/utils";
 
@@ -86,7 +87,9 @@ export function SharedPageView({ address, onGone }: { address: string; onGone?: 
             </a>
           </p>
         ) : (
-          <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} editable={canEdit(info.role)} placeholder="Write, or press / for commands" />}</div>
+          <PageLinkContext value={address.startsWith("link/") ? address.slice("link/".length) : ""}>
+            <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} editable={canEdit(info.role)} placeholder="Write, or press / for commands" />}</div>
+          </PageLinkContext>
         )}
         {!!info.children?.length && (
           <nav aria-label="Pages inside" className="mt-10 border-t pt-4">

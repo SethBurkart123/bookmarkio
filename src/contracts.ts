@@ -778,6 +778,8 @@ export interface Api {
   "GET /api/device-sync/shared-pages": { out: SharedPage[] };
   /** A page by its link, signed in or not; the id is `<token>` or `<token>/<page>`. Its document is the page `link/<token>/<page>`. */
   "GET /api/links/:id": { out: LinkedPage };
+  /** A bookmark that page shows, with what its readers see of it; owner is the link's `<token>[/<page>]`. */
+  "GET /api/links/:owner/bookmarks/:id": { out: RenderedBookmark };
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
   "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canRefreshPublic?: boolean; canSync?: boolean; canCapture?: boolean; captureFeeds?: Feed[]; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };

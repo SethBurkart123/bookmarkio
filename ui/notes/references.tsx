@@ -4,7 +4,7 @@ import { bookmarkEmbed, bookmarkMention, pageLink, pageMention, referenceNode } 
 import { NodeSelection } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { BookmarkXIcon } from "lucide-react";
-import { type FC, type MouseEvent, type PointerEvent, type ReactElement, useEffect, useRef, useState } from "react";
+import { type FC, type MouseEvent, type PointerEvent, type ReactElement, createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Meta } from "../../plugins/files.ts";
 import { type Attachment, mediaSrc, type RenderedBookmark } from "../../src/contracts.ts";
@@ -25,16 +25,23 @@ import { offerDisplays, switchDisplay } from "./paste.tsx";
 
 // One fetch per bookmark however many references a page has. Only answers are kept: a failure is retried on the next mount.
 const bookmarks = new Map<string, Promise<RenderedBookmark | null | "failed">>();
-/** max: the longest id read, 512 for a reference in text; a database's hand-added bookmark can be as long as its schema allows. */
-export function bookmark(id: string, max = 512) {
+/** The link (`<token>[/<page>]`) a page was opened by: its bookmarks are its owner's, not this person's. */
+export const PageLinkContext = createContext("");
+/**
+ * max: the longest id read, 512 for a reference in text; a database's hand-added bookmark can be as long as its schema allows.
+ * link: as PageLinkContext.
+ */
+export function bookmark(id: string, max = 512, link = "") {
   if (id.length > max) return Promise.resolve(null);
-  let b = bookmarks.get(id);
+  const key = link ? link + " " + id : id;
+  let b = bookmarks.get(key);
   if (!b) {
-    b = api("GET /api/bookmarks/:id", { id, query: { view: "card" } }).catch((e: Error) => {
-      bookmarks.delete(id);
+    const asked = link ? api("GET /api/links/:owner/bookmarks/:id", { owner: link, id }) : api("GET /api/bookmarks/:id", { id, query: { view: "card" } });
+    b = asked.catch((e: Error) => {
+      bookmarks.delete(key);
       return e.message.startsWith("Unknown bookmark") ? null : "failed";
     });
-    bookmarks.set(id, b);
+    bookmarks.set(key, b);
   }
   return b;
 }
@@ -50,7 +57,8 @@ const GLOBE: Plugin = { id: "", name: "" };
 
 /** undefined while loading, null when the bookmark is gone, "failed" when the server could not be asked. */
 function useBookmark(id: string) {
-  const [state, setState] = useState<{ b: RenderedBookmark; plugin: Plugin } | null | "failed">();
+  const link = useContext(PageLinkContext);
+  const [state, setState] = useState<{ b: RenderedBookmark; plugin: Plugin; open(): void } | null | "failed">();
   const [version, setVersion] = useState(0);
   useEffect(() => {
     const changed = (e: Event) => {
@@ -62,11 +70,15 @@ function useBookmark(id: string) {
   }, [id]);
   useEffect(() => {
     let live = true;
-    void Promise.all([bookmark(id), loadPlugins()]).then(([b, list]) => {
-      if (live) setState(b && b !== "failed" ? { b, plugin: list.find((p) => p.id === b.plugin) ?? GLOBE } : b);
+    void Promise.all([bookmark(id, undefined, link), loadPlugins()]).then(([b, list]) => {
+      if (!live) return;
+      if (!b || b === "failed") return setState(b);
+      // Someone else's bookmark has no post here to open, only its address.
+      const open = () => void (link ? b.url && window.open(b.url, "_blank", "noopener") : openPost(id));
+      setState({ b, plugin: list.find((p) => p.id === b.plugin) ?? GLOBE, open });
     });
     return () => void (live = false);
-  }, [id, version]);
+  }, [id, version, link]);
   return state;
 }
 
@@ -167,7 +179,7 @@ function Mention({ node }: ReactNodeViewProps) {
         tabIndex={-1}
         className="cursor-pointer rounded-sm px-0.5 transition-colors box-decoration-clone hover:bg-accent focus-visible:bg-accent focus-visible:outline-none data-removed:cursor-default data-removed:text-muted-foreground data-removed:hover:bg-transparent"
         data-removed={!found || undefined}
-        onClick={() => found && openPost(found.b.id)}
+        onClick={() => found?.open()}
         onPointerEnter={(e) => e.buttons === 0 && hover(true)} // not while a selection is being dragged
         onPointerLeave={() => hover(false)}
         onFocus={() => hover(true)}
@@ -184,7 +196,7 @@ function Mention({ node }: ReactNodeViewProps) {
         )}
       </span>
       {card && found && chip.current && (
-        <HoverCard anchor={chip.current} b={found.b} hover={hover} close={hide} open={() => openPost(found.b.id)} />
+        <HoverCard anchor={chip.current} b={found.b} hover={hover} close={hide} open={found.open} />
       )}
     </NodeViewWrapper>
   );
@@ -247,7 +259,8 @@ const MEDIA = "block w-full rounded-lg";
 
 /** An uploaded file itself, bare, for its full view: undefined when it has nothing to show but its tile. */
 function fileMedia(b: RenderedBookmark) {
-  const [file, preview] = b.attachments as [Attachment, Attachment?];
+  const [file, preview] = b.attachments as [Attachment?, Attachment?];
+  if (!file) return;
   const { name, type, preview: size } = b.meta as Meta;
   const src = mediaSrc(file);
   const poster = preview && mediaSrc(preview);
@@ -261,7 +274,7 @@ function fileMedia(b: RenderedBookmark) {
 }
 
 /** A file in full view: bare in the column, its edge handles resizing it about its centre from 80px to the column's width. */
-function Resizable({ node, selected, updateAttributes, children }: ReactNodeViewProps & { children: ReactElement }) {
+function Resizable({ node, selected, updateAttributes, open, children }: ReactNodeViewProps & { open(): void; children: ReactElement }) {
   const [width, setWidth] = useState<number>();
   const drag = useRef<{ x: number; w: number; max: number; side: number }>(undefined);
   const grab = (e: PointerEvent<HTMLButtonElement>) => {
@@ -293,7 +306,7 @@ function Resizable({ node, selected, updateAttributes, children }: ReactNodeView
         children.type === "img" ? "w-fit" : "w-full",
       )}
       style={{ width: width ?? node.attrs.width ?? undefined }}
-      onClick={(e: MouseEvent) => !(e.target as Element).closest(INTERACTIVE) && openPost(node.attrs.id)}
+      onClick={(e: MouseEvent) => !(e.target as Element).closest(INTERACTIVE) && open()}
     >
       {children}
       {/* Not direct children: a selected reference's buttons take its fill. */}
@@ -317,7 +330,7 @@ function Embed(props: ReactNodeViewProps) {
   const gone = ref !== undefined && !found;
   const compact = node.attrs.view === "compact";
   const media = found?.b.plugin === "files" && !compact ? fileMedia(found.b) : undefined;
-  if (media) return <Resizable {...props}>{media}</Resizable>;
+  if (media) return <Resizable {...props} open={found!.open}>{media}</Resizable>;
   return (
     <NodeViewWrapper
       data-ref
@@ -327,7 +340,7 @@ function Embed(props: ReactNodeViewProps) {
         "my-2 cursor-pointer select-none rounded-xl border bg-card transition-colors hover:bg-accent/48",
         gone ? "cursor-default px-4 py-2.5 hover:bg-card" : compact ? "p-3" : "p-4",
       )}
-      onClick={(e: MouseEvent) => found && !(e.target as Element).closest(INTERACTIVE) && openPost(found.b.id)}
+      onClick={(e: MouseEvent) => !(e.target as Element).closest(INTERACTIVE) && found?.open()}
     >
       {ref === undefined ? (
         compact ? (

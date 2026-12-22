@@ -93,6 +93,16 @@ final class Account {
         }
     }
 
+    /// Removes the downloaded files and doesn't fetch them again by itself: each comes back when its post is opened or changes.
+    func removeDownloads() async {
+        let running = prefetching
+        running?.cancel()
+        await running?.value // a file on its way would land after the removal
+        library.skipPrefetch()
+        store.removeMedia()
+        prefetching = nil
+    }
+
     func loadFacets() async {
         do {
             let next = try await client.facets()
