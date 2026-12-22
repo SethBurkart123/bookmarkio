@@ -89,10 +89,7 @@ struct SaveLinkIntent: AppIntent {
     }
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<BookmarkEntity> & ProvidesDialog {
-        var fields: [String: Any] = ["url": link.absoluteString]
-        if let tags, !tags.isEmpty { fields["tags"] = tags }
-        if let note, !note.isEmpty { fields["note"] = note }
-        let saved = try await BookmarkioClient.signedIn().addBookmark(fields)
+        let saved = try await BookmarkioClient.signedIn().addBookmark(link, tags: (tags ?? []).joined(separator: ","), note: note ?? "")
         WidgetCenter.shared.reloadAllTimelines()
         return .result(value: BookmarkEntity(saved), dialog: "Saved \(saved.headline)")
     }

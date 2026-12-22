@@ -1,12 +1,18 @@
+import PhotosUI
 import SwiftUI
 
-/// Saving a link by hand: the address, with tags and a note if wanted. The share sheet does the same from other apps.
+/// Saving by hand: a link's address, or files and photos, with tags and a note if wanted. The share sheet does the same
+/// from other apps.
 struct AddBookmarkSheet: View {
     @State private var address = ""
     @State private var tags = ""
     @State private var note = ""
     @State private var saving = false
     @State private var error: String?
+    @State private var upload = Upload()
+    @State private var choosingFiles = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var sending: Task<Void, Never>?
     @FocusState private var focused: Bool
     @Environment(Account.self) private var account
     @Environment(\.dismiss) private var dismiss
@@ -14,18 +20,27 @@ struct AddBookmarkSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TextField("https://", text: $address, axis: .vertical)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focused)
-                    PasteButton(payloadType: URL.self) { urls in
-                        if let url = urls.first { address = url.absoluteString }
+                if upload.files.isEmpty {
+                    Section {
+                        TextField("https://", text: $address, axis: .vertical)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focused)
+                        PasteButton(payloadType: URL.self) { urls in
+                            if let url = urls.first { address = url.absoluteString }
+                        }
+                        .labelStyle(.titleAndIcon)
+                    } header: {
+                        Text("Link")
                     }
-                    .labelStyle(.titleAndIcon)
-                } header: {
-                    Text("Link")
+                }
+                UploadSection(upload: upload)
+                Section {
+                    Button("Choose Files", systemImage: "folder") { choosingFiles = true }
+                    PhotosPicker(selection: $photos, matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible) {
+                        Label("Photo Library", systemImage: "photo.on.rectangle")
+                    }
                 } footer: {
                     if let error { Text(error).foregroundStyle(.red) }
                 }
@@ -43,10 +58,32 @@ struct AddBookmarkSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving { ProgressView() } else { Button("Save", action: save).disabled(link == nil) }
+                    if saving { ProgressView() } else { Button("Save", action: save).disabled(link == nil && upload.files.isEmpty) }
                 }
             }
             .onAppear { focused = true }
+            .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+                add { try result.get().map { url in
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    return try PickedFile(copying: url)
+                } }
+            }
+            .onChange(of: photos) { _, picked in
+                guard !picked.isEmpty else { return }
+                photos = []
+                add {
+                    var files: [PickedFile] = []
+                    for item in picked {
+                        if let file = try await item.loadTransferable(type: PickedFile.self) { files.append(file) }
+                    }
+                    return files
+                }
+            }
+            .onDisappear {
+                sending?.cancel()
+                upload.clear()
+            }
         }
         .presentationDetents([.medium, .large])
     }
@@ -58,23 +95,42 @@ struct AddBookmarkSheet: View {
         return url
     }
 
+    /// Copying a long video or fetching one from iCloud takes a while, so Save waits for it.
+    private func add(_ files: @escaping () async throws -> [PickedFile]) {
+        saving = true
+        Task {
+            defer { saving = false }
+            do { upload.files += try await files() } catch { self.error = error.localizedDescription }
+        }
+    }
+
     private func save() {
-        guard let link else { return }
         saving = true
         error = nil
-        var body: [String: Any] = ["url": link.absoluteString]
-        let tagList = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        if !tagList.isEmpty { body["tags"] = tagList }
-        if !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["note"] = note }
-        Task { [body] in
+        if !upload.files.isEmpty {
+            sending = Task {
+                defer { saving = false }
+                // The sheet lists what failed itself: an alert would close it. A signed-out account still has to leave.
+                let stopped = await upload.send(with: account.client, tags: tags, note: note, saved: account.library.put)
+                if let stopped, (stopped as? ServerError)?.signedOut == true { account.report(stopped) }
+                if upload.files.isEmpty { saved() }
+            }
+            return
+        }
+        guard let link else { return }
+        Task {
             defer { saving = false }
             do {
-                account.library.put(try await account.client.addBookmark(body))
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                dismiss()
+                account.library.put(try await account.client.addBookmark(link, tags: tags, note: note))
+                saved()
             } catch {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    private func saved() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        dismiss()
     }
 }

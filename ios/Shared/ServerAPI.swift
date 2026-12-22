@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 // Every address the app asks the server for lives here, each behind a typed method, so the screens say what they
 // want ("this page's sharing", "the next 40 posts") and never build a path. The web views reach the server on their
@@ -205,10 +206,54 @@ extension BookmarkioClient {
         try await get("/api/bookmarks/" + URLPath.segment(id), query: [.init(name: "view", value: "card")])
     }
 
-    /// Saves a link, with any note and tags the body carries, as the desktop's save does.
+    /// Saves a link, with its tags (comma separated) and a note if there are any.
     @discardableResult
-    nonisolated(nonsending) func addBookmark(_ fields: [String: Any]) async throws -> Bookmark {
-        try await send("POST", "/api/bookmarks", json: fields)
+    func addBookmark(_ link: URL, tags: String, note: String) async throws -> Bookmark {
+        var body: [String: Any] = ["url": link.absoluteString]
+        let names = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if !names.isEmpty { body["tags"] = names }
+        if !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["note"] = note }
+        return try await send("POST", "/api/bookmarks", json: body)
+    }
+
+    /// Saves a file as a post. The form is written to disk and sent from there, so a video never sits in memory.
+    func upload(_ file: URL, tags: String, note: String, progress: @escaping @Sendable (Double) -> Void) async throws -> [Bookmark] {
+        // The server's own limit (sync-server/hosted-library.ts), checked here so a long video isn't sent to be refused.
+        if try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 > 100 << 20 {
+            throw ServerError(status: 413, message: "\(file.lastPathComponent) is over 100 MB")
+        }
+        let boundary = UUID().uuidString
+        let form = URL.temporaryDirectory.appending(path: boundary)
+        defer { try? FileManager.default.removeItem(at: form) }
+        try Self.write(form: form, boundary: boundary, file: file, fields: ["tags": tags, "note": note])
+        var request = request("POST", "/api/files")
+        request.httpBody = nil
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await session.upload(for: request, fromFile: form, delegate: UploadProgress(progress))
+        try Self.check(data, response)
+        return try JSONDecoder().decode([Bookmark].self, from: data)
+    }
+
+    private static func write(form: URL, boundary: String, file: URL, fields: [String: String]) throws {
+        try Data().write(to: form)
+        let out = try FileHandle(forWritingTo: form), source = try FileHandle(forReadingFrom: file)
+        defer {
+            try? out.close()
+            try? source.close()
+        }
+        func write(_ text: String) throws { try out.write(contentsOf: Data(text.utf8)) }
+        for (name, value) in fields where !value.isEmpty {
+            try write("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n")
+        }
+        let name = String(file.lastPathComponent.map { $0 == "\"" || $0.isNewline ? "'" : $0 })
+        let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        try write("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\nContent-Type: \(type)\r\n\r\n")
+        while try autoreleasepool(invoking: {
+            guard let chunk = try source.read(upToCount: 1 << 20), !chunk.isEmpty else { return false }
+            try out.write(contentsOf: chunk)
+            return true
+        }) {}
+        try write("\r\n--\(boundary)--\r\n")
     }
 
     /// Archives, tags or deletes posts. Tags go as added and removed, so one another device added meanwhile stays.
@@ -443,5 +488,16 @@ extension BookmarkioClient {
 
     func revokeInviteCode(id: String) async throws {
         try await perform("DELETE", "/v1/admin/invites/" + URLPath.segment(id))
+    }
+}
+
+private final class UploadProgress: NSObject, URLSessionTaskDelegate {
+    let sent: @Sendable (Double) -> Void
+
+    init(_ sent: @escaping @Sendable (Double) -> Void) { self.sent = sent }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytes: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        sent(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
     }
 }
