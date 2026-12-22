@@ -174,6 +174,9 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
       </div>
     );
 
+  // An app around these views may show the row's properties its own way instead: it cancels the event.
+  const open = (row: DbRow) =>
+    (!db.properties.length || dispatchEvent(new CustomEvent("bookmarkest:open-row", { detail: { database: id, row: row.key }, cancelable: true }))) && openRow(row);
   const setValue = (row: DbRow, column: DbColumn, value: unknown) => {
     if (column.id === "tags" && row.kind === "bookmark") {
       void api("PATCH /api/bookmarks/:id", { id: row.bookmark.id, body: { tags: value as string[] } });
@@ -229,7 +232,7 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
     change,
     changeView,
     setValue,
-    open: openRow,
+    open,
     newPage,
     remove,
   };
@@ -243,8 +246,9 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
   const Body = { table: DatabaseTable, board: Board, gallery: Gallery, list: List, chart: Chart, timeline: Timeline }[view.layout];
   return (
     <div className="database group/db grid min-w-0 gap-1" data-database={id}>
-      <div className="flex min-w-0 items-center gap-1 border-b pb-1">
-        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+      {/* On a phone the views take a line of their own above the tools, which would leave them no room. */}
+      <div className="flex min-w-0 items-center gap-1 border-b pb-1 max-sm:flex-wrap">
+        <div className="flex min-w-0 flex-1 items-center max-sm:basis-full gap-0.5 overflow-x-auto [scrollbar-width:none]">
           {(only ? [view] : db.views).map((v) => {
             const Icon = layoutIcon(v.layout);
             return (
@@ -277,8 +281,8 @@ export function Database({ id, only, embedded }: { id: string; only?: string; em
         {/* In another page the tools wait for the pointer, as the page around them is for reading. */}
         <div
           className={cn(
-            "flex shrink-0 items-center gap-0.5",
-            embedded && !search && !view.filters?.length && !view.sort?.length && "opacity-0 transition-opacity focus-within:opacity-100 group-hover/db:opacity-100 has-[[data-popup-open]]:opacity-100",
+            "flex shrink-0 items-center gap-0.5 max-sm:ms-auto",
+            embedded && !search && !view.filters?.length && !view.sort?.length && "opacity-0 transition-opacity focus-within:opacity-100 group-hover/db:opacity-100 pointer-coarse:opacity-100 has-[[data-popup-open]]:opacity-100",
           )}
         >
           <DataTableFilters table={bar} size="compact" />

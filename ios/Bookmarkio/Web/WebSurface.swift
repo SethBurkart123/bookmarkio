@@ -14,6 +14,7 @@ struct WebSurface: View {
     @State private var safari: URL?
     @State private var file: URL?
     @State private var clipping: Clip?
+    @State private var row: DatabaseRow?
     @Environment(Account.self) private var account
     @Environment(\.openRoute) private var openRoute
 
@@ -24,6 +25,7 @@ struct WebSurface: View {
             .sheet(item: $clipping) { clip in
                 if case let .bookmark(id, _) = route { ClipSheet(bookmark: id, clip: clip) { openRoute(.page($0)) } }
             }
+            .sheet(item: $row) { DatabaseRowSheet(row: $0, open: openRoute.run) }
     }
 
     /// What the web side reads (show in ios/web/main.tsx): "page/<id>", "post/<id>?t=<seconds>" (ids percent-encoded) or "graph".
@@ -42,6 +44,7 @@ struct WebSurface: View {
         case let .openPage(id?): if route != .page(id) { openRoute(account.pages.page(id).map(Route.init) ?? .page(id)) }
         case .openPage(nil): onGone()
         case let .openPost(id, seconds): openRoute(.bookmark(id, seconds: seconds))
+        case let .openRow(opened): row = opened
         case let .openURL(url): open(url)
         case let .clip(clip): clipping = clip
         case .selection: break // the web view keeps it, for its edit menu
@@ -67,6 +70,8 @@ enum WebMessage {
     case openPage(String?)
     /// A post to open, with the moment a timestamp citation points to in its video.
     case openPost(String, seconds: Int?)
+    /// A database's row, to show its properties.
+    case openRow(DatabaseRow)
     case openURL(URL)
     case title(String)
     /// What is selected in a transcript, or nil once nothing there is.
@@ -81,6 +86,9 @@ enum WebMessage {
         case "open-post":
             guard let id = body["id"] as? String else { return nil }
             self = .openPost(id, seconds: (body["seconds"] as? NSNumber)?.intValue)
+        case "open-row":
+            guard let database = body["database"] as? String, let key = body["row"] as? String else { return nil }
+            self = .openRow(DatabaseRow(database: database, key: key))
         case "open-url":
             guard let url = (body["url"] as? String).flatMap(URL.init(string:)) else { return nil }
             self = .openURL(url)

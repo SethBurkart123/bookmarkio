@@ -361,6 +361,32 @@ extension BookmarkioClient {
         return removed.ids
     }
 
+    // Databases
+
+    func database(id: String) async throws -> DatabasePage {
+        try await get("/api/pages/" + URLPath.segment(id))
+    }
+
+    /// Sets some of a row's values, by property id, on the server's newest copy: when another save gets in between, they
+    /// are set again on that one, as the desktop does (ui/notes/database/store.ts). The rest goes back as it came.
+    func setValues(_ values: [String: PropertyValue], of row: DatabaseRow) async throws {
+        let path = "/api/pages/" + URLPath.segment(row.database)
+        while true {
+            let (data, response) = try await session.data(for: request("GET", path))
+            try Self.check(data, response)
+            guard let page = try JSONSerialization.jsonObject(with: data) as? [String: Any], var database = page["database"] as? [String: Any] else {
+                throw ServerError(status: 0, message: "This page isn't a database.")
+            }
+            var rows = database["values"] as? [String: [String: Any]] ?? [:]
+            rows[row.key, default: [:]].merge(values.mapValues(\.json)) { $1 }
+            database["values"] = rows
+            database["properties"] = (database["properties"] as? [[String: Any]])?.map { DatabaseProperty.adding(values, to: $0) }
+            do {
+                return try await perform("PATCH", path, json: ["database": database, "databaseRevision": page["databaseRevision"] ?? 0])
+            } catch let error as ServerError where error.status == 409 {}
+        }
+    }
+
     // Sharing pages with people on this server
 
     func sharedPages() async throws -> [SharedPage] {

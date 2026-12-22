@@ -11,6 +11,7 @@ export type Message =
   | { type: "ready" }
   | { type: "open-page"; id: string | null }
   | { type: "open-post"; id: string; seconds?: number }
+  | { type: "open-row"; database: string; row: string }
   | { type: "open-url"; url: string }
   | { type: "selection"; text?: string; seconds?: number }
   | { type: "title"; title: string; icon?: string | null }
@@ -225,6 +226,11 @@ addEventListener(
 for (const name of ["bookmarkest:open-page", "bookmarkest:peek-page"]) {
   addEventListener(name, (e) => post({ type: "open-page", id: (e as CustomEvent<string | undefined>).detail ?? null }));
 }
+// A database's row opens as a native form of its properties, with the post or page behind it one tap further.
+addEventListener("bookmarkest:open-row", (e) => {
+  e.preventDefault();
+  post({ type: "open-row", ...(e as CustomEvent<{ database: string; row: string }>).detail });
+});
 // A timestamp citation's moment goes along, since the post opens in a view of its own (main.tsx hands it to the transcript).
 addEventListener("bookmarkest:open-post", (e) => {
   const id = (e as CustomEvent<string>).detail;
