@@ -17,7 +17,7 @@ struct AccountView: View {
             } header: {
                 Text("Change Password")
             } footer: {
-                Text("Your other devices are signed out.")
+                Text("Your other devices are signed out.").bookmarkioFont(.footnote)
             }
             SubmitSection(title: "Change Password", ready: !password.isEmpty && newPassword.count >= 10) {
                 try await model.changePassword(password, to: newPassword)
@@ -30,7 +30,7 @@ struct AccountView: View {
                 }
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .navigationTitle(account.client.email)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -49,13 +49,13 @@ private struct DeleteAccountView: View {
             } header: {
                 Text("Confirm with your password")
             } footer: {
-                Text("Your account, your library and your pages are deleted from \(ServerAddress.display(account.client.server)). This can't be undone.")
+                Text("Your account, your library and your pages are deleted from \(ServerAddress.display(account.client.server)). This can't be undone.").bookmarkioFont(.footnote)
             }
             SubmitSection(title: "Delete Account", role: .destructive, ready: !password.isEmpty) {
                 try await model.deleteAccount(password: password)
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .navigationTitle("Delete Account")
         .navigationBarTitleDisplayMode(.inline)
     }

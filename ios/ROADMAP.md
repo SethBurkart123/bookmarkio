@@ -293,8 +293,11 @@ intent was run from Shortcuts.
   works with only `bun install` and a signing team.
 
 **Landed.** Settings shows storage (with Remove Downloads), search and platforms read-only. Posts and pages scale with the
-reader's text size through one `-webkit-text-size-adjust` in `ios/web/index.css`; at accessibility sizes a row's
-thumbnail and a post's date move below the text. Tag names are drawn darker than their colour so pale ones can be read.
+reader's text size through their viewport (`setTextScale` in `WebSurface.swift`), icons and spacing included; at
+accessibility sizes a row's thumbnail becomes a banner below the text. Tag names are drawn darker than their colour so pale ones can be read.
 
+- **Design pass:** every list and form sets its rows the same way (`Shared/Rows.swift`): icons in one column that grows
+  with the text, notes at footnote size, and on an iPad a readable width. Badges, avatars, thumbnails and the sidebar's
+  icons grow with the text. Nothing to tap is smaller than 44 points, in the web views too (`ios/web/index.css`).
 - Not checked: a full VoiceOver walk and the Accessibility Inspector audit, which need a person. Labels, values and
   selected states were read from the accessibility tree instead.

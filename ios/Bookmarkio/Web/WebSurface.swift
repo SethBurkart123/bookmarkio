@@ -129,7 +129,7 @@ private struct WebSurfaceView: UIViewRepresentable {
 
     static func dismantleUIView(_ web: WKWebView, coordinator: WebPage) { coordinator.close() }
 
-    /// How much larger than the default the reader's text size is, for the page's --ios-text-scale.
+    /// How much larger than the default the reader's text size is.
     private static func textScale(_ size: DynamicTypeSize) -> Double {
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
         return UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traits) / 17
@@ -144,7 +144,7 @@ final class WebPage: NSObject {
     private let account: Account
     private let handler: AppSchemeHandler
     private let relay: WebSocketRelay
-    private var textScale: Double = 0
+    private var textScale: Double = 1
     /// The page's own address: the desktop's address handling drops the #route once loaded, so a reload uses this.
     private var address = URL(string: "\(AppSchemeHandler.scheme)://app/index.html")!
 
@@ -217,13 +217,14 @@ final class WebPage: NSObject {
         }
     }
 
-    /// Posts and pages follow the reader's text size, as the native lists do.
+    /// Posts and pages follow the reader's text size, as the native lists do: the whole page is laid out narrower and drawn
+    /// larger, so icons and spacing keep their proportion to the words.
     fileprivate func setTextScale(_ scale: Double) {
         guard scale != textScale else { return }
         textScale = scale
-        let script = "document.documentElement.style.setProperty('--ios-text-scale', '\(scale)')"
+        let script = "document.querySelector('meta[name=viewport]')?.setAttribute('content', 'initial-scale=\(scale), minimum-scale=\(scale), maximum-scale=\(scale), viewport-fit=cover')"
         web.configuration.userContentController.removeAllUserScripts()
-        web.configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        web.configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         web.evaluateJavaScript(script)
     }
 

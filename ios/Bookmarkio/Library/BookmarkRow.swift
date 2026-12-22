@@ -5,9 +5,10 @@ struct BookmarkRow: View {
     let bookmark: Bookmark
     @Environment(Account.self) private var account
     @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric private var thumbnailSize = 68
 
     var body: some View {
-        // The largest text sizes need the whole width, so the thumbnail goes below.
+        // The largest text sizes need the whole width, so the thumbnail goes below, as a banner.
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         layout {
             VStack(alignment: .leading, spacing: 4) {
@@ -17,6 +18,7 @@ struct BookmarkRow: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 4)
+                    if bookmark.archived == true { Image(systemName: "archivebox").accessibilityLabel("Archived") }
                     if let date = bookmark.savedDate {
                         Text(date.listStamp).monospacedDigit().layoutPriority(1)
                     }
@@ -37,11 +39,8 @@ struct BookmarkRow: View {
                         .lineLimit(2)
                 }
 
-                if !bookmark.tags.isEmpty || bookmark.archived == true {
+                if !bookmark.tags.isEmpty {
                     HStack(spacing: 6) {
-                        if bookmark.archived == true {
-                            Label("Archived", systemImage: "archivebox").labelStyle(.iconOnly).foregroundStyle(.secondary)
-                        }
                         ForEach(bookmark.tags.prefix(3), id: \.self) { tag in
                             TagChip(name: tag)
                         }
@@ -54,8 +53,10 @@ struct BookmarkRow: View {
                 }
             }
             if let thumbnail = bookmark.thumbnail, let reference = bookmark.thumbnailReference {
-                RemoteImage(reference: reference)
-                    .frame(width: 68, height: 68)
+                Color.clear
+                    .frame(maxWidth: textSize.isAccessibilitySize ? .infinity : thumbnailSize)
+                    .frame(height: thumbnailSize)
+                    .overlay { RemoteImage(reference: reference, hidesBars: bookmark.plugin == "youtube") }
                     .clipShape(.rect(cornerRadius: 10, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator, lineWidth: 0.5)
@@ -91,7 +92,8 @@ struct MomentButton: View {
                 .foregroundStyle(Color.secondary) // a plain .secondary would be a shade of the button's tint
                 .multilineTextAlignment(.leading)
                 .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+                .contentShape(.rect)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel("Play from \(time): \(moment.text)")

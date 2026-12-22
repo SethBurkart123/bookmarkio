@@ -24,13 +24,14 @@ struct PagesList: View {
                 Section("Shared with You") {
                     ForEach(store.shared) { shared in
                         NavigationLink(value: Route.page(shared.id)) {
-                            HStack(spacing: 12) {
-                                PersonAvatar(name: shared.ownerEmail, color: "", size: 28)
+                            Label {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(shared.page.displayTitle).bookmarkioFont(.body, weight: .medium).lineLimit(2)
                                     Text("\(shared.ownerEmail) · \(shared.role.label)")
                                         .bookmarkioFont(.footnote).foregroundStyle(.secondary)
                                 }
+                            } icon: {
+                                PersonAvatar(name: shared.ownerEmail, color: "")
                             }
                         }
                     }
@@ -59,7 +60,8 @@ struct PagesList: View {
                 if folder == nil, !store.shared.isEmpty { Text("Your Pages") }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
+        .rows()
         .navigationTitle(folder.map { store.page($0)?.displayTitle ?? "" } ?? "Pages")
         .toolbarTitleDisplayMode(folder == nil ? .large : .inline)
         .toolbar {
@@ -161,28 +163,28 @@ struct PageRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Group {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(page.displayTitle)
+                        .bookmarkioFont(.body, weight: .medium)
+                        .foregroundStyle(page.title.isEmpty ? .secondary : .primary)
+                        .lineLimit(2)
+                    if page.isFolder {
+                        Text(children == 1 ? "1 item" : "\(children) items").bookmarkioFont(.footnote).foregroundStyle(.secondary)
+                    } else if let excerpt = page.excerpt, !excerpt.isEmpty {
+                        Text(excerpt).bookmarkioFont(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            } icon: {
                 if let icon = page.icon, !icon.isEmpty {
                     Text(icon).font(.title3)
                 } else {
                     Image(systemName: page.isFolder ? "folder" : "doc.text").foregroundStyle(page.isFolder ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 }
             }
-            .frame(minWidth: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(page.displayTitle)
-                    .bookmarkioFont(.body, weight: .medium)
-                    .foregroundStyle(page.title.isEmpty ? .secondary : .primary)
-                    .lineLimit(2)
-                if page.isFolder {
-                    Text(children == 1 ? "1 item" : "\(children) items").bookmarkioFont(.footnote).foregroundStyle(.secondary)
-                } else if let excerpt = page.excerpt, !excerpt.isEmpty {
-                    Text(excerpt).bookmarkioFont(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
             Spacer(minLength: 0)
             if !page.isFolder, !textSize.isAccessibilitySize, let date = page.updatedDate {
-                Text(date.listStamp).bookmarkioFont(.footnote).foregroundStyle(.tertiary).monospacedDigit()
+                Text(date.listStamp).bookmarkioFont(.footnote).foregroundStyle(.secondary).monospacedDigit()
             }
         }
         .padding(.vertical, 2)
@@ -236,7 +238,7 @@ private struct MoveSheet: View {
                     .disabled(page.parentId == folder.id)
                 }
             }
-            .bookmarkioFont(.body)
+            .rows()
             .navigationTitle("Move “\(page.displayTitle)”")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) } }

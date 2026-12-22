@@ -25,9 +25,9 @@ extension Facets.Tag {
     /// Its icon in its colour, else its colour as a dot, the way Files marks tags; a ring until one is picked.
     var mark: Image {
         let name = symbol ?? (tint == nil ? "circle" : "circle.fill")
-        let symbol = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(scale: .small))!
+        let mark = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(scale: symbol == nil ? .small : .medium))!
             .withTintColor(tint ?? .systemGray, renderingMode: .alwaysOriginal)
-        return Image(uiImage: symbol.inSymbolColumn) // a bitmap: lists, menus and the sidebar recolour a symbol
+        return Image(uiImage: mark.inSymbolColumn) // a bitmap: lists, menus and the sidebar recolour a symbol
     }
 }
 
@@ -35,8 +35,15 @@ extension Facets.Tag {
 struct PlatformBadge: View {
     let plugin: String
     let name: String
-    var size: CGFloat = 20
+    /// Grows with the text beside it.
+    @ScaledMetric private var size: CGFloat
     @Environment(Account.self) private var account
+
+    init(plugin: String, name: String, size: CGFloat) {
+        self.plugin = plugin
+        self.name = name
+        _size = ScaledMetric(wrappedValue: size)
+    }
 
     var body: some View {
         Group {
@@ -65,9 +72,14 @@ extension UIImage {
         return nil
     }
 
-    /// Centred in the column a symbol gets in the sidebar, so its title lines up with the other rows'.
+    /// Centred in a space the same for every row of the sidebar, grown with the text, so the titles line up. The sidebar
+    /// gives each symbol its own width, and a bitmap one size.
     var inSymbolColumn: UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: 28, height: size.height)).image { _ in draw(at: CGPoint(x: (28 - size.width) / 2, y: 0)) }
-            .withRenderingMode(renderingMode)
+        let scale = UIFontMetrics(forTextStyle: .body).scaledValue(for: 100) / 100
+        let space = CGRect(x: 0, y: 0, width: 28 * scale, height: 22 * scale)
+        return UIGraphicsImageRenderer(size: space.size).image { _ in
+            draw(in: space.insetBy(dx: (space.width - size.width * scale) / 2, dy: (space.height - size.height * scale) / 2))
+        }
+        .withRenderingMode(renderingMode == .alwaysOriginal ? .alwaysOriginal : .alwaysTemplate)
     }
 }

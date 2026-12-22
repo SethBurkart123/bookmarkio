@@ -22,10 +22,6 @@ struct ConnectFlow: View {
                             AccountStep(server: url, info: info, invite: invite)
                         }
                     }
-                    // A form as wide as an iPad is hard to read across.
-                    .frame(maxWidth: 640)
-                    .frame(maxWidth: .infinity)
-                    .background(Color(.systemGroupedBackground))
                 }
         }
         // ServerStep takes the link from here.
@@ -111,7 +107,7 @@ private struct ServerStep: View {
                 Section {
                     Button("Scan QR Code", systemImage: "qrcode.viewfinder", action: scan)
                 } footer: {
-                    Text("On your computer, open Bookmarkio's Settings, then Devices.")
+                    Text("On your computer, open Bookmarkio's Settings, then Devices.").bookmarkioFont(.footnote)
                 }
             }
             Section {
@@ -126,13 +122,13 @@ private struct ServerStep: View {
                 Text("Server address")
             } footer: {
                 if let error {
-                    Text(error).foregroundStyle(.red)
+                    Text(error).bookmarkioFont(.footnote).foregroundStyle(.red)
                 } else {
-                    Text("Your computer's name or its Tailscale address. Without a port, 4786 is tried.")
+                    Text("Your computer's name or its Tailscale address. Without a port, 4786 is tried.").bookmarkioFont(.footnote)
                 }
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .navigationTitle("Your Server")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -265,12 +261,11 @@ private struct AccountStep: View {
                 Text(info.name.map { "\($0) · \(ServerAddress.display(server))" } ?? ServerAddress.display(server))
             } footer: {
                 if let error {
-                    Text(error).foregroundStyle(.red)
+                    Text(error).bookmarkioFont(.footnote).foregroundStyle(.red)
                 } else if creating && info.inviteRequired {
-                    Text("This server takes new people by invitation. Ask its admin for a code.")
+                    Text("This server takes new people by invitation. Ask its admin for a code.").bookmarkioFont(.footnote)
                 }
             }
-            .bookmarkioFont(.body)
             Section {
                 Button(action: submit) {
                     HStack {
@@ -283,9 +278,9 @@ private struct AccountStep: View {
             }
             if !creating && canReset {
                 NavigationLink("Forgot Password?") { ForgotPasswordView(server: server, email: email) }
-                    .bookmarkioFont(.body)
             }
         }
+        .rows()
         .navigationTitle(creating ? "Create Account" : "Sign In")
         .onAppear { field = creating ? .name : .email }
         .task { canReset = await BookmarkioClient.passwordResetEnabled(server: server) }

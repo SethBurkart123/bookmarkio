@@ -31,7 +31,7 @@ struct TagEditor: View {
                             .submitLabel(.done)
                             .onSubmit(addNew)
                         if !newTag.trimmingCharacters(in: .whitespaces).isEmpty {
-                            Button("Add", action: addNew).bookmarkioFont(.body, weight: .semibold)
+                            Button(action: addNew) { Text("Add").bookmarkioFont(.body, weight: .semibold).touchTarget() }
                         }
                     }
                 }
@@ -52,7 +52,7 @@ struct TagEditor: View {
                     }
                 }
             }
-            .bookmarkioFont(.body)
+            .rows()
             .navigationTitle(posts.count == 1 ? "Tags" : "Tags for \(posts.count) Posts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

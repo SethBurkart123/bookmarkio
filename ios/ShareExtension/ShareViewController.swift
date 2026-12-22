@@ -8,7 +8,7 @@ final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         let model = ShareModel(context: extensionContext)
-        let host = UIHostingController(rootView: ShareView(model: model).tint(Color(red: 37 / 255, green: 99 / 255, blue: 235 / 255)))
+        let host = UIHostingController(rootView: ShareView(model: model).tint(Theme.brand))
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -144,10 +144,10 @@ struct ShareView: View {
                         if let link = model.link {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(model.title ?? link.host() ?? link.absoluteString)
-                                    .font(.custom("Inter-SemiBold", size: 17, relativeTo: .body))
+                                    .bookmarkioFont(.body, weight: .semibold)
                                     .lineLimit(3)
                                 Text(link.absoluteString)
-                                    .font(.custom("Inter-Regular", size: 13, relativeTo: .footnote))
+                                    .bookmarkioFont(.footnote)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
                                     .truncationMode(.middle)
@@ -157,8 +157,8 @@ struct ShareView: View {
                             ProgressView()
                         }
                     } footer: {
-                        if case let .failed(message) = model.state { Text(message).foregroundStyle(.red) }
-                        else if let session = model.session { Text("Saves to \(ServerAddress.display(session.server)) as \(session.email).") }
+                        if case let .failed(message) = model.state { Text(message).bookmarkioFont(.footnote).foregroundStyle(.red) }
+                        else if let session = model.session { Text("Saves to \(ServerAddress.display(session.server)) as \(session.email).").bookmarkioFont(.footnote) }
                     }
                     UploadSection(upload: model.upload)
                     Section("Tags") {
@@ -169,7 +169,7 @@ struct ShareView: View {
                     }
                 }
             }
-            .font(.custom("Inter-Regular", size: 17, relativeTo: .body))
+            .rows()
             .navigationTitle("Save to Bookmarkio")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

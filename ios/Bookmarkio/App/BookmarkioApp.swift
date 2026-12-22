@@ -72,6 +72,7 @@ struct RootView: View {
 struct MainTabs: View {
     @Environment(Account.self) private var account
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var tab: AppTab = .library(LibraryQuery())
     /// Which tabs the iPad's tab bar and sidebar show, as the reader arranged them.
     @AppStorage("tabs") private var customization = TabViewCustomization()
@@ -83,15 +84,18 @@ struct MainTabs: View {
     @State private var folderName = ""
 
     var body: some View {
+        let _ = textSize // the sidebar's icons are drawn at its size
         TabView(selection: Binding { current(after: account.tagChange) } set: { tab = $0 }) {
-            library("Library", Image(systemName: "books.vertical"), LibraryQuery())
+            library("Library", icon("books.vertical"), LibraryQuery())
             // The rest of the desktop's sidebar lives in the iPad's. A phone's tab bar ignores defaultVisibility, so it never gets them.
             if width == .regular {
-                library("Inbox", Image(systemName: "tray"), LibraryQuery(status: .inbox)).customizationID("inbox").defaultVisibility(.hidden, for: .tabBar)
-                library("Archive", Image(systemName: "archivebox"), LibraryQuery(status: .archive)).customizationID("archive").defaultVisibility(.hidden, for: .tabBar)
+                library("Inbox", icon("tray"), LibraryQuery(status: .inbox)).customizationID("inbox").defaultVisibility(.hidden, for: .tabBar)
+                library("Archive", icon("archivebox"), LibraryQuery(status: .archive)).customizationID("archive").defaultVisibility(.hidden, for: .tabBar)
             }
-            Tab("Pages", systemImage: "doc.text", value: AppTab.pages) {
+            Tab(value: AppTab.pages) {
                 ListDetail(opened: opened(.pages)) { PagesList(folder: nil) }
+            } label: {
+                Label { Text("Pages") } icon: { icon("doc.text") }
             }
             if width == .regular, let facets = account.facets {
                 TabSection("Tags") {
@@ -100,29 +104,35 @@ struct MainTabs: View {
                     }
                 }
                 .sectionActions {
-                    Button("Manage Tags", systemImage: "tag") {
+                    Button {
                         tab = .library(LibraryQuery())
                         open[tab] = Opened(selection: .tags)
+                    } label: {
+                        Label { Text("Edit Tags") } icon: { icon("tag") }
                     }
                 }
                 .customizationID("tags")
                 .defaultVisibility(.hidden, for: .tabBar)
                 TabSection("Platforms") {
                     ForEach(facets.plugins) { platform in
-                        library(platform.name, account.icons[platform.id].map { Image(uiImage: $0.inSymbolColumn) } ?? Image(systemName: platform.id == "web" ? "globe" : "square.grid.2x2"), LibraryQuery(plugin: platform.id))
+                        library(platform.name, account.icons[platform.id].map { Image(uiImage: $0.inSymbolColumn) } ?? icon(platform.id == "web" ? "globe" : "square.grid.2x2"), LibraryQuery(plugin: platform.id))
                         ForEach(platform.ownCollections, id: \.name) { collection in
-                            library(collection.name, Image(systemName: "list.bullet"), LibraryQuery(plugin: platform.id, collection: collection.name))
+                            library(collection.name, icon("list.bullet"), LibraryQuery(plugin: platform.id, collection: collection.name))
                         }
                     }
                 }
                 .customizationID("platforms")
                 .defaultVisibility(.hidden, for: .tabBar)
             }
-            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
+            Tab(value: AppTab.settings) {
                 SettingsView()
+            } label: {
+                Label { Text("Settings") } icon: { icon("gearshape") }
             }
             Tab(value: AppTab.search, role: .search) {
                 SearchView(opened: opened(.search))
+            } label: {
+                Label { Text("Search") } icon: { icon("magnifyingglass") }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -159,6 +169,12 @@ struct MainTabs: View {
         .onChange(of: Launch.shared.link, initial: true) { _, link in
             if let link { follow(link) }
         }
+    }
+
+    /// A symbol for the sidebar's icon column. A phone's tab bar takes the symbol itself, which it fills and sizes.
+    private func icon(_ name: String) -> Image {
+        guard width == .regular else { return Image(systemName: name) }
+        return Image(uiImage: UIImage(systemName: name)!.inSymbolColumn)
     }
 
     private func library(_ name: String, _ icon: Image, _ query: LibraryQuery) -> some TabContent<AppTab> {

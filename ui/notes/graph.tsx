@@ -180,13 +180,13 @@ function mount(canvas: HTMLCanvasElement) {
     ctx.textAlign = "center";
     ctx.lineWidth = 3;
     ctx.strokeStyle = color.bg;
-    const all = Math.min(1, Math.max(0, (view.k - (hovers ? 1.2 : 0.4)) / 0.6));
+    const all = Math.min(1, Math.max(0, hovers ? (view.k - 1.2) / 0.6 : (view.k - 0.2) / 0.2));
     for (const n of nodes) {
       const x = n.x * view.k + view.x, y = (n.y + n.r) * view.k + view.y + 14;
       const opacity = n.kind === "folder" ? 1 : all;
       ctx.globalAlpha = n === hover ? 1 : shown(n) ? opacity : opacity * 0.2;
       if (!ctx.globalAlpha || x < -100 || x > w + 100 || y < 0 || y > h + 20) continue;
-      const title = n.title.length > 40 ? `${n.title.slice(0, 39)}…` : n.title || "Untitled";
+      const title = n.title.length > 28 ? `${n.title.slice(0, 27)}…` : n.title || "Untitled";
       ctx.fillStyle = n === hover ? color.fg : color.muted;
       ctx.strokeText(title, x, y);
       ctx.fillText(title, x, y);
@@ -228,7 +228,8 @@ function mount(canvas: HTMLCanvasElement) {
     if (!nodes.length) return;
     const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y);
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    const k = Math.min(2, (canvas.clientWidth - 96) / (x1 - x0 || 1), (canvas.clientHeight - 96) / (y1 - y0 || 1));
+    // Room beside the outermost nodes for half their titles.
+    const k = Math.min(2, (canvas.clientWidth - 176) / (x1 - x0 || 1), (canvas.clientHeight - 96) / (y1 - y0 || 1));
     view = { k, x: canvas.clientWidth / 2 - ((x0 + x1) / 2) * k, y: canvas.clientHeight / 2 - ((y0 + y1) / 2) * k };
     wake();
   }

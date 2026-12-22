@@ -56,7 +56,7 @@ struct SearchView: View {
                 Section("Tags") {
                     ForEach(tags.prefix(12)) { tag in
                         NavigationLink(value: Route.library(LibraryQuery(tag: tag.name))) {
-                            LabeledContent { Text("\(tag.count)").monospacedDigit() } label: { Label { Text(tag.name) } icon: { tag.mark } }
+                            LabeledContent { Text("\(tag.count)").monospacedDigit() } label: { Label { Text(tag.name) } icon: { tag.mark }.labelStyle(RowLabelStyle()) }
                         }
                     }
                 }
@@ -66,13 +66,13 @@ struct SearchView: View {
                     ForEach(platforms) { p in
                         NavigationLink(value: Route.library(LibraryQuery(plugin: p.id))) {
                             LabeledContent { Text("\(p.count)").monospacedDigit() } label: {
-                                Label { Text(p.name) } icon: { PlatformBadge(plugin: p.id, name: p.name, size: 24) }
+                                Label { Text(p.name) } icon: { PlatformBadge(plugin: p.id, name: p.name, size: 24) }.labelStyle(RowLabelStyle())
                             }
                         }
                     }
                 }
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
     }
 }

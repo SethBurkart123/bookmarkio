@@ -267,7 +267,7 @@ final class Library {
         posts = all
         ready = true
         changed(gone)
-        Task.detached(priority: .utility) { Spotlight.index(Array(all.values)) }
+        Spotlight.index(Array(all.values))
     }
 
     /// Tells what shows the library, with the posts that changed or left for iOS's own search.

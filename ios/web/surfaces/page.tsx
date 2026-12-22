@@ -97,14 +97,14 @@ function FormatBar() {
       // Keeps the caret where it is: a tap that took focus would close the keyboard first.
       onPointerDown={(ev) => ev.preventDefault()}
       onClick={() => exposed.command?.(name)}
-      className="grid size-10 shrink-0 place-items-center rounded-lg text-foreground aria-pressed:bg-accent [&_svg]:size-5"
+      className="grid size-11 shrink-0 place-items-center rounded-lg text-foreground aria-pressed:bg-accent [&_svg]:size-5"
     >
       {icon}
     </button>
   );
   return (
-    <div className="ios-format-bar" role="toolbar" aria-label="Formatting">
-      <div className="flex items-center gap-0.5 overflow-x-auto px-2 py-1 [scrollbar-width:none]">
+    <div className="ios-format-bar flex items-center px-2" role="toolbar" aria-label="Formatting">
+      <div className="flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]">
         {button("slash", "Insert a block", <SlashIcon />)}
         {button("bold", "Bold", <BoldIcon />, e?.isActive("bold"))}
         {button("italic", "Italic", <ItalicIcon />, e?.isActive("italic"))}
@@ -113,9 +113,8 @@ function FormatBar() {
         {button("todo", "To-do list", <CheckSquareIcon />, e?.isActive("taskList"))}
         {button("quote", "Quote", <QuoteIcon />, e?.isActive("blockquote"))}
         {button("code", "Code", <CodeIcon />, e?.isActive("code"))}
-        <span className="ms-auto" />
-        {button("done", "Hide keyboard", <KeyboardIcon />)}
       </div>
+      {button("done", "Hide keyboard", <KeyboardIcon />)}
     </div>
   );
 }

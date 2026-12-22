@@ -16,12 +16,19 @@ struct PlatformsView: View {
                     LabeledContent {
                         Text("^[\(one.count ?? 0) post](inflect: true)")
                     } label: {
-                        Text(one.title(among: server.plugins))
-                        if let synced = one.lastSynced { Text("Synced \(synced, format: .relative(presentation: .named))") }
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(one.title(among: server.plugins))
+                                if let synced = one.lastSynced { Text("Synced \(synced, format: .relative(presentation: .named))").bookmarkioFont(.footnote).foregroundStyle(.secondary) }
+                            }
+                        } icon: {
+                            PlatformBadge(plugin: one.plugin, name: account.platformName(one.plugin), size: 22)
+                        }
+                        .labelStyle(RowLabelStyle())
                     }
                 }
             } footer: {
-                Text((server.accounts.isEmpty ? "No platforms are connected. " : "") + "Connect a platform and sync it in Bookmarkio on your computer.")
+                Text((server.accounts.isEmpty ? "No platforms are connected. " : "") + "Connect a platform and sync it in Bookmarkio on your computer.").bookmarkioFont(.footnote)
             }
         }
     }
@@ -56,7 +63,7 @@ struct StorageView: View {
             } header: {
                 Text("Media Downloads")
             } footer: {
-                Text(server.policy.enabled ? "Set in Bookmarkio on your computer." : "This server keeps what your devices upload and downloads nothing itself.")
+                Text(server.policy.enabled ? "Set in Bookmarkio on your computer." : "This server keeps what your devices upload and downloads nothing itself.").bookmarkioFont(.footnote)
             }
             DownloadsSection()
         }
@@ -109,7 +116,7 @@ struct SearchEnginesView: View {
             if let model = search.semantic.models.first(where: \.active) {
                 Section("Model") { Text(model.name) }
             }
-            Section {} footer: { Text("This server searches your library. Engines and models are chosen in Bookmarkio on your computer.") }
+            Section {} footer: { Text("This server searches your library. Engines and models are chosen in Bookmarkio on your computer.").bookmarkioFont(.footnote) }
         }
     }
 }
@@ -132,7 +139,7 @@ private struct ServerForm<Value, Content: View>: View {
                 if let failed { ContentUnavailableView("Couldn't Load", systemImage: "exclamationmark.triangle", description: Text(failed)) } else { ProgressView() }
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await reload() }

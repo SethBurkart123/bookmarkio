@@ -112,7 +112,7 @@ struct UploadSection: View {
             } header: {
                 Text("Files")
             } footer: {
-                if !upload.failures.isEmpty { Text(upload.failures.joined(separator: "\n")).foregroundStyle(.red) }
+                if !upload.failures.isEmpty { Text(upload.failures.joined(separator: "\n")).bookmarkioFont(.footnote).foregroundStyle(.red) }
             }
         }
     }

@@ -47,7 +47,7 @@ struct LibraryFilterMenu: View {
             }
             .pickerStyle(.palette) // side by side, so the menu fits a phone
             Divider()
-            Button("Manage Tags", systemImage: "tag.square") { openRoute(.tags) }
+            Button("Edit Tags", systemImage: "tag.square") { openRoute(.tags) }
             if query.isFiltered {
                 Button("Clear Filters", systemImage: "xmark.circle") { query = query.unfiltered }
             }

@@ -124,8 +124,11 @@ final class Account {
                 image = UIImage(data: data)
             }
             // One size for logos and favicons alike; a favicon keeps its colours rather than taking the sidebar's tint.
+            // Drawn finely enough to stay sharp at the largest text size.
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 8
             icons[plugin.id] = image.map { image in
-                UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { _ in image.draw(in: CGRect(x: 0, y: 0, width: 20, height: 20)) }
+                UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20), format: format).image { _ in image.draw(in: CGRect(x: 0, y: 0, width: 20, height: 20)) }
                     .withRenderingMode(image.renderingMode == .alwaysTemplate ? .alwaysTemplate : .alwaysOriginal)
             }
         }

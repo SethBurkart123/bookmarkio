@@ -5,6 +5,7 @@ struct AuthorPicker: View {
     @Binding var query: LibraryQuery
     @State private var text = ""
     @State private var creators: [Creator]?
+    @ScaledMetric private var faceSize = 32
     @Environment(Account.self) private var account
     @Environment(\.dismiss) private var dismiss
 
@@ -36,7 +37,7 @@ struct AuthorPicker: View {
                     if text.isEmpty { ContentUnavailableView("No Authors", systemImage: "person") } else { ContentUnavailableView.search(text: text) }
                 }
             }
-            .bookmarkioFont(.body)
+            .rows()
             .navigationTitle("Author")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Authors")
@@ -55,7 +56,7 @@ struct AuthorPicker: View {
                 PlatformBadge(plugin: creator.plugin, name: account.platformName(creator.plugin), size: 20)
             }
         }
-        .frame(width: 32, height: 32)
+        .frame(width: faceSize, height: faceSize)
         .clipShape(.circle)
         .accessibilityHidden(true)
     }

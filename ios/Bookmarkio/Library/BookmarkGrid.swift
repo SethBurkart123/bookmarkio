@@ -55,7 +55,7 @@ private struct BookmarkCard: View {
         VStack(alignment: .leading, spacing: 0) {
             if let reference = bookmark.thumbnailReference {
                 Color.clear.aspectRatio(4 / 3, contentMode: .fit)
-                    .overlay { RemoteImage(reference: reference) }
+                    .overlay { RemoteImage(reference: reference, hidesBars: bookmark.plugin == "youtube") }
                     .overlay { if bookmark.thumbnail?.type == "video" { Image(systemName: "play.fill").font(.title2).foregroundStyle(.white).shadow(radius: 3) } }
                     .clipped()
             }

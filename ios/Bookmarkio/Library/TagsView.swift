@@ -10,7 +10,7 @@ struct TagsView: View {
         let tags = account.facets?.tags ?? []
         List(tags) { tag in
             NavigationLink(value: Route.library(LibraryQuery(tag: tag.name))) {
-                LabeledContent { Text("\(tag.count)").monospacedDigit() } label: { Label { Text(tag.name) } icon: { tag.mark } }
+                LabeledContent { Text("\(tag.count)").monospacedDigit() } label: { Label { Text(tag.name) } icon: { tag.mark }.labelStyle(RowLabelStyle()) }
             }
             .swipeActions {
                 Button("Delete", systemImage: "trash") { deleting = tag }.tint(.red)
@@ -21,7 +21,7 @@ struct TagsView: View {
                 Button("Delete", systemImage: "trash", role: .destructive) { deleting = tag }
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .overlay { if tags.isEmpty { ContentUnavailableView("No Tags", systemImage: "tag", description: Text("Tag a post to see it here.")) } }
         .navigationTitle("Tags")
         .toolbar {
@@ -61,7 +61,7 @@ private struct TagForm: View {
                 Section {
                     TextField("Name", text: $draft.name).textInputAutocapitalization(.never)
                 } footer: {
-                    if taken { Text("A tag with that name already exists.").foregroundStyle(.red) }
+                    if taken { Text("A tag with that name already exists.").bookmarkioFont(.footnote).foregroundStyle(.red) }
                 }
                 Section("Colour") {
                     grid(Facets.Tag.colors.map(\.key), picked: draft.color) { draft.color = $0 } label: { color in
@@ -74,7 +74,7 @@ private struct TagForm: View {
                     }
                 }
             }
-            .bookmarkioFont(.body)
+            .rows()
             .navigationTitle("Edit Tag")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

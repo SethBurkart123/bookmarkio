@@ -23,7 +23,7 @@ struct PagePublish: View {
                 }
                 .disabled(!loaded || busy)
             } footer: {
-                Text(share == nil ? "Anyone with the link can read the page and the pages inside it. They can't edit it." : "Anyone with this link can read it. Turn it off to take it down.")
+                Text(share == nil ? "Anyone with the link can read the page and the pages inside it. They can't edit it." : "Anyone with this link can read it. Turn it off to take it down.").bookmarkioFont(.footnote)
             }
             if let share, let link {
                 Section("Link") {
@@ -38,12 +38,12 @@ struct PagePublish: View {
                         .onSubmit { update(share, ["slug": slug]) }
                     Toggle("Include notes on posts", isOn: Binding(get: { share.includeNotes }, set: { update(share, ["includeNotes": $0]) }))
                 } footer: {
-                    Text("A custom address is letters, numbers and hyphens, like my-reading-list.")
+                    Text("A custom address is letters, numbers and hyphens, like my-reading-list.").bookmarkioFont(.footnote)
                 }
                 .disabled(busy)
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .task { await load() }
     }
 

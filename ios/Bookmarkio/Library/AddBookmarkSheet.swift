@@ -42,7 +42,7 @@ struct AddBookmarkSheet: View {
                         Label("Photo Library", systemImage: "photo.on.rectangle")
                     }
                 } footer: {
-                    if let error { Text(error).foregroundStyle(.red) }
+                    if let error { Text(error).bookmarkioFont(.footnote).foregroundStyle(.red) }
                 }
                 Section("Tags") {
                     TextField("Comma separated", text: $tags)
@@ -52,7 +52,7 @@ struct AddBookmarkSheet: View {
                     TextField("Optional", text: $note, axis: .vertical).lineLimit(3...8)
                 }
             }
-            .bookmarkioFont(.body)
+            .rows()
             .navigationTitle("Add Bookmark")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

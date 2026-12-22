@@ -4,6 +4,8 @@ import UIKit
 /// An image from a post: a file saved on the server (fetched with this account's session), a link, or inline data.
 struct RemoteImage: View {
     let reference: String
+    /// YouTube's thumbnails are 4:3 with black bars above and below a 16:9 picture.
+    var hidesBars = false
     @Environment(Account.self) private var account
     @State private var image: UIImage?
 
@@ -13,7 +15,9 @@ struct RemoteImage: View {
         ZStack {
             Rectangle().fill(.quaternary)
             if let image {
-                Image(uiImage: image).resizable().scaledToFill().transition(.opacity)
+                Image(uiImage: image).resizable().scaledToFill()
+                    .scaleEffect(hidesBars && image.size.width < image.size.height * 1.4 ? 4 / 3 : 1)
+                    .transition(.opacity)
             }
         }
         .task(id: reference) {

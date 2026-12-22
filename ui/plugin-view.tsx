@@ -753,13 +753,16 @@ function MediaCell({ item }: { item: MediaItem }) {
       {item.badge && <span className="bmk-badge">{item.badge}</span>}
     </>
   );
-  const cls = cn("bmk-media-cell", item.paper && "bmk-paper", portrait, item.fit === "contain" && "bmk-contain");
+  const cls = cn("bmk-media-cell", item.paper && "bmk-paper", portrait, item.fit && `bmk-${item.fit}`);
+  // A cover fills the frame it names: YouTube's 4:3 thumbnail has black bars above and below its 16:9 picture.
+  const style = item.fit === "cover" && item.aspect ? { aspectRatio: item.aspect } : undefined;
   const href = safeHref(item.url);
 
   if (item.playAttachment !== undefined) {
     const playable = ctx.playable && index !== undefined;
     const attrs = {
       className: cls,
+      style,
       "data-play": playable ? String(index) : "",
       "data-managed": "", // media.tsx leaves this poster to React
       "aria-busy": dl?.busy || undefined,
@@ -795,12 +798,12 @@ function MediaCell({ item }: { item: MediaItem }) {
 
   const body =
     href && ctx.mode === "detail" ? (
-      <a className={cls} href={href}>
+      <a className={cls} style={style} href={href}>
         {img}
         {overlay}
       </a>
     ) : (
-      <div className={cls}>
+      <div className={cls} style={style}>
         {img}
         {overlay}
       </div>

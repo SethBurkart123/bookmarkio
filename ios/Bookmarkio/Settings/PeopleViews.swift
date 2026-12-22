@@ -13,7 +13,13 @@ extension Color {
 struct PersonAvatar: View {
     let name: String
     let color: String
-    var size: CGFloat = 32
+    @ScaledMetric private var size: CGFloat
+
+    init(name: String, color: String, size: CGFloat = 28) {
+        self.name = name
+        self.color = color
+        _size = ScaledMetric(wrappedValue: size)
+    }
 
     var body: some View {
         Circle()
@@ -25,6 +31,29 @@ struct PersonAvatar: View {
                     .foregroundStyle(.white)
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// A person in a list: their initial, their name over a line about them, and what they may do at the end.
+struct PersonRow<Trailing: View>: View {
+    let name: String
+    let color: String
+    let detail: String
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).bookmarkioFont(.body, weight: .medium)
+                    Text(detail).bookmarkioFont(.footnote).foregroundStyle(.secondary)
+                }
+            } icon: {
+                PersonAvatar(name: name, color: color)
+            }
+            Spacer(minLength: 0)
+            trailing.bookmarkioFont(.footnote).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -55,10 +84,10 @@ struct ProfileView: View {
             } header: {
                 Text("Name")
             } footer: {
-                Text("Shown beside your caret when you and others edit a page together.")
+                Text("Shown beside your caret when you and others edit a page together.").bookmarkioFont(.footnote)
             }
             Section("Colour") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 14) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 6) {
                     ForEach(personColors, id: \.self) { hex in
                         Button {
                             profile.color = hex
@@ -70,6 +99,7 @@ struct ProfileView: View {
                                 .overlay {
                                     if profile.color.lowercased() == hex { Image(systemName: "checkmark").font(.body.bold()).foregroundStyle(.white) }
                                 }
+                                .touchTarget()
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(UIColor(Color(hex: hex)).accessibilityName)
@@ -79,7 +109,7 @@ struct ProfileView: View {
                 .padding(.vertical, 6)
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .navigationTitle("Profile")
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear(perform: save)
@@ -105,14 +135,15 @@ struct DevicesView: View {
     var body: some View {
         List {
             ForEach(devices) { device in
-                HStack(spacing: 12) {
-                    Image(systemName: symbol(for: device.name)).frame(minWidth: 28).foregroundStyle(.tint)
+                Label {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(device.name).bookmarkioFont(.body, weight: .medium)
                         Text(device.current ? "This \(UIDevice.current.model)" : "Last seen \(Date(timeIntervalSince1970: device.lastSeen / 1000).formatted(.relative(presentation: .named)))")
                             .bookmarkioFont(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                } icon: {
+                    Image(systemName: symbol(for: device.name))
                 }
                 .swipeActions {
                     if !device.current {
@@ -121,6 +152,7 @@ struct DevicesView: View {
                 }
             }
         }
+        .rows()
         .navigationTitle("Devices")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -175,7 +207,7 @@ struct ServerAdminView: View {
                 } header: {
                     Text("Server")
                 } footer: {
-                    if settings.registrationLocked { Text("SYNC_REGISTRATION on the server sets who may join.") }
+                    if settings.registrationLocked { Text("SYNC_REGISTRATION on the server sets who may join.").bookmarkioFont(.footnote) }
                 }
             }
             Section {
@@ -190,18 +222,12 @@ struct ServerAdminView: View {
             } header: {
                 Text("Invites")
             } footer: {
-                Text("A code lets one person create an account here for a week.")
+                Text("A code lets one person create an account here for a week.").bookmarkioFont(.footnote)
             }
             Section("People") {
                 ForEach(people) { person in
-                    HStack(spacing: 12) {
-                        PersonAvatar(name: person.name, color: person.color, size: 30)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(person.name).bookmarkioFont(.body, weight: .medium)
-                            Text(person.email).bookmarkioFont(.footnote).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if person.role == "admin" { Text("Admin").bookmarkioFont(.footnote).foregroundStyle(.secondary) }
+                    PersonRow(name: person.name, color: person.color, detail: person.email) {
+                        if person.role == "admin" { Text("Admin") }
                     }
                     .contextMenu {
                         if person.id != me.id {
@@ -212,7 +238,7 @@ struct ServerAdminView: View {
                 }
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .navigationTitle("Server")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

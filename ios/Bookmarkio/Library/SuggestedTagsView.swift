@@ -8,24 +8,23 @@ struct SuggestedTagsView: View {
 
     var body: some View {
         List(suggestions ?? []) { suggestion in
-            HStack(spacing: 4) {
+            HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(suggestion.title).lineLimit(3)
                     TagChip(name: suggestion.tag).bookmarkioFont(.caption, weight: .medium)
                 }
                 .accessibilityElement(children: .combine)
                 Spacer()
-                Button("Skip", systemImage: "xmark.circle") { skip(suggestion) }.tint(.secondary)
-                Button("Accept", systemImage: "checkmark.circle.fill") { accept([suggestion]) }
+                Button { skip(suggestion) } label: { Label("Skip", systemImage: "xmark.circle").touchTarget() }.tint(.secondary)
+                Button { accept([suggestion]) } label: { Label("Accept", systemImage: "checkmark.circle.fill").touchTarget() }
             }
             .labelStyle(.iconOnly)
             .imageScale(.large)
             .buttonStyle(.borderless)
-            .frame(minHeight: 44)
             .swipeActions(edge: .leading) { Button("Accept", systemImage: "checkmark") { accept([suggestion]) }.tint(.green) }
             .swipeActions { Button("Skip", systemImage: "xmark") { skip(suggestion) }.tint(.gray) }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .overlay {
             if failed {
                 ContentUnavailableView {

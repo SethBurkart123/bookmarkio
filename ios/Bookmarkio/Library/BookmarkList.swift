@@ -69,6 +69,7 @@ struct BookmarkList<Header: View>: View {
                     ForEach(feed.items) { bookmark in
                         let moment = editMode.isEditing || query.text.isEmpty ? nil : bookmark.moments?.first
                         NavigationLink(value: Route.bookmark(bookmark.id)) { BookmarkRow(bookmark: bookmark) }
+                            .navigationLinkIndicatorVisibility(.hidden)
                             .listRowSeparator(moment == nil ? .automatic : .hidden, edges: .bottom)
                             .draggable(DraggedPost(id: bookmark.id, url: bookmark.url))
                             .swipeActions(edge: .leading, allowsFullSwipe: true) { ArchiveButton(posts: [bookmark]).tint(.indigo) }
@@ -92,6 +93,7 @@ struct BookmarkList<Header: View>: View {
                 }
             }
             .listStyle(.plain)
+            .rows()
         }
     }
 

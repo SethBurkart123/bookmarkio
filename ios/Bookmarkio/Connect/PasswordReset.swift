@@ -15,14 +15,14 @@ struct ForgotPasswordView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } footer: {
-                Text(sent ? "If that email has an account here, a reset link is on its way. It works for 30 minutes." : "We'll send a link to choose a new password.")
+                Text(sent ? "If that email has an account here, a reset link is on its way. It works for 30 minutes." : "We'll send a link to choose a new password.").bookmarkioFont(.footnote)
             }
             SubmitSection(title: "Send Reset Link", ready: email.contains("@")) {
                 try await BookmarkioClient.requestPasswordReset(server: server, email: email.trimmingCharacters(in: .whitespaces))
                 sent = true
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .navigationTitle("Forgot Password")
     }
 }
@@ -44,7 +44,7 @@ struct ResetPasswordView: View {
                 } header: {
                     Text(ServerAddress.display(server))
                 } footer: {
-                    Text("Every device signed in to this account is signed out.")
+                    Text("Every device signed in to this account is signed out.").bookmarkioFont(.footnote)
                 }
                 SubmitSection(title: "Change Password", ready: password.count >= 10) {
                     try await BookmarkioClient.resetPassword(server: server, token: token, newPassword: password)
@@ -52,7 +52,7 @@ struct ResetPasswordView: View {
                     model.alert = ("Password changed", "Sign in with your new password.")
                 }
             }
-            .bookmarkioFont(.body)
+            .rows()
             .navigationTitle("Reset Password")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

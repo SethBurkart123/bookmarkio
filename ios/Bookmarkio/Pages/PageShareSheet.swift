@@ -21,21 +21,21 @@ struct PageShareSheet: View {
                 case .publish: PagePublish(pageID: page.id, title: title)
                 }
             }
-            .safeAreaInset(edge: .top) {
-                if page.isOwn {
-                    Picker("Share", selection: $pane) {
-                        Text("Share").tag(Pane.share)
-                        Text("Publish").tag(Pane.publish)
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
-                    .padding(.bottom, 8)
-                    .background(.bar)
-                }
-            }
             .navigationTitle(title.isEmpty ? "Untitled" : title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) } }
+            .toolbar {
+                if page.isOwn {
+                    ToolbarItem(placement: .principal) {
+                        Picker("Share", selection: $pane) {
+                            Text("Share").tag(Pane.share)
+                            Text("Publish").tag(Pane.publish)
+                        }
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
+            }
         }
         .presentationDetents([.medium, .large])
     }
@@ -82,7 +82,7 @@ private struct PageAccess: View {
                 ProgressView()
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .task { await load() }
         .confirmationDialog("Leave this page?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Leave", role: .destructive, action: leave)
@@ -120,7 +120,7 @@ private struct PageAccess: View {
                 }
                 .disabled(!email.contains("@") || busy)
             } footer: {
-                Text("They see it under Shared with You and edit it with you live, each with their own caret.")
+                Text("They see it under Shared with You and edit it with you live, each with their own caret.").bookmarkioFont(.footnote)
             }
         } else {
             Section {
@@ -132,15 +132,7 @@ private struct PageAccess: View {
 
     private func people(_ panel: PageAccessPanel) -> some View {
         Section("People with access") {
-            HStack(spacing: 12) {
-                PersonAvatar(name: panel.owner.name ?? panel.owner.email, color: panel.owner.color ?? "", size: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(panel.owner.name ?? panel.owner.email).bookmarkioFont(.body, weight: .medium)
-                    Text(panel.owner.email).bookmarkioFont(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text("Owner").bookmarkioFont(.footnote).foregroundStyle(.secondary)
-            }
+            PersonRow(name: panel.owner.name ?? panel.owner.email, color: panel.owner.color ?? "", detail: panel.owner.email) { Text("Owner") }
             ForEach(panel.people) { person in
                 PersonAccessRow(person: person, roles: panel.grantable, editable: panel.canManage && !person.you && !busy) { change(person, to: $0) }
             }
@@ -197,9 +189,9 @@ private struct PageAccess: View {
             Text("General access")
         } footer: {
             if let from = general.inheritedFrom {
-                Text("Set on \(from.displayTitle). Changing it here overrides that for this page.")
+                Text("Set on \(from.displayTitle). Changing it here overrides that for this page.").bookmarkioFont(.footnote)
             } else if open {
-                Text(panel.canManage ? "Anyone who has the address can open it. Reset the link to cut off the old address." : "Anyone who has the address can open it.")
+                Text(panel.canManage ? "Anyone who has the address can open it. Reset the link to cut off the old address." : "Anyone who has the address can open it.").bookmarkioFont(.footnote)
             }
         }
     }
@@ -209,7 +201,7 @@ private struct PageAccess: View {
             Toggle("Editors can share", isOn: Binding(get: { panel.editorsCanShare.value }, set: { setEditorsCanShare($0) }))
                 .disabled(busy)
         } footer: {
-            Text("People who can edit can invite others to view or edit." + (panel.editorsCanShare.inheritedFrom.map { " Set on \($0.displayTitle)." } ?? ""))
+            Text("People who can edit can invite others to view or edit." + (panel.editorsCanShare.inheritedFrom.map { " Set on \($0.displayTitle)." } ?? "")).bookmarkioFont(.footnote)
         }
     }
 
@@ -232,7 +224,7 @@ private struct PageAccess: View {
             } header: {
                 Text("Pages inside with their own access")
             } footer: {
-                Text("Swipe one to have it follow this page again.")
+                Text("Swipe one to have it follow this page again.").bookmarkioFont(.footnote)
             }
         }
     }
@@ -323,13 +315,7 @@ private struct PersonAccessRow: View {
     private var roleLabel: String { person.shareRole?.label ?? "No access" }
 
     var body: some View {
-        HStack(spacing: 12) {
-            PersonAvatar(name: person.name ?? person.email, color: person.color ?? "", size: 30)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(person.name ?? person.email).bookmarkioFont(.body, weight: .medium)
-                Text(detail).bookmarkioFont(.footnote).foregroundStyle(.secondary)
-            }
-            Spacer()
+        PersonRow(name: person.name ?? person.email, color: person.color ?? "", detail: detail) {
             if editable {
                 Menu {
                     ForEach(roles) { role in
@@ -347,10 +333,10 @@ private struct PersonAccessRow: View {
                         Button("Remove", role: .destructive) { onChange("remove") }
                     }
                 } label: {
-                    Text(roleLabel).bookmarkioFont(.footnote)
+                    Text(roleLabel).touchTarget()
                 }
             } else {
-                Text(roleLabel).bookmarkioFont(.footnote).foregroundStyle(.secondary)
+                Text(roleLabel)
             }
         }
     }

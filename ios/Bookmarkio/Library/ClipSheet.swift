@@ -51,7 +51,7 @@ struct ClipSheet: View {
                     }
                 }
             }
-            .bookmarkioFont(.body)
+            .rows()
             .searchable(text: $search, prompt: "Find a page")
             .disabled(sending)
             .navigationTitle("Clip to Page")

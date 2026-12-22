@@ -29,10 +29,10 @@ struct DatabaseRowSheet: View {
                         ProgressView().frame(maxWidth: .infinity)
                     }
                 } footer: {
-                    if let error { Text(error).foregroundStyle(.red) }
+                    if let error { Text(error).bookmarkioFont(.footnote).foregroundStyle(.red) }
                 }
             }
-            .bookmarkioFont(.body)
+            .rows()
             .navigationTitle(page?.title ?? "")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -119,7 +119,7 @@ private struct PropertyField: View {
                 if let day = value.day {
                     HStack {
                         DatePicker(property.name, selection: Binding { day } set: { value.day = $0 }, displayedComponents: .date).labelsHidden()
-                        Button("Clear \(property.name)", systemImage: "xmark.circle.fill") { value = .empty }
+                        Button { value = .empty } label: { Label("Clear \(property.name)", systemImage: "xmark.circle.fill").touchTarget() }
                             .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.tertiary)
                     }
                 } else {
@@ -133,7 +133,7 @@ private struct PropertyField: View {
                 HStack {
                     field.keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     if let url = URL(string: value.text), ["http", "https"].contains(url.scheme?.lowercased()) {
-                        Link(destination: url) { Image(systemName: "safari") }.accessibilityLabel("Open \(property.name)")
+                        Link(destination: url) { Image(systemName: "safari").touchTarget() }.accessibilityLabel("Open \(property.name)")
                     }
                 }
             }
@@ -192,7 +192,7 @@ private struct OptionList: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .bookmarkioFont(.body)
+        .rows()
         .navigationTitle(property.name)
         .onDisappear(perform: add)
     }
