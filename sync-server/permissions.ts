@@ -274,15 +274,15 @@ export function permissions(db: Database) {
   }
 
   /**
-   * Whether a page is part of a publication of `top`: the published page itself (a database with its page rows), and with
-   * subpages on, any page under it.
+   * Whether a page is part of a publication of `top`: the published page itself (a database with its page rows, a folder
+   * with the pages in it), and with subpages on, any page under it.
    * Readers see it as anyone would, through no one's grant, so nothing private is ever published.
    */
   function published(owner: number, top: string, subpages: boolean, id: string): Role | null {
     const pages = chain(owner, id);
     if (!pages || secret(pages)) return null;
-    // A published database's page rows are part of it, as its bookmark rows are, with or without subpages.
-    const row = pages[1]?.id === top && pages[1].kind === "database";
+    // A published database's page rows are part of it, as its bookmark rows are, and a folder is its pages: with or without subpages.
+    const row = pages[1]?.id === top && (pages[1].kind === "database" || pages[1].kind === "folder");
     if (id !== top && !row && !(subpages && pages.some((p) => p.id === top))) return null;
     return "view";
   }
