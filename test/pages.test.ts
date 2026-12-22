@@ -147,6 +147,7 @@ test("excerpt is the plain text as the editor shows it: inline references by nam
     "Cancellation gets its own page: Plans. See Saved post, first words of a long post text here and Ada L. Gone: and. Blank: Untitled",
   );
   expect(await excerpt("```ts\nconst a = 1;\n```\n- [ ] todo")).toBe("const a = 1; todo");
+  expect(await excerpt("| Day | Plan |\n| --- | :-- |\n| 1 | a \\| b |")).toBe("Day Plan 1 a \\| b");
   expect(await excerpt("word ".repeat(60))).toBe("word ".repeat(40).trim());
   clear();
 });

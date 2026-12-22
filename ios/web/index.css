@@ -10,6 +10,13 @@
   -webkit-text-size-adjust: calc(100% * var(--ios-text-scale, 1));
 }
 
+/* The navigation bar's black, so no seam shows under it. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: -apple-system-background;
+  }
+}
+
 html,
 body {
   background: var(--background);
