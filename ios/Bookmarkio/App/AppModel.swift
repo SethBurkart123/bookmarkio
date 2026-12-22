@@ -59,11 +59,11 @@ final class AppModel {
     }
 
     /// Signing out takes the account's library off this device before anyone can sign in again. When the server ended the
-    /// session instead, writing it never got stays in the web views' own storage for the next sign-in.
+    /// session instead, what it never got stays for the next sign-in: writing in the web views' own storage, and the library's edits.
     func signOut(ended: Bool = false) {
         guard let old = account else { return }
         old.stopSync()
-        old.store.forget()
+        old.store.forget(except: ended ? "edits" : nil)
         Spotlight.clear()
         SessionStore.clear()
         WebPage.discardSpare()

@@ -76,7 +76,7 @@ function openLive(page: string, person: Person): Open {
   let timer: ReturnType<typeof setTimeout>;
   const keep = () => {
     clearTimeout(timer);
-    return keepDocument(page, doc, edits > confirmed).catch(() => {}); // a full disk: the page still works while it's open
+    return keepDocument(page, doc, () => edits > confirmed).catch(() => {}); // a full disk: the page still works while it's open
   };
   doc.on("update", (_: Uint8Array, origin: unknown) => {
     if (origin !== provider && origin !== readKept) {

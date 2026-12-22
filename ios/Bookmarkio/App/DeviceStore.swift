@@ -29,13 +29,16 @@ final class DeviceStore: @unchecked Sendable {
         try save(file)
     }
 
-    /// Takes everything off this device. Moved aside first, so signing in again can start keeping things at once.
-    func forget() {
+    /// Takes everything off this device, but for one value. Moved aside first, so signing in again can start keeping things at once.
+    func forget(except value: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
         forgotten = true
         let going = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        try? FileManager.default.moveItem(at: folder, to: going)
+        try? FileManager.default.createDirectory(at: going, withIntermediateDirectories: true)
+        for item in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where item.lastPathComponent != value.map({ $0 + ".json" }) {
+            try? FileManager.default.moveItem(at: item, to: going.appending(path: item.lastPathComponent))
+        }
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: going) }
     }
 

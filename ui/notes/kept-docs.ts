@@ -30,13 +30,13 @@ export async function readKept(page: string): Promise<Kept | undefined> {
   return done<Kept | undefined>((await documents("readonly")).get(page)).catch(() => undefined);
 }
 
-/** Lays doc over what is kept: another view of the same page may have written since. */
-export async function keepDocument(page: string, doc: Y.Doc, unsent: boolean) {
+/** What another view of the same page kept since joins doc first, as an edit of its own, so it still waits for the server. */
+export async function keepDocument(page: string, doc: Y.Doc, unsent: () => boolean) {
   if (!database) return;
-  const state = Y.encodeStateAsUpdate(doc);
   const store = await documents("readwrite");
   const kept = await done<Kept | undefined>(store.get(page));
-  await done(store.put({ state: kept ? Y.mergeUpdates([kept.state, state]) : state, unsent }, page));
+  if (kept) Y.applyUpdate(doc, kept.state, keepDocument);
+  await done(store.put({ state: Y.encodeStateAsUpdate(doc), unsent: unsent() }, page));
 }
 
 export async function dropKept(page: string) {
