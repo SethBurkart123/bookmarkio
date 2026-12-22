@@ -7,6 +7,7 @@ import { ago, api } from "./api.ts";
 import { Confirm, Section, SettingRow } from "./controls.tsx";
 import { CopyButton } from "./integrations.tsx";
 import { initials, refreshMe } from "./notes/live.ts";
+import { qr } from "./qr.ts";
 import { Button } from "@/components/fluid/button";
 import { Input } from "@/components/fluid/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/fluid/select";
@@ -281,8 +282,40 @@ export function Profile({ user, onChange }: { user: SyncPerson; onChange(): void
   );
 }
 
+export const isLoopback = (url: string) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(url);
+
+/** A QR code the iPhone camera or app scans for a server's address, and an invite while there is a fresh one. */
+export function ConnectQr({ addresses, invite }: { addresses: { url: string; kind?: string }[]; invite?: string }) {
+  const [picked, setPicked] = useState<string>();
+  // A phone beside this computer is most likely on its Wi-Fi; 169.254 is an interface that got no address.
+  const url = (addresses.find((a) => a.url === picked) ?? addresses.find((a) => a.kind === "lan" && !a.url.includes("//169.254.")) ?? addresses[0])?.url;
+  if (!url || url.length > 150) return null; // shortcut: a longer address outgrows the encoder's ten versions; add more if one ever does
+  const modules = qr(`bookmarkio://connect?server=${encodeURIComponent(url)}${invite ? `&invite=${encodeURIComponent(invite)}` : ""}`);
+  const size = modules.length + 8; // four light modules all round, which scanners need
+  return (
+    <div className="flex flex-wrap items-center gap-4 px-4 py-3">
+      {/* Black on white in both themes: not every scanner reads an inverted code. */}
+      <svg role="img" aria-label={`QR code to connect to ${url}`} viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className="size-40 shrink-0 rounded-lg border">
+        <rect width={size} height={size} fill="#fff" />
+        <path fill="#000" d={modules.map((row, y) => row.map((dark, x) => (dark ? `M${x + 4} ${y + 4}h1v1h-1z` : "")).join("")).join("")} />
+      </svg>
+      <div className="grid min-w-52 flex-1 gap-2">
+        <p className="text-muted-foreground text-sm">Scan with your iPhone's camera or the Bookmarkio app.{invite && ` Includes invite code ${invite}.`}</p>
+        {addresses.length > 1 && (
+          <Select size="compact" value={url} onValueChange={(next) => next && setPicked(next)}>
+            <SelectTrigger aria-label="Address in the QR code" className="w-full" />
+            <SelectContent>
+              {addresses.map((a, i) => <SelectItem key={a.url} value={a.url} index={i}>{a.url}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** This computer's own server: where other devices reach it, and turning it off. */
-export function HostedHere({ onStopped }: { onStopped(): void }) {
+export function HostedHere({ invite, onStopped }: { invite?: string; onStopped(): void }) {
   const [hosting, setHosting] = useState<Hosting>();
   useEffect(() => {
     const load = () => api("GET /api/hosting").then(setHosting, () => {});
@@ -301,6 +334,7 @@ export function HostedHere({ onStopped }: { onStopped(): void }) {
         </SettingRow>
       ))}
       {!reach.length && <SettingRow icon={<WifiIcon />} label={<span className="text-muted-foreground">Connect to Wi-Fi or Tailscale to reach this server from other devices.</span>} />}
+      <ConnectQr addresses={reach} invite={invite} />
       <p className="px-4 py-3 text-muted-foreground text-xs leading-5">Sign in at one of these addresses on your phone or another computer. Keep Bookmarkio open here while they sync.</p>
       <SettingRow icon={<RouterIcon />} label={<>Hosting <span className="text-muted-foreground">on port {hosting.port}</span></>}>
         <Confirm text="Stop hosting" label="Stop hosting" question="Stop hosting sync on this computer?" description="Other devices stop syncing with it. Their libraries, and this one, stay as they are." onConfirm={() => api("PUT /api/hosting", { body: { enabled: false } }).then(onStopped, fail)} />
@@ -331,7 +365,7 @@ export function SignedInDevices() {
 type Person = SyncPerson & { createdAt: number | null; lastSeen: number | null };
 
 /** For an admin: who is on the server, inviting more, and who may join. */
-export function People({ sync, me }: { sync: DeviceSyncState; me: SyncPerson }) {
+export function People({ sync, me, onCode }: { sync: DeviceSyncState; me: SyncPerson; onCode(code?: string): void }) {
   const [people, setPeople] = useState<Person[]>([]);
   const [invites, setInvites] = useState<SyncInvite[]>([]);
   const [fresh, setFresh] = useState<SyncInvite>();
@@ -350,10 +384,13 @@ export function People({ sync, me }: { sync: DeviceSyncState; me: SyncPerson }) 
       .then((i) => (setFresh(i), load()), fail)
       .finally(() => setInviting(false));
   };
+  // The QR code above carries the new code while it is shown here, if joining needs one.
+  const code = settings?.registration === "invite" ? fresh?.code : undefined;
+  useEffect(() => (onCode(code), () => onCode(undefined)), [code]);
   const server = sync.server?.name ?? "this server";
   // Hosted on this computer, the app reaches its server on loopback: an invite gives the address others can reach.
   const [reachable, setReachable] = useState<string>();
-  const loopback = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/.test(sync.remote ?? "");
+  const loopback = isLoopback(sync.remote ?? "");
   useEffect(() => {
     if (loopback) void api("GET /api/hosting").then((h) => setReachable(h.addresses.find((a) => a.kind !== "local")?.url), () => {});
   }, [loopback]);
