@@ -18,10 +18,10 @@ struct SearchView: View {
                 if searched.isEmpty { suggestions } else { BookmarkList(query: LibraryQuery(text: searched), header: pages.isEmpty ? nil : foundPages) }
             }
             .navigationTitle("Search")
+            .navigationBarTitleDisplayMode(.inline)
             // In the bar and always shown: left to itself, iOS 27 shows no field on this tab.
             .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Posts, pages, transcripts")
         }
-        .searchPresentationToolbarBehavior(.avoidHidingContent) // the results' Select button stays
         .task(id: text) {
             let next = text.trimmingCharacters(in: .whitespaces)
             if !next.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }

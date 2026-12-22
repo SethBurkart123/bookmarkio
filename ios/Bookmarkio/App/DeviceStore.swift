@@ -60,8 +60,9 @@ final class DeviceStore: @unchecked Sendable {
         try? Data(contentsOf: folder.appending(path: Self.answerPath(address)))
     }
 
+    /// A file goes with the other files, where `keptMedia` finds it.
     func keep(answer data: Data, for address: String) throws {
-        try write(Self.answerPath(address)) { try data.write(to: $0, options: .atomic) }
+        try write(Self.isMedia(address) ? String(address.dropFirst()) : Self.answerPath(address)) { try data.write(to: $0, options: .atomic) }
     }
 
     private static func answerPath(_ address: String) -> String {

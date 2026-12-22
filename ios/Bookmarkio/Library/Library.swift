@@ -61,7 +61,8 @@ final class Library {
         unsent = store.value("edits") ?? []
         // shortcut: the whole library is one JSON file read at launch; move to SQLite once libraries reach tens of thousands.
         if let saved: Saved = store.value("library") {
-            posts = Dictionary(saved.posts.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+            // A change waiting to be sent may be newer than this copy, which is written after it.
+            posts = Dictionary(saved.posts.compactMap(pending).map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             lastEvent = saved.lastEvent
             downloaded = saved.downloaded
             ready = true

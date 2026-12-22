@@ -107,7 +107,8 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
                 // was opened once opens offline, and the library downloads every post ahead (Library.prefetch).
                 // Some only the server can answer: its event stream, and a draft checking what the server has (ui/notes/save.ts).
                 let fresh = incoming.value(forHTTPHeaderField: "Cache-Control") == "no-cache"
-                let keeps = !fresh && (path.hasPrefix("/api/") || path == "/plugins.css")
+                // shortcut: a video plays in parts, which aren't kept; download it whole beside if people miss it offline after Remove Downloads.
+                let keeps = !fresh && (path.hasPrefix("/api/") || path.hasPrefix("/media/") || path == "/plugins.css")
                 let address = (path.removingPercentEncoding ?? path) + (query.map { "?" + $0 } ?? "")
                 var answer = Data(), status = 0
                 let download = session.dataTask(with: request)

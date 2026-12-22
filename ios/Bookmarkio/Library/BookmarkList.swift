@@ -31,20 +31,13 @@ struct BookmarkList<Header: View>: View {
         content
             .refreshable { await account.refresh() }
             .overlay { if feed.items.isEmpty, header == nil { empty } }
-            .navigationTitle(editMode.isEditing ? picked.isEmpty ? "Select Posts" : "\(picked.count) Selected" : query.title(platformName: account.platformName))
+            .navigationTitle(editMode.isEditing && query.text.isEmpty ? pickedCount : query.title(platformName: account.platformName))
             .toolbar {
-                if editMode.isEditing {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(allPicked ? "Deselect All" : "Select All") { allPicked ? picked = [] : pickAll() }
-                    }
-                    ToolbarItemGroup(placement: .bottomBar) { bulkActions }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    if editMode.isEditing {
-                        Button("Done") { stopPicking() }.keyboardShortcut(.cancelAction)
-                    } else if !feed.items.isEmpty {
-                        Button("Select", systemImage: "checkmark.circle") { withAnimation { editMode = .active } }
-                    }
+                if editMode.isEditing { ToolbarItemGroup(placement: .bottomBar) { bulkActions } }
+                // The field takes the bar's place while searching, so the results' heading has these there.
+                if query.text.isEmpty {
+                    if editMode.isEditing { ToolbarItem(placement: .topBarLeading) { pickAllButton } }
+                    ToolbarItem(placement: .primaryAction) { pickButton }
                 }
             }
             .toolbar(editMode.isEditing ? .hidden : .automatic, for: .tabBar) // its place goes to the actions
@@ -64,10 +57,10 @@ struct BookmarkList<Header: View>: View {
             BookmarkGrid(feed: feed, picked: $picked, menu: menu, more: more)
         } else {
             RouteList(picked: $picked) {
-                header
+                header.selectionDisabled(editMode.isEditing) // only posts are picked
                 Section {
                     ForEach(feed.items) { bookmark in
-                        let moment = editMode.isEditing || query.text.isEmpty ? nil : bookmark.moments?.first
+                        let moment = query.text.isEmpty ? nil : bookmark.moments?.first
                         NavigationLink(value: Route.bookmark(bookmark.id)) { BookmarkRow(bookmark: bookmark) }
                             .navigationLinkIndicatorVisibility(.hidden)
                             .listRowSeparator(moment == nil ? .automatic : .hidden, edges: .bottom)
@@ -84,17 +77,45 @@ struct BookmarkList<Header: View>: View {
                             MomentButton(moment: moment, words: query.text) { openRoute(.bookmark(bookmark.id, seconds: Int(moment.start))) }
                                 .padding(.top, -16) // up through the row's own margin, close to its post
                                 .listRowSeparator(.hidden, edges: .top)
+                                .disabled(editMode.isEditing)
                         }
                     }
                     if feed.loading, !feed.items.isEmpty, !feed.finished {
                         ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden)
                     }
                 } header: {
-                    if header != nil, !feed.items.isEmpty { Text("Posts") }
+                    if !query.text.isEmpty, !feed.items.isEmpty {
+                        HStack(spacing: 20) {
+                            Text(editMode.isEditing ? pickedCount : "Posts")
+                            Spacer()
+                            if editMode.isEditing { pickAllButton }
+                            pickButton.labelStyle(.titleOnly)
+                        }
+                        .frame(minHeight: 44)
+                        .padding(.top, -20)
+                        .padding(.bottom, -10)
+                    }
                 }
             }
             .listStyle(.plain)
             .rows()
+        }
+    }
+
+    private var pickedCount: String { picked.isEmpty ? "Select Posts" : "\(picked.count) Selected" }
+
+    private var pickAllButton: some View {
+        Button(allPicked ? "Deselect All" : "Select All") { allPicked ? picked = [] : pickAll() }
+    }
+
+    @ViewBuilder private var pickButton: some View {
+        if editMode.isEditing {
+            Button("Done", action: stopPicking).keyboardShortcut(.cancelAction)
+        } else if !feed.items.isEmpty {
+            Button("Select", systemImage: "checkmark.circle") {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) // the keyboard would cover the actions
+                withAnimation { editMode = .active }
+            }
         }
     }
 
