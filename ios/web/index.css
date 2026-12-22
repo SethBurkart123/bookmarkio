@@ -34,6 +34,14 @@ body {
   }
 }
 
+/* At a large text size the date moves under the name instead of squeezing it. */
+.plugin-body .bmk-header {
+  flex-wrap: wrap;
+}
+.plugin-body .bmk-who {
+  flex-basis: 8em;
+}
+
 /* The app's server saves no video itself, so there is never a height to choose before saving one. */
 .plugin-body .bmk-quality {
   display: none;

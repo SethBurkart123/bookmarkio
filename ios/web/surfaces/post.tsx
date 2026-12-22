@@ -30,10 +30,6 @@ export function PostSurface({ id }: { id: string }) {
   useEffect(() => {
     exposed.flush = () => flush(`note:${id}`);
     void load();
-    // The app asks again after its own edits (tags, archive) so both sides show the same post.
-    const again = () => void load();
-    addEventListener("bookmarkio:reload", again);
-    return () => removeEventListener("bookmarkio:reload", again);
   }, [id]);
 
   // Transcript text that is selected gets "Clip to Page" in the app's edit menu, with the time its first line is said.
