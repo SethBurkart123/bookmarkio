@@ -1,0 +1,58 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createSyncServer, type SyncServer } from "../sync-server/server";
+
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+javsAAAAASUVORK5CYII=", "base64");
+let dir: string, sync: SyncServer, token: string;
+const request = (path: string, init: RequestInit = {}, headers: Record<string, string> = { authorization: "Bearer " + token }) =>
+  fetch(sync.url + path, { ...init, headers });
+const get = async (path: string) => (await request(path)).json();
+const send = async (path: string, method: string, data?: unknown) =>
+  (await request(path, { method, body: data === undefined ? undefined : JSON.stringify(data) },
+    { authorization: "Bearer " + token, "content-type": "application/json" })).json();
+function upload(files: [string, BlobPart, string][], fields: Record<string, string> = {}, headers?: Record<string, string>) {
+  const form = new FormData();
+  for (const [name, data, type] of files) form.append("file", new File([data], name, { type }));
+  for (const [key, value] of Object.entries(fields)) form.append(key, value);
+  return request("/api/files", { method: "POST", body: form }, headers);
+}
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "bookmarkio-files-"));
+  sync = await createSyncServer({ database: join(dir, "db"), port: 0, embedded: true });
+  const account = { email: "files@example.test", password: "a long enough password" };
+  token = (await (await fetch(sync.url + "/v1/register", { method: "POST", body: JSON.stringify(account) })).json()).token;
+});
+afterAll(async () => {
+  await sync?.stop();
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("an upload is one post however often it is sent, and comes back once deleted", async () => {
+  const [post] = await (await upload([["shot.png", png, "image/png"]], { tags: "Travel, maps", note: "first" })).json();
+  expect(post).toMatchObject({ plugin: "files", title: "shot.png", note: "first", tags: ["Travel", "maps"], collections: ["Added"] });
+  expect(post.view.blocks[0]).toMatchObject({ kind: "file", name: "shot.png" });
+  expect((await request(post.url)).headers.get("content-type")).toBe("image/png");
+
+  const [again] = await (await upload([["copy.png", png, "image/png"]], { note: "second" })).json();
+  expect(again).toMatchObject({ id: post.id, note: "first" });
+  expect(await get("/api/bookmarks")).toHaveLength(1);
+
+  await send("/api/bookmarks/" + encodeURIComponent(post.id), "DELETE");
+  expect(await get("/api/bookmarks")).toHaveLength(0);
+  await upload([["shot.png", png, "image/png"]]);
+  expect(await get("/api/bookmarks")).toHaveLength(1);
+});
+
+test("uploads are limited and refuse cross-site cookie posts", async () => {
+  const many = Array.from({ length: 21 }, (_, i): [string, string, string] => [i + ".txt", String(i), "text/plain"]);
+  expect((await upload(many)).status).toBe(400);
+  expect((await upload([])).status).toBe(400);
+  const cookie = "bookmarkio_session=" + token;
+  const note: [string, string, string][] = [["a.txt", "a", "text/plain"]];
+  expect((await upload(note, {}, { cookie, origin: "https://other.example" })).status).toBe(403);
+  expect((await upload(note, {}, { cookie, origin: sync.url })).status).toBe(200);
+  expect((await request("/api/bookmarks", { method: "POST", body: new FormData() }, { cookie, origin: sync.url })).status).toBe(415);
+});

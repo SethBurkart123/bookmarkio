@@ -40,6 +40,16 @@ export async function serveBlob(req: Request, userBlobDirectory: string, digest:
   }
 }
 
+/** Stores bytes already in hand under their digest; publish charges them to the account, as a PUT does. */
+export async function saveBlob(userBlobDirectory: string, digest: string, data: Blob, publish: (part:string,path:string,bytes:number) => void) {
+  await mkdir(userBlobDirectory, { recursive: true });
+  const part = join(userBlobDirectory, crypto.randomUUID() + ".part");
+  try {
+    await Bun.write(part, data);
+    publish(part, join(userBlobDirectory, digest), data.size);
+  } finally { await rm(part, { force: true }); }
+}
+
 function mediaType(head: Buffer) {
   const ascii = head.toString("latin1");
   if (head.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";

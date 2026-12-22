@@ -6,6 +6,7 @@ import { fetchPublic } from "../outbound";
 import { paths } from "../paths";
 import { store } from "../store";
 import { resolveYtdlp, YTDLP_SAFE_FLAGS } from "../updates/ytdlp";
+import { FILES, uploadPath } from "./upload";
 
 const SWITCH = { image: "images", video: "videos", audio: "other", other: "other" } as const;
 
@@ -165,15 +166,13 @@ async function keep(id: string, saved: Map<string, Attachment>) {
   store.saveBookmark(current);
 }
 
-/** The files plugin's account id and media folder. Its files are the bookmarks themselves, so deleting saved media leaves them. */
-export const FILES = "files";
+export { FILES };
 
-/** Stores an upload under its SHA-256, so the same bytes land once and the client's name never reaches the path; the name gives only the extension. */
+/** Stores an upload under its SHA-256, so the same bytes land once. */
 export async function keepUpload(file: Blob, name: string): Promise<{ sha: string; path: string }> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const sha = createHash("sha256").update(bytes).digest("hex");
-  const ext = file.type === "application/pdf" ? "pdf" : name.match(/\.([a-z0-9]{1,5})$/i)?.[1]?.toLowerCase() ?? "bin";
-  const path = `${FILES}/${sha}.${ext}`;
+  const path = uploadPath(file, name, sha);
   if (!(await Bun.file(join(paths.media, path)).exists())) await Bun.write(join(paths.media, path), bytes); // creates the folder
   return { sha, path };
 }

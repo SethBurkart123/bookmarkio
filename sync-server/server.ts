@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { existsSync, renameSync } from "node:fs";
-import { browserBlob, serveBlob } from "./blobs";
+import { browserBlob, saveBlob, serveBlob } from "./blobs";
 import { accountStore, digest, secret } from "./accounts";
 import { createBilling } from "./billing";
 import { publicationStore } from "./publications";
@@ -334,7 +334,10 @@ export async function createSyncServer(options: SyncServerOptions) {
   const hosted = hostedLibrary(db, library, mutate, (owner, change) => {
     validate(change);
     writeChange(owner,change);
-  }, body);
+  }, body, {
+    directory: blobDirectory,
+    save: (owner, sha, data) => saveBlob(blobDirectory(owner), sha, data, (part,path,bytes) => publishBlob(owner,part,path,bytes)),
+  });
   const pages = hostedPages(db, library, mutate, (owner, id) => {
     const { stamp } = db.query<{ stamp: string }, [number, string]>(
       "SELECT max(stamp) AS stamp FROM changes WHERE owner=? AND entity='page' AND id=?"
@@ -425,8 +428,9 @@ export async function createSyncServer(options: SyncServerOptions) {
           const nativeReset = resetRoute && !["origin","cookie","sec-fetch-site"].some(name => req.headers.has(name));
           if (!nativeReset && (req.headers.get("origin") !== browserOrigin(req) || req.headers.get("sec-fetch-site") === "cross-site"))
             throw new Failure(403, "Request must come from this app");
-          if ((!path.startsWith("/api/") || req.body !== null) && req.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json")
-            throw new Failure(415, "Expected application/json");
+          const expected = path === "/api/files" ? "multipart/form-data" : "application/json"; // uploads are the one form post
+          if ((!path.startsWith("/api/") || req.body !== null) && req.headers.get("content-type")?.split(";")[0]?.trim() !== expected)
+            throw new Failure(415, "Expected " + expected);
         }
         // A browser's WebSocket carries the cookie to any page that opens one, so a cookie socket must come from this app.
         if (socket && !bearer && req.headers.get("origin") !== browserOrigin(req))

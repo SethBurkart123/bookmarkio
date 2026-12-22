@@ -840,7 +840,10 @@ export interface Api {
   "GET /api/bookmarks/:id/media/qualities": { query: { index: number }; out: number[] };
   /** Saves one attachment now, whatever the media switches say (play on demand); 502 { error } when it cannot be loaded. */
   "POST /api/bookmarks/:id/media": { in: { index: number; height?: number }; out: Attachment };
-  /** Multipart, one `file` field per file (at most 200 MB each): each becomes a bookmark of the files plugin in Added; the same bytes return the stored one. */
+  /**
+   * Multipart, one `file` field per file (at most 200 MB each; a sync server takes 100 MB and 20 files): each becomes a bookmark of
+   * the files plugin in Added; the same bytes return the stored one. `tags` (comma separated or repeated) and `note` go on the new ones.
+   */
   "POST /api/files": { out: Bookmark[] };
   "GET /api/facets": { out: Facets };
   /** A key left out stays as it is; null clears it. The tag need not be on any bookmark yet. */
