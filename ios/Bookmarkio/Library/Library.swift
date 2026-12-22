@@ -20,6 +20,12 @@ struct BookmarkEdit: Codable {
     }
 }
 
+/// A tag renamed here, or deleted (`to` nil).
+struct TagChange: Equatable {
+    let from: String
+    let to: String?
+}
+
 /// Every post this account saved, kept on this device: library lists filter and sort it here, so they show at once and
 /// without a connection. After the first download, the server's event stream says which posts changed, from where the
 /// last run left off. A change made here shows at once and goes to the server in turn, as soon as it can be reached.
@@ -66,15 +72,16 @@ final class Library {
     /// alone; ranking by meaning is the server's.
     func posts(matching query: LibraryQuery) -> [Bookmark] {
         let words = query.text.split(whereSeparator: \.isWhitespace)
+        let scope = query.plugin.map { plugin in query.collection.map { "\(plugin)/\($0)" } ?? plugin }
         let found = posts.values.filter { post in
             (query.status == .all || (post.archived == true) == (query.status == .archive))
-                && (query.plugin.map { post.scopes?.contains($0) ?? (post.plugin == $0) } ?? true)
+                && (scope.map { post.scopes?.contains($0) ?? (post.plugin == $0) } ?? true)
+                && (query.author.map { post.author == $0 } ?? true)
                 && (query.tag.map { post.tags.contains($0) } ?? true)
                 && words.allSatisfy { word in
                     ([post.title, post.text, post.author, post.note, post.url].compactMap { $0 } + post.tags).contains { $0.localizedStandardContains(word) }
                 }
         }
-        let ascending = query.sort == .title || query.sort == .author
         let keyed = found.map { post -> (String, Bookmark) in
             switch query.sort {
             case .saved: (post.savedAt ?? "", post)
@@ -83,7 +90,14 @@ final class Library {
             case .author: ((post.author ?? "").lowercased(), post)
             }
         }
-        return keyed.sorted { a, b in a.0 == b.0 ? (a.1.id < b.1.id) == ascending : (a.0 < b.0) == ascending }.map(\.1)
+        return keyed.sorted { a, b in a.0 == b.0 ? (a.1.id < b.1.id) == query.ascending : (a.0 < b.0) == query.ascending }.map(\.1)
+    }
+
+    /// Who saved posts are by, most saved first, as the server lists them (without faces): for when it can't be reached.
+    func creators(matching text: String) -> [Creator] {
+        let authored = posts.values.filter { post in post.byline.map { text.isEmpty || $0.localizedStandardContains(text) } == true }
+        let by = Dictionary(grouping: authored) { [$0.plugin, $0.byline!] }
+        return by.map { Creator(plugin: $0[0], author: $0[1], count: $1.count, avatar: nil) }.sorted { ($1.count, $0.author) < ($0.count, $1.author) }
     }
 
     // MARK: Changes made here
@@ -123,6 +137,12 @@ final class Library {
     }
 
     // MARK: Changes on the server
+
+    /// Shows a tag change the server has just made, ahead of its events.
+    func retag(_ change: (inout Bookmark) -> Void) {
+        for id in posts.keys { change(&posts[id]!) }
+        changed()
+    }
 
     /// A post the server just answered with, such as a link saved here.
     func put(_ post: Bookmark) {

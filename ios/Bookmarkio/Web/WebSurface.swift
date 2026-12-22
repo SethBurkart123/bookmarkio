@@ -31,7 +31,7 @@ struct WebSurface: View {
         switch route {
         case let .bookmark(id, seconds): "post/" + URLPath.segment(id) + (seconds.map { "?t=\($0)" } ?? "")
         case let .page(id), let .folder(id): "page/" + URLPath.segment(id)
-        case .library: ""
+        case .library, .tags, .suggestedTags: ""
         }
     }
 

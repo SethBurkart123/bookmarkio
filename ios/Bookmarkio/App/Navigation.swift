@@ -8,6 +8,8 @@ enum Route: Hashable, Codable {
     case page(String)
     case folder(String)
     case library(LibraryQuery)
+    case tags
+    case suggestedTags
 
     /// A folder opens as its list, a page in the editor.
     init(_ page: PageSummary) {
@@ -20,6 +22,8 @@ enum Route: Hashable, Codable {
         case let .page(id): PageEditorView(id: id)
         case let .folder(id): PagesList(folder: id)
         case let .library(query): BookmarkList(query: query)
+        case .tags: TagsView()
+        case .suggestedTags: SuggestedTagsView()
         }
     }
 }
@@ -36,6 +40,14 @@ extension View {
 struct Opened: Hashable {
     var selection: Route?
     var path: [Route] = []
+
+    mutating func follow(_ change: TagChange) {
+        stack = stack.map { route in
+            guard case var .library(query) = route else { return route }
+            query.follow(change)
+            return .library(query)
+        }
+    }
 
     /// Both as one stack, for a narrow screen.
     var stack: [Route] {

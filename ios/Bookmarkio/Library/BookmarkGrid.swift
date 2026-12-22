@@ -66,7 +66,7 @@ private struct BookmarkCard: View {
                 }
                 HStack(spacing: 5) {
                     PlatformBadge(plugin: bookmark.plugin, name: account.platformName(bookmark.plugin), size: 14)
-                    Text(bookmark.author ?? (bookmark.plugin == "web" ? bookmark.host : account.platformName(bookmark.plugin))).lineLimit(1)
+                    Text(bookmark.byline ?? (bookmark.plugin == "web" ? bookmark.host : account.platformName(bookmark.plugin))).lineLimit(1)
                 }
                 .bookmarkioFont(.caption)
                 .foregroundStyle(.secondary)

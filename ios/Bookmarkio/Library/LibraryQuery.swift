@@ -1,37 +1,74 @@
 import Foundation
 
-/// What a list of bookmarks shows: the desktop sidebar's choices (Inbox or Archive, a platform, a tag) and its sort.
+/// What a list of bookmarks shows: the desktop sidebar's choices (Inbox or Archive, a platform and its collection, an
+/// author, a tag) and its sort.
 struct LibraryQuery: Hashable, Codable {
     enum Status: String, Codable { case all, inbox, archive }
-    enum Sort: String, Codable { case saved, posted, title, author }
+    enum Sort: String, Codable, CaseIterable {
+        case saved, posted, title, author
+
+        var label: String {
+            switch self {
+            case .saved: "Date Saved"
+            case .posted: "Date Posted"
+            case .title: "Title"
+            case .author: "Author"
+            }
+        }
+
+        var isText: Bool { self == .title || self == .author }
+    }
 
     var status: Status = .all
     var plugin: String?
+    /// One of the platform's collections.
+    var collection: String?
+    var author: String?
     var tag: String?
     /// What to search for, trimmed.
     var text = ""
     var sort: Sort = .saved
+    /// Newest first and A to Z to start with, as each sort is chosen.
+    var ascending = false
 
     var items: [URLQueryItem] {
         var q: [URLQueryItem] = []
         if status != .all { q.append(.init(name: "status", value: status.rawValue)) }
         if let plugin { q.append(.init(name: "plugin", value: plugin)) }
+        if let collection { q.append(.init(name: "collection", value: collection)) }
+        if let author { q.append(.init(name: "author", value: author)) }
         if let tag { q.append(.init(name: "tag", value: tag)) }
         if !text.isEmpty { q.append(.init(name: "q", value: text)) }
         // A search ranks by relevance, as on desktop.
         if text.isEmpty {
             q.append(.init(name: "sort", value: sort.rawValue))
-            q.append(.init(name: "dir", value: sort == .title || sort == .author ? "asc" : "desc"))
+            q.append(.init(name: "dir", value: ascending ? "asc" : "desc"))
         }
         return q
     }
 
-    var isFiltered: Bool { status != .all || plugin != nil || tag != nil }
+    var isFiltered: Bool { status != .all || plugin != nil || author != nil || tag != nil }
+
+    /// Picking the sort in use turns it around, as in Files.
+    mutating func choose(_ next: Sort) {
+        ascending = next == sort ? !ascending : next.isText
+        sort = next
+    }
+
+    /// The same list without its filters.
+    var unfiltered: LibraryQuery { LibraryQuery(sort: sort, ascending: ascending) }
+
+    /// A filter on a tag goes with it when it is renamed, and lifts when it is deleted.
+    mutating func follow(_ change: TagChange) {
+        if tag == change.from { tag = change.to }
+    }
 
     func title(platformName: (String) -> String) -> String {
         if !text.isEmpty { return "Search" }
         if let tag { return tag }
-        if let plugin { return plugin.split(separator: "/", maxSplits: 1).dropFirst().first.map(String.init) ?? platformName(plugin) } // a collection: "<platform>/<name>"
+        if let author { return author }
+        if let collection { return collection }
+        if let plugin { return platformName(plugin) }
         switch status {
         case .all: return "Library"
         case .inbox: return "Inbox"

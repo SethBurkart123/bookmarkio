@@ -15,6 +15,8 @@ struct BookmarkList<Header: View>: View {
     @Environment(\.routeSelection) private var selection
     @Environment(\.openRoute) private var openRoute
 
+    private var allPicked: Bool { !feed.items.isEmpty && picked.count == feed.items.count && feed.finished }
+
     /// `header` goes above the posts, in the same list: the pages a search found.
     init(query: LibraryQuery, header: Header?) {
         self.query = query
@@ -33,8 +35,7 @@ struct BookmarkList<Header: View>: View {
             .toolbar {
                 if editMode.isEditing {
                     ToolbarItem(placement: .topBarLeading) {
-                        let all = Set(feed.items.map { Route.bookmark($0.id) })
-                        Button(picked == all ? "Deselect All" : "Select All") { picked = picked == all ? [] : all }
+                        Button(allPicked ? "Deselect All" : "Select All") { allPicked ? picked = [] : pickAll() }
                     }
                     ToolbarItemGroup(placement: .bottomBar) { bulkActions }
                 }
@@ -138,6 +139,16 @@ struct BookmarkList<Header: View>: View {
         Task { do { try await feed.more(query, account: account) } catch { account.report(error) } }
     }
 
+    /// A search comes from the server a page at a time, so the rest of it loads first.
+    private func pickAll() {
+        Task {
+            do {
+                while !feed.finished, !feed.loading { try await feed.more(query, account: account) }
+            } catch { account.report(error) }
+            if editMode.isEditing { picked = Set(feed.items.map { .bookmark($0.id) }) }
+        }
+    }
+
     private func delete(_ posts: [Bookmark]) {
         if case let .bookmark(open, _)? = selection?.wrappedValue, posts.contains(where: { $0.id == open }) { selection?.wrappedValue = nil }
         account.library.edit(BookmarkEdit(ids: posts.map(\.id), delete: true))
@@ -185,6 +196,7 @@ struct BookmarkMenu: View {
     let bookmark: Bookmark
     let onTags: () -> Void
     let onDelete: () -> Void
+    @Environment(\.openRoute) private var openRoute
 
     var body: some View {
         if let url = bookmark.webURL {
@@ -193,6 +205,9 @@ struct BookmarkMenu: View {
             Button("Copy Link", systemImage: "link") { UIPasteboard.general.url = url }
         }
         NewWindowButton(route: .bookmark(bookmark.id))
+        if let author = bookmark.byline {
+            Button("More from \(author)", systemImage: "person") { openRoute(.library(LibraryQuery(plugin: bookmark.plugin, author: author))) }
+        }
         Divider()
         ArchiveButton(posts: [bookmark])
         Button("Tags", systemImage: "tag", action: onTags)

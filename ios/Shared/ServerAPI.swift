@@ -140,6 +140,25 @@ enum ClipDestination {
     case new(title: String)
 }
 
+// MARK: - Tag types
+
+/// GET /api/creators: an author on one platform, and how many saved posts are theirs.
+struct Creator: Decodable, Hashable, Identifiable {
+    let plugin: String
+    let author: String
+    let count: Int
+    let avatar: String?
+
+    var id: [String] { [plugin, author] }
+}
+
+/// GET /api/auto-tags: an untagged post and the tag that fits it best.
+struct TagSuggestion: Decodable, Hashable, Identifiable {
+    let id: String
+    let title: String
+    let tag: String
+}
+
 // MARK: - Admin types
 
 struct AdminSettings: Decodable {
@@ -212,6 +231,29 @@ extension BookmarkioClient {
         let out: Clipped = try await send("POST", "/api/bookmarks/" + URLPath.segment(bookmark) + "/clips",
                                           json: ["text": text, "seconds": seconds, "destination": target])
         return out.page.id
+    }
+
+    func creators(matching text: String) async throws -> [Creator] {
+        try await get("/api/creators", query: [.init(name: "q", value: text), .init(name: "limit", value: "50")])
+    }
+
+    /// A tag's colour and icon (nil clears one), and its new name when `newName` differs.
+    func saveTag(_ name: String, as newName: String, color: String?, icon: String?) async throws {
+        var body: [String: Any] = ["color": color ?? NSNull(), "icon": icon ?? NSNull()]
+        if newName != name { body["name"] = newName }
+        try await perform(newName == name ? "PUT" : "PATCH", "/api/tags/" + URLPath.segment(name), json: body)
+    }
+
+    func deleteTag(_ name: String) async throws {
+        try await perform("DELETE", "/api/tags/" + URLPath.segment(name))
+    }
+
+    func tagSuggestions() async throws -> [TagSuggestion] {
+        try await get("/api/auto-tags")
+    }
+
+    func accept(_ suggestions: [TagSuggestion]) async throws {
+        try await perform("POST", "/api/auto-tags", json: ["suggestions": suggestions.map { ["id": $0.id, "tag": $0.tag] }])
     }
 
     func facets() async throws -> Facets {

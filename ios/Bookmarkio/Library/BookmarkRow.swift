@@ -69,7 +69,7 @@ struct BookmarkRow: View {
 
     private var source: String {
         let platform = bookmark.plugin == "web" ? bookmark.host : account.platformName(bookmark.plugin)
-        if let author = bookmark.author, !author.isEmpty { return "\(author) · \(platform)" }
+        if let author = bookmark.byline { return "\(author) · \(platform)" }
         return platform
     }
 }
@@ -114,9 +114,12 @@ struct TagChip: View {
     @Environment(Account.self) private var account
 
     var body: some View {
-        let tint = account.facets?.tags.first { $0.name == name }?.tint.map(Color.init) ?? .secondary
-        Text(name)
-            .lineLimit(1)
+        let tag = account.facets?.tags.first { $0.name == name }
+        let tint = tag?.tint.map(Color.init) ?? .secondary
+        HStack(spacing: 4) {
+            if let symbol = tag?.symbol { Image(systemName: symbol).imageScale(.small).accessibilityHidden(true) }
+            Text(name).lineLimit(1)
+        }
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(tint.opacity(0.15), in: .capsule)

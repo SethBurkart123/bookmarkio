@@ -11,6 +11,8 @@ final class Account {
     private(set) var facets: Facets?
     /// Each platform's mark by id, as desktop draws it: its logo, else its site's favicon.
     private(set) var icons: [String: UIImage] = [:]
+    /// The last tag renamed or deleted here, for open filters to follow.
+    private(set) var tagChange: TagChange?
     /// Whether the server answers now; nil until it has been asked.
     private(set) var online: Bool?
     /// Set while this device ends its own session, so the server refusing it is no news.
@@ -117,6 +119,32 @@ final class Account {
                     .withRenderingMode(image.renderingMode == .alwaysTemplate ? .alwaysTemplate : .alwaysOriginal)
             }
         }
+    }
+
+    /// Renames, recolours or re-icons a tag, showing it at once.
+    func save(_ tag: Facets.Tag, as name: String, color: String?, icon: String?) async {
+        do {
+            try await client.saveTag(tag.name, as: name, color: color, icon: icon)
+            if let at = facets?.tags.firstIndex(where: { $0.name == tag.name }) {
+                facets?.tags[at] = Facets.Tag(name: name, count: tag.count, color: color, icon: icon)
+            }
+            if name != tag.name { changed(tag.name, to: name) }
+        } catch { report(error) }
+        await loadFacets()
+    }
+
+    func delete(_ tag: Facets.Tag) async {
+        do {
+            try await client.deleteTag(tag.name)
+            facets?.tags.removeAll { $0.name == tag.name }
+            changed(tag.name, to: nil)
+        } catch { report(error) }
+        await loadFacets()
+    }
+
+    private func changed(_ tag: String, to name: String?) {
+        library.retag { post in post.tags = post.tags.compactMap { $0 == tag ? name : $0 } }
+        tagChange = TagChange(from: tag, to: name)
     }
 
     func platformName(_ id: String) -> String {

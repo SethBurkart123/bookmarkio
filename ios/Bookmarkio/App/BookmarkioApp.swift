@@ -75,7 +75,7 @@ struct MainTabs: View {
     @State private var folderName = ""
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: Binding { current(after: account.tagChange) } set: { tab = $0 }) {
             library("Library", Image(systemName: "books.vertical"), LibraryQuery())
             // The rest of the desktop's sidebar lives in the iPad's. A phone's tab bar ignores defaultVisibility, so it never gets them.
             if width == .regular {
@@ -91,13 +91,19 @@ struct MainTabs: View {
                         library(tag.name, tag.mark, LibraryQuery(tag: tag.name))
                     }
                 }
+                .sectionActions {
+                    Button("Manage Tags", systemImage: "tag") {
+                        tab = .library(LibraryQuery())
+                        open[tab] = Opened(selection: .tags)
+                    }
+                }
                 .customizationID("tags")
                 .defaultVisibility(.hidden, for: .tabBar)
                 TabSection("Platforms") {
                     ForEach(facets.plugins) { platform in
                         library(platform.name, account.icons[platform.id].map { Image(uiImage: $0.inSymbolColumn) } ?? Image(systemName: platform.id == "web" ? "globe" : "square.grid.2x2"), LibraryQuery(plugin: platform.id))
                         ForEach(platform.ownCollections, id: \.name) { collection in
-                            library(collection.name, Image(systemName: "list.bullet"), LibraryQuery(plugin: "\(platform.id)/\(collection.name)"))
+                            library(collection.name, Image(systemName: "list.bullet"), LibraryQuery(plugin: platform.id, collection: collection.name))
                         }
                     }
                 }
@@ -115,6 +121,9 @@ struct MainTabs: View {
         .tabViewCustomization($customization)
         .onChange(of: width) {
             if width == .compact, case let .library(query) = tab, query != LibraryQuery() { tab = .library(LibraryQuery()) }
+        }
+        .onChange(of: account.tagChange) { _, change in
+            if let change { follow(change) }
         }
         .background {
             if width == .regular {
@@ -150,6 +159,22 @@ struct MainTabs: View {
         } label: {
             Label { Text(name) } icon: { icon }
         }
+    }
+
+    /// The tab in front, or the one that took its place when its tag was renamed or deleted. The TabView has to be told
+    /// in the same update: one whose selection vanishes picks another.
+    private func current(after change: TagChange?) -> AppTab {
+        guard let change, account.facets?.tags.contains(where: { $0.name == change.from }) != true else { return tab }
+        return tab.following(change)
+    }
+
+    /// Open filters go with a changed tag, and what its tab had open moves to the new one.
+    private func follow(_ change: TagChange) {
+        for key in open.keys { open[key]?.follow(change) }
+        for key in open.keys.filter({ $0.following(change) != $0 }) {
+            open[key.following(change)] = open.removeValue(forKey: key)
+        }
+        tab = tab.following(change)
     }
 
     private func opened(_ tab: AppTab) -> Binding<Opened> {
@@ -194,7 +219,15 @@ struct MainTabs: View {
     }
 }
 
-enum AppTab: Hashable { case library(LibraryQuery), pages, search, settings }
+enum AppTab: Hashable {
+    case library(LibraryQuery), pages, search, settings
+
+    func following(_ change: TagChange) -> AppTab {
+        guard case var .library(query) = self else { return self }
+        query.follow(change)
+        return .library(query)
+    }
+}
 
 /// What the menu bar asks of the window in front.
 enum AppCommand: Hashable { case show(AppTab), newPage, newFolder, addLink, refresh }

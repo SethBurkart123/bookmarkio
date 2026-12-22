@@ -115,6 +115,9 @@ struct Bookmark: Codable, Identifiable, Hashable {
         moments = try c.decodeIfPresent([Moment].self, forKey: .moments)
     }
 
+    /// Who it is by; the server sends an empty name for nobody.
+    var byline: String? { author?.isEmpty == false ? author : nil }
+
     /// The line a list shows first: the title, else the start of the text, as the desktop's table does.
     var headline: String {
         if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }
@@ -187,14 +190,14 @@ struct Facets: Codable {
         let count: Int
     }
     struct Tag: Codable, Hashable, Identifiable {
-        let name: String
+        var name: String
         let count: Int
-        let color: String?
-        let icon: String?
+        var color: String?
+        var icon: String?
         var id: String { name }
     }
     let plugins: [Platform]
-    let tags: [Tag]
+    var tags: [Tag]
 }
 
 struct PluginInfo: Codable {
