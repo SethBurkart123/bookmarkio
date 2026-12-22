@@ -16,6 +16,7 @@ import { Breadcrumb, Browse, Create } from "./notes/browse.tsx";
 import { Graph } from "./notes/graph.tsx";
 import { Held } from "./notes/held.tsx";
 import { PageView } from "./notes/page.tsx";
+import { ShareButton } from "./sharing/share-panel.tsx";
 import { created, NEW, usePages } from "./notes/pages.ts";
 import { Pane } from "./notes/pane.tsx";
 import { NotesTree } from "./notes/tree.tsx";
@@ -243,7 +244,18 @@ function App() {
           view={!page || browsing ? view : undefined}
           onView={(view) => navigate({ view })}
           leading={page && page !== "graph" && <Breadcrumb pages={pages ?? []} id={page} />}
-          trailing={browsing && <Create folder={page === "notes" ? undefined : page} />}
+          trailing={
+            browsing ? (
+              page === "notes" || !page ? <Create /> : (
+                <>
+                  <ShareButton key={page} pageId={page} />
+                  <Create folder={page} />
+                </>
+              )
+            ) : (
+              page && page !== "graph" && page !== NEW && <ShareButton key={page} pageId={page} />
+            )
+          }
         />
         <div className="min-h-0 flex-1">
           {browsing ? (

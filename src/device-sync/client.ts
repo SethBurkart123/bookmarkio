@@ -13,6 +13,7 @@ const share = z.object({
   id: z.string().min(1), plugin: z.string(), collection: z.string(),
   kind: z.enum(["source", "tag", "page"]).default("source"), targetId: z.string().default(""),
   title: z.string().default(""), description: z.string().default(""), slug: z.string().default(""), includeNotes: z.boolean().default(false),
+  subpages: z.boolean().default(false), indexing: z.boolean().default(false),
 });
 const incomingAttachments = z.array(z.object({
   type: z.enum(["image", "video", "other"]), url: z.string(), path: z.string().optional(), bytes: z.number().int().nonnegative().optional(), sha256: z.string().optional()
@@ -329,7 +330,6 @@ export class DeviceSync {
     return this.profile;
   }
   devices() { return this.call("/v1/devices"); }
-  shared() { return this.session?.live ? this.call("/v1/shared") : Promise.resolve([]); }
   signOutDevice(id: string) { return this.call("/v1/devices/" + encodeURIComponent(id), { method: "DELETE" }); }
   people() { return this.call("/v1/admin/users"); }
   setRole(id: string, role: string) { return this.call("/v1/admin/users/" + encodeURIComponent(id), { ...post({ role }), method: "PATCH" }); }
@@ -375,6 +375,12 @@ export class DeviceSync {
   async updateShare(id: string, input: unknown) {
     const response = await this.fetch("/v1/shares/" + encodeURIComponent(id), { ...post(input), method: "PATCH" });
     return this.withUrl(share.parse(await response.json()));
+  }
+  /** Page sharing lives on the server: its routes pass through as they are, after this library's pages are there to share. */
+  async sharing(method: string, path: string, body?: unknown) {
+    if (method !== "GET" || path.startsWith("/v1/page-access/me/")) await this.sync().catch(() => {});
+    const response = await this.fetch(path, method === "GET" ? {} : { ...post(body ?? {}), method });
+    return response.json();
   }
   async revoke(id: string) { await this.fetch("/v1/shares/" + encodeURIComponent(id), { method: "DELETE" }); }
 

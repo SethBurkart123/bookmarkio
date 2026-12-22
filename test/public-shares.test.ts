@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DOMParser } from "linkedom";
-import { shareStore } from "../sync-server/shares";
+import { publicationStore } from "../sync-server/publications";
 
 let dir: string, base: string, owner: string, other: string, proc: Bun.Subprocess;
 const legacy = "existing-library-link";
@@ -137,7 +137,7 @@ test("retiring custom shares leaves their old public addresses unreachable", () 
         title TEXT DEFAULT '', description TEXT DEFAULT '', slug TEXT DEFAULT '', includeNotes INTEGER DEFAULT 0);
       INSERT INTO shares (id,owner,kind,plugin,collection,targetId,slug) VALUES
         ('retired-id',1,'custom','','','old-list','old-list'),('surviving-id',2,'source','reader','Science','','science');`);
-    const store = shareStore(db);
+    const store = publicationStore(db);
     expect(store.list(1)).toEqual([]);
     for (const key of ["retired-id","old-list"]) {
       expect(store.lookup(key)).toBeNull();

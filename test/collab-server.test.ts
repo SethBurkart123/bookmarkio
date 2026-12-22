@@ -168,7 +168,7 @@ describe("live documents", () => {
   });
 
   test("a member edits the owner's page live; a viewer watches but cannot write", async () => {
-    expect((await post("/v1/pages/page-1/members", { email: "grace@example.com", role: "edit" }, ada.token)).status).toBe(200);
+    expect((await post("/v1/page-access/me/page-1/invite", { emails: ["grace@example.com"], role: "edit" }, ada.token)).status).toBe(200);
     const a = client(ada.token, "page-1", "ada");
     const g = client(grace.token, encodeURIComponent(`${ada.user.id}/page-1`), "grace"); // as the editor names it
     await Promise.all([synced(a.provider), synced(g.provider)]);
@@ -178,11 +178,11 @@ describe("live documents", () => {
     g.provider.awareness.setLocalStateField("typing", Date.now());
     await until(() => !!graceInAda());
     expect(graceInAda()!.user.name).toBe("Grace Hopper");
-    expect((await get("/v1/shared", grace.token)).body).toEqual([expect.objectContaining({ page: "page-1", role: "edit", title: "Plan" })]);
-    expect((await get("/api/device-sync/shared", grace.token)).body).toEqual((await get("/v1/shared", grace.token)).body); // the web app's path
+    expect((await get("/v1/shared-pages", grace.token)).body).toEqual([expect.objectContaining({ ownerId: Number(ada.user.id), role: "edit", page: expect.objectContaining({ id: "page-1", title: "Plan" }) })]);
+    expect((await get("/api/device-sync/shared-pages", grace.token)).body).toEqual((await get("/v1/shared-pages", grace.token)).body); // the web app's path
 
     // Down to view: her socket reconnects read-only and her edits go nowhere.
-    await post("/v1/pages/page-1/members", { email: "grace@example.com", role: "view" }, ada.token);
+    await post("/v1/page-access/me/page-1/members", { email: "grace@example.com", role: "view" }, ada.token, "PATCH");
     g.provider.disconnect();
     g.provider.connect();
     await synced(g.provider);
@@ -193,7 +193,7 @@ describe("live documents", () => {
     expect(a.text()).not.toContain("should not land");
 
     // Removed: the open socket closes.
-    expect((await post(`/v1/pages/page-1/members/${grace.user.id}`, {}, ada.token, "DELETE")).status).toBe(204);
+    expect((await post("/v1/page-access/me/page-1/members", { email: "grace@example.com", role: "remove" }, ada.token, "PATCH")).status).toBe(200);
     await until(() => !g.provider.wsconnected);
   });
 
@@ -404,7 +404,7 @@ describe("background sync and older apps", () => {
       ["gone-2", (id: string) => post(`/api/pages/${id}`, {}, ada.token, "DELETE")],
     ] as const) {
       await makePage(ada.token, id);
-      await post(`/v1/pages/${id}/members`, { email: "grace@example.com", role: "edit" }, ada.token);
+      await post(`/v1/page-access/me/${id}/invite`, { emails: ["grace@example.com"], role: "edit" }, ada.token);
       const onGrace = await open(`${ada.user.id}/${id}`);
       expect((await remove(id)).status).toBe(200);
       expect(await onGrace.closed).toBe(4404);
@@ -432,7 +432,7 @@ describe("background sync and older apps", () => {
     }
     const lin = await join("lin@example.com");
     await makePage(ada.token, "page-ends");
-    await post("/v1/pages/page-ends/members", { email: "lin@example.com", role: "edit" }, ada.token);
+    await post("/v1/page-access/me/page-ends/invite", { emails: ["lin@example.com"], role: "edit" }, ada.token);
     const room = `${ada.user.id}/page-ends`;
 
     // Signing a device out from the Devices list.
@@ -453,7 +453,7 @@ describe("background sync and older apps", () => {
     const onPhone = await opened(lin.token, room);
     expect((await post(`/v1/admin/users/${lin.user.id}`, {}, ada.token, "DELETE")).status).toBe(204);
     expect(await onPhone.closed).toBe(4401);
-    expect((await get("/v1/pages/page-ends/members", ada.token)).body).toEqual([]);
+    expect((await get("/v1/page-access/me/page-ends", ada.token)).body.people).toEqual([]);
 
     // Deleting your own account.
     const bo = await join("bo@example.com");
