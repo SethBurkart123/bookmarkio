@@ -2,7 +2,7 @@
 
 A native SwiftUI app that signs in to a Bookmarkio sync server: the one the desktop app hosts (Settings → Devices →
 Host sync on this computer) or the standalone `bun sync-server/index.ts`. Both speak the same API
-([docs/sync-server.md](../docs/sync-server.md) in pull request 9), so the app connects to either the same way.
+([docs/sync-server.md](../docs/sync-server.md)), so the app connects to either the same way.
 
 ## How it's built
 
@@ -44,7 +44,7 @@ bun install          # once, at the repository root: the web views build from ui
 open ios/Bookmarkio.xcodeproj
 ```
 
-Pick your team under Signing for both targets (Bookmarkio and ShareExtension), then run. The "Build web views" phase
+Pick your team under Signing for all three targets (Bookmarkio, ShareExtension and Widget), then run. The "Build web views" phase
 runs `bun ios/web/build.ts` into the app bundle on every build.
 
 From the command line, for the simulator:
@@ -53,7 +53,7 @@ From the command line, for the simulator:
 xcodebuild -project ios/Bookmarkio.xcodeproj -scheme Bookmarkio -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
-The app and the share extension share the session through the keychain group `$(AppIdentifierPrefix)app.bookmarkio.shared`.
+The app, the share extension and the widget share the session through the keychain group `$(AppIdentifierPrefix)app.bookmarkio.shared`.
 
 ### A demo library
 
@@ -78,7 +78,7 @@ decides who may join (open, invite code, or closed).
 
 ## Feature checklist against the desktop app
 
-✅ done · 🔶 done here, waiting on a server change that is in flight · ⬜ still to come
+✅ done; what stays on the desktop has no mark and says why
 
 **Connecting and accounts**
 
@@ -87,8 +87,8 @@ decides who may join (open, invite code, or closed).
 - ✅ Signed out from elsewhere returns to sign-in
 - ✅ Profile name and colour (your caret colour), devices list with sign-out
 - ✅ Server admin: server name, who may join, invite codes, people and roles
-- ⬜ Find servers on the local network automatically (Bonjour), and a QR code from desktop Settings → Devices
-- ⬜ Change password, delete account, password reset (desktop and web have these)
+- ✅ Servers on the local network listed by themselves (Bonjour), and a QR code from desktop Settings → Devices
+- ✅ Change password, delete account, password reset by mail
 
 **Library**
 
@@ -98,19 +98,18 @@ decides who may join (open, invite code, or closed).
 - ✅ Open a post as desktop draws it: videos and players, threads, archived article reader, transcript, note, backlinks
 - ✅ Add a link by hand with tags and a note
 - ✅ Tag editor
-- ⬜ Collections (platform folders) and authors as filters
-- ⬜ Table and grid views of the library (the list is the phone's view)
-- ⬜ Select many for bulk archive, tag or delete
-- ⬜ Tag colours and icons, renaming and deleting tags
-- ⬜ Suggested tags (auto-tag)
-- ⬜ Video clips to a page, saving a different video resolution
+- ✅ Collections (platform folders) and authors as filters, sorting either way
+- ✅ List and grid. The desktop's table stays there: a phone has no room for columns
+- ✅ Select many to archive, tag or delete
+- ✅ Tag colours and icons, renaming and deleting tags, suggested tags
+- ✅ Clip a transcript to a page. Choosing a video's resolution stays on the desktop, which downloads them
 - ✅ Live library refresh: the library is kept on the device and follows the server's event stream while the app is open
 
 **Search**
 
 - ✅ Search posts and pages together, as the server ranks them
 - ✅ Browse by tag and platform from the search tab
-- ⬜ Video moments (jump to the matching part of a transcript) in results
+- ✅ Video moments: the matching line of a transcript under a result opens the post there
 
 **Pages**
 
@@ -123,32 +122,34 @@ decides who may join (open, invite code, or closed).
 - ⬜ Link expiry, "Editors can share" and per-subpage overrides from the desktop's Share panel
 - 🔶 Live editing with others' carets in their colours: the app relays the page's socket; the caret UI arrives with
   the desktop editor's collaboration support, which the web views pick up as they are
-- ⬜ Graph view
+- ✅ Graph view: pinch, pan, tap to open
 - 🔶 Opening a page someone shared with you in the editor: the desktop editor opens `<owner>/<page>` and the app relays its socket path as it is (pull request 9)
 
 **Databases (pull request 5) and table blocks (pull request 6)**
 
 - ✅ Both render and edit through the desktop editor: a database page, one embedded in a page, its rows opening as
   pages with their properties, and table blocks
-- ⬜ A touch pass for board, gallery and timeline views on a phone
-- ⬜ Native database screens where iOS does better (a row as a native form, board as horizontal pages)
+- ✅ Touch: board columns page sideways and a card moves from its menu; gallery and timeline fit a phone
+- ✅ A row opens as a native form of its properties
 
 **Capture**
 
 - ✅ Share sheet: "Save to Bookmarkio" from Safari or any app, with tags and a note
-- ⬜ Share sheet for images and files (desktop accepts files)
-- ⬜ Signing in to platforms to sync them (runs on the desktop; the phone shows the results)
+- ✅ Pictures, videos and files, from the share sheet or picked in the app
+- Signing in to platforms and syncing them runs on the desktop; Settings lists the connected ones
 
 **Settings**
 
 - ✅ Account, server and its status, library counts, open on the web, sign out
-- ⬜ Platforms, search engines and models, storage, AI connections, keyboard and updates are the desktop's own
-  machine settings; the phone links to the web app for them rather than copying them
+- ✅ Storage used on the server and on this device, the search engines and the connected platforms, read-only
+- AI connections, keyboard and updates are the desktop's own machine settings
 
 **iOS extras**
 
 - ✅ iPad: a sidebar with Inbox, Archive, tags, platforms and their collections; list and post side by side; menu-bar
   shortcuts; drag a page onto a folder or a post onto a page; a post or page in its own window
-- ⬜ Home Screen widget (recent saves), Spotlight search of saved posts, Shortcuts actions
-- 🔶 Offline: every post, its screen and its files (images, videos) download on Wi-Fi and read without the server;
-  pages, search and edits still need it
+- ✅ Recent Saves widget, Add Link control, Spotlight search of saved posts, Shortcuts (Save Link, Search Library, Open
+  Page, Open Post, Add Link)
+- ✅ Offline: every post, its screen and its files download on Wi-Fi and read without the server, as do pages opened on
+  this device; edits to either are kept and sent when the server is back
+- ✅ Text sizes up to the largest, Bold Text, VoiceOver labels, light and dark

@@ -22,6 +22,15 @@ enum Theme {
             case .display: "Inter-DisplayBold"
             }
         }
+
+        /// The weight under Settings' Bold Text, which iOS applies to its own font only.
+        var bolder: Weight {
+            switch self {
+            case .regular: .semibold
+            case .medium, .semibold: .bold
+            case .bold, .display: self
+            }
+        }
     }
 
     /// The default (Large) sizes of iOS's text styles.
@@ -58,6 +67,16 @@ enum Theme {
 
 extension View {
     func bookmarkioFont(_ style: Font.TextStyle, weight: Theme.Weight = .regular) -> some View {
-        font(Theme.font(style, weight: weight))
+        modifier(BookmarkioFont(style: style, weight: weight))
+    }
+}
+
+private struct BookmarkioFont: ViewModifier {
+    let style: Font.TextStyle
+    let weight: Theme.Weight
+    @Environment(\.legibilityWeight) private var legibility
+
+    func body(content: Content) -> some View {
+        content.font(Theme.font(style, weight: legibility == .bold ? weight.bolder : weight))
     }
 }

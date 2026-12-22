@@ -130,6 +130,16 @@ buttons keep iOS's own pointer hover, and ↑/↓ come with `List(selection:)`. 
 - **Checks:** select 3 posts and archive them in one go; rename a tag and see every row change; accept a suggested tag;
   save a post on the desktop and watch it appear on the phone without pulling.
 
+**Landed.** Select works in every list and grid, Select All loads the rest of a search first, and edits queue on the
+device (`Library/Library.swift`) and go out in batches of 10,000, the server's limit. Collections, authors and sort
+direction are in the filter menu (`Library/LibraryFilterMenu.swift`, `AuthorPicker.swift`) and the iPad sidebar; Tags
+and Suggested Tags are screens of their own. The library is kept on the device whole and follows the event stream, so
+there is no `libraryVersion`.
+
+- Renaming a tag to another tag's name is refused by both servers (409); the form says the name is taken. It doesn't merge.
+- Desktop's rocket has no SF Symbol: it shows as a paper plane.
+- Not checked: the two-finger swipe to select, which the simulator driver can't do.
+
 ## Batch 3: search and video
 
 - **Moments in results:** `GET /api/bookmarks?q=` returns `moments` (`Moment` in `src/contracts.ts`) for posts whose
@@ -144,6 +154,13 @@ buttons keep iOS's own pointer hover, and ↑/↓ come with `List(selection:)`. 
   synced the download; show that message plainly.
 - **Checks:** search a spoken phrase and land on the right second; clip a transcript line into a new page; switch a
   video from 720p to 1080p.
+
+**Landed.** A search result shows its best moment, which opens the transcript at that line, marked (on desktop too).
+Selecting transcript text offers Clip to Page in iOS's own edit menu (`Library/ClipSheet.swift`).
+
+- No quality menu on iOS: a sync server keeps one file per video and always answers that there are no other qualities.
+  The desktop picks the resolution; an unsaved video's Download shows the server's own words for that.
+- The grid doesn't show moments; the list does.
 
 ## Batch 4: accounts and connecting
 
@@ -165,6 +182,13 @@ buttons keep iOS's own pointer hover, and ↑/↓ come with `List(selection:)`. 
   (register the `bookmarkio` URL scheme for the app, not only the web views' scheme handler).
 - **Checks:** on the same Wi-Fi the server appears in a list and connects in one tap; scanning the desktop's code fills
   the address; change the password and sign in again; delete a throwaway account.
+
+**Landed.** `Settings/AccountView.swift`, `Connect/PasswordReset.swift`, `Discovery.swift` and `QRScanner.swift`; every
+`bookmarkio://` link is one `AppLink` (`Shared/AppLink.swift`), handled in `App/OpensLinks.swift`. The reset mail's
+webhook also gets an `appUrl`. The servers advertise themselves over Bonjour and the desktop shows the QR code.
+
+- A session the server ends keeps edits not sent yet, and sends them after signing in again. Signing out drops them, and says so first.
+- Not checked: scanning with a real camera, and the local network prompt on a real device.
 
 ## Batch 5: page sharing, graph and databases
 
@@ -216,6 +240,12 @@ Needs pull request 7 merged (it adds `/v1/page-access` and `/v1/shared-pages`).
 - **Checks:** share a photo and a PDF from Photos and Files; each becomes a post that opens on the phone and the
   desktop.
 
+**Landed.** `POST /api/files` on the sync server (100 MB a file), and one upload path for both the share sheet and the
+Add sheet (`Shared/Upload.swift`): several files at once, HEIC sent as JPEG, what failed stays listed to try again. An
+uploaded file opens whole in Quick Look; a PDF shows its first page. Settings lists connected platforms read-only.
+
+- Not checked: memory while sharing a very long video on a real device (it is streamed from disk).
+
 ## Batch 7: iOS extras
 
 - **Widget:** a WidgetKit extension target (add it in Xcode; it reads the session through the same keychain access
@@ -233,6 +263,13 @@ Needs pull request 7 merged (it adds `/v1/page-access` and `/v1/shared-pages`).
 - **Checks:** add the widget and see a new save within a refresh; find a post in Spotlight; run "Save Link" from
   Shortcuts; turn on airplane mode, read a post and archive one, turn it off and see the archive reach the server.
 
+**Landed.** The `Widget` target (`ios/Widget`: Recent Saves small and medium, and an Add Link control), Spotlight
+(`Library/Spotlight.swift`), Shortcuts (`Intents/`), and the whole library offline: every post with its files, every
+page opened here, and edits to both sent on reconnecting. All of it was run in the simulator except the control, whose
+intent was run from Shortcuts.
+
+- A widget's button can't take a link from the clipboard, so "Add Link" opens the app's sheet.
+
 ## Batch 8: settings parity and finish
 
 - **Settings:** the desktop's Settings has Platforms, Search (engines and models), Storage, AI connections, Keyboard and
@@ -245,3 +282,10 @@ Needs pull request 7 merged (it adds `/v1/page-access` and `/v1/shared-pages`).
 - **Final pass:** every README checklist item is ✅ or says why it stays on the desktop; the pull request body lists
   what was built and links the screenshots; the full test suite and type-check pass; a clean build from a fresh clone
   works with only `bun install` and a signing team.
+
+**Landed.** Settings shows storage (with Remove Downloads), search and platforms read-only. Posts and pages scale with the
+reader's text size through one `-webkit-text-size-adjust` in `ios/web/index.css`; at accessibility sizes a row's
+thumbnail and a post's date move below the text. Tag names are drawn darker than their colour so pale ones can be read.
+
+- Not checked: a full VoiceOver walk and the Accessibility Inspector audit, which need a person. Labels, values and
+  selected states were read from the accessibility tree instead.
