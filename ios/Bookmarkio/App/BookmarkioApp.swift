@@ -38,6 +38,7 @@ struct BookmarkioApp: App {
 struct RootView: View {
     /// What a window of its own shows; none for the app's tabs.
     var route: Route?
+    @State private var link: AppLink?
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -53,6 +54,9 @@ struct RootView: View {
             }
         }
         .animation(.smooth, value: model.account == nil)
+        .environment(\.openLink, OpenLinkAction { link = $0 })
+        .onOpenURL { if let next = AppLink($0) { link = next } }
+        .fullScreenCover(item: $link) { LinkedPageCover(link: $0).id($0) }
         .alert(model.alert?.title ?? "", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

@@ -6,6 +6,9 @@ struct PagesList: View {
     let folder: String?
     @Environment(Account.self) private var account
     @Environment(\.openRoute) private var openRoute
+    @Environment(\.openLink) private var openLink
+    @State private var pasting = false
+    @State private var address = ""
     @State private var renaming: PageSummary?
     @State private var newTitle = ""
     @State private var naming: Naming?
@@ -70,6 +73,8 @@ struct PagesList: View {
                 Menu {
                     Button("New Page", systemImage: "doc.badge.plus") { newPage() }
                     Button("New Folder", systemImage: "folder.badge.plus") { newTitle = ""; naming = .folder }
+                    Divider()
+                    Button("Open Link…", systemImage: "link") { address = ""; pasting = true }
                 } label: {
                     Label("New", systemImage: "square.and.pencil")
                 } primaryAction: {
@@ -94,6 +99,16 @@ struct PagesList: View {
                 }
             }
         }
+        .alert("Open Link", isPresented: $pasting) {
+            TextField("https://server/p/…", text: $address)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Cancel", role: .cancel) {}
+            Button("Open") { open(address) }
+        } message: {
+            Text("Paste a page's link.")
+        }
         .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Title", text: $newTitle)
             Button("Cancel", role: .cancel) {}
@@ -109,6 +124,14 @@ struct PagesList: View {
         }
         .sheet(item: $moving) { page in
             MoveSheet(page: page) { target in act { try await store.move(page, to: target) } }
+        }
+    }
+
+    private func open(_ address: String) {
+        if let link = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap(AppLink.init) {
+            openLink(link)
+        } else {
+            account.report(ServerError(status: 0, message: "That isn't a page's link."))
         }
     }
 

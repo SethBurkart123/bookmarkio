@@ -7,7 +7,7 @@ import WebKit
 /// crosses origins, and the session token never enters JavaScript.
 @MainActor
 final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
-    static let scheme = "bookmarkio"
+    nonisolated static let scheme = "bookmarkio"
     private let account: Account
     private var client: BookmarkioClient { account.client }
     private var store: DeviceStore { account.store }

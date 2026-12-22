@@ -45,6 +45,8 @@ final class BookmarkioClient: @unchecked Sendable {
     let server: URL
     let email: String
     private let token: String
+    /// No account: what a page's link opens is all it may reach.
+    var isGuest: Bool { token.isEmpty }
     /// The same UUID every launch for one server and account: names its web storage and what it keeps on this device.
     let storeID: UUID
     let session: URLSession
@@ -151,6 +153,7 @@ final class BookmarkioClient: @unchecked Sendable {
     }
 
     func authorize(_ request: inout URLRequest) {
+        guard !isGuest else { return }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         // The server refuses a request meant for another account, so a token left over from an old sign-in can't write here.
         request.setValue(URLPath.encodeURIComponent(email), forHTTPHeaderField: "X-Bookmarkio-Account")

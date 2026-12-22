@@ -17,6 +17,7 @@ struct WebSurface: View {
     @State private var row: DatabaseRow?
     @Environment(Account.self) private var account
     @Environment(\.openRoute) private var openRoute
+    @Environment(\.openLink) private var openLink
 
     var body: some View {
         WebSurfaceView(address: Self.address(of: route), account: account, onMessage: handle)
@@ -54,6 +55,8 @@ struct WebSurface: View {
     }
 
     private func open(_ url: URL) {
+        // A link to a page of this server opens here rather than in Safari.
+        if let link = AppLink(url), link.isOn(account.client.server) { return openLink(link) }
         switch url.scheme?.lowercased() {
         case "http", "https": if url.host() != nil { safari = url }
         case "tel", "mailto", "sms", "facetime": UIApplication.shared.open(url)
@@ -152,7 +155,7 @@ final class WebPage: NSObject {
         let config = WKWebViewConfiguration()
         // Each server and account keeps its own storage: the editor keeps unsaved drafts in localStorage under the
         // email alone, and every web view has the same bookmarkio://app origin.
-        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: account.client.storeID)
+        config.websiteDataStore = account.client.isGuest ? .nonPersistent() : WKWebsiteDataStore(forIdentifier: account.client.storeID)
         config.setURLSchemeHandler(handler, forURLScheme: AppSchemeHandler.scheme)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
@@ -183,7 +186,7 @@ final class WebPage: NSObject {
     private static var spare: WebPage?
 
     static func prepare(_ account: Account) {
-        guard spare?.account !== account else { return }
+        guard !account.client.isGuest, spare?.account !== account else { return }
         discardSpare()
         spare = WebPage(account)
     }
@@ -197,8 +200,9 @@ final class WebPage: NSObject {
     }
 
     fileprivate static func take(_ account: Account) -> WebPage {
-        defer { spare = nil }
-        return spare?.account === account ? spare! : WebPage(account)
+        guard let page = spare, page.account === account else { return WebPage(account) }
+        spare = nil
+        return page
     }
 
     // MARK: Showing

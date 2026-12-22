@@ -70,6 +70,11 @@ class StreamedEventSource extends EventTarget {
     while (this.readyState !== 2) {
       try {
         const res = await fetch(this.url, { headers: { accept: "text/event-stream", "cache-control": "no-cache" }, signal: this.controller.signal });
+        // Refused for good (a guest on a page opened by its link), as a browser's EventSource gives up.
+        if (res.status === 401) {
+          this.readyState = 2;
+          return this.emit(new Event("error"));
+        }
         if (!res.ok || !res.body) throw new Error(String(res.status));
         this.readyState = 1;
         this.emit(new Event("open"));

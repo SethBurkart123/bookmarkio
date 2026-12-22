@@ -12,7 +12,8 @@ final class DeviceStore: @unchecked Sendable {
 
     init(client: BookmarkioClient) {
         self.client = client
-        folder = URL.applicationSupportDirectory.appending(path: client.storeID.uuidString)
+        // A guest's lasts only as long as its page is open.
+        folder = client.isGuest ? URL.temporaryDirectory.appending(path: UUID().uuidString) : URL.applicationSupportDirectory.appending(path: client.storeID.uuidString)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // The server has all of it: no reason to fill the owner's iCloud backup with videos.
         var values = URLResourceValues(), kept = folder
