@@ -813,6 +813,7 @@ export interface Api {
   /** Untagged bookmarks with the existing tag that fits each best. */
   "GET /api/auto-tags": { out: { id: string; title: string; tag: string; score: number }[] };
   "POST /api/auto-tags": { in: { suggestions: { id: string; tag: string }[] }; out: { applied: number } };
+  /** Ids that no longer exist are skipped; count is how many were changed. */
   "POST /api/bookmarks/bulk": { in: BulkEdit; out: { count: number } };
   "DELETE /api/bookmarks/:id": {};
   "GET /api/bookmarks": {

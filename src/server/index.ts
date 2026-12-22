@@ -502,7 +502,8 @@ export function serve(deps: Deps, port = PORT) {
   }).strict().refine(p => p.delete || p.archived !== undefined || p.addTags?.length || p.removeTags?.length, "Missing bookmark action");
   const bulkEdit = async (patch: z.infer<typeof bulkSchema>) => {
     const items = db.transaction(() => {
-      const items = [...new Set(patch.ids)].map(bookmark);
+      // A post deleted on another device must not block the edit of the rest.
+      const items = [...new Set(patch.ids)].flatMap(id => store.bookmark(id) ?? []);
       const tags = patch.addTags || patch.removeTags ? tagEditor() : undefined;
       for (const b of items) {
         if (patch.delete) {
@@ -542,7 +543,7 @@ export function serve(deps: Deps, port = PORT) {
     return c.json(await bulkEdit(patch));
   });
   app.delete("/api/bookmarks/:id", async c => {
-    await bulkEdit({ ids: [c.req.param("id")], delete: true });
+    await bulkEdit({ ids: [bookmark(c.req.param("id")).id], delete: true });
     return c.json({});
   });
 

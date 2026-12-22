@@ -56,3 +56,12 @@ test("uploads are limited and refuse cross-site cookie posts", async () => {
   expect((await upload(note, {}, { cookie, origin: sync.url })).status).toBe(200);
   expect((await request("/api/bookmarks", { method: "POST", body: new FormData() }, { cookie, origin: sync.url })).status).toBe(415);
 });
+
+test("a bulk edit changes the posts still there and skips the rest", async () => {
+  const ids: string[] = (await (await upload([["b.txt", "b", "text/plain"], ["c.txt", "c", "text/plain"]], { tags: "old" })).json()).map((b: { id: string }) => b.id);
+  const edit = { ids: [...ids, "bookmark:gone"], archived: true, addTags: ["read"], removeTags: ["old"] };
+  expect(await send("/api/bookmarks/bulk", "POST", edit)).toEqual({ count: 2 });
+  expect(await get("/api/bookmarks/" + encodeURIComponent(ids[0]!))).toMatchObject({ archived: true, tags: ["read"] });
+  expect(await send("/api/bookmarks/bulk", "POST", { ids: [ids[0], "bookmark:gone"], delete: true })).toEqual({ count: 1 });
+  expect((await request("/api/bookmarks/" + encodeURIComponent(ids[0]!))).status).toBe(404);
+});

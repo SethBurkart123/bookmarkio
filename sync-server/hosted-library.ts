@@ -244,13 +244,12 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
         for (const tag of tags) values["tag:"+string(tag)] = value;
       }
       if (!Object.keys(values).length) throw new WriteError(400,"Missing bookmark action");
-      db.transaction(()=>{
-        for (const key of ids) {
-          if (!live.get(owner,"bookmark",key)) throw new WriteError(404,"Unknown bookmark");
-          change(owner,"bookmark",key,values);
-        }
-      }).immediate();
-      return json({count:ids.length});
+      // A post deleted on another device must not block the edit of the rest.
+      return json({count:db.transaction(()=>{
+        const present = ids.filter(key=>live.get(owner,"bookmark",key));
+        for (const key of present) change(owner,"bookmark",key,values);
+        return present.length;
+      }).immediate()});
     }
     if (id && req.method === "PATCH") {
       const current = library.document(owner,"bookmark",id)?.detail;
