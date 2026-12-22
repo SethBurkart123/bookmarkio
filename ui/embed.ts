@@ -16,6 +16,7 @@ export { Backlinks } from "./notes/backlinks.tsx";
 export { flushDatabases } from "./notes/database/store.ts";
 export { keepDocuments } from "./notes/kept-docs.ts";
 export { settleLive } from "./notes/live.ts";
+export { Graph } from "./notes/graph.tsx";
 export { Held } from "./notes/held.tsx";
 export { Note } from "./notes/note.tsx";
 export { PageView } from "./notes/page.tsx";

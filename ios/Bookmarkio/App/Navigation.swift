@@ -10,6 +10,8 @@ enum Route: Hashable, Codable {
     case library(LibraryQuery)
     case tags
     case suggestedTags
+    /// The map of every page and the links between them.
+    case graph
 
     /// A folder opens as its list, a page in the editor.
     init(_ page: PageSummary) {
@@ -24,6 +26,11 @@ enum Route: Hashable, Codable {
         case let .library(query): BookmarkList(query: query)
         case .tags: TagsView()
         case .suggestedTags: SuggestedTagsView()
+        case .graph:
+            WebSurface(route: .graph)
+                .ignoresSafeArea(.container, edges: .bottom)
+                .navigationTitle("Graph")
+                .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

@@ -60,6 +60,11 @@ struct PagesList: View {
         .navigationTitle(folder.map { store.page($0)?.displayTitle ?? "" } ?? "Pages")
         .toolbarTitleDisplayMode(folder == nil ? .large : .inline)
         .toolbar {
+            if folder == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Graph", systemImage: "point.3.connected.trianglepath.dotted") { openRoute(.graph) }
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 // A tap makes a page; a long press offers a folder too.
                 Menu {

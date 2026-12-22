@@ -26,11 +26,12 @@ struct WebSurface: View {
             }
     }
 
-    /// What the web side reads (show in ios/web/main.tsx): "page/<id>" or "post/<id>?t=<seconds>", ids percent-encoded.
+    /// What the web side reads (show in ios/web/main.tsx): "page/<id>", "post/<id>?t=<seconds>" (ids percent-encoded) or "graph".
     private static func address(of route: Route) -> String {
         switch route {
         case let .bookmark(id, seconds): "post/" + URLPath.segment(id) + (seconds.map { "?t=\($0)" } ?? "")
         case let .page(id), let .folder(id): "page/" + URLPath.segment(id)
+        case .graph: "graph"
         case .library, .tags, .suggestedTags: ""
         }
     }
@@ -38,7 +39,7 @@ struct WebSurface: View {
     private func handle(_ message: WebMessage) {
         switch message {
         case let .title(text): onTitle(text)
-        case let .openPage(id?): if route != .page(id) { openRoute(.page(id)) }
+        case let .openPage(id?): if route != .page(id) { openRoute(account.pages.page(id).map(Route.init) ?? .page(id)) }
         case .openPage(nil): onGone()
         case let .openPost(id, seconds): openRoute(.bookmark(id, seconds: seconds))
         case let .openURL(url): open(url)
@@ -195,6 +196,7 @@ final class WebPage: NSObject {
     // MARK: Showing
 
     fileprivate func show(_ route: String) {
+        if route == "graph" { web.addGestureRecognizer(DragClaim()) }
         address = URL(string: "\(AppSchemeHandler.scheme)://app/index.html#/\(route)")!
         // A page still loading its code starts over with this route in its address.
         web.callAsyncJavaScript("if (!window.bookmarkio?.show) return false; window.bookmarkio.show(route); return true", arguments: ["route": route], in: nil, in: .page) { [self] result in
@@ -271,6 +273,25 @@ private final class EditorWebView: WKWebView {
         let action = UIAction(title: "Clip to Page", image: UIImage(systemName: "scissors")) { _ in clip() }
         builder.insertSibling(UIMenu(options: .displayInline, children: [action]), beforeMenu: .standardEdit)
     }
+}
+
+/// Claims every drag on the graph, which pans with it: only one from the screen's edge goes back, not one from anywhere.
+private final class DragClaim: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delegate = self
+    }
+
+    /// A drag outside the web view that would take the page's: the navigation's swipe back.
+    private func outranks(_ other: UIGestureRecognizer) -> Bool {
+        guard let view, let theirs = other.view else { return false }
+        return other is UIPanGestureRecognizer && !theirs.isDescendant(of: view)
+    }
+
+    func gestureRecognizer(_ own: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { touch.location(in: view).x > 24 }
+    func gestureRecognizer(_ own: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { !outranks(other) }
+    func gestureRecognizer(_ own: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { outranks(other) }
 }
 
 /// WKUserContentController holds its handlers strongly; this breaks the cycle through the page.

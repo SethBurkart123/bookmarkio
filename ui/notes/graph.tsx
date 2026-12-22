@@ -41,7 +41,7 @@ export function Graph({ current }: { current?: string }) {
 
   return (
     <div className="relative size-full">
-      <canvas ref={canvas} tabIndex={0} aria-label="Graph of pages, folders, and references" className="size-full touch-none outline-none" />
+      <canvas ref={canvas} tabIndex={0} aria-label="Graph of pages, folders, and references" className="size-full touch-none text-xs outline-none" />
       {pages?.length === 0 && (
         <Empty className="absolute inset-0">
           <EmptyHeader>
@@ -85,6 +85,7 @@ function mount(canvas: HTMLCanvasElement) {
   let hover: Node | undefined;
   let current: string | undefined;
   let press: { x: number; y: number; node?: Node; view: typeof view; moved?: boolean } | undefined;
+  const pointers = new Map<number, { x: number; y: number }>(); // the mouse button or the fingers held down
   let color: Record<"fg" | "muted" | "brand" | "bg", string>;
   let plugins: Plugin[] = [];
   const icons = new Map<string, HTMLImageElement>();
@@ -98,6 +99,7 @@ function mount(canvas: HTMLCanvasElement) {
   };
   const dark = matchMedia("(prefers-color-scheme: dark)");
   dark.addEventListener("change", theme);
+  const hovers = matchMedia("(hover: hover)").matches; // where nothing hovers to show one title, all of them show sooner
   const resize = new ResizeObserver(() => (fitting && fit(), wake())); // a pane that settles to its size still frames the layout
   resize.observe(canvas);
 
@@ -173,11 +175,12 @@ function mount(canvas: HTMLCanvasElement) {
     }
     // Titles in screen space, so they stay crisp; all of them fade in past a zoom, the hovered one always shows.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.font = `12px ${getComputedStyle(canvas).fontFamily}`;
+    const { fontSize, fontFamily } = getComputedStyle(canvas);
+    ctx.font = `${fontSize} ${fontFamily}`;
     ctx.textAlign = "center";
     ctx.lineWidth = 3;
     ctx.strokeStyle = color.bg;
-    const all = Math.min(1, Math.max(0, (view.k - 1.2) / 0.6));
+    const all = Math.min(1, Math.max(0, (view.k - (hovers ? 1.2 : 0.4)) / 0.6));
     for (const n of nodes) {
       const x = n.x * view.k + view.x, y = (n.y + n.r) * view.k + view.y + 14;
       const opacity = n.kind === "folder" ? 1 : all;
@@ -235,15 +238,19 @@ function mount(canvas: HTMLCanvasElement) {
     fitting = false;
     wake();
   }
-  function at(e: { offsetX: number; offsetY: number }) {
+  function at(e: PointerEvent) {
     const x = (e.offsetX - view.x) / view.k, y = (e.offsetY - view.y) / view.k;
-    return nodes.findLast((n) => Math.hypot(n.x - x, n.y - y) < n.r + 4 / view.k);
+    const away = (n: Node) => Math.hypot(n.x - x, n.y - y) - n.r;
+    if (e.pointerType !== "touch") return nodes.findLast((n) => away(n) < 4 / view.k);
+    // A finger covers several small nodes: the nearest one is meant.
+    return nodes.filter((n) => away(n) < 20 / view.k).sort((a, b) => away(a) - away(b))[0];
   }
 
   const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void) => canvas.addEventListener(type, fn, { passive: false });
   on("pointerdown", (e) => {
     canvas.setPointerCapture(e.pointerId);
-    press = { x: e.offsetX, y: e.offsetY, node: at(e), view };
+    pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    if (pointers.size === 1) press = { x: e.offsetX, y: e.offsetY, node: at(e), view };
   });
   on("pointermove", (e) => {
     if (!press) {
@@ -255,22 +262,43 @@ function mount(canvas: HTMLCanvasElement) {
       }
       return;
     }
+    const was = pointers.get(e.pointerId);
+    if (!was) return;
+    pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    if (pointers.size > 1) return pinchFingers(e, was);
+    const touch = e.pointerType === "touch"; // a finger only pans and taps: under it a small node is easily grabbed by mistake
     const dx = e.offsetX - press.x, dy = e.offsetY - press.y;
-    if (!press.moved && Math.hypot(dx, dy) < 4) return;
+    if (!press.moved && Math.hypot(dx, dy) < (touch ? 10 : 4)) return;
     press.moved = true;
     fitting = false;
-    if (press.node) {
+    if (press.node && !touch) {
       press.node.held = true;
       press.node.x = (e.offsetX - view.x) / view.k;
       press.node.y = (e.offsetY - view.y) / view.k;
       heat(0.3);
     } else (view = { ...press.view, x: press.view.x + dx, y: press.view.y + dy }), wake();
   });
-  on("pointerup", () => {
+  // Scales by how far apart the two fingers move, and follows the point between them.
+  function pinchFingers(e: PointerEvent, was: { x: number; y: number }) {
+    const now = { x: e.offsetX, y: e.offsetY };
+    const other = [...pointers].find(([id]) => id !== e.pointerId)![1];
+    view = { ...view, x: view.x + (now.x - was.x) / 2, y: view.y + (now.y - was.y) / 2 };
+    const apart = (p: typeof now) => Math.hypot(p.x - other.x, p.y - other.y) || 1;
+    zoom((now.x + other.x) / 2, (now.y + other.y) / 2, apart(now) / apart(was));
+  }
+  // Lifting one of two fingers leaves the other panning on from where it is.
+  function lift(e: PointerEvent) {
+    pointers.delete(e.pointerId);
+    const [left] = pointers.values();
+    press = left && { ...left, view, moved: true };
+  }
+  on("pointercancel", lift);
+  on("pointerup", (e) => {
+    if (pointers.size > 1) return lift(e);
     const node = press?.node;
     if (node && !press!.moved) node.kind === "bookmark" ? dispatchEvent(new CustomEvent("bookmarkest:open-post", { detail: node.id })) : openPage(node.id);
     if (node) node.held = false;
-    press = undefined;
+    lift(e);
   });
   on("pointerleave", () => !press && hover && ((hover = undefined), wake()));
   on("wheel", (e) => {
@@ -282,6 +310,7 @@ function mount(canvas: HTMLCanvasElement) {
   on("gesturestart" as "wheel", (e) => (e.preventDefault(), (pinch = 1)));
   on("gesturechange" as "wheel", (e) => {
     e.preventDefault();
+    if (pointers.size) return; // fingers on a touch screen, which the pointer events above follow
     const scale = (e as unknown as { scale: number }).scale;
     zoom(e.offsetX, e.offsetY, scale / pinch);
     pinch = scale;
