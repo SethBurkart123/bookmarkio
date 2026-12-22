@@ -6,8 +6,6 @@ import WebKit
 final class AppModel {
     private(set) var account: Account?
     var alert: (title: String, message: String)?
-    /// A link not yet acted on.
-    var link: AppLink?
 
     init() {
         if let stored = SessionStore.load() { use(stored) }

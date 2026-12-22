@@ -13,30 +13,9 @@ struct AddLinkIntent: AppIntent {
     }
 }
 
-/// What the system asked the app to open, from outside it. MainTabs opens it and clears it, once an account is signed in.
+/// A link not yet acted on. Whoever acts on it clears it: MainTabs, once an account is signed in; ConnectFlow; OpensLinks.
 @MainActor @Observable
 final class Launch {
     static let shared = Launch()
     var link: AppLink?
-}
-
-/// An address that opens something in the app.
-enum AppLink: Hashable {
-    case addLink
-    case bookmark(String)
-    case page(String)
-
-    /// bookmarkio://add, bookmarkio://post/<id> and bookmarkio://page/<id>, ids percent-encoded.
-    init?(_ url: URL) {
-        guard url.scheme == "bookmarkio" else { return nil }
-        let id = String(url.path(percentEncoded: true).dropFirst()).removingPercentEncoding ?? ""
-        switch url.host() {
-        case "add": self = .addLink
-        case "post" where !id.isEmpty: self = .bookmark(id)
-        case "page" where !id.isEmpty: self = .page(id)
-        default: return nil
-        }
-    }
-
-    static func url(bookmark id: String) -> URL { URL(string: "bookmarkio://post/" + URLPath.segment(id))! }
 }

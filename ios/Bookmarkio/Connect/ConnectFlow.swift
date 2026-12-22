@@ -3,7 +3,6 @@ import SwiftUI
 
 /// Connecting to a server: the desktop app with sync turned on, or the standalone sync server. Both answer the same way.
 struct ConnectFlow: View {
-    @Environment(AppModel.self) private var model
     @State private var path: [Step] = []
 
     enum Step: Hashable {
@@ -24,8 +23,8 @@ struct ConnectFlow: View {
                 }
         }
         // ServerStep takes the link from here.
-        .onChange(of: model.link, initial: true) {
-            if case .connect = model.link { path = [.server] }
+        .onChange(of: Launch.shared.link, initial: true) {
+            if case .connect = Launch.shared.link { path = [.server] }
         }
     }
 }
@@ -74,7 +73,6 @@ private struct Welcome: View {
 
 private struct ServerStep: View {
     let next: (URL, ServerInfo, _ invite: String) -> Void
-    @Environment(AppModel.self) private var model
     @AppStorage("lastServer") private var address = ""
     @State private var discovery = Discovery()
     @State private var scanning = false
@@ -143,7 +141,7 @@ private struct ServerStep: View {
             NavigationStack {
                 QRScanner { link in
                     scanning = false
-                    model.link = link
+                    Launch.shared.link = link
                 }
                 .ignoresSafeArea()
                 .toolbar {
@@ -151,9 +149,9 @@ private struct ServerStep: View {
                 }
             }
         }
-        .onChange(of: model.link, initial: true) {
-            guard case let .connect(server, invite) = model.link else { return }
-            model.link = nil
+        .onChange(of: Launch.shared.link, initial: true) {
+            guard case let .connect(server, invite) = Launch.shared.link else { return }
+            Launch.shared.link = nil
             address = server
             checking?.cancel() // the link wins over an address still being tried
             checking = nil

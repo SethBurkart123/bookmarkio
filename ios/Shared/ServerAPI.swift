@@ -286,8 +286,6 @@ extension BookmarkioClient {
         try await perform("DELETE", "/api/device-sync/shares/" + URLPath.segment(id))
     }
 
-    // Your account
-
     // Before signing in
 
     static func passwordResetEnabled(server: URL) async -> Bool {

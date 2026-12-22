@@ -1,4 +1,3 @@
-import CoreSpotlight
 import SwiftUI
 import WidgetKit
 
@@ -15,12 +14,9 @@ struct BookmarkioApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .modifier(OpensLinks())
                 .environment(model)
                 .tint(Theme.brand)
-                .onOpenURL { Launch.shared.link = AppLink($0) }
-                .onContinueUserActivity(CSSearchableItemActionType) { found in
-                    Launch.shared.link = (found.userInfo?[CSSearchableItemActivityIdentifier] as? String).map(AppLink.bookmark)
-                }
         }
         .commands { AppCommands() }
         .onChange(of: scenePhase) { _, phase in
@@ -57,7 +53,6 @@ struct RootView: View {
             }
         }
         .animation(.smooth, value: model.account == nil)
-        .modifier(OpensLinks())
         .alert(model.alert?.title ?? "", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -145,9 +140,7 @@ struct MainTabs: View {
         }
         .task { WebPage.prepare(account) }
         .onChange(of: Launch.shared.link, initial: true) { _, link in
-            guard let link else { return }
-            Launch.shared.link = nil
-            follow(link)
+            if let link { follow(link) }
         }
     }
 
@@ -175,12 +168,14 @@ struct MainTabs: View {
 
     /// Opens what the widget, Spotlight or a shortcut asked for, over what its tab has open.
     private func follow(_ link: AppLink) {
-        adding = link == .addLink
         switch link {
         case .addLink: break
         case let .bookmark(id): show(.bookmark(id), in: .library(LibraryQuery()))
         case let .page(id): show(.page(id), in: .pages)
+        case .connect, .reset: return // OpensLinks asks about these
         }
+        adding = link == .addLink
+        Launch.shared.link = nil
     }
 
     private func show(_ route: Route, in next: AppTab) {
