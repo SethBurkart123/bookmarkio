@@ -119,15 +119,18 @@ export function projectShare(db: Database, owner: number, target: ShareTarget, i
     if (!value || !Array.isArray(value.items)) return "";
     const removed = new Set(Array.isArray(value.removed) ? value.removed : []);
     const rows = [...new Set([...value.items, ...(sourceRows?.(value) ?? [])])].filter((b) => typeof b === "string" && !removed.has(b));
-    return rows.slice(0, DATABASE_ROWS).map((b) => "![[bookmark:" + encodeURIComponent(b) + "|compact]]").join("\n\n");
+    // Compact cards keep a long database short; with notes on, full cards, since only they show a note.
+    const card = includeNotes ? "]]" : "|compact]]";
+    return rows.slice(0, DATABASE_ROWS).map((b) => "![[bookmark:" + encodeURIComponent(b) + card).join("\n\n");
   }
 
   let title: string, markdown: string | undefined;
   if (target.kind === "page") {
     const page = visiblePage(target.id);
-    if (!page || page.kind === "folder") return null;
+    if (!page) return null;
     title = str(page.title) || "Untitled page";
-    markdown = resolve(body(fields("page", target.id, "field='markdown' OR field GLOB 'markdown:*'"), "markdown"), true);
+    // A folder has no document: what it shows is its list of pages.
+    markdown = page.kind === "folder" ? "" : resolve(body(fields("page", target.id, "field='markdown' OR field GLOB 'markdown:*'"), "markdown"), true);
     if (page.kind === "database") markdown = [markdown, resolve(databaseRows(target.id), true)].filter(Boolean).join("\n\n");
   } else {
     const memberQuery = "SELECT DISTINCT id FROM changes WHERE owner=? AND entity='bookmark' AND value='true' AND ";

@@ -363,4 +363,27 @@ describe("publishing", () => {
     expect(invited).toContain("Can view");
     await ok(access("shelf", "members"), "PATCH", { email: "bob@example.test", role: "remove" });
   });
+
+  test("a published database shows its bookmarks' notes when the publication includes them", async () => {
+    await sync("owner", "bookmark", "by-hand", { note: "Read this one first." });
+    const share = await ok("/v1/shares", "POST", { kind: "page", targetId: "shelf", slug: "shelf-notes" });
+    expect((await html("/s/shelf-notes")).text).not.toContain("Read this one first.");
+    await ok("/v1/shares/" + share.id, "PATCH", { includeNotes: true });
+    expect((await html("/s/shelf-notes")).text).toContain("Read this one first.");
+    expect((await request("/v1/shares/" + share.id, "DELETE", undefined, "owner")).status).toBe(204);
+  });
+
+  test("a folder publishes as its pages", async () => {
+    await sync("owner", "page", "trips", { $alive: true, kind: "folder", title: "Trips folder", parentId: null, markdown: "", position: 10,
+      createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" });
+    await page("lisbon", "Lisbon in May", "trips", "Trams and custard tarts.");
+    await page("lisbon-food", "Lisbon food", "lisbon", "Bifanas.");
+    await ok("/v1/shares", "POST", { kind: "page", targetId: "trips", slug: "trips" });
+    const top = await html("/s/trips");
+    expect(top.status).toBe(200);
+    expect(top.text).toContain("Trips folder");
+    expect(top.text).toContain(`href="${base}/s/trips/page/lisbon"`);
+    expect((await html("/s/trips/page/lisbon")).text).toContain("Trams and custard tarts.");
+    expect((await html("/s/trips/page/lisbon-food")).status).toBe(404); // deeper pages wait for subpages
+  });
 });
