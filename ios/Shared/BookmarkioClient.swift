@@ -184,17 +184,22 @@ final class BookmarkioClient: @unchecked Sendable {
             if reference[..<comma].hasSuffix(";base64"), let data = Data(base64Encoded: payload) { return data }
             return Data((payload.removingPercentEncoding ?? payload).utf8)
         }
-        let request: URLRequest
-        if reference.hasPrefix("/") {
-            request = self.request("GET", reference)
-        } else if let url = URL(string: reference) {
-            request = URLRequest(url: url)
-        } else {
-            throw ServerError(status: 0, message: "Unreadable address")
-        }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request(for: reference))
         try Self.check(data, response)
         return data
+    }
+
+    /// The same bytes as a temporary file, which the caller removes: they never sit in memory.
+    func file(for reference: String) async throws -> URL {
+        let (file, response) = try await session.download(for: request(for: reference))
+        try Self.check(Data(), response)
+        return file
+    }
+
+    private func request(for reference: String) throws -> URLRequest {
+        if reference.hasPrefix("/") { return request("GET", reference) }
+        guard let url = URL(string: reference) else { throw ServerError(status: 0, message: "Unreadable address") }
+        return URLRequest(url: url)
     }
 
     func signOut() async {

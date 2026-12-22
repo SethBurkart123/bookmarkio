@@ -71,7 +71,7 @@ struct SavesProvider: TimelineProvider {
         do {
             var saves = Saves(account: client.storeID)
             for post in try await client.bookmarkPage([.init(name: "sort", value: "saved"), .init(name: "limit", value: "3")]).items {
-                saves.posts.append(.init(id: post.id, title: post.headline, source: post.host, savedAt: post.savedDate, picture: await picture(of: post, client)))
+                saves.posts.append(.init(id: post.id, title: post.headline, source: post.plugin == "files" ? "Files" : post.host, savedAt: post.savedDate, picture: await picture(of: post, client)))
             }
             if saves.posts.isEmpty { saves.message = "Nothing saved yet" }
             try? JSONEncoder().encode(saves).write(to: kept, options: .atomic)
@@ -82,9 +82,11 @@ struct SavesProvider: TimelineProvider {
         }
     }
 
-    /// A widget gets about 30 MB, so a picture is made small before it is kept.
+    /// A widget gets about 30 MB, so a picture goes to disk and only its small copy is read into memory.
     private static func picture(of post: Bookmark, _ client: BookmarkioClient) async -> Data? {
-        guard let reference = post.thumbnailReference, let data = try? await client.data(for: reference), let source = CGImageSourceCreateWithData(data as CFData, nil),
+        guard let reference = post.thumbnailReference, let file = try? await client.file(for: reference) else { return nil }
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
               let small = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 400,
               ] as CFDictionary) else { return nil }

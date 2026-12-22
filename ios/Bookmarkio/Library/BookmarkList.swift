@@ -169,7 +169,10 @@ struct BookmarkList<Header: View>: View {
         pickingAll?.cancel()
         pickingAll = Task {
             do {
-                while !feed.finished, !feed.loading, !Task.isCancelled { try await feed.more(query, account: account) }
+                while !feed.finished, !Task.isCancelled {
+                    // Scrolling may have asked for the next page already.
+                    if feed.loading { try await Task.sleep(for: .milliseconds(50)) } else { try await feed.more(query, account: account) }
+                }
             } catch { account.report(error) }
             if !Task.isCancelled { picked = Set(feed.items.map { .bookmark($0.id) }) }
         }
