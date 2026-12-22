@@ -12,6 +12,7 @@ export function peopleRoutes(deps: {
   users: Users; collab: ReturnType<typeof collabService>; body: ReadBody;
   endSession(key: string): void;
   deleteAccount(target: number): Promise<void>;
+  renamed(): void;
 }): Routes {
   const { users, body } = deps;
   async function admin(rest: string, req: Request, me: number) {
@@ -19,6 +20,7 @@ export function peopleRoutes(deps: {
     if (rest === "settings" && req.method === "GET") return json(users.settings());
     if (rest === "settings" && req.method === "PATCH") {
       users.updateSettings(await body(req));
+      deps.renamed();
       return json(users.settings());
     }
     if (rest === "users" && req.method === "GET") return json(users.users());

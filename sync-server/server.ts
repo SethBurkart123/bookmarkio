@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { existsSync, renameSync } from "node:fs";
+import { advertiser } from "./advertise";
 import { browserBlob, saveBlob, serveBlob } from "./blobs";
 import { accountStore, digest, secret } from "./accounts";
 import { createBilling } from "./billing";
@@ -381,7 +382,7 @@ export async function createSyncServer(options: SyncServerOptions) {
   /** The routes this server adds for people, live pages and sharing; each group answers what it knows. */
   const signedRoutes: Routes[] = [
     collabRoutes({ collab, users, permissions, body, legacyText }),
-    peopleRoutes({ users, collab, body, endSession, deleteAccount }),
+    peopleRoutes({ users, collab, body, endSession, deleteAccount, renamed: () => void announce(users.serverName()) }),
     sharingRoutes,
   ];
   const serverInfo = () => ({
@@ -552,6 +553,9 @@ export async function createSyncServer(options: SyncServerOptions) {
     },
   });
   if (!options.embedded) console.log("Bookmarkio sync listening at", server.url.href);
+  // Only a server others can reach is worth finding.
+  const announce = advertiser(server.port!, PROTOCOL);
+  if (!/^(127\.|localhost$|\[?::1\]?$)/.test(options.hostname ?? "127.0.0.1")) void announce(users.serverName());
 
   return {
     server,
@@ -563,6 +567,7 @@ export async function createSyncServer(options: SyncServerOptions) {
     async stop() {
       for (const t of timers) clearInterval(t);
       collab.flush();
+      await announce();
       await server.stop(true);
       db.close();
     },
