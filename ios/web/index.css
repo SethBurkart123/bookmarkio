@@ -6,8 +6,8 @@
 :root {
   /* The native navigation bar is above the page, so the document starts closer to it than on desktop. */
   -webkit-tap-highlight-color: transparent;
-  -webkit-text-size-adjust: 100%;
-  font-size: calc(16px * var(--ios-text-scale, 1));
+  /* Every size, the plugins' too, follows the reader's text size. */
+  -webkit-text-size-adjust: calc(100% * var(--ios-text-scale, 1));
 }
 
 html,
@@ -20,17 +20,17 @@ body {
 [data-surface="page"] .max-w-180 {
   /* Room above the title for "Add icon", which touch screens always show. */
   padding-top: 3rem;
-  padding-inline: max(1.25rem, env(safe-area-inset-left));
+  padding-inline: max(20px, env(safe-area-inset-left));
   padding-bottom: calc(6rem + env(safe-area-inset-bottom));
 }
 [data-surface="page"] textarea[aria-label="Title"] {
-  font-size: calc(32px * var(--ios-text-scale, 1));
+  font-size: 32px;
 }
 
 /* Hover-only affordances are always shown on touch. */
 @media (pointer: coarse) {
   .notes-editor .ProseMirror {
-    font-size: calc(17px * var(--ios-text-scale, 1));
+    font-size: 17px;
   }
 }
 
