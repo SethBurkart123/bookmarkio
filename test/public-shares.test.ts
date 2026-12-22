@@ -103,7 +103,7 @@ test("tag pages, feeds and images follow exact live membership in one account", 
     expect(content).not.toContain("Other account");
     expect(content).not.toContain("Wrong case");
   }
-  expect((await request(image)).status).toBe(200);
+  expect((await request(image)).headers.get("cache-control")).toBe("no-store");
   const badBytes = Bun.file(join(import.meta.dir, "fixtures/document.pdf"));
   const badHash = new Bun.CryptoHasher("sha256").update(await badBytes.bytes()).digest("hex");
   await fetch(base + "/v1/blobs/" + badHash, { method: "PUT", headers: { authorization: "Bearer " + owner }, body: badBytes });

@@ -12,7 +12,7 @@ import { hostedLibrary } from "./hosted-library";
 import { render, samples } from "./renderers.js";
 import { createLibrary } from "./library";
 import { createWriter, relayStamp, WriteError } from "./writes";
-import { webAsset, browserOrigin, sessionCookie } from "./web";
+import { webAsset, browserOrigin, sessionCookie, signedOut } from "./web";
 import { isDatabase } from "./page-model";
 import { editText, textDocument } from "./text";
 import { userStore, userId, type Registration } from "./users";
@@ -497,7 +497,7 @@ export async function createSyncServer(options: SyncServerOptions) {
                 throw new Failure(409, "Make someone else an admin before deleting the only admin account");
               await deleteAccount(owner, () => accounts.remove(owner, data.password, billing.close));
             }
-            return new Response(null,{status:204,headers:{"Set-Cookie":sessionCookie(req,"")}});
+            return new Response(null,{status:204,headers:signedOut(req)});
           }
         }
         if (safe && /^\/media\/[a-f0-9]{64}$/.test(path)) return await browserBlob(req, directory, path.slice(7));
@@ -507,7 +507,7 @@ export async function createSyncServer(options: SyncServerOptions) {
         }
         if (req.method === "POST" && path === "/web/logout") {
           endSession(key);
-          return new Response(null, {status: 204, headers: {"Set-Cookie": sessionCookie(req, ""), "Cache-Control": "no-store"}});
+          return new Response(null, {status: 204, headers: {...signedOut(req), "Cache-Control": "no-store"}});
         }
         if (req.method === "POST" && ["/v1/library/bookmarks", "/v1/library/pages"].includes(path)) {
           const data = await body(req);

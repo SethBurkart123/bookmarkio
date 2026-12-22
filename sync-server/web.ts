@@ -29,6 +29,9 @@ export function browserOrigin(req: Request) {
   return url.origin;
 }
 
+/** Ends the browser's sign-in: the cookie goes, and so does cached media, out of the next person's reach. */
+export const signedOut = (req: Request) => ({ "Set-Cookie": sessionCookie(req, ""), "Clear-Site-Data": '"cache"' });
+
 export function sessionCookie(req: Request, token: string) {
   const secure = browserOrigin(req).startsWith("https://") ? "; Secure" : "";
   return `bookmarkio_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? 90 * 86400 : 0}${secure}`;
