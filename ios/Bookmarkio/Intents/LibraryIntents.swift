@@ -106,8 +106,10 @@ struct SearchLibraryIntent: AppIntent {
 
     static var parameterSummary: some ParameterSummary { Summary("Search Bookmarkio for \(\.$text)") }
 
-    func perform() async throws -> some IntentResult & ReturnsValue<[BookmarkEntity]> {
-        .result(value: try await BookmarkEntityQuery().entities(matching: text))
+    func perform() async throws -> some IntentResult & ReturnsValue<[BookmarkEntity]> & ProvidesDialog {
+        let found = try await BookmarkEntityQuery().entities(matching: text)
+        let titles = found.prefix(5).map(\.title).formatted(.list(type: .and, width: .narrow))
+        return .result(value: found, dialog: found.isEmpty ? "No posts found for \(text)" : "\(titles)")
     }
 }
 
