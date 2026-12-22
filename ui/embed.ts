@@ -20,7 +20,7 @@ export { Held } from "./notes/held.tsx";
 export { Note } from "./notes/note.tsx";
 export { PageView } from "./notes/page.tsx";
 export { usePages } from "./notes/pages.ts";
-export { flush } from "./notes/save.ts";
+export { flush, recover } from "./notes/save.ts";
 export { Players } from "./player.tsx";
 export { PluginView } from "./plugin-view.tsx";
 export { Reader } from "./reader.tsx";

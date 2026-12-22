@@ -75,11 +75,15 @@ struct RouteList<Content: View>: View {
     }
 
     var body: some View {
-        List(selection: Binding {
-            editMode?.wrappedValue.isEditing == true ? picked : (selection?.wrappedValue).map { [$0] } ?? []
-        } set: { rows in
-            if editMode?.wrappedValue.isEditing == true { picked = rows } else if let row = rows.first { selection?.wrappedValue = row }
-        }) { content }
+        List(selection: rows) { content }
+    }
+
+    /// None on a narrow screen, where a selectable list would take the taps that follow its links.
+    private var rows: Binding<Set<Route>>? {
+        if editMode?.wrappedValue.isEditing == true { return $picked }
+        return selection.map { selection in
+            Binding { selection.wrappedValue.map { [$0] } ?? [] } set: { if let row = $0.first { selection.wrappedValue = row } }
+        }
     }
 }
 

@@ -83,7 +83,7 @@ extension Facets.Tag {
     /// Its colour as a dot, the way Files marks tags; a ring until one is picked.
     var mark: Image {
         let dot = UIImage(systemName: tint == nil ? "circle" : "circle.fill", withConfiguration: UIImage.SymbolConfiguration(scale: .small))!
-        return Image(uiImage: dot.withTintColor(tint ?? .secondaryLabel, renderingMode: .alwaysOriginal))
+        return Image(uiImage: dot.withTintColor(tint ?? .secondaryLabel, renderingMode: .alwaysOriginal)).renderingMode(.original)
     }
 }
 

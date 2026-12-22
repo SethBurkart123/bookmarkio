@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { exposed, post, route } from "./bridge.ts";
 import { PageSurface } from "./surfaces/page.tsx";
 import { PostSurface } from "./surfaces/post.tsx";
-import { FluidProvider, Held, MediaViewer, ToastProvider, holdClipTime, keepDocuments } from "../../ui/embed.ts";
+import { FluidProvider, Held, MediaViewer, ToastProvider, holdClipTime, keepDocuments, recover } from "../../ui/embed.ts";
 
 /**
  * One web view shows one thing the iOS app pushed: #/page/<id> is a page in the desktop's editor, #/post/<id> an opened
@@ -53,5 +53,6 @@ if (route) show(route);
 else
   exposed.show = (next) => {
     exposed.show = undefined;
+    recover(); // what other views left unsaved since this one started
     show("#/" + next);
   };

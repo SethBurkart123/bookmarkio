@@ -134,7 +134,7 @@ final class WebPage: NSObject {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.dataDetectorTypes = []
-        web = WKWebView(frame: .zero, configuration: config)
+        web = EditorWebView(frame: .zero, configuration: config)
         super.init()
         // Added before any load: the page looks for it once, as it starts.
         config.userContentController.add(WeakMessageHandler(self), name: "bookmarkio")
@@ -164,6 +164,9 @@ final class WebPage: NSObject {
         discardSpare()
         spare = WebPage(account)
     }
+
+    /// The server answers again: the waiting view sends the edits that pages, since closed, couldn't.
+    static func serverIsBack() { spare?.web.evaluateJavaScript("dispatchEvent(new Event('online'))") }
 
     static func discardSpare() {
         spare?.release()
@@ -220,12 +223,15 @@ extension WebPage: WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         if (body["type"] as? String)?.hasPrefix("ws-") == true { relay.handle(body) } else if let parsed = WebMessage(body) { onMessage(parsed) }
     }
 
-    /// The page itself never navigates away; any link it follows opens outside it.
+    /// The page never navigates away: what it links to opens outside it. A post's own frames (a PDF, an embed) load.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
-        if url.scheme == AppSchemeHandler.scheme, action.targetFrame != nil { return .allow }
-        if action.navigationType == .linkActivated || action.targetFrame == nil { onMessage(.openURL(url)) }
-        return .cancel
+        let own = url.scheme == address.scheme && url.path() == address.path()
+        guard let frame = action.targetFrame, own || (!frame.isMainFrame && action.navigationType != .linkActivated) else {
+            onMessage(.openURL(url))
+            return .cancel
+        }
+        return .allow
     }
 
     /// A web view whose content process died comes back rather than staying blank.
@@ -233,6 +239,11 @@ extension WebPage: WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         relay.dropAll()
         webView.load(URLRequest(url: address))
     }
+}
+
+/// The page brings its own bar above the keyboard, so WebKit's row of arrows and a checkmark would only cover more of it.
+private final class EditorWebView: WKWebView {
+    override var inputAccessoryView: UIView? { nil }
 }
 
 /// WKUserContentController holds its handlers strongly; this breaks the cycle through the page.

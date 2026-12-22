@@ -35,14 +35,6 @@ body {
 }
 
 .ios-format-bar {
-  position: fixed;
-  inset-inline: 0;
-  bottom: 0;
-  z-index: 60;
-  transform: translateY(var(--keyboard-offset, 0px));
-  padding-bottom: env(safe-area-inset-bottom);
-  background: color-mix(in srgb, var(--background) 82%, transparent);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-  backdrop-filter: saturate(180%) blur(20px);
+  flex-shrink: 0;
   border-top: 1px solid var(--border);
 }

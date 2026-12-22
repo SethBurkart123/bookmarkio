@@ -25,6 +25,7 @@ final class Account {
         pages = PagesStore(client: client, store: store)
         facets = store.value("facets")
         library.refused = { [weak self] in self?.report($0) }
+        Task { await loadIcons() }
     }
 
     /// Keeps this device in step while the app is in front, reconnecting when the server or network drops.
@@ -73,6 +74,7 @@ final class Account {
     /// On every new connection: sends what waited for it, and takes what the library's own events don't carry.
     private func catchUp() async {
         library.send()
+        WebPage.serverIsBack()
         prefetch()
         await loadFacets()
         do { try await pages.reload() } catch { report(error, quiet: true) }

@@ -190,13 +190,18 @@ export function discard(key: string) {
   location.reload();
 }
 
-try {
-  const stored: Record<string, Pick<Draft, "url" | "body" | "base" | "pageRevision" | "held">> = JSON.parse(localStorage.getItem(STORE) ?? "{}");
-  for (const [key, entry] of Object.entries(stored)) {
-    const d: Draft = { ...entry, held: entry.held ?? "checking", sends: 0, queue: Promise.resolve(), retry: 0 };
-    drafts.set(key, d);
-    written.set(key, JSON.stringify(entry));
-    if (d.held === "checking") void replay(key, d);
-  }
-  emit();
-} catch {}
+/** Takes on the drafts other windows left unsaved: on start, and when a window opened ahead of time gets something to show. */
+export function recover() {
+  try {
+    const stored: Record<string, Pick<Draft, "url" | "body" | "base" | "pageRevision" | "held">> = JSON.parse(localStorage.getItem(STORE) ?? "{}");
+    for (const [key, entry] of Object.entries(stored)) {
+      if (drafts.has(key)) continue;
+      const d: Draft = { ...entry, held: entry.held ?? "checking", sends: 0, queue: Promise.resolve(), retry: 0 };
+      drafts.set(key, d);
+      written.set(key, JSON.stringify(entry));
+      if (d.held === "checking") void replay(key, d);
+    }
+    emit();
+  } catch {}
+}
+recover();

@@ -59,8 +59,11 @@ export function PageSurface({ id }: { id: string }) {
   }, [summary?.title, summary?.icon]);
 
   return (
-    <div data-surface="page" className="h-svh">
-      <PageView id={id} />
+    // The app shrinks this view to end at the keyboard, so the bar stands on it and the text scrolls clear of both.
+    <div data-surface="page" className="flex h-svh flex-col">
+      <div className="min-h-0 flex-1">
+        <PageView id={id} />
+      </div>
       <FormatBar />
     </div>
   );
@@ -69,25 +72,17 @@ export function PageSurface({ id }: { id: string }) {
 /** Formatting above the keyboard while the document has the caret: the touch stand-in for the desktop's shortcuts. */
 function FormatBar() {
   const [open, setOpen] = useState(false);
-  const [offset, setOffset] = useState(0);
   const [, redraw] = useState(0);
 
   useEffect(() => {
     const focus = () => setOpen(!!document.activeElement?.closest(".notes-editor"));
-    // The keyboard shrinks the visual viewport; the bar rides on top of it.
-    const viewport = window.visualViewport;
-    const move = () => viewport && setOffset(-(innerHeight - viewport.height - viewport.offsetTop));
     const selection = () => redraw((n) => n + 1);
     addEventListener("focusin", focus);
     addEventListener("focusout", () => setTimeout(focus, 0));
     document.addEventListener("selectionchange", selection);
-    viewport?.addEventListener("resize", move);
-    viewport?.addEventListener("scroll", move);
     return () => {
       removeEventListener("focusin", focus);
       document.removeEventListener("selectionchange", selection);
-      viewport?.removeEventListener("resize", move);
-      viewport?.removeEventListener("scroll", move);
     };
   }, []);
 
@@ -108,7 +103,7 @@ function FormatBar() {
     </button>
   );
   return (
-    <div className="ios-format-bar" style={{ "--keyboard-offset": `${offset}px` } as React.CSSProperties} role="toolbar" aria-label="Formatting">
+    <div className="ios-format-bar" role="toolbar" aria-label="Formatting">
       <div className="flex items-center gap-0.5 overflow-x-auto px-2 py-1 [scrollbar-width:none]">
         {button("slash", "Insert a block", <SlashIcon />)}
         {button("bold", "Bold", <BoldIcon />, e?.isActive("bold"))}

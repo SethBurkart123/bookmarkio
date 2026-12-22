@@ -66,7 +66,7 @@ struct SettingsView: View {
                         .confirmationDialog("Sign out of \(ServerAddress.display(account.client.server))?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
                             Button("Sign Out", role: .destructive) { model.signOut() }
                         } message: {
-                            Text("Your library stays on the server.")
+                            Text("Your library stays on the server." + (account.library.unsent.isEmpty ? "" : " Changes that haven't reached it yet are lost."))
                         }
                 }
                 Section {

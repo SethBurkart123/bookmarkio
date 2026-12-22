@@ -28,7 +28,7 @@ struct BookmarkList<Header: View>: View {
         content
             .refreshable { await account.refresh() }
             .overlay { if feed.items.isEmpty, header == nil { empty } }
-            .navigationTitle(query.title(platformName: account.platformName))
+            .navigationTitle(editMode.isEditing ? picked.isEmpty ? "Select Posts" : "\(picked.count) Selected" : query.title(platformName: account.platformName))
             .toolbar {
                 if editMode.isEditing {
                     ToolbarItem(placement: .topBarLeading) {
@@ -98,8 +98,6 @@ struct BookmarkList<Header: View>: View {
             if posts.isEmpty || posts.contains(where: { $0.archived != true }) { ArchiveButton(posts: posts, archived: true, then: stopPicking) }
             Spacer()
             Button("Tags", systemImage: "tag") { tagging = PostSelection(posts: posts) }
-            Spacer()
-            Text(posts.isEmpty ? "Select Posts" : "\(posts.count) Selected").bookmarkioFont(.footnote).foregroundStyle(.secondary).fixedSize()
             Spacer()
             Button("Delete", systemImage: "trash", role: .destructive) { deleting = PostSelection(posts: posts) }
         }
