@@ -153,8 +153,10 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
         }
         return json({plugins,tags:[...tags.values()]});
       }
-      if (resource === "creators") return json(db.query(`SELECT summary->>'$.plugin' plugin,summary->>'$.author' author,count(*) count,null avatar FROM library_items
-        WHERE owner=? AND entity='bookmark' AND author<>'' AND instr(lower(author),lower(?)) GROUP BY plugin,author ORDER BY count DESC,author LIMIT ?`)
+      if (resource === "creators") return json(db.query(`SELECT summary->>'$.plugin' plugin,summary->>'$.author' author,count(*) count,
+        max(coalesce(m.value->>'$.author.avatar',m.value->>'$.avatar',m.value->>'$.channelAvatar',m.value->>'$.authorAvatar')) avatar
+        FROM library_items l LEFT JOIN changes m ON m.owner=l.owner AND m.entity=l.entity AND m.id=l.id AND m.field='meta'
+        WHERE l.owner=? AND l.entity='bookmark' AND author<>'' AND instr(lower(author),lower(?)) GROUP BY plugin,author ORDER BY count DESC,author LIMIT ?`)
         .all(owner,params.get("q") ?? "",Math.min(50,Math.max(1,Number(params.get("limit")) || 8))));
       if (resource === "auto-tags") {
         const rows = db.query<Row,[number]>(`SELECT id,summary->>'$.title' title,summary->>'$.text' text,summary->'$.tags' tags

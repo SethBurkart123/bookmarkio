@@ -80,3 +80,12 @@ test("storage reports the blobs kept, by source account", async () => {
   expect(usage.total).toBeGreaterThanOrEqual(usage.accounts.files);
   expect(await get("/api/media/policy")).toEqual({ enabled: false, images: false, videos: false, other: false, maxMb: 0 });
 });
+
+test("creators carry a face, and the author and collection filters pick their posts", async () => {
+  const stamp = "0000000000000001-00000000-0000-4000-8000-000000000000";
+  const fields = { $alive: true, plugin: "x", author: "Ada Lovelace", savedAt: "2026-01-01", meta: { author: { avatar: "https://x.test/ada.jpg" } }, "filing:[\"x\",\"x\",\"Likes\",[]]": true };
+  await send("/v1/exchange", "POST", { cursor: 0, changes: Object.entries(fields).map(([field, value]) => ({ entity: "bookmark", id: "bookmark:ada", field, value, stamp })) });
+  expect(await get("/api/creators?q=love&limit=5")).toEqual([{ plugin: "x", author: "Ada Lovelace", count: 1, avatar: "https://x.test/ada.jpg" }]);
+  for (const query of ["plugin=x&collection=Likes", "collection=Likes", "plugin=x&author=Ada%20Lovelace", "authorHas=LOVE", "scope=x/Likes"])
+    expect((await get("/api/bookmarks?" + query)).map((b: { id: string }) => b.id)).toEqual(["bookmark:ada"]);
+});
