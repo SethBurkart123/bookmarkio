@@ -13,7 +13,7 @@ working on a Mac with Xcode. Read [README.md](README.md) first for how the app i
   The "Build web views" phase runs `ios/web/build.ts`, so web errors surface in the Xcode build too.
 - **Check the rest of the repository** after any change outside `ios/`: `bunx tsc --noEmit -p .` (this covers
   `ios/web`), `bun test`, and the test file for the server area you changed.
-- **Run against a real server.** Start one with `SYNC_DATABASE=/tmp/bk/db.sqlite PORT=4786 HOST=0.0.0.0 bun sync-server/index.ts`
+- **Run against a real server.** Start one with `mkdir -p /tmp/bk && SYNC_DATABASE=/tmp/bk/db.sqlite PORT=4786 HOST=0.0.0.0 bun sync-server/index.ts`
   and fill it with `bun ios/scripts/seed-demo.ts` (see the README's "Demo library"). Sign in from the simulator at
   `http://localhost:4786`. For sharing and live editing, register a second account and use a second simulator.
 - **Screenshots:** after each batch, take light and dark screenshots of every screen the batch touched, on an iPhone
