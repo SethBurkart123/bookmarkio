@@ -30,6 +30,7 @@ struct PageShareSheet: View {
                     .pickerStyle(.segmented)
                     .padding(.horizontal)
                     .padding(.bottom, 8)
+                    .background(.bar)
                 }
             }
             .navigationTitle(title.isEmpty ? "Untitled" : title)
@@ -167,8 +168,11 @@ private struct PageAccess: View {
                         }
                     } label: {
                         LabeledContent("Link expires") {
-                            Text(general.expiry)
-                            Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                            HStack(spacing: 4) {
+                                Text(general.expiry)
+                                Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                            }
+                            .foregroundStyle(Theme.brand)
                         }
                     }
                     .tint(.primary)

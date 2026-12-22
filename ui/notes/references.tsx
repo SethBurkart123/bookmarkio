@@ -73,8 +73,8 @@ function useBookmark(id: string) {
     void Promise.all([bookmark(id, undefined, link), loadPlugins()]).then(([b, list]) => {
       if (!live) return;
       if (!b || b === "failed") return setState(b);
-      // Someone else's bookmark has no post here to open, only its address.
-      const open = () => void (link ? b.url && window.open(b.url, "_blank", "noopener") : openPost(id));
+      // Someone else's bookmark has no post here to open, only its address: as a clicked link, which the phone app hands to Safari.
+      const open = () => (link ? b.url && Object.assign(document.createElement("a"), { href: b.url, target: "_blank", rel: "noreferrer" }).click() : openPost(id));
       setState({ b, plugin: list.find((p) => p.id === b.plugin) ?? GLOBE, open });
     });
     return () => void (live = false);
