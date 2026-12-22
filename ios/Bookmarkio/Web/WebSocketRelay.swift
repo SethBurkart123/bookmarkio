@@ -7,13 +7,13 @@ import WebKit
 /// with the session, and passes frames both ways.
 @MainActor
 final class WebSocketRelay: NSObject {
-    private let client: BookmarkioClient
+    private let account: Account
     weak var web: WKWebView?
     private var sockets: [Int: URLSessionWebSocketTask] = [:]
     private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
 
-    init(client: BookmarkioClient) {
-        self.client = client
+    init(account: Account) {
+        self.account = account
     }
 
     func handle(_ message: [String: Any]) {
@@ -31,7 +31,7 @@ final class WebSocketRelay: NSObject {
                 : .string(payload)
             socket.send(frame) { [weak self] error in
                 guard let error else { return }
-                Task { @MainActor in self?.fail(id, error) }
+                Task { @MainActor in self?.fail(id, socket, error) }
             }
         case "ws-close":
             let code = URLSessionWebSocketTask.CloseCode(rawValue: message["code"] as? Int ?? 1000) ?? .normalClosure
@@ -41,22 +41,27 @@ final class WebSocketRelay: NSObject {
         }
     }
 
-    /// Closes every socket, when the page goes.
-    func closeAll() {
+    /// Closes every socket: the page that opened them is gone, and one loaded again numbers its own from 1.
+    func dropAll() {
         for socket in sockets.values { socket.cancel(with: .goingAway, reason: nil) }
         sockets.removeAll()
+    }
+
+    /// The web view goes too.
+    func closeAll() {
+        dropAll()
         session.invalidateAndCancel()
     }
 
     private func connect(_ id: Int, path: String) {
-        var parts = URLComponents(url: client.server, resolvingAgainstBaseURL: false)!
+        var parts = URLComponents(url: account.client.server, resolvingAgainstBaseURL: false)!
         parts.scheme = parts.scheme == "https" ? "wss" : "ws"
         let pathAndQuery = path.split(separator: "?", maxSplits: 1).map(String.init)
         parts.percentEncodedPath = (parts.percentEncodedPath.hasSuffix("/") ? String(parts.percentEncodedPath.dropLast()) : parts.percentEncodedPath) + pathAndQuery[0]
         parts.percentEncodedQuery = pathAndQuery.count > 1 ? pathAndQuery[1] : nil
         guard let url = parts.url else { return emit(id, "close", ["code": 1008, "reason": "Bad address"]) }
         var request = URLRequest(url: url)
-        client.authorize(&request)
+        account.client.authorize(&request)
         let socket = session.webSocketTask(with: request)
         socket.taskDescription = String(id)
         socket.maximumMessageSize = 16 * 1024 * 1024
@@ -68,7 +73,7 @@ final class WebSocketRelay: NSObject {
     private func receive(_ id: Int, _ socket: URLSessionWebSocketTask) {
         socket.receive { [weak self] result in
             Task { @MainActor in
-                guard let self, self.sockets[id] === socket else { return }
+                guard let self, self.owns(id, socket) else { return }
                 switch result {
                 case let .success(.data(data)):
                     self.emit(id, "message", ["binary": true, "data": data.base64EncodedString()])
@@ -79,14 +84,18 @@ final class WebSocketRelay: NSObject {
                 case .success:
                     self.receive(id, socket)
                 case let .failure(error):
-                    self.fail(id, error)
+                    self.fail(id, socket, error)
                 }
             }
         }
     }
 
-    private func fail(_ id: Int, _ error: Error) {
-        guard let socket = sockets.removeValue(forKey: id) else { return }
+    /// Whether this socket is still the page's: a number is used again after its page is loaded again.
+    private func owns(_ id: Int, _ socket: URLSessionWebSocketTask) -> Bool { sockets[id] === socket }
+
+    private func fail(_ id: Int, _ socket: URLSessionWebSocketTask, _ error: Error) {
+        guard owns(id, socket) else { return }
+        sockets[id] = nil
         let code = socket.closeCode == .invalid ? 1006 : socket.closeCode.rawValue
         let reason = socket.closeReason.flatMap { String(data: $0, encoding: .utf8) } ?? error.localizedDescription
         emit(id, "close", ["code": code, "reason": reason])
@@ -94,7 +103,7 @@ final class WebSocketRelay: NSObject {
 
     private func emit(_ id: Int, _ event: String, _ detail: [String: Any] = [:]) {
         // 4401: the server ended this session (docs/sync-server.md); the app goes back to sign-in as for any 401.
-        if event == "close", detail["code"] as? Int == 4401 { NotificationCenter.default.post(name: .bookmarkioSignedOut, object: nil) }
+        if event == "close", detail["code"] as? Int == 4401 { account.report(ServerError(status: 401, message: "")) }
         web?.callAsyncJavaScript("window.bookmarkio?.socket?.(id, event, detail)", arguments: ["id": id, "event": event, "detail": detail], in: nil, in: .page, completionHandler: nil)
     }
 }
@@ -102,13 +111,14 @@ final class WebSocketRelay: NSObject {
 extension WebSocketRelay: URLSessionWebSocketDelegate {
     nonisolated func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
         guard let id = webSocketTask.taskDescription.flatMap(Int.init) else { return }
-        MainActor.assumeIsolated { emit(id, "open") }
+        MainActor.assumeIsolated { if owns(id, webSocketTask) { emit(id, "open") } }
     }
 
     nonisolated func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         guard let id = webSocketTask.taskDescription.flatMap(Int.init) else { return }
         MainActor.assumeIsolated {
-            guard sockets.removeValue(forKey: id) != nil else { return }
+            guard owns(id, webSocketTask) else { return }
+            sockets[id] = nil
             emit(id, "close", ["code": closeCode.rawValue, "reason": reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""])
         }
     }

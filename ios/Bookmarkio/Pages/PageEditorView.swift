@@ -1,32 +1,27 @@
 import SwiftUI
 
-/// A page in the desktop's editor: the same blocks, slash menu, tables, mentions and autosave, with a native bar.
+/// A page in the desktop's editor: the same blocks, slash menu, tables, mentions and autosave, under a native bar.
 struct PageEditorView: View {
     /// "<page id>" for your own page, "<owner id>/<page id>" for one shared with you.
     let id: String
-    @State private var title: String
-    @State private var icon: String?
-    @State private var safari: URL?
+    /// The title as it is being typed, ahead of the page tree.
+    @State private var typed: String?
     @State private var confirmingDelete = false
     @State private var sharing = false
-    @State private var controller = WebSurfaceController()
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
-    @Environment(\.openRoute) private var openRoute
+    @Environment(Account.self) private var account
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.closeDetail) private var closeDetail
-
-    init(id: String, title: String) {
-        self.id = id
-        _title = State(initialValue: title)
-    }
+    @Environment(\.closeRoot) private var closeRoot
 
     private var address: PageAddress { PageAddress(route: id) }
+    private var title: String {
+        let title = typed ?? account.pages.page(id)?.title ?? account.pages.shared.first { $0.id == id }?.page.title ?? ""
+        return title.isEmpty ? "Untitled" : title
+    }
 
     var body: some View {
-        WebSurface(route: "page/\(id)", onMessage: handle, onClosed: { model.pagesVersion += 1 }, controller: controller)
+        WebSurface(route: .page(id), onTitle: { typed = $0 }, onGone: close)
             .ignoresSafeArea(.container, edges: .bottom)
-            .navigationTitle(title.isEmpty ? "Untitled" : title)
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -41,7 +36,6 @@ struct PageEditorView: View {
                     }
                 }
             }
-            .sheet(item: $safari) { SafariView(url: $0).ignoresSafeArea() }
             .sheet(isPresented: $sharing) { PageShareSheet(page: address, title: title) }
             .confirmationDialog("Delete this page?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive, action: delete)
@@ -50,33 +44,17 @@ struct PageEditorView: View {
             }
     }
 
-    private func handle(_ message: WebMessage) {
-        switch message {
-        case let .title(text, icon):
-            title = text
-            self.icon = icon
-        case let .openPage(id?) where id != self.id: openRoute(.page(id: id, title: ""))
-        case .openPage(nil): close() // deleted elsewhere
-        case let .openPost(id, seconds): openRoute(.bookmarkID(id, seconds: seconds))
-        case let .openURL(url): safari = url
-        case let .error(text, unreachable): model.report(unreachable ? URLError(.cannotConnectToHost) as Error : ServerError(status: 0, message: text))
-        default: break
-        }
-    }
-
     private func delete() {
-        guard let client, address.isOwn else { return }
         Task {
             do {
-                try await client.deletePage(id: address.id)
-                model.pagesVersion += 1
+                try await account.pages.delete(address.id)
                 close()
-            } catch { model.report(error) }
+            } catch { account.report(error) }
         }
     }
 
-    /// Beside a list the screen closes there; pushed, it goes back.
+    /// The first screen beside a list closes there; a pushed one goes back.
     private func close() {
-        if let closeDetail { closeDetail() } else { dismiss() }
+        if let closeRoot { closeRoot() } else { dismiss() }
     }
 }

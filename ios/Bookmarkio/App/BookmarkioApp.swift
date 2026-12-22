@@ -3,6 +3,8 @@ import SwiftUI
 @main
 struct BookmarkioApp: App {
     @State private var model = AppModel()
+    /// The whole app's: in front while any of its windows is.
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         Theme.registerAppearance()
@@ -15,8 +17,12 @@ struct BookmarkioApp: App {
                 .tint(Theme.brand)
         }
         .commands { AppCommands() }
-        WindowGroup(for: String.self) { $window in
-            RootView(window: window)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { model.account?.stopSync() }
+            if phase == .active { model.account?.startSync() }
+        }
+        WindowGroup(for: Route.self) { $route in
+            RootView(route: route)
                 .environment(model)
                 .tint(Theme.brand)
         }
@@ -25,26 +31,23 @@ struct BookmarkioApp: App {
 
 /// Connect first; the library once a server is signed in.
 struct RootView: View {
-    /// A window of its own for one post or page ("post/<id>", "page/<id>"); none for the app's tabs.
-    var window: String?
+    /// What a window of its own shows; none for the app's tabs.
+    var route: Route?
     @Environment(AppModel.self) private var model
 
     var body: some View {
         Group {
-            if let client = model.client {
+            if let account = model.account {
                 Group {
-                    if let route = window.flatMap(Route.init(window:)) { RouteWindow(route: route) } else { MainTabs() }
+                    if let route { RouteWindow(route: route) } else { MainTabs() }
                 }
-                .environment(\.client, client)
-                .id(client.server.absoluteString + client.email) // a new account starts every screen afresh
+                .environment(account)
+                .id(ObjectIdentifier(account)) // a new account starts every screen afresh
             } else {
                 ConnectFlow()
             }
         }
-        .animation(.smooth, value: model.client == nil)
-        .onReceive(NotificationCenter.default.publisher(for: .bookmarkioSignedOut)) { _ in
-            if model.client != nil { model.report(ServerError(status: 401, message: "Signed out")) }
-        }
+        .animation(.smooth, value: model.account == nil)
         .alert(model.alert?.title ?? "", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -54,19 +57,14 @@ struct RootView: View {
 }
 
 struct MainTabs: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
-    @Environment(\.scenePhase) private var scenePhase
+    @Environment(Account.self) private var account
     @Environment(\.horizontalSizeClass) private var width
-    @State private var wasInBackground = false
     @State private var tab: AppTab = .library(LibraryQuery())
     /// Which tabs the iPad's tab bar and sidebar show, as the reader arranged them.
     @AppStorage("tabs") private var customization = TabViewCustomization()
     /// What each tab has open, kept while you switch between them.
     @State private var open: [AppTab: Opened] = [:]
     @State private var command: AppCommand?
-    /// Shared by every tab: a folder can open from search as well as from Pages.
-    @State private var pages = PagesStore()
     @State private var adding = false
     @State private var namingFolder = false
     @State private var folderName = ""
@@ -82,7 +80,7 @@ struct MainTabs: View {
             Tab("Pages", systemImage: "doc.text", value: AppTab.pages) {
                 ListDetail(opened: opened(.pages)) { PagesList(folder: nil) }
             }
-            if width == .regular, let facets = model.facets {
+            if width == .regular, let facets = account.facets {
                 TabSection("Tags") {
                     ForEach(facets.tags.filter { $0.count > 0 }) { tag in
                         library(tag.name, tag.mark, LibraryQuery(tag: tag.name))
@@ -92,7 +90,7 @@ struct MainTabs: View {
                 .defaultVisibility(.hidden, for: .tabBar)
                 TabSection("Platforms") {
                     ForEach(facets.plugins) { platform in
-                        library(platform.name, model.icons[platform.id].map { Image(uiImage: $0.inSymbolColumn) } ?? Image(systemName: platform.id == "web" ? "globe" : "square.grid.2x2"), LibraryQuery(plugin: platform.id))
+                        library(platform.name, account.icons[platform.id].map { Image(uiImage: $0.inSymbolColumn) } ?? Image(systemName: platform.id == "web" ? "globe" : "square.grid.2x2"), LibraryQuery(plugin: platform.id))
                         ForEach(platform.ownCollections, id: \.name) { collection in
                             library(collection.name, Image(systemName: "list.bullet"), LibraryQuery(plugin: "\(platform.id)/\(collection.name)"))
                         }
@@ -123,7 +121,6 @@ struct MainTabs: View {
                 ])
             }
         }
-        .environment(pages)
         .focusedSceneValue(\.appCommand, $command)
         .onChange(of: command) { _, next in
             guard let next else { return }
@@ -136,29 +133,7 @@ struct MainTabs: View {
             Button("Cancel", role: .cancel) {}
             Button("Create") { create(kind: "folder", title: folderName.trimmingCharacters(in: .whitespaces)) }
         }
-        .task {
-            if let client { WebSurface.prepare(client) }
-            model.startSync()
-            await model.loadFacets()
-        }
-        // Coming back to the app shows what changed meanwhile: a link saved from the share sheet, an edit on desktop.
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                wasInBackground = true
-                model.stopSync()
-            }
-            if phase == .active, wasInBackground {
-                wasInBackground = false
-                model.startSync()
-                model.libraryVersion += 1
-                model.pagesVersion += 1
-            }
-        }
-        // The page tree reloads here, above every tab, so a folder opened from Search refreshes after an edit too.
-        .task(id: model.pagesVersion) {
-            guard let client else { return }
-            do { try await pages.reload(client: client) } catch { model.report(error) }
-        }
+        .task { WebPage.prepare(account) }
     }
 
     private func library(_ name: String, _ icon: Image, _ query: LibraryQuery) -> some TabContent<AppTab> {
@@ -179,38 +154,19 @@ struct MainTabs: View {
         case .addLink: adding = true
         case .newFolder: folderName = ""; namingFolder = true
         case .newPage: create()
-        case .refresh:
-            model.libraryVersion += 1
-            model.pagesVersion += 1
-            Task { await model.loadFacets() }
+        case .refresh: Task { await account.refresh() }
         }
     }
 
     /// Makes a page or folder at the top level and opens it in Pages.
     private func create(kind: String? = nil, title: String = "") {
-        guard let client else { return }
         Task {
             do {
-                let page = try await pages.create(in: nil, kind: kind, title: title, client: client)
+                let page = try await account.pages.create(in: nil, kind: kind, title: title)
                 tab = .pages
                 open[.pages] = Opened(selection: Route(page))
-            } catch { model.report(error) }
+            } catch { account.report(error) }
         }
-    }
-}
-
-/// One post or page in a window of its own; what it opens pushes inside it.
-struct RouteWindow: View {
-    let route: Route
-    @State private var path: [Route] = []
-    @State private var pages = PagesStore()
-    @Environment(\.dismissWindow) private var dismissWindow
-
-    var body: some View {
-        NavigationStack(path: $path) { route.screen.withRoutes() }
-            .environment(\.openRoute, OpenRouteAction { path.append($0) })
-            .environment(\.closeDetail, CloseAction { dismissWindow() })
-            .environment(pages)
     }
 }
 

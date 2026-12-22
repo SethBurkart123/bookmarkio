@@ -8,8 +8,7 @@ struct AddBookmarkSheet: View {
     @State private var saving = false
     @State private var error: String?
     @FocusState private var focused: Bool
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
+    @Environment(Account.self) private var account
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -53,14 +52,14 @@ struct AddBookmarkSheet: View {
     }
 
     private var link: URL? {
-        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.contains("://") { text = "https://" + text }
-        guard let url = URL(string: text), ["http", "https"].contains(url.scheme), url.host()?.contains(".") == true else { return nil }
+        let text = address.trimmingCharacters(in: .whitespacesAndNewlines), whole = text.contains("://")
+        guard let url = URL(string: whole ? text : "https://" + text), ["http", "https"].contains(url.scheme?.lowercased()), let host = url.host(), !host.isEmpty,
+              whole || host.contains(".") else { return nil } // a bare word is only a host on a home network when written out: http://nas/wiki
         return url
     }
 
     private func save() {
-        guard let client, let link else { return }
+        guard let link else { return }
         saving = true
         error = nil
         var body: [String: Any] = ["url": link.absoluteString]
@@ -70,10 +69,8 @@ struct AddBookmarkSheet: View {
         Task { [body] in
             defer { saving = false }
             do {
-                try await client.addBookmark(body)
+                account.library.put(try await account.client.addBookmark(body))
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                model.libraryVersion += 1
-                await model.loadFacets()
                 dismiss()
             } catch {
                 self.error = error.localizedDescription

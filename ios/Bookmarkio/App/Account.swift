@@ -1,0 +1,135 @@
+import SwiftUI
+
+/// The signed-in account and everything its screens share: its library and pages, kept on this device, and the platforms
+/// and tags for filters. Signing out drops the whole object, so an answer that arrives late changes nothing.
+@MainActor @Observable
+final class Account {
+    let client: BookmarkioClient
+    let store: DeviceStore
+    let library: Library
+    let pages: PagesStore
+    private(set) var facets: Facets?
+    /// Each platform's mark by id, as desktop draws it: its logo, else its site's favicon.
+    private(set) var icons: [String: UIImage] = [:]
+    /// Whether the server answers now; nil until it has been asked.
+    private(set) var online: Bool?
+    @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var prefetching: Task<Void, Never>?
+
+    init(client: BookmarkioClient, app: AppModel) {
+        self.client = client
+        self.app = app
+        store = DeviceStore(client: client)
+        library = Library(client: client, store: store)
+        pages = PagesStore(client: client, store: store)
+        facets = store.value("facets")
+        library.refused = { [weak self] in self?.report($0) }
+    }
+
+    /// Keeps this device in step while the app is in front, reconnecting when the server or network drops.
+    func startSync() {
+        guard following == nil else { return }
+        following = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await self?.follow()
+                } catch let error as ServerError where error.signedOut {
+                    self?.report(error)
+                    return
+                } catch {}
+                if Task.isCancelled { return }
+                self?.online = false
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    func stopSync() {
+        following?.cancel()
+        following = nil
+        prefetching?.cancel()
+        prefetching = nil
+    }
+
+    private func follow() async throws {
+        try await library.follow { [weak self] in
+            self?.online = true
+            Task { await self?.catchUp() }
+        } changed: { [weak self] kinds in
+            if kinds.contains("tags") || kinds.contains("bookmark") { Task { await self?.loadFacets() } }
+            if kinds.contains("bookmark") { self?.prefetch() }
+            if kinds.contains("page") || kinds.contains("page.deleted") { Task { try? await self?.pages.reload() } }
+        }
+    }
+
+    /// Asked for by hand: connects again at once, which brings what changed, and says so when the server can't be reached.
+    func refresh() async {
+        stopSync()
+        startSync()
+        do { try await pages.reload() } catch { report(error) }
+    }
+
+    /// On every new connection: sends what waited for it, and takes what the library's own events don't carry.
+    private func catchUp() async {
+        library.send()
+        prefetch()
+        await loadFacets()
+        do { try await pages.reload() } catch { report(error, quiet: true) }
+    }
+
+    /// Downloads what isn't on this device yet, unless that's under way already.
+    private func prefetch() {
+        guard prefetching == nil else { return }
+        prefetching = Task { [weak self] in
+            await self?.library.prefetch()
+            if !Task.isCancelled { self?.prefetching = nil }
+        }
+    }
+
+    func loadFacets() async {
+        do {
+            let next = try await client.facets()
+            facets = next
+            store.keep(next, as: "facets")
+        } catch { report(error, quiet: true) }
+        await loadIcons()
+    }
+
+    private func loadIcons() async {
+        guard let shown = facets?.plugins else { return }
+        let fetched = try? await client.plugins()
+        if let fetched { store.keep(fetched, as: "plugins") }
+        guard let plugins = fetched ?? store.value("plugins") else { return }
+        for plugin in plugins where icons[plugin.id] == nil && shown.contains(where: { $0.id == plugin.id }) {
+            guard let page = plugin.iconPage, let host = page.host() else { continue }
+            var image = UIImage.logo(host: host)
+            if image == nil, let favicon = URL(string: "/favicon.ico", relativeTo: page), let (data, _) = try? await URLSession.shared.data(from: favicon) {
+                image = UIImage(data: data)
+            }
+            // One size for logos and favicons alike; a favicon keeps its colours rather than taking the sidebar's tint.
+            icons[plugin.id] = image.map { image in
+                UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { _ in image.draw(in: CGRect(x: 0, y: 0, width: 20, height: 20)) }
+                    .withRenderingMode(image.renderingMode == .alwaysTemplate ? .alwaysTemplate : .alwaysOriginal)
+            }
+        }
+    }
+
+    func platformName(_ id: String) -> String {
+        facets?.plugins.first { $0.id == id }?.name ?? id.capitalized
+    }
+
+    /// Every failure lands here, so no screen needs its own error UI. A refused session goes back to Connect. `quiet` is
+    /// for reading what this device may have anyway: an unreachable server is then no news.
+    func report(_ error: Error, quiet: Bool = false) {
+        guard let app, app.account === self, !error.isCancelled else { return }
+        if (error as? ServerError)?.signedOut == true {
+            app.signedOut(self)
+        } else if error.isUnreachable {
+            if quiet, library.ready { return }
+            app.alert = ("Can't reach your server", "Check that \(ServerAddress.display(client.server)) is running and that this \(UIDevice.current.model) is on the same network or tailnet.")
+        } else {
+            app.alert = ("Something went wrong", error.localizedDescription)
+        }
+    }
+}

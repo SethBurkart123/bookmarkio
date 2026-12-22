@@ -68,7 +68,7 @@ struct PageAddress: Hashable {
     var path: String { (owner.map { String($0) } ?? "me") + "/" + URLPath.segment(id) }
 }
 
-struct PageRef: Decodable, Hashable {
+struct PageRef: Codable, Hashable {
     let id: String
     let title: String
     let icon: String?
@@ -77,7 +77,7 @@ struct PageRef: Decodable, Hashable {
 }
 
 /// GET /v1/shared-pages: a page someone else shared with this account.
-struct SharedPage: Decodable, Hashable, Identifiable {
+struct SharedPage: Codable, Hashable, Identifiable {
     let ownerId: Int
     let ownerEmail: String
     let role: ShareRole
@@ -166,8 +166,13 @@ struct InviteCode: Decodable, Identifiable {
 extension BookmarkioClient {
     // Library
 
-    func bookmarks(_ query: [URLQueryItem]) async throws -> [Bookmark] {
-        try await get("/api/bookmarks", query: query)
+    /// A page of matching posts, and how many match in all.
+    func bookmarkPage(_ query: [URLQueryItem]) async throws -> (items: [Bookmark], total: Int) {
+        let (data, response) = try await session.data(for: request("GET", "/api/bookmarks", query: query))
+        try Self.check(data, response)
+        let items = try JSONDecoder().decode([Bookmark].self, from: data)
+        let total = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Total-Count").flatMap(Int.init)
+        return (items, total ?? items.count)
     }
 
     func bookmark(id: String) async throws -> Bookmark {
@@ -175,20 +180,19 @@ extension BookmarkioClient {
     }
 
     /// Saves a link, with any note and tags the body carries, as the desktop's save does.
-    nonisolated(nonsending) func addBookmark(_ fields: [String: Any]) async throws {
-        try await perform("POST", "/api/bookmarks", json: fields)
+    @discardableResult
+    nonisolated(nonsending) func addBookmark(_ fields: [String: Any]) async throws -> Bookmark {
+        try await send("POST", "/api/bookmarks", json: fields)
     }
 
-    func setArchived(_ archived: Bool, ids: [String]) async throws {
-        try await perform("POST", "/api/bookmarks/bulk", json: ["ids": ids, "archived": archived])
-    }
-
-    func deleteBookmark(id: String) async throws {
-        try await perform("DELETE", "/api/bookmarks/" + URLPath.segment(id))
-    }
-
-    func retagBookmark(id: String, add: [String], remove: [String]) async throws -> Bookmark {
-        try await send("PATCH", "/api/bookmarks/" + URLPath.segment(id), json: ["addTags": add, "removeTags": remove])
+    /// Archives, tags or deletes posts. Tags go as added and removed, so one another device added meanwhile stays.
+    func editBookmarks(ids: [String], archived: Bool?, addTags: [String], removeTags: [String], delete: Bool) async throws {
+        var body: [String: Any] = ["ids": ids]
+        if let archived { body["archived"] = archived }
+        if !addTags.isEmpty { body["addTags"] = addTags }
+        if !removeTags.isEmpty { body["removeTags"] = removeTags }
+        if delete { body["delete"] = true }
+        try await perform("POST", "/api/bookmarks/bulk", json: body)
     }
 
     func facets() async throws -> Facets {
@@ -217,10 +221,12 @@ extension BookmarkioClient {
 
     /// Adds a mention of a post as the page's last line; the revision keeps an edit made meanwhile from being overwritten.
     func mention(bookmark id: String, inPage page: String) async throws {
-        struct Document: Decodable { let markdown: String; let revision: Int }
+        struct Document: Decodable { let markdown: String; let revision: Int? }
         let doc: Document = try await get("/api/pages/" + URLPath.segment(page))
-        let markdown = doc.markdown.trimmingCharacters(in: .newlines) + "\n\n[[bookmark:\(id)]]\n"
-        try await updatePage(id: page, ["markdown": markdown, "revision": doc.revision])
+        // What ends or splits a reference is encoded in it, as encode does in sync-server/page-model.ts.
+        let reference = id.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "%]|").union(.whitespacesAndNewlines).inverted) ?? id
+        let markdown = doc.markdown.trimmingCharacters(in: .newlines) + "\n\n[[bookmark:\(reference)]]\n"
+        try await updatePage(id: page, ["markdown": markdown, "revision": doc.revision ?? 0])
     }
 
     /// Deletes the page and what is inside it; answers every id that went.

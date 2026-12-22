@@ -2,10 +2,9 @@ import SwiftUI
 
 /// One level of the desktop's notes tree: a folder opens as its own list, a page in the editor.
 struct PagesList: View {
-    let folder: PageSummary?
-    @Environment(PagesStore.self) private var store
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
+    /// The folder's id, or nil for the top level.
+    let folder: String?
+    @Environment(Account.self) private var account
     @Environment(\.openRoute) private var openRoute
     @State private var renaming: PageSummary?
     @State private var newTitle = ""
@@ -16,12 +15,12 @@ struct PagesList: View {
     enum Naming: Identifiable { case folder; var id: Int { 0 } }
 
     var body: some View {
-        let items = store.children(of: folder?.id)
+        let store = account.pages, items = store.children(of: folder)
         RouteList {
             if folder == nil, !store.shared.isEmpty {
                 Section("Shared with You") {
                     ForEach(store.shared) { shared in
-                        NavigationLink(value: Route.page(id: shared.address.route, title: shared.page.title)) {
+                        NavigationLink(value: Route.page(shared.id)) {
                             HStack(spacing: 12) {
                                 PersonAvatar(name: shared.ownerEmail, color: "", size: 28)
                                 VStack(alignment: .leading, spacing: 2) {
@@ -46,7 +45,7 @@ struct PagesList: View {
                         Button("Move", systemImage: "folder") { moving = page }.tint(.indigo)
                     }
                     .contextMenu {
-                        if !page.isFolder { NewWindowButton(route: "page/\(page.id)") }
+                        if !page.isFolder { NewWindowButton(route: .page(page.id)) }
                         Button("Rename", systemImage: "pencil") { newTitle = page.title; renaming = page }
                         Button("Move", systemImage: "folder") { moving = page }
                         Divider()
@@ -58,7 +57,7 @@ struct PagesList: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(folder?.displayTitle ?? "Pages")
+        .navigationTitle(folder.map { store.page($0)?.displayTitle ?? "" } ?? "Pages")
         .toolbarTitleDisplayMode(folder == nil ? .large : .inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -73,15 +72,7 @@ struct PagesList: View {
                 }
             }
         }
-        .refreshable {
-            guard let client else { return }
-            do { try await store.reload(client: client) } catch { model.report(error) }
-        }
-        // A folder opened from search before the Pages tab has shown loads the tree itself.
-        .task {
-            guard !store.loaded, let client else { return }
-            do { try await store.reload(client: client) } catch { model.report(error) }
-        }
+        .refreshable { await account.refresh() }
         .overlay {
             // At the top, pages others share count too: their section shows even with none of your own.
             if items.isEmpty && (folder != nil || store.shared.isEmpty) {
@@ -109,46 +100,29 @@ struct PagesList: View {
             Button("Create") { newFolder() }
         }
         .confirmationDialog(deleting?.isFolder == true ? "Delete this folder and everything in it?" : "Delete this page?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { page in
-            Button("Delete", role: .destructive) { delete(page) }
+            Button("Delete", role: .destructive) { act { try await store.delete(page.id) } }
         }
         .sheet(item: $moving) { page in
-            MoveSheet(page: page) { target in move(page, to: target) }
+            MoveSheet(page: page) { target in act { try await store.move(page, to: target) } }
         }
     }
 
     private func newPage() {
-        guard let client else { return }
-        Task {
-            do {
-                let page = try await store.create(in: folder?.id, client: client)
-                openRoute(.page(id: page.id, title: ""))
-            } catch { model.report(error) }
-        }
+        act { openRoute(.page(try await account.pages.create(in: folder).id)) }
     }
 
     private func newFolder() {
-        guard let client else { return }
         let title = newTitle.trimmingCharacters(in: .whitespaces)
-        Task {
-            do { try await store.create(in: folder?.id, kind: "folder", title: title, client: client) } catch { model.report(error) }
-        }
+        act { try await account.pages.create(in: folder, kind: "folder", title: title) }
     }
 
     private func rename(_ page: PageSummary) {
-        guard let client else { return }
         let title = newTitle.trimmingCharacters(in: .whitespaces)
-        Task { do { try await store.rename(page, to: title, client: client); model.pagesVersion += 1 } catch { model.report(error) } }
+        act { try await account.pages.rename(page, to: title) }
     }
 
-    private func delete(_ page: PageSummary) {
-        guard let client else { return }
-        // Search keeps its own page results, and reloads them when the pages version moves.
-        Task { do { try await store.delete(page, client: client); model.pagesVersion += 1 } catch { model.report(error) } }
-    }
-
-    private func move(_ page: PageSummary, to target: String?) {
-        guard let client else { return }
-        Task { do { try await store.move(page, to: target, client: client); model.pagesVersion += 1 } catch { model.report(error) } }
+    private func act(_ change: @escaping () async throws -> Void) {
+        Task { do { try await change() } catch { account.report(error) } }
     }
 }
 
@@ -189,31 +163,26 @@ struct PageRow: View {
 /// A folder takes the pages dropped on it; a page takes posts, as mentions at its end.
 private struct DropOnPage: ViewModifier {
     let page: PageSummary
-    @Environment(PagesStore.self) private var store
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
+    @Environment(Account.self) private var account
 
     func body(content: Content) -> some View {
         if page.isFolder {
             content.dropDestination(for: String.self) { ids, _ in
+                let store = account.pages
                 let moving = store.pages.filter { ids.contains($0.id) && store.folders(excluding: $0).contains(page) }
-                act { for dropped in moving { try await store.move(dropped, to: page.id, client: $0) } }
+                act { for dropped in moving { try await store.move(dropped, to: page.id) } }
                 return !moving.isEmpty
             }
         } else {
             content.dropDestination(for: DraggedPost.self) { posts, _ in
-                act { for post in posts { try await $0.mention(bookmark: post.id, inPage: page.id) } }
+                act { for post in posts { try await account.client.mention(bookmark: post.id, inPage: page.id) } }
                 return true
             }
         }
     }
 
-    private func act(_ work: @escaping (BookmarkioClient) async throws -> Void) {
-        guard let client else { return }
-        Task {
-            do { try await work(client) } catch { model.report(error) }
-            model.pagesVersion += 1
-        }
+    private func act(_ work: @escaping () async throws -> Void) {
+        Task { do { try await work() } catch { account.report(error) } }
     }
 }
 
@@ -221,7 +190,7 @@ private struct DropOnPage: ViewModifier {
 private struct MoveSheet: View {
     let page: PageSummary
     let onPick: (String?) -> Void
-    @Environment(PagesStore.self) private var store
+    @Environment(Account.self) private var account
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -231,7 +200,7 @@ private struct MoveSheet: View {
                     Label("Pages", systemImage: "tray.full")
                 }
                 .disabled(page.parentId == nil)
-                ForEach(store.folders(excluding: page)) { folder in
+                ForEach(account.pages.folders(excluding: page)) { folder in
                     Button { onPick(folder.id); dismiss() } label: {
                         Label(folder.displayTitle, systemImage: "folder")
                     }

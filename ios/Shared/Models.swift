@@ -52,7 +52,8 @@ struct SignedInDevice: Decodable, Identifiable, Hashable {
 
 struct Attachment: Codable, Hashable {
     let type: String
-    let url: String
+    /// Where it came from; a file only the server has names none.
+    let url: String?
     /// The server's saved copy (a SHA-256), when it has one: served at /media/<path> even after the original is gone.
     let path: String?
     let poster: String?

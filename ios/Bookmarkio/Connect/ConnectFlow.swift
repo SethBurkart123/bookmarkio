@@ -69,7 +69,7 @@ private struct Welcome: View {
 private struct ServerStep: View {
     let next: (URL, ServerInfo) -> Void
     @AppStorage("lastServer") private var address = ""
-    @State private var checking = false
+    @State private var checking: Task<Void, Never>?
     @State private var error: String?
     @FocusState private var focused: Bool
 
@@ -98,7 +98,7 @@ private struct ServerStep: View {
         .navigationTitle("Your Server")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                if checking {
+                if checking != nil {
                     ProgressView()
                 } else {
                     Button("Next", action: check).disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -106,19 +106,19 @@ private struct ServerStep: View {
             }
         }
         .onAppear { focused = true }
+        .onDisappear { checking?.cancel() } // an answer that comes after going back opens nothing
     }
 
     private func check() {
-        guard !checking else { return }
-        checking = true
+        guard checking == nil else { return }
         error = nil
-        Task {
-            defer { checking = false }
+        checking = Task {
+            defer { checking = nil }
             do {
                 let (url, info) = try await BookmarkioClient.probe(address)
-                next(url, info)
+                if !Task.isCancelled { next(url, info) }
             } catch {
-                self.error = error.localizedDescription
+                if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
     }
@@ -232,7 +232,7 @@ private struct AccountStep: View {
                 let account = try await BookmarkioClient.signIn(
                     server: server, email: email.trimmingCharacters(in: .whitespaces), password: password, register: creating,
                     name: name.trimmingCharacters(in: .whitespaces), invite: invite.trimmingCharacters(in: .whitespaces), device: UIDevice.current.name)
-                model.signedIn(server: server, as: account)
+                try model.signedIn(server: server, as: account)
             } catch {
                 self.error = error.localizedDescription
             }

@@ -35,8 +35,8 @@ let personColors = ["#2563eb", "#db2777", "#059669", "#d97706", "#7c3aed", "#dc2
 struct ProfileView: View {
     @State var profile: Profile
     let onSaved: (Profile) -> Void
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
+    @State private var saving: Task<Void, Never>?
+    @Environment(Account.self) private var account
 
     var body: some View {
         Form {
@@ -85,13 +85,13 @@ struct ProfileView: View {
     }
 
     private func save() {
-        guard let client else { return }
-        let name = profile.name.trimmingCharacters(in: .whitespaces), color = profile.color
-        Task {
+        let name = profile.name.trimmingCharacters(in: .whitespaces), color = profile.color, earlier = saving
+        saving = Task {
+            await earlier?.value // one at a time: the colour picked last is the one that stays
             do {
-                let saved = try await client.updateMe(name: name, color: color)
+                let saved = try await account.client.updateMe(name: name, color: color)
                 onSaved(saved)
-            } catch { model.report(error) }
+            } catch { account.report(error) }
         }
     }
 }
@@ -99,8 +99,7 @@ struct ProfileView: View {
 /// Every device signed in to this account, each one possible to sign out.
 struct DevicesView: View {
     @State private var devices: [SignedInDevice] = []
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
+    @Environment(Account.self) private var account
 
     var body: some View {
         List {
@@ -136,14 +135,12 @@ struct DevicesView: View {
     }
 
     private func load() async {
-        guard let client else { return }
-        do { devices = try await client.devices() } catch { model.report(error) }
+        do { devices = try await account.client.devices() } catch { account.report(error) }
     }
 
     private func signOut(_ device: SignedInDevice) {
-        guard let client else { return }
         devices.removeAll { $0.id == device.id }
-        Task { do { try await client.signOutDevice(id: device.id) } catch { model.report(error); await load() } }
+        Task { do { try await account.client.signOutDevice(id: device.id) } catch { account.report(error); await load() } }
     }
 }
 
@@ -155,25 +152,25 @@ struct ServerAdminView: View {
 
     let me: Profile
     @State private var settings: Settings?
+    @State private var name = ""
+    @State private var saving = false
     @State private var people: [Person] = []
     @State private var invites: [Invite] = []
     @State private var newCode: Invite?
     @State private var removing: Person?
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
+    @Environment(Account.self) private var account
 
     var body: some View {
         Form {
             if let settings {
                 Section {
-                    TextField("Server name", text: Binding(get: { settings.name }, set: { self.settings?.name = $0 }))
-                        .onSubmit { update(["name": self.settings?.name ?? ""]) }
-                    Picker("New people", selection: Binding(get: { settings.registration }, set: { value in self.settings?.registration = value; update(["registration": value]) })) {
+                    TextField("Server name", text: $name).onSubmit(rename)
+                    Picker("New people", selection: Binding(get: { settings.registration }, set: { self.settings?.registration = $0; update(["registration": $0]) })) {
                         Text("Anyone").tag("open")
                         Text("With an invite").tag("invite")
                         Text("No one").tag("closed")
                     }
-                    .disabled(settings.registrationLocked)
+                    .disabled(settings.registrationLocked || saving)
                 } header: {
                     Text("Server")
                 } footer: {
@@ -219,6 +216,7 @@ struct ServerAdminView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
+        .onDisappear(perform: rename)
         .alert("Invite Code", isPresented: Binding(get: { newCode != nil }, set: { if !$0 { newCode = nil } }), presenting: newCode) { invite in
             Button("Copy") { UIPasteboard.general.string = invite.code }
             Button("Done", role: .cancel) {}
@@ -240,43 +238,47 @@ struct ServerAdminView: View {
     }
 
     private func load() async {
-        guard let client else { return }
         do {
-            settings = try await client.adminSettings()
-            people = try await client.members()
-            invites = try await client.inviteCodes()
-        } catch { model.report(error) }
+            let settings = try await account.client.adminSettings()
+            self.settings = settings
+            name = settings.name
+            people = try await account.client.members()
+            invites = try await account.client.inviteCodes()
+        } catch { account.report(error) }
+    }
+
+    private func rename() {
+        if let settings, name != settings.name { update(["name": name]) }
     }
 
     private func update(_ change: [String: Any]) {
-        guard let client else { return }
-        Task { do { settings = try await client.updateAdminSettings(change) } catch { model.report(error); await load() } }
+        saving = true
+        Task {
+            defer { saving = false }
+            do { settings = try await account.client.updateAdminSettings(change) } catch { account.report(error); await load() }
+        }
     }
 
     private func createInvite() {
-        guard let client else { return }
         Task {
             do {
-                newCode = try await client.createInviteCode()
-                invites = try await client.inviteCodes()
-            } catch { model.report(error) }
+                newCode = try await account.client.createInviteCode()
+                invites = try await account.client.inviteCodes()
+            } catch { account.report(error) }
         }
     }
 
     private func revoke(_ invite: Invite) {
-        guard let client else { return }
         invites.removeAll { $0.id == invite.id }
-        Task { do { try await client.revokeInviteCode(id: invite.id) } catch { model.report(error); await load() } }
+        Task { do { try await account.client.revokeInviteCode(id: invite.id) } catch { account.report(error); await load() } }
     }
 
     private func setRole(_ person: Person, _ role: String) {
-        guard let client else { return }
-        Task { do { people = try await client.setMemberRole(role, id: person.id) } catch { model.report(error) } }
+        Task { do { people = try await account.client.setMemberRole(role, id: person.id) } catch { account.report(error) } }
     }
 
     private func remove(_ person: Person) {
-        guard let client else { return }
         people.removeAll { $0.id == person.id }
-        Task { do { try await client.removeMember(id: person.id) } catch { model.report(error); await load() } }
+        Task { do { try await account.client.removeMember(id: person.id) } catch { account.report(error); await load() } }
     }
 }

@@ -8,16 +8,18 @@ import WebKit
 @MainActor
 final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "bookmarkio"
-    private let client: BookmarkioClient
+    private let account: Account
+    private var client: BookmarkioClient { account.client }
+    private var store: DeviceStore { account.store }
     /// This web view's own connections. Its event stream stays open as long as the page and WebKit never stops it, so
     /// on the app's shared session each page left one of the few connections per server taken for good.
     private let session: URLSession
     private let root: URL
     private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    init(client: BookmarkioClient) {
-        self.client = client
-        session = URLSession(configuration: client.session.configuration, delegate: nil, delegateQueue: .main)
+    init(account: Account) {
+        self.account = account
+        session = URLSession(configuration: account.client.session.configuration, delegate: nil, delegateQueue: .main)
         root = Bundle.main.resourceURL!.appending(path: "Web", directoryHint: .isDirectory)
     }
 
@@ -28,7 +30,7 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
         let forwarded = path.hasPrefix("/api/") || path.hasPrefix("/media/") || path.hasPrefix("/v1/") || path == "/plugins.css"
         running[id] = Task { [weak self] in
             guard let self else { return }
-            if let kept = client.keptMedia(path) { self.serveKept(task, id: id, file: kept) }
+            if let kept = store.keptMedia(path) { self.serveKept(task, id: id, file: kept) }
             else if forwarded { await self.forward(task, id: id, path: path, query: url.query(percentEncoded: true)) }
             else { self.serveFile(task, id: id, path: path) }
             self.running[id] = nil
@@ -67,7 +69,7 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
         guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else {
             return respond(task, id: id, status: 404, headers: [:], body: Data())
         }
-        var headers = ["Content-Type": Self.mediaType(data.prefix(16)), "Accept-Ranges": "bytes"]
+        var headers = ["Content-Type": DeviceStore.mediaType(data.prefix(16)), "Accept-Ranges": "bytes"]
         var part = data.indices, status = 200
         if let asked = task.request.value(forHTTPHeaderField: "Range")?.wholeMatch(of: /bytes=(\d*)-(\d*)/) {
             let start = Int(asked.1) ?? max(0, data.count - (Int(asked.2) ?? 0))
@@ -83,20 +85,6 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
         }
         headers["Content-Length"] = String(part.count)
         respond(task, id: id, status: status, headers: headers, body: data[part])
-    }
-
-    /// What a file is from its first bytes, as the server tells it (sync-server/blobs.ts, mediaType).
-    private static func mediaType(_ head: Data) -> String {
-        let text = String(data: head, encoding: .isoLatin1) ?? ""
-        if head.starts(with: [0x89, 0x50, 0x4e, 0x47]) { return "image/png" }
-        if head.starts(with: [0xff, 0xd8, 0xff]) { return "image/jpeg" }
-        if text.hasPrefix("GIF8") { return "image/gif" }
-        if text.hasPrefix("RIFF"), text.dropFirst(8).hasPrefix("WEBP") { return "image/webp" }
-        if text.hasPrefix("%PDF-") { return "application/pdf" }
-        if text.dropFirst(4).hasPrefix("ftyp") { return ["avif", "avis"].contains(text.dropFirst(8).prefix(4)) ? "image/avif" : "video/mp4" }
-        if head.starts(with: [0x1a, 0x45, 0xdf, 0xa3]) { return "video/webm" }
-        if text.hasPrefix("OggS") { return "audio/ogg" }
-        return "application/octet-stream"
     }
 
     private func forward(_ task: any WKURLSchemeTask, id: ObjectIdentifier, path: String, query: String?) async {
@@ -117,7 +105,9 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
                 if path == "/api/events" { request.timeoutInterval = .infinity }
                 // Answers from the server are kept, and the last one stands in when the server can't be reached: what
                 // was opened once opens offline, and the library downloads every post ahead (Library.prefetch).
-                let keeps = (path.hasPrefix("/api/") && path != "/api/events") || path == "/plugins.css"
+                // Asked for with no-store (EventSource; a draft checking what the server has), only the server will do.
+                let fresh = incoming.cachePolicy == .reloadIgnoringLocalCacheData
+                let keeps = !fresh && (path.hasPrefix("/api/") || path == "/plugins.css")
                 let address = (path.removingPercentEncoding ?? path) + (query.map { "?" + $0 } ?? "")
                 var answer = Data(), status = 0
                 let download = session.dataTask(with: request)
@@ -135,8 +125,8 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
                             end: { [weak self] error in
                                 defer { ended.resume() }
                                 guard let self, live(id) else { return }
-                                if error == nil, keeps, status == 200 { client.keepAnswer(answer, for: address) }
-                                if error != nil, status == 0, keeps, let kept = client.keptAnswer(for: address) {
+                                if error == nil, keeps, status == 200 { try? store.keep(answer: answer, for: address) }
+                                if error != nil, status == 0, keeps, let kept = store.answer(for: address) {
                                     respond(task, id: id, status: 200, headers: ["Content-Type": path == "/plugins.css" ? "text/css" : "application/json"], body: kept)
                                 } else if let error { task.didFailWithError(error) } else { task.didFinish() }
                             })
@@ -166,7 +156,7 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
             headers[key] = value
         }
         let status = http?.statusCode ?? 200
-        if status == 401 { NotificationCenter.default.post(name: .bookmarkioSignedOut, object: nil) }
+        if status == 401 { account.report(ServerError(status: 401, message: "")) }
         let out = HTTPURLResponse(url: task.request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         task.didReceive(out)
     }
@@ -217,9 +207,4 @@ private final class Pipe: NSObject, URLSessionDataDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         MainActor.assumeIsolated { self.end(error) }
     }
-}
-
-extension Notification.Name {
-    /// The server refused this account's session from inside a web view.
-    static let bookmarkioSignedOut = Notification.Name("bookmarkioSignedOut")
 }

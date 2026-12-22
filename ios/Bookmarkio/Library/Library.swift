@@ -1,9 +1,28 @@
 import Foundation
 import Observation
 
+/// A change made here to some posts (archive, tags, delete), kept until the server has it.
+struct BookmarkEdit: Codable {
+    var ids: [String]
+    var archived: Bool?
+    var addTags: [String] = []
+    var removeTags: [String] = []
+    var delete = false
+
+    /// The post as this change leaves it; nil once deleted.
+    func applied(to post: Bookmark) -> Bookmark? {
+        guard ids.contains(post.id) else { return post }
+        if delete { return nil }
+        var post = post
+        if let archived { post.archived = archived }
+        post.tags = post.tags.filter { !removeTags.contains($0) } + addTags.filter { !post.tags.contains($0) }
+        return post
+    }
+}
+
 /// Every post this account saved, kept on this device: library lists filter and sort it here, so they show at once and
 /// without a connection. After the first download, the server's event stream says which posts changed, from where the
-/// last run left off.
+/// last run left off. A change made here shows at once and goes to the server in turn, as soon as it can be reached.
 @MainActor @Observable
 final class Library {
     private(set) var posts: [String: Bookmark] = [:]
@@ -11,11 +30,18 @@ final class Library {
     private(set) var revision = 0
     /// True once a whole copy is here; until then lists ask the server.
     private(set) var ready = false
+    /// Changes the server doesn't have yet, oldest first.
+    private(set) var unsent: [BookmarkEdit] = []
+    /// Told when the server turns a change down; the posts have gone back to how it has them.
+    @ObservationIgnored var refused: (Error) -> Void = { _ in }
     @ObservationIgnored private var lastEvent: Int?
     /// Each post whose screen and files are on this device, by the revision they were downloaded at.
     @ObservationIgnored private var downloaded: [String: Int] = [:]
+    @ObservationIgnored private var sending: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var dirty = false
     @ObservationIgnored private let client: BookmarkioClient
-    @ObservationIgnored private let file: URL
+    @ObservationIgnored private let store: DeviceStore
 
     private struct Saved: Codable {
         var lastEvent: Int?
@@ -23,11 +49,12 @@ final class Library {
         var downloaded: [String: Int]
     }
 
-    init(client: BookmarkioClient) {
+    init(client: BookmarkioClient, store: DeviceStore) {
         self.client = client
-        file = client.folder.appending(path: "library.json")
+        self.store = store
+        unsent = store.value("edits") ?? []
         // shortcut: the whole library is one JSON file read at launch; move to SQLite once libraries reach tens of thousands.
-        if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
+        if let saved: Saved = store.value("library") {
             posts = Dictionary(saved.posts.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             lastEvent = saved.lastEvent
             downloaded = saved.downloaded
@@ -35,12 +62,17 @@ final class Library {
         }
     }
 
-    /// What the server's list would answer for this query (without search text): the same filters and sorts.
+    /// What the server's list would answer for this query: the same filters and sorts. Search text matches by its words
+    /// alone; ranking by meaning is the server's.
     func posts(matching query: LibraryQuery) -> [Bookmark] {
+        let words = query.text.split(whereSeparator: \.isWhitespace)
         let found = posts.values.filter { post in
             (query.status == .all || (post.archived == true) == (query.status == .archive))
                 && (query.plugin.map { post.scopes?.contains($0) ?? (post.plugin == $0) } ?? true)
                 && (query.tag.map { post.tags.contains($0) } ?? true)
+                && words.allSatisfy { word in
+                    ([post.title, post.text, post.author, post.note, post.url].compactMap { $0 } + post.tags).contains { $0.localizedStandardContains(word) }
+                }
         }
         let ascending = query.sort == .title || query.sort == .author
         let keyed = found.map { post -> (String, Bookmark) in
@@ -54,22 +86,56 @@ final class Library {
         return keyed.sorted { a, b in a.0 == b.0 ? (a.1.id < b.1.id) == ascending : (a.0 < b.0) == ascending }.map(\.1)
     }
 
-    func put(_ post: Bookmark) {
-        posts[post.id] = post
+    // MARK: Changes made here
+
+    func edit(_ edit: BookmarkEdit) {
+        unsent.append(edit)
+        for id in edit.ids { posts[id] = posts[id].flatMap(edit.applied) }
+        store.keep(unsent, as: "edits")
         changed()
+        send()
     }
 
-    func remove(_ id: String) {
-        guard posts.removeValue(forKey: id) != nil else { return }
+    /// The server's copy of a post with the changes it doesn't have yet; nil for one deleted here.
+    func pending(_ post: Bookmark) -> Bookmark? {
+        unsent.reduce(post) { post, edit in post.flatMap(edit.applied) }
+    }
+
+    /// Sends each waiting change in the order it was made. An unreachable server leaves them for the next connection.
+    func send() {
+        guard sending == nil, !unsent.isEmpty else { return }
+        sending = Task {
+            defer { sending = nil }
+            while let next = unsent.first {
+                var refusal: Error?
+                do { try await client.editBookmarks(ids: next.ids, archived: next.archived, addTags: next.addTags, removeTags: next.removeTags, delete: next.delete) } catch {
+                    if error.isUnreachable || error.isCancelled { return }
+                    refused(error)
+                    if (error as? ServerError)?.signedOut == true { return }
+                    refusal = error
+                }
+                unsent.removeFirst()
+                store.keep(unsent, as: "edits")
+                if refusal != nil { try? await fetch(next.ids) }
+                changed() // a list the server answers for asks again, now that it has the change
+            }
+        }
+    }
+
+    // MARK: Changes on the server
+
+    /// A post the server just answered with, such as a link saved here.
+    func put(_ post: Bookmark) {
+        posts[post.id] = pending(post)
         changed()
     }
 
     /// Takes these posts again from the server; one it no longer has leaves.
-    func fetch(_ ids: some Collection<String>) async throws {
+    private func fetch(_ ids: some Collection<String>) async throws {
         // shortcut: one request per post; a long time offline with thousands of changes downloads everything instead.
         if ids.count > 200 { try await download(); return }
         for id in ids {
-            do { posts[id] = try await client.bookmark(id: id) } catch let error as ServerError where error.status == 404 {
+            do { posts[id] = try await pending(client.bookmark(id: id)) } catch let error as ServerError where error.status == 404 {
                 posts[id] = nil
             }
         }
@@ -78,7 +144,7 @@ final class Library {
 
     /// Keeps this copy in step with the server until cancelled or cut off: downloads it the first time, then applies
     /// what the event stream says changed. The kinds of change in each batch ("bookmark", "tags", "page") go to `changed`.
-    func follow(changed: (Set<String>) -> Void) async throws {
+    func follow(connected: () -> Void, changed: (Set<String>) -> Void) async throws {
         var request = client.request("GET", "/api/events")
         request.timeoutInterval = .infinity
         if let lastEvent { request.setValue(String(lastEvent), forHTTPHeaderField: "Last-Event-ID") }
@@ -91,13 +157,16 @@ final class Library {
                 kinds.insert(event.type)
                 if event.type == "bookmark", let id = event.id { changedPosts.insert(id) }
             } else if line.hasPrefix("id: "), let id = Int(line.dropFirst(4)) {
-                // The first id is where the stream starts. Below where this copy got to, the server started over (a new
-                // database, a restored backup) and can't say what changed: everything comes down again.
-                if first, !ready || id < (lastEvent ?? 0) {
-                    try await download()
-                    kinds.insert("bookmark")
+                if first {
+                    connected()
+                    // The first id is where the stream starts. Below where this copy got to, the server started over (a new
+                    // database, a restored backup) and can't say what changed: everything comes down again.
+                    if !ready || id < (lastEvent ?? 0) {
+                        try await download()
+                        kinds.insert("bookmark")
+                    }
+                    first = false
                 }
-                first = false
                 try await fetch(changedPosts) // failing, the stream starts again from the last batch applied
                 if !kinds.isEmpty { changed(kinds) }
                 changedPosts = []
@@ -128,14 +197,14 @@ final class Library {
                 do {
                     let (data, response) = try await client.session.data(for: request)
                     try BookmarkioClient.check(data, response)
-                    client.keepAnswer(data, for: "/api/bookmarks/\(post.id)?view=detail") // as the post's web view asks for it
                     for file in String(decoding: data, as: UTF8.self).matches(of: /\/media\/[0-9a-f]{64}/) {
-                        try await client.keepMedia(String(file.output), metered: false)
+                        try await store.media(String(file.output), metered: false)
                     }
+                    try store.keep(answer: data, for: "/api/bookmarks/\(post.id)?view=detail") // as the post's web view asks for it
                     downloaded[post.id] = post.revision
-                } catch let error as URLError where error.networkUnavailableReason != nil || error.code == .cannotConnectToHost {
-                    return
-                } catch {}
+                } catch {
+                    if error.isUnreachable || (error as? URLError)?.networkUnavailableReason != nil { return }
+                }
             }
         }
     }
@@ -146,13 +215,21 @@ final class Library {
     }
 
     private func download() async throws {
+        // A post deleted between two pages moves the next page up by one, over a post neither page has: the total
+        // changes then, and the download starts again. What else changes meanwhile comes through the event stream.
         var all: [String: Bookmark] = [:]
-        var offset = 0
-        while true {
-            let page = try await client.bookmarks([.init(name: "limit", value: "200"), .init(name: "offset", value: "\(offset)"), .init(name: "sort", value: "saved")])
-            for post in page { all[post.id] = post }
-            offset += page.count
-            if page.count < 200 { break }
+        var offset = 0, total = Int.max
+        while offset < total {
+            let page = try await client.bookmarkPage([.init(name: "limit", value: "200"), .init(name: "offset", value: "\(offset)"), .init(name: "sort", value: "saved")])
+            if offset > 0, page.total != total {
+                all = [:]
+                offset = 0
+                continue
+            }
+            total = page.total
+            for post in page.items { all[post.id] = pending(post) }
+            if page.items.isEmpty { break }
+            offset += page.items.count
         }
         posts = all
         ready = true
@@ -164,8 +241,17 @@ final class Library {
         save()
     }
 
+    /// One write at a time, each of the library as it then is, so an older copy never lands on a newer one.
     private func save() {
-        let saved = Saved(lastEvent: lastEvent, posts: Array(posts.values), downloaded: downloaded), file = file
-        Task.detached(priority: .utility) { try? JSONEncoder().encode(saved).write(to: file, options: .atomic) }
+        dirty = true
+        guard saving == nil, ready else { return }
+        saving = Task {
+            while dirty {
+                dirty = false
+                let saved = Saved(lastEvent: lastEvent, posts: Array(posts.values), downloaded: downloaded), store = store
+                await Task.detached(priority: .utility) { store.keep(saved, as: "library") }.value
+            }
+            saving = nil
+        }
     }
 }

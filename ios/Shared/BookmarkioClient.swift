@@ -8,6 +8,16 @@ struct ServerError: LocalizedError {
     var signedOut: Bool { status == 401 }
 }
 
+extension Error {
+    /// The server wasn't there to answer (no network, not on the tailnet, turned off, a proxy without it): the same request may work later.
+    var isUnreachable: Bool {
+        if let server = self as? ServerError { return (502...504).contains(server.status) }
+        return [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .timedOut, .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains((self as? URLError)?.code)
+    }
+
+    var isCancelled: Bool { self is CancellationError || (self as? URLError)?.code == .cancelled }
+}
+
 enum URLPath {
     /// RFC 3986's unreserved characters, ASCII only: everything else in an id is percent-encoded, as
     /// encodeURIComponent does on desktop (Foundation's .alphanumerics would let non-ASCII letters through).
@@ -50,68 +60,6 @@ final class BookmarkioClient: @unchecked Sendable {
         config.httpCookieStorage = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         session = URLSession(configuration: config)
-    }
-
-    /// Where this account's library is kept on this device.
-    var folder: URL {
-        let folder = URL.applicationSupportDirectory.appending(path: storeID.uuidString)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
-    }
-
-    /// A copy kept on this device, so its screen shows at once and without a connection.
-    func kept<T: Decodable>(_ name: String) -> T? {
-        try? JSONDecoder().decode(T.self, from: Data(contentsOf: folder.appending(path: name + ".json")))
-    }
-
-    func keep(_ value: some Encodable, as name: String) {
-        try? JSONEncoder().encode(value).write(to: folder.appending(path: name + ".json"), options: .atomic)
-    }
-
-    /// A server answer kept on this device under its address ("/api/bookmarks/<id>?view=detail", unencoded), for when
-    /// the server can't be reached.
-    func keptAnswer(for address: String) -> Data? {
-        try? Data(contentsOf: answerFile(address))
-    }
-
-    func keepAnswer(_ data: Data, for address: String) {
-        let file = answerFile(address)
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
-    }
-
-    private func answerFile(_ address: String) -> URL {
-        folder.appending(path: "answers").appending(path: SHA256.hash(data: Data(address.utf8)).map { String(format: "%02x", $0) }.joined())
-    }
-
-    /// Where a server file ("/media/<SHA-256>": an image, a video) is kept on this device. Named by its contents, it
-    /// never goes stale.
-    private func mediaFile(_ reference: String) -> URL? {
-        reference.wholeMatch(of: /\/media\/[0-9a-f]{64}/).map { folder.appending(path: String($0.output.dropFirst())) }
-    }
-
-    func keptMedia(_ reference: String) -> URL? {
-        mediaFile(reference).flatMap { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) ? $0 : nil }
-    }
-
-    /// A server file on this device, downloaded the first time; `metered` false waits for Wi-Fi. Nil for any other address.
-    @discardableResult
-    func keepMedia(_ reference: String, metered: Bool = true) async throws -> URL? {
-        guard let file = mediaFile(reference) else { return nil }
-        if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { return file }
-        var request = request("GET", reference)
-        request.allowsExpensiveNetworkAccess = metered
-        request.allowsConstrainedNetworkAccess = metered
-        let (download, response) = try await session.download(for: request)
-        try Self.check(Data(), response)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.moveItem(at: download, to: file) // fails only when another download kept it meanwhile
-        return file
-    }
-
-    /// Removes what this account kept on this device, when it signs out.
-    func forget() {
-        try? FileManager.default.removeItem(at: folder)
     }
 
     // MARK: Before signing in
@@ -208,14 +156,13 @@ final class BookmarkioClient: @unchecked Sendable {
         try Self.check(data, response)
     }
 
-    /// Bytes of a server file (a saved image's /media/<hash>), or of any other address the post points at.
+    /// Bytes of any address a post points at: on the server, on the web, or inline in a data: address.
     func data(for reference: String) async throws -> Data {
         if reference.hasPrefix("data:"), let comma = reference.firstIndex(of: ",") {
             let payload = String(reference[reference.index(after: comma)...])
             if reference[..<comma].hasSuffix(";base64"), let data = Data(base64Encoded: payload) { return data }
             return Data((payload.removingPercentEncoding ?? payload).utf8)
         }
-        if let file = try await keepMedia(reference) { return try Data(contentsOf: file) }
         let request: URLRequest
         if reference.hasPrefix("/") {
             request = self.request("GET", reference)

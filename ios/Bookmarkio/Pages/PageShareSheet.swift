@@ -46,8 +46,7 @@ private struct PageAccess: View {
     @State private var email = ""
     @State private var role = ShareRole.edit
     @State private var busy = false
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
+    @Environment(Account.self) private var account
 
     /// What this person may hand on: up to their own role when they manage the page, else edit or view.
     private var roles: [ShareRole] {
@@ -140,21 +139,19 @@ private struct PageAccess: View {
     }
 
     private func load() async {
-        guard let client else { return }
-        do { panel = try await client.pageAccess(page) } catch let error as ServerError where error.status == 404 { unsupported = true } catch { model.report(error) }
+        do { panel = try await account.client.pageAccess(page) } catch let error as ServerError where error.status == 404 { unsupported = true } catch { account.report(error) }
     }
 
     /// Runs one change; the server answers with the whole panel as it now stands. A failed change reloads it.
     private func apply(_ change: @escaping (BookmarkioClient) async throws -> PageAccessPanel, then done: @escaping () -> Void = {}) {
-        guard let client else { return }
         busy = true
         Task {
             defer { busy = false }
             do {
-                panel = try await change(client)
+                panel = try await change(account.client)
                 done()
             } catch {
-                model.report(error)
+                account.report(error)
                 await load()
             }
         }
@@ -236,18 +233,17 @@ private struct PagePublish: View {
     @State private var loaded = false
     @State private var busy = false
     @State private var slug = ""
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
+    @Environment(Account.self) private var account
 
     private var link: URL? {
-        guard let share, let client else { return nil }
-        return URL(string: share.url, relativeTo: client.server)?.absoluteURL
+        guard let share else { return nil }
+        return URL(string: share.url, relativeTo: account.client.server)?.absoluteURL
     }
 
     var body: some View {
         Form {
             Section {
-                Toggle(isOn: Binding(get: { share != nil }, set: { $0 ? publish() : unpublish() })) {
+                Toggle(isOn: Binding(get: { share != nil }, set: { _ in share.map(unpublish) ?? publish() })) {
                     Label("Publish to the web", systemImage: "globe")
                 }
                 .disabled(!loaded || busy)
@@ -264,11 +260,12 @@ private struct PagePublish: View {
                     TextField("Custom address", text: $slug)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .onSubmit { update(["slug": slug]) }
-                    Toggle("Include notes on posts", isOn: Binding(get: { share.includeNotes }, set: { update(["includeNotes": $0]) }))
+                        .onSubmit { update(share, ["slug": slug]) }
+                    Toggle("Include notes on posts", isOn: Binding(get: { share.includeNotes }, set: { update(share, ["includeNotes": $0]) }))
                 } footer: {
                     Text("A custom address is letters, numbers and hyphens, like my-reading-list.")
                 }
+                .disabled(busy)
             }
         }
         .bookmarkioFont(.body)
@@ -276,23 +273,40 @@ private struct PagePublish: View {
     }
 
     private func load() async {
-        guard let client else { return }
         do {
-            share = try await client.publications().first { $0.kind == "page" && $0.targetId == pageID }
+            share = try await account.client.publications().first { $0.kind == "page" && $0.targetId == pageID }
             slug = share?.slug ?? ""
             loaded = true
-        } catch { model.report(error) }
+        } catch { account.report(error) }
     }
 
     private func publish() {
-        guard let client else { return }
+        change {
+            let made = try await account.client.publish(pageID: pageID, title: Self.publicationTitle(title))
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            return made
+        }
+    }
+
+    private func unpublish(_ current: Publication) {
+        change {
+            try await account.client.unpublish(id: current.id)
+            return nil
+        }
+    }
+
+    private func update(_ current: Publication, _ fields: [String: Any]) {
+        change { try await account.client.updatePublication(id: current.id, fields) }
+    }
+
+    /// Runs one change at a time and shows how the page is published after it.
+    private func change(_ run: @escaping @MainActor () async throws -> Publication?) {
+        guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
-            do {
-                share = try await client.publish(pageID: pageID, title: Self.publicationTitle(title))
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-            } catch { model.report(error) }
+            do { share = try await run() } catch { account.report(error) }
+            slug = share?.slug ?? ""
         }
     }
 
@@ -301,24 +315,5 @@ private struct PagePublish: View {
         var cut = title
         while cut.utf16.count > 256 { cut.removeLast() }
         return cut
-    }
-
-    private func unpublish() {
-        guard let client, let current = share else { return }
-        busy = true
-        Task {
-            defer { busy = false }
-            do {
-                try await client.unpublish(id: current.id)
-                share = nil
-            } catch { model.report(error) }
-        }
-    }
-
-    private func update(_ change: [String: Any]) {
-        guard let client, let current = share else { return }
-        Task {
-            do { share = try await client.updatePublication(id: current.id, change) } catch { model.report(error); slug = share?.slug ?? "" }
-        }
     }
 }

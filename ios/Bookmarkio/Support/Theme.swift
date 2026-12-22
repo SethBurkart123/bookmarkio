@@ -92,11 +92,11 @@ struct PlatformBadge: View {
     let plugin: String
     let name: String
     var size: CGFloat = 20
-    @Environment(AppModel.self) private var model
+    @Environment(Account.self) private var account
 
     var body: some View {
         Group {
-            if let icon = model.icons[plugin] {
+            if let icon = account.icons[plugin] {
                 Image(uiImage: icon).resizable()
             } else if plugin == "web" {
                 Image(systemName: "globe").resizable()

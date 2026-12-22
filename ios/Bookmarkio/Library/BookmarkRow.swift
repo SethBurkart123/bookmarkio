@@ -3,13 +3,13 @@ import SwiftUI
 /// One saved post in a list: where it's from and when, its title, a couple of lines of its text, and a thumbnail.
 struct BookmarkRow: View {
     let bookmark: Bookmark
-    @Environment(AppModel.self) private var model
+    @Environment(Account.self) private var account
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    PlatformBadge(plugin: bookmark.plugin, name: model.platformName(bookmark.plugin), size: 16)
+                    PlatformBadge(plugin: bookmark.plugin, name: account.platformName(bookmark.plugin), size: 16)
                     Text(source)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -68,7 +68,7 @@ struct BookmarkRow: View {
     }
 
     private var source: String {
-        let platform = bookmark.plugin == "web" ? bookmark.host : model.platformName(bookmark.plugin)
+        let platform = bookmark.plugin == "web" ? bookmark.host : account.platformName(bookmark.plugin)
         if let author = bookmark.author, !author.isEmpty { return "\(author) · \(platform)" }
         return platform
     }
@@ -77,10 +77,10 @@ struct BookmarkRow: View {
 /// A tag as the desktop shows it: a quiet pill.
 struct TagChip: View {
     let name: String
-    @Environment(AppModel.self) private var model
+    @Environment(Account.self) private var account
 
     var body: some View {
-        let tint = model.facets?.tags.first { $0.name == name }?.tint.map(Color.init) ?? .secondary
+        let tint = account.facets?.tags.first { $0.name == name }?.tint.map(Color.init) ?? .secondary
         Text(name)
             .lineLimit(1)
             .padding(.horizontal, 7)

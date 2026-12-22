@@ -2,109 +2,47 @@ import SwiftUI
 
 /// One search over everything: saved posts (by meaning and words, as the server ranks them) and pages.
 struct SearchView: View {
-    @State private var text = ""
-    @State private var feed = BookmarkFeed()
-    @State private var pages: [PageSummary] = []
     @Binding var opened: Opened
-    @State private var tagging: Bookmark?
-    @State private var deleting: Bookmark?
-    @Environment(AppModel.self) private var model
-    @Environment(\.client) private var client
+    @State private var text = ""
+    /// The text once typing pauses, trimmed: what the lists show.
+    @State private var searched = ""
+    @State private var pages: [PageSummary] = []
+    @State private var showingAllPages = false
+    @Environment(Account.self) private var account
 
-    private struct Reload: Hashable { var text: String; var library: Int; var pages: Int }
-
-    private var query: LibraryQuery {
-        var q = LibraryQuery()
-        q.text = text
-        return q
-    }
+    private struct Reload: Hashable { let text: String; let pages: Int }
 
     var body: some View {
         ListDetail(opened: $opened) {
             Group {
-                if text.trimmingCharacters(in: .whitespaces).isEmpty {
-                    suggestions
-                } else {
-                    results
-                }
+                if searched.isEmpty { suggestions } else { BookmarkList(query: LibraryQuery(text: searched), header: pages.isEmpty ? nil : foundPages) }
             }
             .navigationTitle("Search")
         }
         .searchable(text: $text, placement: .automatic, prompt: "Posts, pages, transcripts")
-        // An edit or delete made in a result's own screen bumps a version, so coming back shows the change.
-        .task(id: Reload(text: text, library: model.libraryVersion, pages: model.pagesVersion)) {
-            let q = text.trimmingCharacters(in: .whitespaces)
-            guard !q.isEmpty, let client else { pages = []; return }
-            try? await Task.sleep(for: .milliseconds(250)) // typing pauses before a search goes out
-            guard !Task.isCancelled else { return }
-            let feed = feed, query = query
-            async let found = client.pages(matching: q)
-            do {
-                try await feed.reload(query, client: client, library: nil)
-                pages = try await found
-            } catch { if !Task.isCancelled { model.report(error) } }
+        .task(id: text) {
+            let next = text.trimmingCharacters(in: .whitespaces)
+            if !next.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
+            if !Task.isCancelled { searched = next }
         }
-        .sheet(item: $tagging) { TagEditor(bookmark: $0) { updated in
-                feed.update(updated.id) { $0.tags = updated.tags }
-                model.libraryVersion += 1 // a list filtered by tag reloads, so a post that lost the tag leaves it
-            } }
-        .confirmationDialog("Delete this post?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { bookmark in
-            Button("Delete", role: .destructive) {
-                feed.remove(bookmark.id)
-                Task {
-                        guard let client else { return }
-                        // Every list reloads either way: the other lists drop the post, or it comes back after a failed delete.
-                        do { try await BookmarkActions.delete(bookmark, client: client, library: model.library) } catch { model.report(error) }
-                        model.libraryVersion += 1
-                    }
+        .task(id: Reload(text: searched, pages: account.pages.revision)) {
+            guard !searched.isEmpty else { pages = []; return }
+            do { pages = try await account.client.pages(matching: searched) } catch {
+                guard !error.isCancelled else { return }
+                pages = account.pages.pages.filter { $0.title.localizedStandardContains(searched) } // offline, by title
+                account.report(error, quiet: true)
             }
         }
+        .onChange(of: searched) { showingAllPages = false }
     }
 
-    private var results: some View {
-        RouteList {
-            if !pages.isEmpty {
-                Section("Pages") {
-                    ForEach(pages.prefix(5)) { page in
-                        NavigationLink(value: Route(page)) {
-                            PageRow(page: page, children: 0)
-                        }
-                    }
-                }
+    private var foundPages: some View {
+        Section("Pages") {
+            ForEach(showingAllPages ? pages : Array(pages.prefix(5))) { page in
+                NavigationLink(value: Route(page)) { PageRow(page: page, children: account.pages.count(in: page.id)) }
             }
-            Section {
-                ForEach(feed.items) { bookmark in
-                    NavigationLink(value: Route.bookmark(bookmark)) { BookmarkRow(bookmark: bookmark) }
-                        .contextMenu {
-                            BookmarkMenu(bookmark: bookmark, onArchive: { toggleArchive(bookmark) }, onTags: { tagging = bookmark }, onDelete: { deleting = bookmark })
-                        }
-                        .onAppear {
-                            if bookmark.id == feed.items.last?.id, let client { Task { try? await feed.more(query, client: client) } }
-                        }
-                }
-            } header: {
-                if !pages.isEmpty { Text("Posts") }
-            }
-        }
-        .listStyle(.plain)
-        .overlay {
-            if feed.loadedOnce, feed.items.isEmpty, pages.isEmpty, !feed.loading {
-                ContentUnavailableView.search(text: text)
-            }
-        }
-    }
-
-    private func toggleArchive(_ bookmark: Bookmark) {
-        guard let client else { return }
-        let archived = !(bookmark.archived ?? false)
-        feed.update(bookmark.id) { $0.archived = archived }
-        Task {
-            do {
-                try await BookmarkActions.setArchived(archived, bookmark, client: client, library: model.library)
-                model.libraryVersion += 1
-            } catch {
-                feed.update(bookmark.id) { $0.archived = !archived }
-                model.report(error)
+            if pages.count > 5, !showingAllPages {
+                Button("Show All \(pages.count) Pages") { withAnimation { showingAllPages = true } }.bookmarkioFont(.subheadline)
             }
         }
     }
@@ -112,28 +50,21 @@ struct SearchView: View {
     /// Before typing: the tags and platforms to jump to.
     private var suggestions: some View {
         RouteList {
-            if let tags = model.facets?.tags, !tags.isEmpty {
+            if let tags = account.facets?.tags, !tags.isEmpty {
                 Section("Tags") {
                     ForEach(tags.prefix(12)) { tag in
-                        NavigationLink(value: Route.tag(tag.name)) {
-                            HStack {
-                                Label { Text(tag.name) } icon: { tag.mark }
-                                Spacer()
-                                Text("\(tag.count)").foregroundStyle(.secondary).monospacedDigit()
-                            }
+                        NavigationLink(value: Route.library(LibraryQuery(tag: tag.name))) {
+                            LabeledContent { Text("\(tag.count)").monospacedDigit() } label: { Label { Text(tag.name) } icon: { tag.mark } }
                         }
                     }
                 }
             }
-            if let platforms = model.facets?.plugins, !platforms.isEmpty {
+            if let platforms = account.facets?.plugins, !platforms.isEmpty {
                 Section("Platforms") {
                     ForEach(platforms) { p in
-                        NavigationLink(value: Route.platform(p.id)) {
-                            HStack(spacing: 12) {
-                                PlatformBadge(plugin: p.id, name: p.name, size: 24)
-                                Text(p.name)
-                                Spacer()
-                                Text("\(p.count)").foregroundStyle(.secondary).monospacedDigit()
+                        NavigationLink(value: Route.library(LibraryQuery(plugin: p.id))) {
+                            LabeledContent { Text("\(p.count)").monospacedDigit() } label: {
+                                Label { Text(p.name) } icon: { PlatformBadge(plugin: p.id, name: p.name, size: 24) }
                             }
                         }
                     }

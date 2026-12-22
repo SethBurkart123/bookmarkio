@@ -4,7 +4,7 @@ import UIKit
 /// An image from a post: a file saved on the server (fetched with this account's session), a link, or inline data.
 struct RemoteImage: View {
     let reference: String
-    @Environment(\.client) private var client
+    @Environment(Account.self) private var account
     @State private var image: UIImage?
 
     private static let cache = NSCache<NSString, UIImage>()
@@ -18,7 +18,8 @@ struct RemoteImage: View {
         }
         .task(id: reference) {
             if let cached = Self.cache.object(forKey: reference as NSString) { image = cached; return }
-            guard let client, let data = try? await client.data(for: reference) else { return }
+            image = nil // what it showed before was another picture
+            guard let data = try? await account.store.data(for: reference) else { return }
             // Decoded off the main thread, at thumbnail size: a 4K wallpaper is not drawn in a 64-point square.
             let thumbnail = await Task.detached(priority: .utility) { UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 360, height: 360)) }.value
             guard let thumbnail else { return }
