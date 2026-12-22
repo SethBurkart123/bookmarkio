@@ -129,6 +129,7 @@ struct PagesList: View {
 struct PageRow: View {
     let page: PageSummary
     let children: Int
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         HStack(spacing: 12) {
@@ -139,7 +140,7 @@ struct PageRow: View {
                     Image(systemName: page.isFolder ? "folder" : "doc.text").foregroundStyle(page.isFolder ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 }
             }
-            .frame(width: 28)
+            .frame(minWidth: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(page.displayTitle)
                     .bookmarkioFont(.body, weight: .medium)
@@ -152,7 +153,7 @@ struct PageRow: View {
                 }
             }
             Spacer(minLength: 0)
-            if !page.isFolder, let date = page.updatedDate {
+            if !page.isFolder, !textSize.isAccessibilitySize, let date = page.updatedDate {
                 Text(date.listStamp).bookmarkioFont(.footnote).foregroundStyle(.tertiary).monospacedDigit()
             }
         }

@@ -41,6 +41,13 @@ body {
 .plugin-body .bmk-who {
   flex-basis: 8em;
 }
+/* A letter in a circle that doesn't grow. */
+.plugin-body .avatar {
+  -webkit-text-size-adjust: 100%;
+}
+[data-surface="post"] {
+  padding-inline: 20px;
+}
 
 /* The app's server saves no video itself, so there is never a height to choose before saving one. */
 .plugin-body .bmk-quality {

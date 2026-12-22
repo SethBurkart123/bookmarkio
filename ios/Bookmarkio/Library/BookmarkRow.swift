@@ -4,9 +4,12 @@ import SwiftUI
 struct BookmarkRow: View {
     let bookmark: Bookmark
     @Environment(Account.self) private var account
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        // The largest text sizes need the whole width, so the thumbnail goes below.
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        layout {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     PlatformBadge(plugin: bookmark.plugin, name: account.platformName(bookmark.plugin), size: 16)
@@ -24,7 +27,7 @@ struct BookmarkRow: View {
                 Text(bookmark.headline)
                     .bookmarkioFont(.body, weight: .semibold)
                     .foregroundStyle(.primary)
-                    .lineLimit(3)
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 3)
                     .multilineTextAlignment(.leading)
 
                 if let excerpt = bookmark.excerpt {
@@ -60,7 +63,7 @@ struct BookmarkRow: View {
                             Image(systemName: "play.fill").font(.caption).foregroundStyle(.white).shadow(radius: 2)
                         }
                     }
-                    .padding(.top, 20)
+                    .padding(.top, textSize.isAccessibilitySize ? 0 : 20)
             }
         }
         .padding(.vertical, 4)

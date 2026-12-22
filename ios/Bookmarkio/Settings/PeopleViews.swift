@@ -105,7 +105,7 @@ struct DevicesView: View {
         List {
             ForEach(devices) { device in
                 HStack(spacing: 12) {
-                    Image(systemName: symbol(for: device.name)).frame(width: 28).foregroundStyle(.tint)
+                    Image(systemName: symbol(for: device.name)).frame(minWidth: 28).foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(device.name).bookmarkioFont(.body, weight: .medium)
                         Text(device.current ? "This \(UIDevice.current.model)" : "Last seen \(Date(timeIntervalSince1970: device.lastSeen / 1000).formatted(.relative(presentation: .named)))")
