@@ -396,20 +396,36 @@ extension BookmarkioClient {
         try await get("/api/pages/" + URLPath.segment(id))
     }
 
-    /// Sets some of a row's values, by property id, on the server's newest copy: when another save gets in between, they
-    /// are set again on that one, as the desktop does (ui/notes/database/store.ts). The rest goes back as it came.
+    /// Sets some of a row's values, by property id.
     func setValues(_ values: [String: PropertyValue], of row: DatabaseRow) async throws {
-        let path = "/api/pages/" + URLPath.segment(row.database)
+        try await editDatabase(id: row.database) { database in
+            var rows = database["values"] as? [String: [String: Any]] ?? [:]
+            rows[row.key, default: [:]].merge(values.mapValues(\.json)) { $1 }
+            database["values"] = rows
+            database["properties"] = (database["properties"] as? [[String: Any]])?.map { DatabaseProperty.adding(values, to: $0) }
+        }
+    }
+
+    /// Adds a post to a database by hand, as the desktop's Add does (ui/notes/database/database.tsx).
+    func add(bookmark id: String, toDatabase page: String) async throws {
+        try await editDatabase(id: page) { database in
+            let items = database["items"] as? [String] ?? []
+            if !items.contains(id) { database["items"] = items + [id] }
+            database["removed"] = (database["removed"] as? [String])?.filter { $0 != id }
+        }
+    }
+
+    /// Makes a change on the server's newest copy: when another save gets in between, it is made again on that one, as
+    /// the desktop does (ui/notes/database/store.ts). The rest goes back as it came.
+    private func editDatabase(id: String, _ change: (inout [String: Any]) -> Void) async throws {
+        let path = "/api/pages/" + URLPath.segment(id)
         while true {
             let (data, response) = try await session.data(for: request("GET", path))
             try Self.check(data, response)
             guard let page = try JSONSerialization.jsonObject(with: data) as? [String: Any], var database = page["database"] as? [String: Any] else {
                 throw ServerError(status: 0, message: "This page isn't a database.")
             }
-            var rows = database["values"] as? [String: [String: Any]] ?? [:]
-            rows[row.key, default: [:]].merge(values.mapValues(\.json)) { $1 }
-            database["values"] = rows
-            database["properties"] = (database["properties"] as? [[String: Any]])?.map { DatabaseProperty.adding(values, to: $0) }
+            change(&database)
             do {
                 return try await perform("PATCH", path, json: ["database": database, "databaseRevision": page["databaseRevision"] ?? 0])
             } catch let error as ServerError where error.status == 409 {}

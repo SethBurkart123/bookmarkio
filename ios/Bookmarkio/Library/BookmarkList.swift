@@ -7,6 +7,7 @@ struct BookmarkList<Header: View>: View {
     private let header: Header?
     @State private var feed = BookmarkFeed()
     @State private var picked: Set<Route> = []
+    @State private var pickingAll: Task<Void, Never>?
     @State private var editMode = EditMode.inactive
     @State private var tagging: PostSelection?
     @State private var deleting: PostSelection?
@@ -165,11 +166,12 @@ struct BookmarkList<Header: View>: View {
 
     /// A search comes from the server a page at a time, so the rest of it loads first.
     private func pickAll() {
-        Task {
+        pickingAll?.cancel()
+        pickingAll = Task {
             do {
-                while !feed.finished, !feed.loading { try await feed.more(query, account: account) }
+                while !feed.finished, !feed.loading, !Task.isCancelled { try await feed.more(query, account: account) }
             } catch { account.report(error) }
-            if editMode.isEditing { picked = Set(feed.items.map { .bookmark($0.id) }) }
+            if !Task.isCancelled { picked = Set(feed.items.map { .bookmark($0.id) }) }
         }
     }
 
@@ -180,6 +182,7 @@ struct BookmarkList<Header: View>: View {
     }
 
     private func stopPicking() {
+        pickingAll?.cancel()
         picked = []
         withAnimation { editMode = .inactive }
     }

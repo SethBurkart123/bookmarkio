@@ -198,7 +198,7 @@ struct PageRow: View {
     }
 }
 
-/// A folder takes the pages dropped on it; a page takes posts, as mentions at its end.
+/// A folder takes the pages dropped on it; a page takes posts, as mentions at its end, and a database as rows.
 private struct DropOnPage: ViewModifier {
     let page: PageSummary
     @Environment(Account.self) private var account
@@ -213,7 +213,12 @@ private struct DropOnPage: ViewModifier {
             }
         } else {
             content.dropDestination(for: DraggedPost.self) { posts, _ in
-                act { for post in posts { try await account.client.mention(bookmark: post.id, inPage: page.id) } }
+                act {
+                    for post in posts {
+                        if page.isDatabase { try await account.client.add(bookmark: post.id, toDatabase: page.id) }
+                        else { try await account.client.mention(bookmark: post.id, inPage: page.id) }
+                    }
+                }
                 return true
             }
         }

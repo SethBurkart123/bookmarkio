@@ -169,6 +169,7 @@ struct PageSummary: Codable, Identifiable, Hashable {
     let excerpt: String?
 
     var isFolder: Bool { kind == "folder" }
+    var isDatabase: Bool { kind == "database" }
     var displayTitle: String { title.isEmpty ? "Untitled" : title }
     var updatedDate: Date? { updatedAt.flatMap(ISODate.parse) }
 }
