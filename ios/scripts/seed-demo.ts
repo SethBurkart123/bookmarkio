@@ -13,7 +13,11 @@ const signIn = (path: string, body: object) => fetch(S + path, { method: "POST",
 let auth = await signIn("/v1/register", { email, password, name: "Demo", device: "Demo seed" });
 if (!auth.token) auth = await signIn("/v1/login", { email, password, device: "Demo seed" });
 if (!auth.token) throw new Error(`Couldn't sign in to ${S}: ${auth.error ?? "no token"}`);
-const H = { authorization: "Bearer " + auth.token, "content-type": "application/json" };
+const call = async (method: string, path: string, body?: object | Uint8Array<ArrayBuffer>) => {
+  const r = await fetch(S + path, { method, headers: { authorization: "Bearer " + auth.token, "content-type": "application/json" }, body: body instanceof Uint8Array ? body : JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${await r.text()}`);
+  return r;
+};
 // Hybrid clock stamps in milliseconds, so edits made later in the app win over the seed.
 let clock = Date.now() - 60_000;
 const stamp = () => String(clock++).padStart(16, "0") + "-" + crypto.randomUUID();
@@ -32,6 +36,18 @@ samples.forEach((b: any, i: number) => {
     { start: 1210, text: "Thanks for watching, the shader is linked below." },
   ] });
 });
+// Untagged near-copies of tagged samples, so there are tags to suggest.
+[...samples, samples[3]].forEach((b: any, i: number) => {
+  put(`${b.plugin}-acct:similar-${i}`, { $alive: true, plugin: b.plugin, accountId: `${b.plugin}-acct`, externalId: `similar-${i}`, url: b.url, text: b.text ?? "", title: b.title ? `More on ${b.title}` : null, author: b.author ?? null, savedAt: new Date(Date.now() - (i + 1) * day).toISOString(), meta: b.meta ?? {}, attachments: [] });
+});
+// Platform folders: a filing is [account, platform, collection, folder path].
+for (const [plugin, names] of [["x", ["Bookmarks", "Likes"]], ["youtube", ["Watch later", "Liked videos"]]] as const)
+  samples.filter((b: any) => b.plugin === plugin).forEach((b: any, i: number) => put(`${plugin}-acct:${b.externalId}`, { [`filing:${JSON.stringify([`${plugin}-acct`, plugin, names[i % 2], []])}`]: true }));
+// A post with a picture of its own, so there is a thumbnail served from /media.
+const image = await Bun.file(resolve(import.meta.dir, "../../sync-server/web/icon-512.png")).bytes();
+const sha256 = new Bun.CryptoHasher("sha256").update(image).digest("hex");
+await call("PUT", `/v1/blobs/${sha256}`, image);
+put("web-acct:picture", { $alive: true, plugin: "web", accountId: "web-acct", externalId: "picture", url: "https://example.org/picture", title: "A saved picture", text: "", savedAt: new Date().toISOString(), meta: {}, attachments: [{ type: "image", sha256 }] });
 const sites = [
   ["Designing calm software: notes on slowness, attention and interfaces that wait for you", "craigmod.com", "Craig Mod"],
   ["Tailscale: how NAT traversal works", "tailscale.com", "David Anderson"],
@@ -49,11 +65,10 @@ for (let i = 0; i < 64; i++) {
   const id = `web-acct:item-${i}`;
   put(id, { $alive: true, plugin: "web", accountId: "web-acct", externalId: `item-${i}`, url: `https://${host}/post/${i}`, text: i % 3 ? "A short description of the page that was saved, long enough to wrap onto a second line in the list and maybe a third one if the screen is narrow." : "", title: title || null, author, savedAt: new Date(Date.now() - (i + 6) * day / 3).toISOString(), meta: {}, attachments: [], ...(i % 4 === 0 ? { "tag:to read": true } : {}), ...(i % 7 === 0 ? { archived: true } : {}) });
 }
-for (let at = 0; at < changes.length; at += 200) {
-  const r = await fetch(S + "/v1/exchange", { method: "POST", headers: H, body: JSON.stringify({ cursor: 0, changes: changes.slice(at, at + 200) }) });
-  if (!r.ok) console.log("exchange", r.status, await r.text());
-}
-const page = async (body: any) => { const r = await fetch(S + "/api/pages", { method: "POST", headers: H, body: JSON.stringify(body) }); const j = await r.json(); if (!r.ok) console.log(j); return j; };
+for (let at = 0; at < changes.length; at += 200) await call("POST", "/v1/exchange", { cursor: 0, changes: changes.slice(at, at + 200) });
+for (const [name, color, icon] of [["design", "pink", "palette"], ["research", "blue", "flask-conical"], ["watch later", "red", "clock"], ["to read", "green", "book-open"], ["ideas", "yellow", "lightbulb"]])
+  await call("PUT", `/api/tags/${encodeURIComponent(name!)}`, { color, icon });
+const page = async (body: any) => (await call("POST", "/api/pages", body)).json();
 const folder = await page({ kind: "folder", title: "Projects" });
 await page({ parentId: folder.id, title: "Bookmarkio iOS", icon: "📱", markdown: "## Goals\n\n- Native navigation, lists and sheets\n- The desktop editor for pages\n- [ ] Share sheet saving\n- [x] Connect over Tailscale\n\n> Feels like Bookmarkio, works like iOS.\n\nSome **bold**, some *italic*, and `code`.\n" });
 await page({ parentId: folder.id, title: "A page with a really long title that goes on and on to check how the navigation bar and the list row handle it", markdown: "Short body." });
