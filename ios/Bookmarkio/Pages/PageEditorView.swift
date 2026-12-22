@@ -19,7 +19,7 @@ struct PageEditorView: View {
     }
 
     var body: some View {
-        WebSurface(route: .page(id), onTitle: { typed = $0 }, onGone: close)
+        WebSurface(route: .page(id), onTitle: { typed = $0 }, onGone: gone)
             .ignoresSafeArea(.container, edges: .bottom)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -36,7 +36,7 @@ struct PageEditorView: View {
                     }
                 }
             }
-            .sheet(isPresented: $sharing) { PageShareSheet(page: address, title: title) }
+            .sheet(isPresented: $sharing) { PageShareSheet(page: address, title: title, onLeft: close) }
             .confirmationDialog("Delete this page?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive, action: delete)
             } message: {
@@ -51,6 +51,12 @@ struct PageEditorView: View {
                 close()
             } catch { account.report(error) }
         }
+    }
+
+    /// Deleted, or no longer shared with this person: the list of pages shared with them says so too.
+    private func gone() {
+        if !address.isOwn { Task { try? await account.pages.reload() } }
+        close()
     }
 
     /// The first screen beside a list closes there; a pushed one goes back.

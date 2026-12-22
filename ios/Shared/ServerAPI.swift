@@ -30,15 +30,6 @@ enum ShareRole: String, Codable, CaseIterable, Identifiable, Hashable {
         case .view: "Read only"
         }
     }
-
-    /// The roles someone with this role may hand on, as the desktop offers them.
-    var grantable: [ShareRole] {
-        switch self {
-        case .full: [.full, .edit, .view]
-        case .edit: [.edit, .view]
-        case .comment, .view: [.view]
-        }
-    }
 }
 
 /// Which page, and whose: your own pages are "me", a page shared with you is addressed by its owner's account number.
@@ -74,7 +65,13 @@ struct PageRef: Codable, Hashable {
     let title: String
     let icon: String?
 
-    var displayTitle: String { title.isEmpty ? "Untitled" : title }
+    /// The server leaves out the id of a page above that this person can't open.
+    var displayTitle: String { id.isEmpty ? "a page above" : title.isEmpty ? "Untitled" : title }
+}
+
+/// GET /v1/links/<token>[/<page>]: a page opened by its link.
+struct LinkedPage: Decodable {
+    let page: PageRef
 }
 
 /// GET /v1/shared-pages: a page someone else shared with this account.
@@ -101,6 +98,8 @@ struct PageAccessPanel: Decodable {
         let inheritedFrom: PageRef?
         let pending: Bool
         let you: Bool
+        /// What a page above gives them, where this page says otherwise.
+        let overrides: Above?
 
         var id: String { email }
         var shareRole: ShareRole? { ShareRole(rawValue: role) }
@@ -112,6 +111,31 @@ struct PageAccessPanel: Decodable {
         let expired: Bool
         let inheritedFrom: PageRef?
         let link: String?
+        let expiresAt: Double?
+        /// This page sets its own general access and has a page above to follow instead.
+        let canInherit: Bool
+
+        var expiry: String {
+            guard let expiresAt else { return "Never" }
+            if expired { return "Expired" }
+            let days = Int(ceil((expiresAt / 1000 - Date.now.timeIntervalSince1970) / 86_400))
+            return days <= 1 ? "In less than a day" : "In \(days) days"
+        }
+    }
+    struct Above: Decodable, Hashable { let title: String; let role: ShareRole }
+    struct Page: Decodable { let `private`: Bool; let privateFrom: PageRef? }
+    struct Setting: Decodable { let value: Bool; let inheritedFrom: PageRef? }
+    /// A page inside that has people or general access of its own.
+    struct Below: Decodable, Identifiable {
+        let page: PageRef
+        let people: Int
+        let general: Bool
+
+        var id: String { page.id }
+        var summary: String {
+            [people == 0 ? nil : "\(people) \(people == 1 ? "person" : "people") set here", general ? "Own general access" : nil]
+                .compactMap { $0 }.joined(separator: " · ")
+        }
     }
 
     let you: You
@@ -121,6 +145,11 @@ struct PageAccessPanel: Decodable {
     let people: [Person]
     let general: General
     let pageUrl: String
+    let page: Page
+    /// The roles this person may hand on.
+    let grantable: [ShareRole]
+    let editorsCanShare: Setting
+    let overrides: [Below]
 }
 
 /// A page put on the web read-only, at /api/device-sync/shares.
@@ -401,16 +430,33 @@ extension BookmarkioClient {
         try await send("POST", "/v1/page-access/" + page.path + "/invite", json: ["emails": emails, "role": role.rawValue])
     }
 
-    /// A new role for someone, or nil to take them off this page.
-    func setAccess(_ role: ShareRole?, for email: String, on page: PageAddress) async throws -> PageAccessPanel {
-        try await send("PATCH", "/v1/page-access/" + page.path + "/members", json: ["email": email, "role": role?.rawValue ?? "remove"])
+    /// A role for someone, "remove" to take them off this page, or "inherit" for what a page above says.
+    func setAccess(_ role: String, for email: String, on page: PageAddress) async throws -> PageAccessPanel {
+        try await send("PATCH", "/v1/page-access/" + page.path + "/members", json: ["email": email, "role": role])
     }
 
-    /// Who can open the page without an invite: only the people listed, or anyone with the link (to view or edit).
-    func setGeneralAccess(link: Bool, role: ShareRole? = nil, on page: PageAddress) async throws -> PageAccessPanel {
-        var change: [String: Any] = ["audience": link ? "link" : "invited"]
-        if let role { change["role"] = role.rawValue }
-        return try await send("PATCH", "/v1/page-access/" + page.path + "/general", json: change)
+    /// Who can open the page without an invite: audience ("invited" or "link"), the link's role, expires ("never",
+    /// "1d", "7d" or "30d"), or inherit: true to follow the page above.
+    nonisolated(nonsending) func setGeneralAccess(_ change: [String: Any], on page: PageAddress) async throws -> PageAccessPanel {
+        try await send("PATCH", "/v1/page-access/" + page.path + "/general", json: change)
+    }
+
+    func setEditorsCanShare(_ on: Bool, on page: PageAddress) async throws -> PageAccessPanel {
+        try await send("PATCH", "/v1/page-access/" + page.path + "/settings", json: ["editorsCanShare": on])
+    }
+
+    /// Has a page inside follow this one again.
+    func restore(_ inside: String, under page: PageAddress) async throws -> PageAccessPanel {
+        try await send("POST", "/v1/page-access/" + page.path + "/restore", json: ["page": inside])
+    }
+
+    /// Takes yourself off a page shared with you.
+    func leave(_ page: PageAddress) async throws {
+        try await perform("POST", "/v1/page-access/" + page.path + "/leave")
+    }
+
+    func linkedPage(token: String, page: String?) async throws -> LinkedPage {
+        try await get("/v1/links/" + token + (page.map { "/" + URLPath.segment($0) } ?? ""))
     }
 
     func resetLink(on page: PageAddress) async throws -> PageAccessPanel {
