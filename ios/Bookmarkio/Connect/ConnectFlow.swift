@@ -1,12 +1,14 @@
+import AVFoundation
 import SwiftUI
 
 /// Connecting to a server: the desktop app with sync turned on, or the standalone sync server. Both answer the same way.
 struct ConnectFlow: View {
+    @Environment(AppModel.self) private var model
     @State private var path: [Step] = []
 
     enum Step: Hashable {
         case server
-        case account(URL, ServerInfo)
+        case account(URL, ServerInfo, invite: String)
     }
 
     var body: some View {
@@ -15,11 +17,15 @@ struct ConnectFlow: View {
                 .navigationDestination(for: Step.self) { step in
                     switch step {
                     case .server:
-                        ServerStep { url, info in path.append(.account(url, info)) }
-                    case let .account(url, info):
-                        AccountStep(server: url, info: info)
+                        ServerStep { url, info, invite in path = [.server, .account(url, info, invite: invite)] }
+                    case let .account(url, info, invite):
+                        AccountStep(server: url, info: info, invite: invite)
                     }
                 }
+        }
+        // ServerStep takes the link from here.
+        .onChange(of: model.link, initial: true) {
+            if case .connect = model.link { path = [.server] }
         }
     }
 }
@@ -67,14 +73,43 @@ private struct Welcome: View {
 }
 
 private struct ServerStep: View {
-    let next: (URL, ServerInfo) -> Void
+    let next: (URL, ServerInfo, _ invite: String) -> Void
+    @Environment(AppModel.self) private var model
     @AppStorage("lastServer") private var address = ""
+    @State private var discovery = Discovery()
+    @State private var scanning = false
     @State private var checking: Task<Void, Never>?
     @State private var error: String?
-    @FocusState private var focused: Bool
 
     var body: some View {
         Form {
+            Section("On this network") {
+                ForEach(discovery.servers) { server in
+                    Button { connect(server.url.absoluteString) } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(server.name).bookmarkioFont(.body, weight: .medium).foregroundStyle(.primary)
+                                Text(ServerAddress.display(server.url)).bookmarkioFont(.footnote).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "desktopcomputer")
+                        }
+                    }
+                }
+                if discovery.servers.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Looking for servers…").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if QRScanner.isOffered {
+                Section {
+                    Button("Scan QR Code", systemImage: "qrcode.viewfinder", action: scan)
+                } footer: {
+                    Text("On your computer, open Bookmarkio's Settings, then Devices.")
+                }
+            }
             Section {
                 TextField("my-mac or 100.101.102.103", text: $address)
                     .keyboardType(.URL)
@@ -82,9 +117,7 @@ private struct ServerStep: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.continue)
-                    .focused($focused)
-                    .onSubmit(check)
-                    .bookmarkioFont(.body)
+                    .onSubmit { connect(address) }
             } header: {
                 Text("Server address")
             } footer: {
@@ -95,31 +128,60 @@ private struct ServerStep: View {
                 }
             }
         }
+        .bookmarkioFont(.body)
         .navigationTitle("Your Server")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 if checking != nil {
                     ProgressView()
                 } else {
-                    Button("Next", action: check).disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button("Next") { connect(address) }.disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
-        .onAppear { focused = true }
-        .onDisappear { checking?.cancel() } // an answer that comes after going back opens nothing
+        .sheet(isPresented: $scanning) {
+            NavigationStack {
+                QRScanner { link in
+                    scanning = false
+                    model.link = link
+                }
+                .ignoresSafeArea()
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { scanning = false } }
+                }
+            }
+        }
+        .onChange(of: model.link, initial: true) {
+            guard case let .connect(server, invite) = model.link else { return }
+            model.link = nil
+            address = server
+            checking?.cancel() // the link wins over an address still being tried
+            checking = nil
+            connect(server, invite: invite)
+        }
+        .onAppear { discovery.start() }
+        .onDisappear {
+            discovery.stop()
+            checking?.cancel() // an answer that comes after going back opens nothing
+            checking = nil
+        }
     }
 
-    private func check() {
+    private func scan() {
+        Task { scanning = await AVCaptureDevice.requestAccess(for: .video) }
+    }
+
+    private func connect(_ address: String, invite: String = "") {
         guard checking == nil else { return }
         error = nil
         checking = Task {
-            defer { checking = nil }
             do {
                 let (url, info) = try await BookmarkioClient.probe(address)
-                if !Task.isCancelled { next(url, info) }
+                if !Task.isCancelled { next(url, info, invite) }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
+            if !Task.isCancelled { checking = nil }
         }
     }
 }
@@ -135,14 +197,16 @@ private struct AccountStep: View {
     @State private var password = ""
     @State private var busy = false
     @State private var error: String?
+    @State private var canReset = false
     @FocusState private var field: Field?
     enum Field { case name, email, password, invite }
 
-    init(server: URL, info: ServerInfo) {
+    init(server: URL, info: ServerInfo, invite: String) {
         self.server = server
         self.info = info
-        // A new server's first account is its admin, so there is nothing to sign in to yet.
-        _creating = State(initialValue: info.firstRun == true)
+        _invite = State(initialValue: invite)
+        // A new server's first account is its admin, so there is nothing to sign in to yet. An invite is for a new one.
+        _creating = State(initialValue: info.firstRun == true || (!invite.isEmpty && info.registrationOpen))
     }
 
     var body: some View {
@@ -213,9 +277,14 @@ private struct AccountStep: View {
                 }
                 .disabled(!ready || busy)
             }
+            if !creating && canReset {
+                NavigationLink("Forgot Password?") { ForgotPasswordView(server: server, email: email) }
+                    .bookmarkioFont(.body)
+            }
         }
         .navigationTitle(creating ? "Create Account" : "Sign In")
         .onAppear { field = creating ? .name : .email }
+        .task { canReset = await BookmarkioClient.passwordResetEnabled(server: server) }
     }
 
     private var ready: Bool {

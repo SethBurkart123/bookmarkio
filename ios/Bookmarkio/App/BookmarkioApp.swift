@@ -57,6 +57,7 @@ struct RootView: View {
             }
         }
         .animation(.smooth, value: model.account == nil)
+        .modifier(OpensLinks())
         .alert(model.alert?.title ?? "", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

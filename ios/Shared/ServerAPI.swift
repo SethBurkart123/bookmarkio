@@ -288,8 +288,31 @@ extension BookmarkioClient {
 
     // Your account
 
-    func runtime() async throws -> ServerRuntime {
-        try await get("/api/runtime")
+    // Before signing in
+
+    static func passwordResetEnabled(server: URL) async -> Bool {
+        guard let (data, _) = try? await URLSession.shared.data(from: server.appending(path: "api/runtime")) else { return false }
+        return (try? JSONDecoder().decode(ServerRuntime.self, from: data))?.passwordResetEnabled == true
+    }
+
+    static func requestPasswordReset(server: URL, email: String) async throws {
+        _ = try await post(server, "v1/password-reset/request", ["email": email])
+    }
+
+    static func resetPassword(server: URL, token: String, newPassword: String) async throws {
+        _ = try await post(server, "v1/password-reset/confirm", ["token": token, "newPassword": newPassword])
+    }
+
+    // Your account
+
+    /// The server ends every session of the account, this one included.
+    func changePassword(_ password: String, to newPassword: String) async throws {
+        try await perform("POST", "/v1/password", json: ["password": password, "newPassword": newPassword])
+    }
+
+    /// Takes the account's library and pages off the server.
+    func deleteAccount(password: String) async throws {
+        try await perform("DELETE", "/v1/account", json: ["password": password])
     }
 
     func me() async throws -> Profile {

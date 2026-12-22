@@ -13,6 +13,8 @@ final class Account {
     private(set) var icons: [String: UIImage] = [:]
     /// Whether the server answers now; nil until it has been asked.
     private(set) var online: Bool?
+    /// Set while this device ends its own session, so the server refusing it is no news.
+    @ObservationIgnored var endingSession = false
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var prefetching: Task<Void, Never>?
@@ -126,7 +128,7 @@ final class Account {
     func report(_ error: Error, quiet: Bool = false) {
         guard let app, app.account === self, !error.isCancelled else { return }
         if (error as? ServerError)?.signedOut == true {
-            app.signedOut(self)
+            if !endingSession { app.signedOut(self) }
         } else if error.isUnreachable {
             if quiet, library.ready { return }
             app.alert = ("Can't reach your server", "Check that \(ServerAddress.display(client.server)) is running and that this \(UIDevice.current.model) is on the same network or tailnet.")

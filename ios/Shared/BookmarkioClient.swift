@@ -113,16 +113,22 @@ final class BookmarkioClient: @unchecked Sendable {
 
     /// device names this sign-in in the server's list of devices, like "Ada's iPhone".
     static func signIn(server: URL, email: String, password: String, register: Bool, name: String? = nil, invite: String? = nil, device: String) async throws -> SignedIn {
-        var request = URLRequest(url: server.appending(path: register ? "v1/register" : "v1/login"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body = ["email": email, "password": password, "device": device]
         if register, let name, !name.isEmpty { body["name"] = name }
         if register, let invite, !invite.isEmpty { body["invite"] = invite }
+        let data = try await post(server, register ? "v1/register" : "v1/login", body)
+        return try JSONDecoder().decode(SignedIn.self, from: data)
+    }
+
+    /// A request from before there is a session.
+    static func post(_ server: URL, _ path: String, _ body: [String: String]) async throws -> Data {
+        var request = URLRequest(url: server.appending(path: path))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)
         try check(data, response)
-        return try JSONDecoder().decode(SignedIn.self, from: data)
+        return data
     }
 
     // MARK: Signed in

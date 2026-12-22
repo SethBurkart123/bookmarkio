@@ -33,7 +33,7 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    LabeledContent("Account", value: account.client.email)
+                    NavigationLink { AccountView() } label: { LabeledContent("Account", value: account.client.email) }
                     LabeledContent("Server") {
                         HStack(spacing: 6) {
                             Circle().fill(account.online == nil ? Color.secondary : account.online! ? Color.green : Color.red).frame(width: 8, height: 8)
