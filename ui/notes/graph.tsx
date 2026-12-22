@@ -133,9 +133,11 @@ function mount(canvas: HTMLCanvasElement) {
       const f = ((d - LINK) / d) * 0.5 * alpha / Math.min(near.get(a)!.size, near.get(b)!.size);
       a.vx += dx * f, a.vy += dy * f, b.vx -= dx * f, b.vy -= dy * f;
     }
+    // The pull to the centre is weaker along the pane's longer side, so the layout takes the pane's shape.
+    const tall = Math.min(3, Math.max(1 / 3, canvas.clientHeight / canvas.clientWidth || 1));
     for (const n of nodes) {
-      n.vx = (n.vx - n.x * 0.02 * alpha) * 0.6;
-      n.vy = (n.vy - n.y * 0.02 * alpha) * 0.6;
+      n.vx = (n.vx - n.x * 0.02 * tall * alpha) * 0.6;
+      n.vy = (n.vy - (n.y * 0.02 * alpha) / tall) * 0.6;
       if (!n.held) n.x += n.vx, n.y += n.vy;
     }
   }
@@ -344,7 +346,7 @@ function mount(canvas: HTMLCanvasElement) {
       }
       near = new Map(nodes.map((n) => [n, new Set()]));
       for (const [a, b] of edges) near.get(a)!.add(b), near.get(b)!.add(a);
-      for (const n of nodes) n.r = (n.kind === "page" ? 4 : 5) + Math.sqrt(near.get(n)!.size) * 1.5;
+      for (const n of nodes) n.r = ((n.kind === "page" ? 4 : 5) + Math.sqrt(near.get(n)!.size) * 1.5) * (hovers ? 1 : 1.5);
       if (hover) hover = byId.get(hover.id);
       if (old.size) return heat(0.3);
       // The first layout runs to rest before anything is drawn, so the graph opens still and framed.

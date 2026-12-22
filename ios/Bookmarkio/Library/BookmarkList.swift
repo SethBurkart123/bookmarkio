@@ -82,6 +82,7 @@ struct BookmarkList<Header: View>: View {
                         // A row of its own: inside the post's row, its button would take every tap.
                         if let moment {
                             MomentButton(moment: moment, words: query.text) { openRoute(.bookmark(bookmark.id, seconds: Int(moment.start))) }
+                                .padding(.top, -16) // up through the row's own margin, close to its post
                                 .listRowSeparator(.hidden, edges: .top)
                         }
                     }

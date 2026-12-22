@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { ServerWebSocket } from "bun";
 import * as Y from "yjs";
-import { docMarkdown, mergeText, seedId, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
+import { asDocument, docMarkdown, mergeDocument, seedId, seedUpdate, setDocMarkdown } from "../src/collab/markdown";
 import { CLOSE } from "../src/collab/close";
 import { Room, type Peer, type PresenceUser } from "../src/collab/room";
 import { DocStore, fromBase64, toBase64 } from "../src/collab/store";
@@ -22,8 +22,6 @@ type Open = {
   room: Room;
   owner: number;
   page: string;
-  /** The document as markdown when it last agreed with the change log, whose own text may be spaced differently. */
-  agreed?: string;
   idle?: Timer;
   markdown?: Timer;
 };
@@ -73,7 +71,6 @@ export function collabService(
     const created: Open = {
       owner,
       page,
-      agreed: first ? undefined : safeMarkdown(doc),
       room: new Room(doc, {
         update: (update, origin) => {
           store.append(key, update, doc);
@@ -108,15 +105,13 @@ export function collabService(
     const live = safeMarkdown(entry.room.doc);
     if (live === undefined) return;
     const legacy = deps.legacyText(entry.owner, entry.page);
-    // Nothing was written, only something like the empty line the editor keeps after a table: not an edit.
-    if (live === entry.agreed && legacy === baseOf(key)) return;
     const base = baseOf(key) ?? legacy ?? live;
-    const merged = mergeText(base, live, legacy ?? base);
     try {
-      if (merged !== live) setDocMarkdown(entry.room.doc, merged, LEGACY);
+      const merged = mergeDocument(base, live, legacy ?? base);
+      // Not for something like the empty line the editor keeps after a table, which no markdown shows.
+      if (merged !== live && asDocument(merged) !== live) setDocMarkdown(entry.room.doc, merged, LEGACY);
       if (merged !== legacy) deps.writeLegacy(entry.owner, entry.page, merged);
       setBase(key, merged);
-      entry.agreed = merged === live ? live : safeMarkdown(entry.room.doc);
     } catch (e) {
       console.error("Bringing a page's text together failed:", e);
     }

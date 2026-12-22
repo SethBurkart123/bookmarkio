@@ -22,6 +22,11 @@ body {
   overscroll-behavior-y: none;
 }
 
+/* Messages sit above the tab bar. */
+[data-slot="toast-viewport"] {
+  margin-bottom: env(safe-area-inset-bottom);
+}
+
 /* The page column: less air above the title than desktop, room for the formatting bar below. */
 [data-surface="page"] .min-h-full {
   /* "Add icon", which touch screens always show, sits above the title of a page without one. */

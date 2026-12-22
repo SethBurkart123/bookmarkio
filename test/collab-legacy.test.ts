@@ -58,6 +58,24 @@ test("the empty line the editor adds after a table is not an edit; words typed t
   collab.forget(1);
 });
 
+test("an edit that arrives as markdown lands whole in an open document that writes the same text another way", () => {
+  let text = "Watch first:\n\nsnake_case_name [[later]]";
+  const collab = collabService(new Database(":memory:"), { legacyText: () => text, writeLegacy: (_owner, _page, markdown) => void (text = markdown) });
+  const doc = new Y.Doc();
+  const receive = () => Y.applyUpdate(doc, fromBase64(collab.sync(1, "p", {}, true).update));
+  receive();
+  text = "Watch first:\n\n![[bookmark:some_case_id]]";
+  // Typed elsewhere in the page before the edit was seen.
+  const line = new Y.XmlElement("paragraph");
+  line.insert(0, [new Y.XmlText("Typed here")]);
+  doc.getXmlFragment("default").insert(0, [line]);
+  collab.sync(1, "p", { update: toBase64(Y.encodeStateAsUpdate(doc)) }, true);
+  expect(text).toBe("Typed here\n\nWatch first:\n\n![[bookmark:some_case_id]]");
+  receive();
+  expect(docMarkdown(doc)).toBe(text);
+  collab.forget(1);
+});
+
 test("text merges keep both sides' separate edits, and put text that continues a line before new blocks", async () => {
   const { mergeText } = await import("../src/collab/markdown");
   expect(mergeText("A\nB\nC\nD\nE", "A1\nB\nC\nD\nE1", "A\nB\nC2\nD\nE")).toBe("A1\nB\nC2\nD\nE1");

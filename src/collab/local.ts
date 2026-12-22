@@ -9,7 +9,7 @@
 import type { Database } from "bun:sqlite";
 import type { ServerWebSocket } from "bun";
 import * as Y from "yjs";
-import { docMarkdown, mergeText, seedId, seedUpdate, setDocMarkdown } from "./markdown";
+import { asDocument, docMarkdown, mergeDocument, mergeText, seedId, seedUpdate, setDocMarkdown } from "./markdown";
 import { CLOSE } from "./close";
 import { Room, type Peer, type PresenceUser } from "./room";
 import { DocStore, fromBase64, toBase64 } from "./store";
@@ -102,7 +102,7 @@ export function localCollab(
           // Text edited here that the server hasn't seen yet (typed into a new page, an MCP edit) is merged in.
           const server = safeMarkdown(doc);
           const synced = deps.syncedText(page);
-          if (!isShared(page) && server !== undefined && markdown !== server && synced !== markdown) setDocMarkdown(doc, mergeText(synced ?? server, markdown, server), FROM_MARKDOWN);
+          if (!isShared(page) && server !== undefined && markdown !== server && synced !== markdown) setDocMarkdown(doc, mergeDocument(synced ?? server, server, markdown), FROM_MARKDOWN);
           store.save(page, doc);
           // The page's own text is what both last agreed on, so the server's newer text reaches the page, not the reverse.
           mark(page, { seed: null, seedText: null, synced: remote.binding, dirty: 0, base: markdown });
@@ -175,8 +175,8 @@ export function localCollab(
     const page = deps.pageMarkdown(entry.page);
     if (live === undefined || page === undefined) return;
     const base = stateOf(entry.page).base ?? page;
-    const merged = mergeText(base, live, page);
-    if (merged !== live) setDocMarkdown(entry.room.doc, merged, FROM_MARKDOWN);
+    const merged = mergeDocument(base, live, page);
+    if (merged !== live && asDocument(merged) !== live) setDocMarkdown(entry.room.doc, merged, FROM_MARKDOWN);
     if (merged !== page) deps.writeMarkdown(entry.page, merged);
     if (merged !== base) mark(entry.page, { base: merged });
   }
@@ -291,7 +291,7 @@ export function localCollab(
         const fresh = new Y.Doc({ gc: true });
         Y.applyUpdate(fresh, fromBase64(reply.update));
         const theirs = safeMarkdown(fresh);
-        if (mine !== undefined && theirs !== undefined && mine !== theirs) setDocMarkdown(fresh, mergeText(local.seedText ?? theirs, mine, theirs));
+        if (mine !== undefined && theirs !== undefined && mine !== theirs) setDocMarkdown(fresh, mergeText(local.seedText === null ? theirs : asDocument(local.seedText), mine, theirs));
         store.save(page, fresh);
         mark(page, { seed: null, seedText: null, synced: remote.binding, dirty: 1 });
         if (live) {

@@ -11,11 +11,10 @@ struct PagesList: View {
     @State private var address = ""
     @State private var renaming: PageSummary?
     @State private var newTitle = ""
-    @State private var naming: Naming?
+    @State private var namingFolder = false
+    @State private var sharing: PageSummary?
     @State private var deleting: PageSummary?
     @State private var moving: PageSummary?
-
-    enum Naming: Identifiable { case folder; var id: Int { 0 } }
 
     var body: some View {
         let store = account.pages, items = store.children(of: folder)
@@ -52,6 +51,7 @@ struct PagesList: View {
                         if !page.isFolder { NewWindowButton(route: .page(page.id)) }
                         Button("Rename", systemImage: "pencil") { newTitle = page.title; renaming = page }
                         Button("Move", systemImage: "folder") { moving = page }
+                        Button("Share", systemImage: "person.crop.circle.badge.plus") { sharing = page }
                         Divider()
                         Button("Delete", systemImage: "trash", role: .destructive) { deleting = page }
                     }
@@ -69,12 +69,16 @@ struct PagesList: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Graph", systemImage: "point.3.connected.trianglepath.dotted") { openRoute(.graph) }
                 }
+            } else if let page = folder.flatMap(store.page) {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Share", systemImage: "person.crop.circle.badge.plus") { sharing = page }
+                }
             }
             ToolbarItem(placement: .primaryAction) {
                 // A tap makes a page; a long press offers a folder too.
                 Menu {
                     Button("New Page", systemImage: "doc.badge.plus") { newPage() }
-                    Button("New Folder", systemImage: "folder.badge.plus") { newTitle = ""; naming = .folder }
+                    Button("New Folder", systemImage: "folder.badge.plus") { newTitle = ""; namingFolder = true }
                     Divider()
                     Button("Open Link…", systemImage: "link") { address = ""; pasting = true }
                 } label: {
@@ -116,13 +120,16 @@ struct PagesList: View {
             Button("Cancel", role: .cancel) {}
             Button("Rename") { if let page = renaming { rename(page) } }
         }
-        .alert("New Folder", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+        .alert("New Folder", isPresented: $namingFolder) {
             TextField("Name", text: $newTitle)
             Button("Cancel", role: .cancel) {}
             Button("Create") { newFolder() }
         }
         .confirmationDialog(deleting?.isFolder == true ? "Delete this folder and everything in it?" : "Delete this page?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { page in
             Button("Delete", role: .destructive) { act { try await store.delete(page.id) } }
+        }
+        .sheet(item: $sharing) { page in
+            PageShareSheet(page: PageAddress(id: page.id), title: page.title)
         }
         .sheet(item: $moving) { page in
             MoveSheet(page: page) { target in act { try await store.move(page, to: target) } }

@@ -117,8 +117,8 @@ decides who may join (open, invite code, or closed).
 - ✅ The desktop editor: blocks, slash menu, tables, to-dos, mentions of posts and pages, uploads, autosave
 - ✅ Formatting bar above the keyboard (bold, italic, heading, lists, to-do, quote, code, insert block)
 - ✅ Links to pages and posts inside a page open natively; web links open in Safari's sheet
-- ✅ Publish a page to the web with a link, custom address, take it down
-- ✅ Share a page with people on the server (full access, edit, comment, view) and with anyone who has the link, with expiry and reset; "Editors can share"; pages inside with their own access; leaving a page. A page shared with you offers Share but not Delete or Publish
+- ✅ Publish a page or folder to the web with a link, custom address, take it down
+- ✅ Share a page or folder with people on the server (full access, edit, comment, view) and with anyone who has the link, with expiry and reset; "Editors can share"; pages inside with their own access; leaving a page. A page shared with you offers Share but not Delete or Publish
 - ✅ Live editing with others' carets in their colours
 - ✅ Shared with You: pages others shared, open in the editor
 - ✅ Open a page by its link, with or without an account: from "Open in the app" on its web page, or Open Link in Pages. A server of your own can't have universal links, so tapping the link itself opens the browser
