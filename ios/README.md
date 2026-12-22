@@ -117,15 +117,14 @@ decides who may join (open, invite code, or closed).
 - ✅ The desktop editor: blocks, slash menu, tables, to-dos, mentions of posts and pages, uploads, autosave
 - ✅ Formatting bar above the keyboard (bold, italic, heading, lists, to-do, quote, code, insert block)
 - ✅ Links to pages and posts inside a page open natively; web links open in Safari's sheet
-- ✅ Publish a page to the web with a link, custom address, take it down (works on today's server)
-- 🔶 Share a page with people on the server (full access, edit, comment, view), anyone-with-the-link access with reset, and Shared with You, through `/v1/page-access` and `/v1/shared-pages` (pull request 7). A page shared with you offers Share but not Delete or Publish
-- ⬜ Link expiry, "Editors can share" and per-subpage overrides from the desktop's Share panel
-- 🔶 Live editing with others' carets in their colours: the app relays the page's socket; the caret UI arrives with
-  the desktop editor's collaboration support, which the web views pick up as they are
+- ✅ Publish a page to the web with a link, custom address, take it down
+- ✅ Share a page with people on the server (full access, edit, comment, view) and with anyone who has the link, with expiry and reset; "Editors can share"; pages inside with their own access; leaving a page. A page shared with you offers Share but not Delete or Publish
+- ✅ Live editing with others' carets in their colours
+- ✅ Shared with You: pages others shared, open in the editor
+- ✅ Open a page by its link, with or without an account: from "Open in the app" on its web page, or Open Link in Pages. A server of your own can't have universal links, so tapping the link itself opens the browser
 - ✅ Graph view: pinch, pan, tap to open
-- 🔶 Opening a page someone shared with you in the editor: the desktop editor opens `<owner>/<page>` and the app relays its socket path as it is (pull request 9)
 
-**Databases (pull request 5) and table blocks (pull request 6)**
+**Databases and table blocks**
 
 - ✅ Both render and edit through the desktop editor: a database page, one embedded in a page, its rows opening as
   pages with their properties, and table blocks

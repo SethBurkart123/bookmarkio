@@ -224,6 +224,15 @@ Needs pull request 7 merged (it adds `/v1/page-access` and `/v1/shared-pages`).
 - **Checks:** share a page by link with expiry, open it on the second simulator, edit together; open the graph and jump
   to a page; edit a database row natively and see it change on the desktop.
 
+**Landed.** The Share panel is complete (`Pages/PageShareSheet.swift`, `PagePublishPane.swift`). A page's link opens in
+the app over whatever it shows (`Shared/PageLink.swift`, `Pages/LinkedPageView.swift`), as your account when it is on
+your server and as a guest otherwise; the sync server's web app edits by link too, signed in or not. The graph is
+`ios/web/surfaces/graph.tsx`, a database row's form is `Pages/DatabaseRowSheet.swift`, and databases update live.
+
+- The server gives an editor by link only what the read-only page shows of its embedded bookmarks.
+- In a page you can edit, a tap on a link places the caret, as on desktop.
+- What a guest types offline is lost if they close the page before the connection is back.
+
 ## Batch 6: capture
 
 - **Images and files from the share sheet (server change):** the share extension accepts `public.image`, `public.movie`,
