@@ -55,8 +55,9 @@ struct WebSurface: View {
     }
 
     private func open(_ url: URL) {
-        // A link to a page of this server opens here rather than in Safari.
-        if let link = PageLink(url), link.isOn(account.client.server) { return openLink(link) }
+        // A link to a page of this server opens here rather than in Safari, unless it is the page already on screen: that
+        // is a shared database or folder, sending the reader to the browser for what it holds.
+        if let link = PageLink(url), link.isOn(account.client.server), route != .page(link.route) { return openLink(link) }
         switch url.scheme?.lowercased() {
         case "http", "https": if url.host() != nil { safari = url }
         case "tel", "mailto", "sms", "facetime": UIApplication.shared.open(url)
