@@ -42,6 +42,8 @@ struct Saves: TimelineEntry, Codable {
     var posts: [Post] = []
     /// Shown in place of posts.
     var message: String?
+    /// Whose posts these are (`storeID`), so another account's never show in their place.
+    var account: UUID?
 
     static let example = Saves(posts: [
         Post(id: "1", title: "How NAT traversal works", source: "tailscale.com", savedAt: .now, picture: nil),
@@ -64,10 +66,10 @@ struct SavesProvider: TimelineProvider {
 
     /// The latest posts, or the ones it last got while the server can't be reached.
     private static func load() async -> Saves {
+        guard let client = try? BookmarkioClient.signedIn() else { return Saves(message: "Open Bookmarkio to sign in") }
         let kept = URL.cachesDirectory.appending(path: "saves.json")
         do {
-            let client = try BookmarkioClient.signedIn()
-            var saves = Saves()
+            var saves = Saves(account: client.storeID)
             for post in try await client.bookmarkPage([.init(name: "sort", value: "saved"), .init(name: "limit", value: "3")]).items {
                 saves.posts.append(.init(id: post.id, title: post.headline, source: post.host, savedAt: post.savedDate, picture: await picture(of: post, client)))
             }
@@ -75,7 +77,7 @@ struct SavesProvider: TimelineProvider {
             try? JSONEncoder().encode(saves).write(to: kept, options: .atomic)
             return saves
         } catch {
-            if error.isUnreachable, let last = try? JSONDecoder().decode(Saves.self, from: Data(contentsOf: kept)) { return last }
+            if error.isUnreachable, let last = try? JSONDecoder().decode(Saves.self, from: Data(contentsOf: kept)), last.account == client.storeID { return last }
             return Saves(message: (error as? ServerError)?.signedOut == true ? "Open Bookmarkio to sign in" : error.localizedDescription)
         }
     }

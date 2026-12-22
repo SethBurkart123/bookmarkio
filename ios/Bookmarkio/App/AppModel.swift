@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import WidgetKit
 
 /// Which account the app is signed in to, if any, and what it has to tell the reader.
 @MainActor @Observable
@@ -66,6 +67,7 @@ final class AppModel {
         old.store.forget(except: ended ? "edits" : nil)
         Spotlight.clear()
         SessionStore.clear()
+        WidgetCenter.shared.reloadAllTimelines()
         WebPage.discardSpare()
         account = nil
         Task {

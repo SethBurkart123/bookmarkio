@@ -103,7 +103,12 @@ final class Library {
     // MARK: Changes made here
 
     func edit(_ edit: BookmarkEdit) {
-        unsent.append(edit)
+        // The server takes this many posts in one request.
+        for start in stride(from: 0, to: edit.ids.count, by: 10_000) {
+            var part = edit
+            part.ids = Array(edit.ids[start...].prefix(10_000))
+            unsent.append(part)
+        }
         for id in edit.ids { posts[id] = posts[id].flatMap(edit.applied) }
         store.keep(unsent, as: "edits")
         changed(edit.ids)

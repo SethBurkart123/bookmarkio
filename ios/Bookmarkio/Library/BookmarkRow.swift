@@ -126,6 +126,6 @@ struct TagChip: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(tint.opacity(0.15), in: .capsule)
-            .foregroundStyle(tint)
+            .foregroundStyle(tint.mix(with: .primary, by: 0.4)) // a pale colour alone is too faint to read
     }
 }

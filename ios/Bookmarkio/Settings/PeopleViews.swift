@@ -72,7 +72,8 @@ struct ProfileView: View {
                                 }
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(hex)
+                        .accessibilityLabel(UIColor(Color(hex: hex)).accessibilityName)
+                        .accessibilityAddTraits(profile.color.lowercased() == hex ? .isSelected : [])
                     }
                 }
                 .padding(.vertical, 6)
