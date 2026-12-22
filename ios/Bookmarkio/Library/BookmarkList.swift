@@ -151,7 +151,7 @@ struct BookmarkList<Header: View>: View {
 
     private func delete(_ posts: [Bookmark]) {
         if case let .bookmark(open, _)? = selection?.wrappedValue, posts.contains(where: { $0.id == open }) { selection?.wrappedValue = nil }
-        account.library.edit(BookmarkEdit(ids: posts.map(\.id), delete: true))
+        account.library.edit(BookmarkEdit(ids: Set(posts.map(\.id)), delete: true))
         stopPicking()
     }
 
@@ -185,7 +185,7 @@ struct ArchiveButton: View {
         let archive = archived ?? (posts.first?.archived != true)
         Button(archive ? "Archive" : "Move to Inbox", systemImage: archive ? "archivebox" : "tray.and.arrow.up") {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            withAnimation { account.library.edit(BookmarkEdit(ids: posts.map(\.id), archived: archive)) }
+            withAnimation { account.library.edit(BookmarkEdit(ids: Set(posts.map(\.id)), archived: archive)) }
             then()
         }
     }

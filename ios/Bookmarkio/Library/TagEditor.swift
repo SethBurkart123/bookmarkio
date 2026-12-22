@@ -81,7 +81,7 @@ struct TagEditor: View {
 
     private func save() {
         addNew()
-        account.library.edit(BookmarkEdit(ids: posts.map(\.id), addTags: added, removeTags: removed))
+        account.library.edit(BookmarkEdit(ids: Set(posts.map(\.id)), addTags: added, removeTags: removed))
         onSaved()
         dismiss()
     }

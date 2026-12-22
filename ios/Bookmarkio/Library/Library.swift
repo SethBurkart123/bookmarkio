@@ -3,7 +3,7 @@ import Observation
 
 /// A change made here to some posts (archive, tags, delete), kept until the server has it.
 struct BookmarkEdit: Codable {
-    var ids: [String]
+    var ids: Set<String>
     var archived: Bool?
     var addTags: [String] = []
     var removeTags: [String] = []
@@ -104,14 +104,15 @@ final class Library {
 
     func edit(_ edit: BookmarkEdit) {
         // The server takes this many posts in one request.
-        for start in stride(from: 0, to: edit.ids.count, by: 10_000) {
+        let ids = Array(edit.ids)
+        for start in stride(from: 0, to: ids.count, by: 10_000) {
             var part = edit
-            part.ids = Array(edit.ids[start...].prefix(10_000))
+            part.ids = Set(ids[start...].prefix(10_000))
             unsent.append(part)
         }
-        for id in edit.ids { posts[id] = posts[id].flatMap(edit.applied) }
+        for id in ids { posts[id] = posts[id].flatMap(edit.applied) }
         store.keep(unsent, as: "edits")
-        changed(edit.ids)
+        changed(ids)
         send()
     }
 
@@ -127,7 +128,7 @@ final class Library {
             defer { sending = nil }
             while let next = unsent.first {
                 var refusal: Error?
-                do { try await client.editBookmarks(ids: next.ids, archived: next.archived, addTags: next.addTags, removeTags: next.removeTags, delete: next.delete) } catch {
+                do { try await client.editBookmarks(ids: Array(next.ids), archived: next.archived, addTags: next.addTags, removeTags: next.removeTags, delete: next.delete) } catch {
                     if error.isUnreachable || error.isCancelled { return }
                     refused(error)
                     if (error as? ServerError)?.signedOut == true { return }
