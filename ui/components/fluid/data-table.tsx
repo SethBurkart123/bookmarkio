@@ -5620,10 +5620,11 @@ function EditorBody<TData>({
     // pointer. A select and a date are pop-ups behind a trigger the
     // stand-in already is: they wait for the press.
     const hover = type === "number" || type === "tags";
-    const enter = () => {
+    // Not under a finger: iOS drops the click of a tap that changes the row first, and the row would never open.
+    const enter = (e: globalThis.PointerEvent) => {
       over.current = true;
       clearTimeout(idle.current);
-      if (hover) startTransition(() => setLive(true));
+      if (hover && e.pointerType !== "touch") startTransition(() => setLive(true));
     };
     const leave = () => {
       over.current = false;
