@@ -202,6 +202,8 @@ struct Facets: Codable {
 
 struct PluginInfo: Codable {
     let id: String
+    /// Optional for the copy an older version of the app kept.
+    let name: String?
     let site: URL?
     let loginUrl: URL?
 
@@ -212,6 +214,55 @@ struct PluginInfo: Codable {
         let returnTo = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems?.compactMap(\.value).first { $0.hasPrefix("http") }
         return returnTo.flatMap(URL.init(string:)) ?? page
     }
+}
+
+/// GET /api/accounts: one sign-in to a platform, synced by the desktop. A sync server knows fewer of these fields.
+struct PlatformAccount: Decodable, Identifiable {
+    struct Identity: Decodable { let name: String; let handle: String? }
+    let id: String
+    let plugin: String
+    let count: Int?
+    let label: String?
+    let identity: Identity?
+    let lastSyncedAt: String?
+
+    var lastSynced: Date? { lastSyncedAt.flatMap(ISODate.parse) }
+
+    /// "X (@ada)": the platform, then the user's own name for the account or who it is signed in as.
+    func title(among plugins: [PluginInfo]) -> String {
+        let platform = plugins.first { $0.id == plugin }?.name ?? plugin.capitalized
+        guard let who = label ?? identity?.handle ?? identity?.name else { return platform }
+        return "\(platform) (\(who))"
+    }
+}
+
+/// GET /api/media/usage: bytes of saved media, in all and by account id.
+struct MediaUsage: Decodable {
+    let total: Int
+    let accounts: [String: Int]
+}
+
+/// GET /api/media/policy: what gets downloaded.
+struct MediaPolicy: Decodable {
+    let enabled: Bool
+    let images: Bool
+    let videos: Bool
+    let other: Bool
+    let maxMb: Int
+}
+
+/// GET /api/search: the server's engines.
+struct SearchSettings: Decodable {
+    struct Engine: Decodable { let id: String; let name: String; let enabled: Bool }
+    struct Reranker: Decodable { let id: String; let name: String }
+    struct Semantic: Decodable {
+        struct Model: Decodable { let name: String; let active: Bool }
+        let models: [Model]
+    }
+    let engines: [Engine]
+    let rerankers: [Reranker]
+    let reranker: String?
+    let semantic: Semantic
 }
 
 enum ISODate {

@@ -93,6 +93,19 @@ final class DeviceStore: @unchecked Sendable {
         return keptMedia(reference)
     }
 
+    /// Bytes of the downloaded files.
+    func mediaSize() -> Int {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder.appending(path: "media"), includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+    }
+
+    /// Frees their space. The library keeps each post marked as downloaded, so they don't come back until the post changes.
+    func removeMedia() {
+        lock.lock()
+        defer { lock.unlock() }
+        try? FileManager.default.removeItem(at: folder.appending(path: "media"))
+    }
+
     /// Bytes of a saved file, of any other address a post points at, or inline in a data: address.
     func data(for reference: String) async throws -> Data {
         if let file = try await media(reference) { return try Data(contentsOf: file) }

@@ -264,6 +264,24 @@ extension BookmarkioClient {
         try await get("/api/plugins")
     }
 
+    // What the desktop sets up, read only here
+
+    func accounts() async throws -> [PlatformAccount] {
+        try await get("/api/accounts")
+    }
+
+    func mediaUsage() async throws -> MediaUsage {
+        try await get("/api/media/usage")
+    }
+
+    func mediaPolicy() async throws -> MediaPolicy {
+        try await get("/api/media/policy")
+    }
+
+    func searchSettings() async throws -> SearchSettings {
+        try await get("/api/search")
+    }
+
     // Your pages
 
     func pages(matching text: String? = nil) async throws -> [PageSummary] {

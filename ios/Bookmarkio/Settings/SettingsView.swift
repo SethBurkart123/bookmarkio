@@ -54,6 +54,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink { PlatformsView() } label: { Label("Connected Platforms", systemImage: "link") }
+                    NavigationLink { StorageView() } label: { Label("Storage", systemImage: "internaldrive") }
+                    NavigationLink { SearchEnginesView() } label: { Label("Search", systemImage: "magnifyingglass") }
+                } footer: {
+                    Text("AI connections, keyboard shortcuts and updates are set in Bookmarkio on your computer.")
+                }
+
+                Section {
                     Link(destination: URL(string: UIApplication.openSettingsURLString)!) {
                         Label("Text Size and Appearance", systemImage: "textformat.size")
                     }
