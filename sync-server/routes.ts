@@ -3,8 +3,10 @@ import type { CollabSocket } from "./collab";
 
 /** A signed-in request, as each group of routes sees it. key is the digest of the sign-in's token. */
 export type Signed = { req: Request; url: URL; path: string; owner: number; key: string; server: Server<CollabSocket["data"]> };
+/** A request that may have no account behind it. */
+export type Anyone = Omit<Signed, "owner" | "key"> & Partial<Pick<Signed, "owner" | "key">>;
 /** A group of routes: a response when one of them matches, undefined to let the next group look. */
-export type Routes = (request: Signed) => Promise<Answer> | Answer;
+export type Routes<R = Signed> = (request: R) => Promise<Answer> | Answer;
 type Answer = Response | typeof UPGRADED | undefined;
 /** The request became a WebSocket: Bun answers it, and fetch returns nothing. */
 export const UPGRADED = Symbol("upgraded");

@@ -1,16 +1,17 @@
 import { Popover } from "@base-ui/react/popover";
 import { SmilePlusIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { canEdit, ROLE_LABEL, type Page, type ShareRole } from "../../src/contracts.ts";
+import { CLOSE } from "../../src/collab/close.ts";
+import { canEdit, ROLE_LABEL, type LinkedPage, type Page, type ShareRole } from "../../src/contracts.ts";
 import { api } from "../api.ts";
 import { navigate } from "../url.ts";
-import { Backlinks } from "./backlinks.tsx";
+import { Backlinks, PageIcon } from "./backlinks.tsx";
 import { Database } from "./database/database.tsx";
 import { RowProperties } from "./database/properties.tsx";
 import { Editor, focusEnd } from "./editor.tsx";
 import { useLive } from "./live.ts";
 import { PresenceBar } from "./presence.tsx";
-import { created, NEW, openPage, usePages } from "./pages.ts";
+import { created, NEW, openPage, pageTitle, usePages } from "./pages.ts";
 import { draft, flush, loaded, pending, revision } from "./save.ts";
 import { cn } from "@/lib/utils";
 
@@ -22,22 +23,34 @@ export function PageView({ id, onGone }: { id: string; onGone?: () => void }) {
   return id.includes("/") ? <SharedPageView address={id} onGone={onGone} /> : <OwnPageView id={id} onGone={onGone} />;
 }
 
-/** A page someone on the sync server shared with this person, addressed `<owner>/<page>`: its live document only. */
-function SharedPageView({ address, onGone }: { address: string; onGone?: () => void }) {
+type SharedInfo = { title: string; owner: string; role: ShareRole; kind?: string; url: string; children?: LinkedPage["children"] };
+/** A shared page's title, its owner and this person's role, from the server's one source: what its link opens, or its share panel as they see it. */
+async function sharedInfo(address: string): Promise<SharedInfo> {
+  const [owner = "", id = ""] = address.split("/");
+  if (owner === "link") {
+    const { page, owner: by, role, children, url } = await api("GET /api/links/:id", { id: address.slice("link/".length) });
+    return { title: page.title, owner: by.name, role, kind: page.kind, url, children };
+  }
+  const panel = await api("GET /api/device-sync/page-access/:owner/:id", { owner, id });
+  return { title: panel.page.title, owner: panel.owner.name || panel.owner.email, role: panel.you.role, kind: panel.page.kind, url: panel.pageUrl };
+}
+
+/** A page of someone else's: `<owner>/<page>`, shared with this person, or `link/<token>[/<page>]`, opened by its link. Its live document only. */
+export function SharedPageView({ address, onGone }: { address: string; onGone?: () => void }) {
   const gone = () => (onGone ? onGone() : openPage());
-  const [info, setInfo] = useState<{ title: string; owner: string; role: ShareRole; kind?: string; url: string }>();
+  const [info, setInfo] = useState<SharedInfo>();
+  const reload = useRef(() => {});
   useEffect(() => {
-    const [owner = "", id = ""] = address.split("/");
     let first = true;
-    // The page's share panel, as this person sees it: its title, its owner and their role, from the server's one source.
-    const load = () =>
-      void api("GET /api/device-sync/page-access/:owner/:id", { owner, id }).then(
-        (panel) => {
-          setInfo({ title: panel.page.title, owner: panel.owner.name || panel.owner.email, role: panel.you.role, kind: panel.page.kind, url: panel.pageUrl });
+    const load = (reload.current = () =>
+      void sharedInfo(address).then(
+        (next) => {
+          setInfo(next);
           first = false;
         },
-        (e: { status?: number }) => (first || e.status === 404) && gone(), // no longer shared with this person
-      );
+        // No longer shared with this person. A link's first answer may also just be late: it is asked for again.
+        (e: { status?: number }) => (e.status === 404 || e.status === 410 || (first && !address.startsWith("link/"))) && gone(),
+      ));
     load();
     // The owner can change this person's role at any time: the editor follows within a few seconds.
     const timer = setInterval(load, 15_000);
@@ -49,6 +62,13 @@ function SharedPageView({ address, onGone }: { address: string; onGone?: () => v
   }, [address]);
   // A database or a folder has no document of its own: its rows and pages show on the server's page for it.
   const live = useLive(info && !info.kind ? address : undefined);
+  useEffect(() => {
+    if (!live) return;
+    const closed = (event: CloseEvent | null) => event?.code === CLOSE.accessChanged && reload.current();
+    live.provider.on("connection-close", closed);
+    return () => live.provider.off("connection-close", closed);
+  }, [live?.provider]);
+  useEffect(() => void (info && (document.title = info.title || "Untitled")), [info?.title]);
   if (!info) return null;
   return (
     <div className="h-full min-w-0 overflow-y-auto overscroll-contain">
@@ -67,6 +87,21 @@ function SharedPageView({ address, onGone }: { address: string; onGone?: () => v
           </p>
         ) : (
           <div className="mt-4">{live && <Editor key={live.doc.guid} live={live} value="" docKey={address} onChange={() => {}} editable={canEdit(info.role)} placeholder="Write, or press / for commands" />}</div>
+        )}
+        {!!info.children?.length && (
+          <nav aria-label="Pages inside" className="mt-10 border-t pt-4">
+            {info.children.map((child) => (
+              <button
+                key={child.id}
+                type="button"
+                className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-start font-medium outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
+                onClick={() => openPage([...address.split("/").slice(0, 2), child.id].join("/"))}
+              >
+                <PageIcon page={child} className="size-5" />
+                <span className="truncate">{pageTitle(child)}</span>
+              </button>
+            ))}
+          </nav>
         )}
       </div>
     </div>

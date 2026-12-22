@@ -13,7 +13,7 @@ import { hostedLibrary } from "./hosted-library";
 import { render, samples } from "./renderers.js";
 import { createLibrary } from "./library";
 import { createWriter, relayStamp, WriteError } from "./writes";
-import { webAsset, browserOrigin, sessionCookie, signedOut } from "./web";
+import { webAsset, linkEditor, browserOrigin, sessionCookie, signedOut } from "./web";
 import { isDatabase } from "./page-model";
 import { editText, textDocument } from "./text";
 import { userStore, userId, type Registration } from "./users";
@@ -21,7 +21,7 @@ import { libraryQuery } from "../src/database";
 import { permissions as permissionStore } from "./permissions";
 import { shareRoutes } from "./share-routes";
 import { collabService, type CollabSocket } from "./collab";
-import { collabRoutes } from "./collab-routes";
+import { byLink, collabRoutes } from "./collab-routes";
 import { peopleRoutes } from "./people-routes";
 import { json, UPGRADED, type Routes } from "./routes";
 
@@ -138,8 +138,11 @@ export async function createSyncServer(options: SyncServerOptions) {
     WHERE excluded.stamp > changes.stamp`);
   /** Who is on owner's live pages is checked again: after a sharing change, or a page moved, deleted or made private. */
   function recheck(owner: number) {
-    collab.recheck(owner, (page, user) => permissions.roleOf(user, owner, page));
+    collab.recheck((d) => d.owner === owner && d.user !== owner, socketRole);
   }
+  const socketRole = (d: CollabSocket["data"]) => permissions.roleOf(d.user, d.owner, d.page, d.link);
+  // A link expires by time alone, with no change to check it on.
+  timers.push(setInterval(() => collab.recheck((d) => !!d.link, socketRole), 1000));
   // A sync batch can move many pages; their owners are checked once, after it.
   const rechecks = new Set<number>();
   function recheckSoon(owner: number) {
@@ -184,9 +187,9 @@ export async function createSyncServer(options: SyncServerOptions) {
   const dummy = await Bun.password.hash(secret(), "argon2id");
   const attempts = new Map<string, number>();
   timers.push(setInterval(() => attempts.clear(), 60_000));
-  function limitAttempts(ip:string) {
+  function limitAttempts(ip: string, max = 30) {
     const count = attempts.get(ip) || 0;
-    if (count >= 30) throw new Failure(429, "Try again in a minute");
+    if (count >= max) throw new Failure(429, "Try again in a minute");
     attempts.set(ip, count + 1);
   }
   async function authenticate(register: boolean, data: any, ip: string) {
@@ -320,6 +323,7 @@ export async function createSyncServer(options: SyncServerOptions) {
   const library = createLibrary(db);
   const sharing = shareRoutes(db, permissions, publicationStore(db, accounts.share), {
     blobs: blobDirectory, origin: browserOrigin, body: (req) => body(req),
+    editor: options.web === false ? undefined : linkEditor,
     profile: (email) => users.lookup(email),
     // Anyone whose access a change took away leaves the page's live document at once.
     changed: (owner) => recheck(owner),
@@ -379,10 +383,11 @@ export async function createSyncServer(options: SyncServerOptions) {
     if (!/^\/v1\/(page-access\/|shared-pages$|shares(\/|$))|^\/api\/device-sync\/shares(\/|$)/.test(at)) return;
     return sharing.api(req, at, { owner, email: users.profile(owner).email });
   };
+  const livePages = collabRoutes({ collab, users, permissions, body, legacyText });
   /** The routes this server adds for people, live pages and sharing; each group answers what it knows. */
   const signedRoutes: Routes[] = [
-    collabRoutes({ collab, users, permissions, body, legacyText }),
-    peopleRoutes({ users, collab, body, endSession, deleteAccount, renamed: () => void announce(users.serverName()) }),
+      livePages,
+      peopleRoutes({ users, collab, body, endSession, deleteAccount, renamed: () => void announce(users.serverName()) }),
     sharingRoutes,
   ];
   const serverInfo = () => ({
@@ -433,8 +438,10 @@ export async function createSyncServer(options: SyncServerOptions) {
           if ((!path.startsWith("/api/") || req.body !== null) && req.headers.get("content-type")?.split(";")[0]?.trim() !== expected)
             throw new Failure(415, "Expected " + expected);
         }
+        const linked = byLink(path);
         // A browser's WebSocket carries the cookie to any page that opens one, so a cookie socket must come from this app.
-        if (socket && !bearer && req.headers.get("origin") !== browserOrigin(req))
+        // Browsers always name an origin; an app opening a link without an account has neither.
+        if (socket && !bearer && !(linked && !req.headers.has("origin")) && req.headers.get("origin") !== browserOrigin(req))
           throw new Failure(403, "Request must come from this app");
         if (resetRoute && req.method === "POST") {
           limitAttempts(server.requestIP(req)?.address || "local");
@@ -462,6 +469,13 @@ export async function createSyncServer(options: SyncServerOptions) {
           } catch { return []; } // one renderer that throws loses its card, not the welcome's whole library
         }));
         if (req.method === "GET" && path === "/web/session") return json({ email: session?.email ?? null, registrationOpen, inviteRequired: users.registration() === "invite", passwordResetEnabled: Boolean(process.env.SYNC_MAIL_WEBHOOK) });
+        if (linked) {
+          // Counted apart from sign-ins, and far looser: an open page asks a few times a minute, and people share an address.
+          if (!session) limitAttempts("link " + (server.requestIP(req)?.address || "local"), 600);
+          const res = await livePages({ req, url, path, owner: session?.owner, key: session && token ? digest(token) : undefined, server });
+          if (res === UPGRADED) return undefined as unknown as Response;
+          if (res) return res;
+        }
         if (!session || !token) throw new Failure(401, "Sign in required");
         const expectedAccount = req.headers.get("x-bookmarkio-account");
         if (expectedAccount && expectedAccount !== encodeURIComponent(session.email)) throw new Failure(401, "Account changed");

@@ -113,8 +113,9 @@ A page's body is a **Yjs document**. Its ProseMirror tree (the Tiptap editor's s
 in the XmlFragment named `"default"`. Concurrent edits from any number of devices and people merge character by
 character, offline edits merge on reconnect, and nobody's typing is lost.
 
-A page is addressed as `<pageId>` in your own library, or `<ownerUserId>/<pageId>` in someone else's (pages shared
-with you).
+A page is addressed as `<pageId>` in your own library, `<ownerUserId>/<pageId>` in someone else's (pages shared
+with you), or `link/<token>/<pageId>` by its link (`link/<token>` is the page the link was made for), with or without
+an account.
 
 **Live (a page that is open):** a WebSocket speaking the standard
 [y-websocket](https://github.com/yjs/y-websocket) protocol, one socket per page:
@@ -122,6 +123,7 @@ with you).
 ```
 wss://server/v1/collab/<pageId>              Authorization: Bearer <token>
 wss://server/v1/collab/<ownerId>/<pageId>
+wss://server/v1/collab/link/<token>/<pageId>   no Authorization needed
 ```
 
 Messages are binary: `[0 = sync][0 step1 | 1 step2 | 2 update][payload]`, `[1 = awareness][update]`,
@@ -135,7 +137,7 @@ document, 4410 the account was deleted.
 
 ```ts
 {
-  user: { id, name, color },              // stamped by the server from the signed-in account; what a client sends is replaced
+  user: { id, name, color },              // stamped by the server from the signed-in account ("Guest" without one); what a client sends is replaced
   cursor: { anchor, head },               // Yjs relative positions (y-prosemirror / Tiptap CollaborationCaret format)
   typing?: number                         // ms timestamp of the last keystroke; "typing" while under ~2 s old
 }
@@ -215,8 +217,30 @@ role itself. Private pages, and pages under them, are never shared.
 (`/p/<token>`) or by invite (`/page/<owner>/<page>`), a published page (`/s/<slug>`) and every live-document route
 (`permissions.roleOf(user, owner, page)`). `sync-server/share-routes.ts` serves those routes and pages, and
 `sync-server/publications.ts` keeps what is published. A sharing change closes any live connection whose access changed
-(close code 4403, or 4409 when it may no longer edit), so it reconnects with what it has now. A link's token opens
-pages in a browser only; live documents open by invite.
+(close code 4403), so it reconnects with what it has now.
+
+### Opening a page by its link
+
+A link opens its page and the pages under it, as far as each allows. Its token, in the address, is all these routes need;
+a sign-in sent along keeps its own name, colour and role where that is higher. No other route takes a token.
+
+```http
+GET  /v1/links/<token>[/<page>]               → { owner: { name, color }, page: { id, title, icon?, kind? }, role, children: [{ id, title, icon?, kind? }], url }
+GET  /v1/collab/link/<token>[/<page>]           the live document (WebSocket)
+POST /v1/docs/link/<token>/<page>/sync          the background exchange
+GET  /v1/docs/link/<token>/<page>/markdown    → { markdown }
+```
+
+`kind` is `folder` or `database`, which have no document of their own; `url` is the page's address in a browser, and
+`children` the pages inside it that the link opens. A link that is wrong, reset or switched off answers 404, an expired
+one 410, and a role that can only read is refused edits with 403. Whatever a link had open closes with 4403 within a
+second of it stopping; asking again answers as above. Requests without an account are limited to 600 a minute from one
+address (429). An app without an account uses `/v1` and sends no `Origin`; the web app's `/api` copies take writes and
+sockets only from its own pages.
+
+In a browser, `/p/<token>[/<page>]` is a light page to read, or the web app's editor on that page alone when the reader
+may edit it. Folders and databases keep the light page. Bookmarks and pages mentioned inside a shared page belong to
+the owner's library, so the editor shows them as unavailable.
 
 ## Databases (pull request 5)
 

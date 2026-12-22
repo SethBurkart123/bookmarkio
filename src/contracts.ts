@@ -699,6 +699,10 @@ export type PageAccessPanel = {
 };
 export type SharedPage = { ownerId: number; ownerEmail: string; ownerName?: string; role: ShareRole; page: PageRef; url: string };
 
+/** A page opened by its link: what it is, what this person may do, and the pages inside it that the link opens. url: its address in a browser. */
+export type LinkedPage = { owner: { name: string; color: string }; page: LinkedRef; role: ShareRole; children: LinkedRef[]; url: string };
+type LinkedRef = PageRef & Pick<Page, "kind">;
+
 /** JSON routes. Also served: GET /api/events (SSE of AppEvent), GET /api/health, GET /plugins.css, GET /media/<path>, POST /mcp (Bearer key of a Connection). */
 /** Where the app runs: this computer's library, or the hosted web app of a sync server and who is signed in to it. */
 export type Runtime = { hosted: false } | { hosted: true; authenticated: boolean; email: string | null; registrationOpen: boolean; inviteRequired?: boolean; passwordResetEnabled: boolean };
@@ -772,6 +776,8 @@ export interface Api {
   "POST /api/device-sync/page-access/:owner/:id/leave": {};
   /** The top page of each tree other people shared with this person. */
   "GET /api/device-sync/shared-pages": { out: SharedPage[] };
+  /** A page by its link, signed in or not; the id is `<token>` or `<token>/<page>`. Its document is the page `link/<token>/<page>`. */
+  "GET /api/links/:id": { out: LinkedPage };
   /** loginUrl is absent for a plugin with nothing to sign in to (web). */
   /** canFetch: the plugin can read single posts (refresh, and Account.full). */
   "GET /api/plugins": { out: { id: string; name: string; loginUrl?: string; site?: string; canFetch: boolean; canRefreshPublic?: boolean; canSync?: boolean; canCapture?: boolean; captureFeeds?: Feed[]; canImport?: boolean; browser?: boolean; available?: boolean; full?: string[]; settings?: SettingField[]; values?: Settings }[] };

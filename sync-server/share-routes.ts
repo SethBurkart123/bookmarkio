@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { ROLE_LABEL, type Database as PageDatabase } from "../src/contracts";
+import { canEdit, ROLE_LABEL, type Database as PageDatabase } from "../src/contracts";
 import { browserBlob } from "./blobs";
 import type { Permissions, Role, Viewer } from "./permissions";
 import { projectShare } from "./public-data";
@@ -43,6 +43,8 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
   blobs: (owner: number) => string; origin: (req: Request) => string; body: Body;
   /** The account behind an email, for names and colours in the panel. */
   profile?: (email: string) => Profile | undefined;
+  /** The web app's editor for a page opened by its link; none where the server doesn't serve the web app. */
+  editor?: () => Response;
   /** Called after a change to who can open an owner's pages. */
   changed?: (owner: number) => void;
   /** The bookmarks a database's library sources bring, for a shared database page. */
@@ -213,14 +215,19 @@ export function shareRoutes(db: Database, permissions: Permissions, publications
     const m = /^\/p\/([\w-]{20,64})(?:\/([^/]+))?(?:\/blob\/([a-f0-9]{64}))?\/?$/.exec(path);
     const unavailable = () => notice(404, "This page isn't available", "The link may be wrong, or the page was deleted or isn't shared any more.");
     if (!m) return unavailable();
-    const row = permissions.byToken(m[1]!);
-    if (!row || row.audience !== "link") return unavailable();
-    if (row.expiresAt !== null && row.expiresAt <= Date.now()) return notice(410, "This link has expired", "Ask whoever shared it for a new link.");
+    const token = m[1]!;
+    const row = permissions.openLink(token);
+    if (!row) return unavailable();
+    if (row === "expired") return notice(410, "This link has expired", "Ask whoever shared it for a new link.");
     const id = m[2] ? decodeSegment(m[2]) : row.page;
-    const viewer: Viewer = { link: row.token, ...(session ? { userId: session.owner, email: session.email } : {}) };
-    const base = opts.origin(req) + "/p/" + row.token;
+    const viewer: Viewer = { link: token, ...(session ? { userId: session.owner, email: session.email } : {}) };
+    const base = opts.origin(req) + "/p/" + token;
     const href = (target: string) => base + "/" + segment(target);
-    return render(req, row.owner, id, (t) => permissions.role(row.owner, t, viewer), row.page, href, m[3]) ?? unavailable();
+    const roleOf = (t: string) => permissions.role(row.owner, t, viewer);
+    const role = roleOf(id);
+    // A folder or a database has no document to edit.
+    if (opts.editor && !m[3] && role && canEdit(role) && !permissions.info(row.owner, id)!.kind) return opts.editor();
+    return render(req, row.owner, id, roleOf, row.page, href, m[3]) ?? unavailable();
   }
 
   /** /page/<owner>/<page>: a page shared with the signed-in person, by invite or as the owner. */
