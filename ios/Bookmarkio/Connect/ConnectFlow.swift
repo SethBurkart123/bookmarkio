@@ -14,12 +14,18 @@ struct ConnectFlow: View {
         NavigationStack(path: $path) {
             Welcome { path.append(.server) }
                 .navigationDestination(for: Step.self) { step in
-                    switch step {
-                    case .server:
-                        ServerStep { url, info, invite in path = [.server, .account(url, info, invite: invite)] }
-                    case let .account(url, info, invite):
-                        AccountStep(server: url, info: info, invite: invite)
+                    Group {
+                        switch step {
+                        case .server:
+                            ServerStep { url, info, invite in path = [.server, .account(url, info, invite: invite)] }
+                        case let .account(url, info, invite):
+                            AccountStep(server: url, info: info, invite: invite)
+                        }
                     }
+                    // A form as wide as an iPad is hard to read across.
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
+                    .background(Color(.systemGroupedBackground))
                 }
         }
         // ServerStep takes the link from here.

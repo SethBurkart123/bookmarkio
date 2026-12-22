@@ -27,9 +27,7 @@ extension Facets.Tag {
         let name = symbol ?? (tint == nil ? "circle" : "circle.fill")
         let symbol = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(scale: .small))!
             .withTintColor(tint ?? .systemGray, renderingMode: .alwaysOriginal)
-        // Drawn into a bitmap: lists, menus and the sidebar recolour a symbol.
-        let drawn = UIGraphicsImageRenderer(size: symbol.size).image { _ in symbol.draw(at: .zero) }
-        return Image(uiImage: drawn.withRenderingMode(.alwaysOriginal))
+        return Image(uiImage: symbol.inSymbolColumn) // a bitmap: lists, menus and the sidebar recolour a symbol
     }
 }
 
