@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 test("hosted accounts enforce owner quotas, rotate credentials and erase the library", async () => {
   const dir = await mkdtemp(join(tmpdir(), "bookmarkio-account-"));
-  const delivered = Promise.withResolvers<{ token: string; resetUrl: string }>();
+  const delivered = Promise.withResolvers<{ token: string; resetUrl: string; appUrl: string }>();
   const mail = Bun.serve({
     port: 0,
     async fetch(req) {
@@ -86,6 +86,7 @@ test("hosted accounts enforce owner quotas, rotate credentials and erase the lib
     expect((await req("/v1/password-reset/request", "POST", { email: account.email })).status).toBe(204);
     const reset = await delivered.promise;
     expect(reset.resetUrl).toBe("https://reader.example/#/reset/" + reset.token);
+    expect(reset.appUrl).toBe("bookmarkio://reset?server=https%3A%2F%2Freader.example&token=" + reset.token);
     const payload = { token: reset.token, newPassword: "recovered-passphrase" };
     expect((await req("/v1/password-reset/confirm", "POST", payload)).status).toBe(204);
     expect((await req("/v1/password-reset/confirm", "POST", payload)).status).toBe(400);

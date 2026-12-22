@@ -162,6 +162,7 @@ export function accountStore(db: Database, directory: (owner: number) => string)
       if (!user) return;
       const token = secret();
       db.query("INSERT OR REPLACE INTO password_resets VALUES(?,?,?)").run(user.id, digest(token), Date.now() + 30 * 60_000);
+      const origin = process.env.SYNC_PUBLIC_ORIGIN || undefined;
       void fetch(webhook, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -170,7 +171,9 @@ export function accountStore(db: Database, directory: (owner: number) => string)
         body: JSON.stringify({
           email: user.email,
           token,
-          resetUrl: process.env.SYNC_PUBLIC_ORIGIN ? new URL("/#/reset/" + token, process.env.SYNC_PUBLIC_ORIGIN).href : undefined,
+          resetUrl: origin && new URL("/#/reset/" + token, origin).href,
+          // Opens the form in the iPhone app; the mail can offer it beside the web page.
+          appUrl: origin && "bookmarkio://reset?" + new URLSearchParams({ server: new URL(origin).origin, token }),
         }),
       })
         .then((res) => {
