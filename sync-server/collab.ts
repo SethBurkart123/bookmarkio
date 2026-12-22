@@ -18,7 +18,15 @@ const LEGACY = "legacy";
 export type SocketViewer = { user?: number; session?: string; link?: string };
 export type SocketData = SocketViewer & { key: string; owner: number; page: string; peer?: Peer & { socket?: CollabSocket } };
 export type CollabSocket = ServerWebSocket<SocketData>;
-type Open = { room: Room; owner: number; page: string; idle?: Timer; markdown?: Timer };
+type Open = {
+  room: Room;
+  owner: number;
+  page: string;
+  /** The document as markdown when it last agreed with the change log, whose own text may be spaced differently. */
+  agreed?: string;
+  idle?: Timer;
+  markdown?: Timer;
+};
 
 /**
  * Pages' live documents on the sync server. A page is keyed by its owner and id: everyone editing it, from any
@@ -65,6 +73,7 @@ export function collabService(
     const created: Open = {
       owner,
       page,
+      agreed: first ? undefined : safeMarkdown(doc),
       room: new Room(doc, {
         update: (update, origin) => {
           store.append(key, update, doc);
@@ -99,12 +108,15 @@ export function collabService(
     const live = safeMarkdown(entry.room.doc);
     if (live === undefined) return;
     const legacy = deps.legacyText(entry.owner, entry.page);
+    // Nothing was written, only something like the empty line the editor keeps after a table: not an edit.
+    if (live === entry.agreed && legacy === baseOf(key)) return;
     const base = baseOf(key) ?? legacy ?? live;
     const merged = mergeText(base, live, legacy ?? base);
     try {
       if (merged !== live) setDocMarkdown(entry.room.doc, merged, LEGACY);
       if (merged !== legacy) deps.writeLegacy(entry.owner, entry.page, merged);
       setBase(key, merged);
+      entry.agreed = merged === live ? live : safeMarkdown(entry.room.doc);
     } catch (e) {
       console.error("Bringing a page's text together failed:", e);
     }
