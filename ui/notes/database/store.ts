@@ -159,7 +159,7 @@ export function useDatabasePage(id: string): Page | null | undefined {
   useEffect(() => {
     const e = entry(id);
     if (summary && e.base && summary.updatedAt > e.base.updatedAt && summary.updatedAt !== known.get(id)) void load(id);
-  }, [summary?.updatedAt]);
+  }, [summary?.updatedAt, page?.updatedAt]); // the page too: an edit made elsewhere while this one loaded
   if (pages && !summary && (page || failed)) return null; // deleted
   if (failed) return null;
   return page;
