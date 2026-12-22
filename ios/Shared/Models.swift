@@ -62,6 +62,12 @@ struct Attachment: Codable, Hashable {
     let duration: Double?
 }
 
+/// A part of a post's video that a search matched, in seconds, with what is said there.
+struct Moment: Codable, Hashable {
+    let start: Double
+    let text: String
+}
+
 struct Bookmark: Codable, Identifiable, Hashable {
     let id: String
     /// Goes up with every change to the post on the server.
@@ -81,9 +87,11 @@ struct Bookmark: Codable, Identifiable, Hashable {
     let attachments: [Attachment]?
     let note: String?
     let hasArticle: Bool?
+    /// Only in search answers, the best first.
+    let moments: [Moment]?
 
     enum CodingKeys: String, CodingKey {
-        case id, revision, plugin, url, text, title, author, savedAt, createdAt, archived, tags, collections, scopes, attachments, note, hasArticle
+        case id, revision, plugin, url, text, title, author, savedAt, createdAt, archived, tags, collections, scopes, attachments, note, hasArticle, moments
     }
 
     init(from decoder: Decoder) throws {
@@ -104,6 +112,7 @@ struct Bookmark: Codable, Identifiable, Hashable {
         attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments)
         note = try c.decodeIfPresent(String.self, forKey: .note)
         hasArticle = try c.decodeIfPresent(Bool.self, forKey: .hasArticle)
+        moments = try c.decodeIfPresent([Moment].self, forKey: .moments)
     }
 
     /// The line a list shows first: the title, else the start of the text, as the desktop's table does.

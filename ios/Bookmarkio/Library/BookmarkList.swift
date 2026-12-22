@@ -13,6 +13,7 @@ struct BookmarkList<Header: View>: View {
     @AppStorage("libraryLayout") private var layout = LibraryLayout.list
     @Environment(Account.self) private var account
     @Environment(\.routeSelection) private var selection
+    @Environment(\.openRoute) private var openRoute
 
     /// `header` goes above the posts, in the same list: the pages a search found.
     init(query: LibraryQuery, header: Header?) {
@@ -65,7 +66,9 @@ struct BookmarkList<Header: View>: View {
                 header
                 Section {
                     ForEach(feed.items) { bookmark in
+                        let moment = editMode.isEditing || query.text.isEmpty ? nil : bookmark.moments?.first
                         NavigationLink(value: Route.bookmark(bookmark.id)) { BookmarkRow(bookmark: bookmark) }
+                            .listRowSeparator(moment == nil ? .automatic : .hidden, edges: .bottom)
                             .draggable(DraggedPost(id: bookmark.id, url: bookmark.url))
                             .swipeActions(edge: .leading, allowsFullSwipe: true) { ArchiveButton(posts: [bookmark]).tint(.indigo) }
                             .swipeActions(edge: .trailing) {
@@ -74,6 +77,11 @@ struct BookmarkList<Header: View>: View {
                             }
                             .contextMenu { menu(bookmark) }
                             .onAppear { if bookmark.id == feed.items.last?.id { more() } }
+                        // A row of its own: inside the post's row, its button would take every tap.
+                        if let moment {
+                            MomentButton(moment: moment, words: query.text) { openRoute(.bookmark(bookmark.id, seconds: Int(moment.start))) }
+                                .listRowSeparator(.hidden, edges: .top)
+                        }
                     }
                     if feed.loading, !feed.items.isEmpty, !feed.finished {
                         ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden)

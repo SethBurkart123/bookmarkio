@@ -74,6 +74,40 @@ struct BookmarkRow: View {
     }
 }
 
+/// Where in a post's video a search matched: the time and the words said there. It opens the post at that moment.
+struct MomentButton: View {
+    let moment: Moment
+    let words: String
+    let open: () -> Void
+
+    var body: some View {
+        let time = Duration.seconds(Int(moment.start)).formatted(.time(pattern: .minuteSecond))
+        Button(action: open) {
+            Text("\(Text(time).monospacedDigit().foregroundStyle(.tint))  \(Text(quote))")
+                .bookmarkioFont(.footnote)
+                .foregroundStyle(Color.secondary) // a plain .secondary would be a shade of the button's tint
+                .multilineTextAlignment(.leading)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Play from \(time): \(moment.text)")
+    }
+
+    private var quote: AttributedString {
+        var quote = AttributedString("…\(moment.text)…")
+        for word in words.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) where word.count > 1 {
+            var from = quote.startIndex
+            while let match = quote[from...].range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) {
+                quote[match].foregroundColor = Color.primary
+                quote[match].backgroundColor = .accentColor.opacity(0.2)
+                from = match.upperBound
+            }
+        }
+        return quote
+    }
+}
+
 /// A tag as the desktop shows it: a quiet pill.
 struct TagChip: View {
     let name: String
