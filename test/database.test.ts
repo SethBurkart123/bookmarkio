@@ -394,6 +394,7 @@ test("untagged takes a bookmark saved before bookmarks had a tags field", () => 
   store.saveBookmark(mark(8, { accountId: "legacy-tags", tags: ["kept"] }), { account: "legacy-tags", plugin: "web", collection: "Added" });
   sqlite.query("UPDATE bookmarks SET doc=json_remove(doc,'$.tags') WHERE id=?").run("db-test:7");
   expect(store.bookmarks({ accountId: "legacy-tags", untagged: true }).map((b) => b.id)).toEqual(["db-test:7"]);
+  store.deleteAccount("legacy-tags"); // every test file shares one store, and links.test.ts counts the web bookmarks
 });
 
 test("a source's collection names its platform, and a property can't take a built-in column's id", async () => {
