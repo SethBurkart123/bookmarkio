@@ -67,7 +67,7 @@ async function load(id: string): Promise<boolean> {
     // Drafts of windows that closed with this database unsaved: this window takes them on, and keeps them as its own if it
     // closes before saving.
     for (const [key, left] of Object.entries(stored())) {
-      if (key !== id && !key.startsWith(id + " ")) continue;
+      if (key === draftKey(id) || (key !== id && !key.startsWith(id + " "))) continue; // this window's own edits are in pending
       keep(key);
       // What that window changed from the copy it had is made again on this one: a part that did arrive changes nothing,
       // and what others saved meanwhile stays.
@@ -124,6 +124,7 @@ function save(id: string) {
       if (status === 400 || status === 404) {
         // The server will not take this database as it stands: these edits go, rather than every later one failing behind them.
         e.pending = e.pending.slice(sent);
+        if (!e.pending.length) keep(draftKey(id));
         await load(id);
         toastManager.add({ type: "error", title: "Couldn't save that change to the database.", description: (err as Error).message });
         return;
@@ -182,11 +183,25 @@ export const loadDatabasePage = async (id: string, updatedAt?: string) => {
   return e.page;
 };
 
+/** Writes down what a database has not saved, for a later start to send, and returns it. */
+function keepUnsaved(e: Entry, id: string): Stored | undefined {
+  if (!e.pending.length || !e.base?.database) return;
+  const draft: Stored = { base: e.base.database, database: apply(e.base, e.pending).database!, databaseRevision: e.base.databaseRevision ?? 0 };
+  keep(draftKey(id), draft);
+  return draft;
+}
+
+/** Saves every database now, for an app about to destroy the view without a pagehide. */
+export async function flushDatabases(): Promise<void> {
+  entries.forEach(keepUnsaved); // first, in case the app gives up waiting for an unreachable server
+  await Promise.all([...entries.keys()].map(save));
+  entries.forEach(keepUnsaved);
+}
+
 addEventListener("pagehide", () =>
   entries.forEach((e, id) => {
-    if (!e.pending.length || !e.base?.database) return;
-    const draft: Stored = { base: e.base.database, database: apply(e.base, e.pending).database!, databaseRevision: e.base.databaseRevision ?? 0 };
-    keep(draftKey(id), draft);
+    const draft = keepUnsaved(e, id);
+    if (!draft) return;
     const body = JSON.stringify({ database: draft.database, databaseRevision: draft.databaseRevision });
     // Browsers refuse a keepalive body over 64 KB; then what is kept above is sent on the next start.
     void fetch(`/api/pages/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body, keepalive: body.length < 60_000 }).catch(() => {});
