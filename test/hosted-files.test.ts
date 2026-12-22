@@ -65,3 +65,11 @@ test("a bulk edit changes the posts still there and skips the rest", async () =>
   expect(await send("/api/bookmarks/bulk", "POST", { ids: [ids[0], "bookmark:gone"], delete: true })).toEqual({ count: 1 });
   expect((await request("/api/bookmarks/" + encodeURIComponent(ids[0]!))).status).toBe(404);
 });
+
+test("a synced copy has no qualities to choose from", async () => {
+  const [post] = await (await upload([["d.txt", "d", "text/plain"]])).json();
+  const at = "/api/bookmarks/" + encodeURIComponent(post.id) + "/media/qualities?index=";
+  expect(await get(at + "0")).toEqual([]);
+  expect((await request(at + "x")).status).toBe(400);
+  expect((await request("/api/bookmarks/bookmark%3Agone/media/qualities?index=0")).status).toBe(404);
+});

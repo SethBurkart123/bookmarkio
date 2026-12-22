@@ -100,7 +100,8 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
 
   return async (owner: number, req: Request, url: URL) => {
     const [resource, raw, action, extra] = url.pathname.slice(5).split("/");
-    if (extra !== undefined || (action && (resource !== "bookmarks" || req.method !== "POST" || !["clips","media"].includes(action)))) return;
+    const qualities = resource === "bookmarks" && action === "media" && extra === "qualities" && req.method === "GET";
+    if (!qualities && (extra !== undefined || (action && (resource !== "bookmarks" || req.method !== "POST" || !["clips","media"].includes(action))))) return;
     if (!["bookmarks","facets","tags","plugins","accounts","creators","search","auto-tags","files"].includes(resource ?? "")) return;
     if (raw && !["bookmarks","tags"].includes(resource!)) return;
     let id: string | undefined;
@@ -109,6 +110,12 @@ export function hostedLibrary(db: Database, library: ReturnType<typeof createLib
     if (req.method === "GET") {
       library.refresh.immediate(owner);
       if (resource === "bookmarks") {
+        // A synced copy is the one file a device saved: there is no other height to choose here.
+        if (qualities) {
+          bookmark(owner,id!);
+          if (!/^\d+$/.test(params.get("index") ?? "")) throw new WriteError(400,"Unknown attachment");
+          return json([]);
+        }
         if (id) {
           const item = bookmark(owner,id,params.get("view") === "card" ? "card" : "detail");
           return json(item);
