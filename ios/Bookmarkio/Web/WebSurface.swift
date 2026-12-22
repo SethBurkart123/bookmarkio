@@ -13,6 +13,7 @@ struct WebSurface: View {
     var onGone: () -> Void = {}
     @State private var safari: URL?
     @State private var file: URL?
+    @State private var clipping: Clip?
     @Environment(Account.self) private var account
     @Environment(\.openRoute) private var openRoute
 
@@ -20,6 +21,9 @@ struct WebSurface: View {
         WebSurfaceView(address: Self.address(of: route), account: account, onMessage: handle)
             .sheet(item: $safari) { SafariView(url: $0).ignoresSafeArea() }
             .quickLookPreview($file)
+            .sheet(item: $clipping) { clip in
+                if case let .bookmark(id, _) = route { ClipSheet(bookmark: id, clip: clip) { openRoute(.page($0)) } }
+            }
     }
 
     /// What the web side reads (show in ios/web/main.tsx): "page/<id>" or "post/<id>?t=<seconds>", ids percent-encoded.
@@ -38,6 +42,8 @@ struct WebSurface: View {
         case .openPage(nil): onGone()
         case let .openPost(id, seconds): openRoute(.bookmark(id, seconds: seconds))
         case let .openURL(url): open(url)
+        case let .clip(clip): clipping = clip
+        case .selection: break // the web view keeps it, for its edit menu
         // The page keeps what it couldn't send and shows what it has, so no server is no news here either.
         case let .error(text, unreachable): account.report(unreachable ? URLError(.cannotConnectToHost) : ServerError(status: 0, message: text), quiet: true)
         }
@@ -61,6 +67,10 @@ enum WebMessage {
     case openPost(String, seconds: Int?)
     case openURL(URL)
     case title(String)
+    /// What is selected in a transcript, or nil once nothing there is.
+    case selection(Clip?)
+    /// Clip to Page, chosen in the edit menu.
+    case clip(Clip)
     case error(String, unreachable: Bool)
 
     init?(_ body: [String: Any]) {
@@ -72,6 +82,9 @@ enum WebMessage {
         case "open-url":
             guard let url = (body["url"] as? String).flatMap(URL.init(string:)) else { return nil }
             self = .openURL(url)
+        case "selection":
+            let text = body["text"] as? String, seconds = (body["seconds"] as? NSNumber)?.intValue
+            self = .selection(text.flatMap { text in seconds.map { Clip(text: text, seconds: $0) } })
         case "title": self = .title(body["title"] as? String ?? "")
         case "error": self = .error(body["message"] as? String ?? "", unreachable: body["unreachable"] as? Bool ?? false)
         default: return nil
@@ -220,7 +233,10 @@ final class WebPage: NSObject {
 extension WebPage: WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
-        if (body["type"] as? String)?.hasPrefix("ws-") == true { relay.handle(body) } else if let parsed = WebMessage(body) { onMessage(parsed) }
+        if (body["type"] as? String)?.hasPrefix("ws-") == true { return relay.handle(body) }
+        guard let parsed = WebMessage(body) else { return }
+        if case let .selection(clip) = parsed { (web as? EditorWebView)?.clip = clip.map { clip in { [weak self] in self?.onMessage(.clip(clip)) } } }
+        else { onMessage(parsed) }
     }
 
     /// The page never navigates away: what it links to opens outside it. A post's own frames (a PDF, an embed) load.
@@ -243,7 +259,17 @@ extension WebPage: WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
 
 /// The page brings its own bar above the keyboard, so WebKit's row of arrows and a checkmark would only cover more of it.
 private final class EditorWebView: WKWebView {
+    /// Set while transcript text is selected.
+    var clip: (() -> Void)?
+
     override var inputAccessoryView: UIView? { nil }
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard let clip else { return }
+        let action = UIAction(title: "Clip to Page", image: UIImage(systemName: "scissors")) { _ in clip() }
+        builder.insertSibling(UIMenu(options: .displayInline, children: [action]), beforeMenu: .standardEdit)
+    }
 }
 
 /// WKUserContentController holds its handlers strongly; this breaks the cycle through the page.

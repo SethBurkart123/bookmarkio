@@ -12,6 +12,7 @@ export type Message =
   | { type: "open-page"; id: string | null }
   | { type: "open-post"; id: string; seconds?: number }
   | { type: "open-url"; url: string }
+  | { type: "selection"; text?: string; seconds?: number }
   | { type: "title"; title: string; icon?: string | null }
   | { type: "error"; message: string; unreachable: boolean }
   | { type: "ws-open"; id: number; path: string }

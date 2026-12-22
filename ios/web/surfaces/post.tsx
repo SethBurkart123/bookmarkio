@@ -36,6 +36,19 @@ export function PostSurface({ id }: { id: string }) {
     return () => removeEventListener("bookmarkio:reload", again);
   }, [id]);
 
+  // Transcript text that is selected gets "Clip to Page" in the app's edit menu, with the time its first line is said.
+  useEffect(() => {
+    const report = () => {
+      const selection = getSelection();
+      const text = selection?.toString().trim();
+      const start = selection?.anchorNode && selection.getRangeAt(0).startContainer;
+      const cue = text && start ? (start instanceof Element ? start : start.parentElement)?.closest<HTMLElement>("[data-cue-start]") : null;
+      post(cue ? { type: "selection", text, seconds: Math.floor(Number(cue.dataset.cueStart)) } : { type: "selection" });
+    };
+    document.addEventListener("selectionchange", report);
+    return () => document.removeEventListener("selectionchange", report);
+  }, []);
+
   const saved = (next: Bookmark) => setB((prev) => (prev?.id === next.id ? { ...prev, ...next } : prev));
   const reload = (replies?: boolean) => {
     setReloading(true);

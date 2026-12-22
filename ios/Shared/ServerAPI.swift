@@ -133,6 +133,13 @@ struct Publication: Decodable, Identifiable {
     let url: String
 }
 
+// MARK: - Clips
+
+enum ClipDestination {
+    case page(String)
+    case new(title: String)
+}
+
 // MARK: - Admin types
 
 struct AdminSettings: Decodable {
@@ -193,6 +200,18 @@ extension BookmarkioClient {
         if !removeTags.isEmpty { body["removeTags"] = removeTags }
         if delete { body["delete"] = true }
         try await perform("POST", "/api/bookmarks/bulk", json: body)
+    }
+
+    /// Quotes a moment of a post's transcript into a page, or a new page of this title; answers the page's id.
+    func clip(_ text: String, at seconds: Int, of bookmark: String, to destination: ClipDestination) async throws -> String {
+        struct Clipped: Decodable { struct Page: Decodable { let id: String }; let page: Page }
+        let target = switch destination {
+        case let .page(id): ["kind": "page", "id": id]
+        case let .new(title): ["kind": "new", "title": title]
+        }
+        let out: Clipped = try await send("POST", "/api/bookmarks/" + URLPath.segment(bookmark) + "/clips",
+                                          json: ["text": text, "seconds": seconds, "destination": target])
+        return out.page.id
     }
 
     func facets() async throws -> Facets {
