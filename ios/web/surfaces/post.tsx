@@ -68,6 +68,12 @@ export function PostSurface({ id }: { id: string }) {
       </div>
     );
   if (!b) return <Spinner className="m-auto mt-24 size-5 text-muted-foreground" />;
+  // An uploaded file opens whole in Quick Look (the app takes the link): every page of a PDF, a zoomable picture, or a
+  // document the post can only name. A PDF shows its first page here, since iOS draws one framed at full size and cut off.
+  const file = b.plugin === "files" ? b.url : undefined;
+  const meta = b.meta as { name?: string; type?: string };
+  const pdf = file && meta.type === "application/pdf";
+  const original = `${file}?name=${encodeURIComponent(meta.name ?? "")}`;
   return (
     <div data-surface="post" className="mx-auto grid w-full max-w-240 gap-8 px-5 pt-4 pb-[calc(3rem+env(safe-area-inset-bottom))]">
       <div className="grid min-w-0 content-start gap-6">
@@ -75,6 +81,16 @@ export function PostSurface({ id }: { id: string }) {
           <Reader b={b} article={b.article} refreshing={reloading} onRefresh={() => void reload().catch((e: Error) => post({ type: "error", message: e.message, unreachable: false }))} />
         ) : (
           <PluginView bookmark={b} ref={setBody} mode="detail" playable className="min-w-0" onAction={(action) => reload(action === "replies")} />
+        )}
+        {pdf && (
+          <a href={original}>
+            <img src={file} alt="First page" className="w-full rounded-lg border" />
+          </a>
+        )}
+        {file && (
+          <Button variant="secondary" className="justify-self-start" render={<a href={original} />}>
+            Open original
+          </Button>
         )}
         {!!b.transcript?.length && <Transcript b={b} transcript={b.transcript} body={body} onSaved={saved} />}
       </div>

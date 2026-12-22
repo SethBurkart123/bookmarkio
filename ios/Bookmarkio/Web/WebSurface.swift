@@ -54,7 +54,8 @@ struct WebSurface: View {
         case "http", "https": if url.host() != nil { safari = url }
         case "tel", "mailto", "sms", "facetime": UIApplication.shared.open(url)
         case AppSchemeHandler.scheme:
-            Task { do { file = try await account.store.document(url.path(percentEncoded: true)) } catch { account.report(error) } }
+            let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "name" }?.value
+            Task { do { file = try await account.store.document(url.path(percentEncoded: true), name: name) } catch { account.report(error) } }
         default: break
         }
     }

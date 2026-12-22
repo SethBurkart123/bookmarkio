@@ -39,6 +39,11 @@ body {
   display: none;
 }
 
+/* The post screen draws a PDF's first page itself (surfaces/post.tsx). */
+[data-surface="post"] iframe.bmk-pdf {
+  display: none;
+}
+
 .ios-format-bar {
   flex-shrink: 0;
   border-top: 1px solid var(--border);

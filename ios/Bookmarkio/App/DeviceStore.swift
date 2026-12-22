@@ -112,15 +112,22 @@ final class DeviceStore: @unchecked Sendable {
         return try await client.data(for: reference)
     }
 
-    /// A saved file under a name with its extension, which Quick Look tells its kind by.
-    func document(_ reference: String) async throws -> URL {
+    /// A saved file under its own name, or one with its extension: Quick Look tells its kind by that.
+    func document(_ reference: String, name: String? = nil) async throws -> URL {
         guard let file = try await media(reference) else { throw ServerError(status: 404, message: "That file isn't saved on your server.") }
-        let head = try FileHandle(forReadingFrom: file).read(upToCount: 16) ?? Data()
-        let named = URL.temporaryDirectory.appending(path: String(file.lastPathComponent.prefix(12)))
-            .appendingPathExtension(for: UTType(mimeType: Self.mediaType(head)) ?? .data)
-        try? FileManager.default.removeItem(at: named)
-        try FileManager.default.linkItem(at: file, to: named)
-        return named
+        let folder = URL.temporaryDirectory.appending(path: String(file.lastPathComponent.prefix(12)))
+        // The name is someone's upload: it must stay one file inside the folder.
+        var named = name.map { $0.replacing("/", with: ":") } ?? ""
+        if named.isEmpty || named.hasPrefix(".") {
+            let head = try FileHandle(forReadingFrom: file).read(upToCount: 16) ?? Data()
+            let type = UTType(mimeType: Self.mediaType(head)) ?? .data
+            named = folder.lastPathComponent + "." + (type.preferredFilenameExtension ?? "data")
+        }
+        let copy = folder.appending(path: named)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: copy)
+        try FileManager.default.linkItem(at: file, to: copy)
+        return copy
     }
 
     /// What a file is from its first bytes, as the server tells it (sync-server/blobs.ts, mediaType).
