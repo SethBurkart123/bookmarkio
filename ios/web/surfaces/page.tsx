@@ -1,7 +1,7 @@
 import { BoldIcon, CheckSquareIcon, CodeIcon, Heading2Icon, ItalicIcon, KeyboardIcon, ListIcon, QuoteIcon, SlashIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { exposed, post } from "../bridge.ts";
-import { PageView, flush, usePages } from "../../../ui/embed.ts";
+import { PageView, flush, settleLive, usePages } from "../../../ui/embed.ts";
 
 // Only what the bar calls; tiptap's own chain type depends on every loaded extension.
 type Chain = {
@@ -40,7 +40,7 @@ export function PageSurface({ id }: { id: string }) {
   const summary = pages?.find((p) => p.id === id);
 
   useEffect(() => {
-    exposed.flush = () => flush(`page:${id}`);
+    exposed.flush = () => Promise.all([flush(`page:${id}`), settleLive()]);
     exposed.command = (name) => {
       const e = editor();
       return !!e && !!COMMANDS[name]?.(e);

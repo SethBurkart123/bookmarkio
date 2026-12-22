@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { exposed, post, route } from "./bridge.ts";
 import { PageSurface } from "./surfaces/page.tsx";
 import { PostSurface } from "./surfaces/post.tsx";
-import { FluidProvider, Held, MediaViewer, ToastProvider, holdClipTime } from "../../ui/embed.ts";
+import { FluidProvider, Held, MediaViewer, ToastProvider, holdClipTime, keepDocuments } from "../../ui/embed.ts";
 
 /**
  * One web view shows one thing the iOS app pushed: #/page/<id> is a page in the desktop's editor, #/post/<id> an opened
@@ -14,6 +14,9 @@ import { FluidProvider, Held, MediaViewer, ToastProvider, holdClipTime } from ".
 // Plugin-drawn blocks (X articles, map cards) take their styles from the server, as on desktop. Linked as the page loads
 // rather than from React, which holds a view's first render until its stylesheets arrive.
 document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "/plugins.css" }));
+
+// Pages open, and take edits, without the server.
+keepDocuments();
 
 function Surface({ kind, id }: { kind?: string; id?: string }) {
   if (kind === "page" && id) return <PageSurface id={id} />;

@@ -13,6 +13,8 @@ export { Spinner } from "./components/ui/spinner";
 export { FluidProvider } from "./lib/fluid-provider";
 export { MediaViewer } from "./media.tsx";
 export { Backlinks } from "./notes/backlinks.tsx";
+export { keepDocuments } from "./notes/kept-docs.ts";
+export { settleLive } from "./notes/live.ts";
 export { Held } from "./notes/held.tsx";
 export { Note } from "./notes/note.tsx";
 export { PageView } from "./notes/page.tsx";

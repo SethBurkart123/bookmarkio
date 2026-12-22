@@ -1,11 +1,14 @@
 // A page's live document in the editor: a Yjs doc kept in step with the app's server over a WebSocket (y-websocket
 // protocol), and who else is in it. On the desktop the server is the app's own; it relays to a sync server.
+import * as encoding from "lib0/encoding";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { WebsocketProvider } from "y-websocket";
+import { writeSyncStep1 } from "y-protocols/sync";
+import { WebsocketProvider, messageSync } from "y-websocket";
 import * as Y from "yjs";
 import { CLOSE } from "../../src/collab/close.ts";
 import { api } from "../api.ts";
 import { runtime } from "../runtime.ts";
+import { dropKept, keepDocument, readKept } from "./kept-docs.ts";
 
 export type Person = { id: string; name: string; color: string };
 export type Live = { page: string; doc: Y.Doc; provider: WebsocketProvider; me: Person; typing(): void };
@@ -40,7 +43,7 @@ export async function refreshMe() {
  * that state keeps its document here, still reconnecting, until the server has its edits; opening the page again picks
  * it back up. Leaving the app meanwhile asks first.
  */
-type Open = Live & { unsent: () => boolean };
+type Open = Live & { unsent: () => boolean; settle: () => Promise<void>; keep: () => Promise<void>; destroy: () => void };
 const lingering = new Map<string, Open>();
 const unsentAnywhere = () => [...lingering.values()].some((l) => l.unsent()) || [...current].some((l) => l.unsent());
 const current = new Set<Open>();
@@ -59,14 +62,45 @@ function openLive(page: string, person: Person): Open {
   const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/collab`;
   // In the web app, a reconnect after another tab signs in as someone else is refused, so this page's edits never land in their library.
   const params: Record<string, string> = runtime.hosted && runtime.email ? { account: runtime.email } : {};
-  const provider = new WebsocketProvider(url, encodeURIComponent(page), doc, { disableBc: true, maxBackoffTime: 5000, params });
-  let unsent = false;
+  const provider = new WebsocketProvider(url, encodeURIComponent(page), doc, {
+    connect: false,
+    disableBc: true,
+    maxBackoffTime: 5000,
+    params,
+    // A 44xx close is final to y-websocket, but a changed role is only had by connecting again.
+    shouldReconnect: ({ code }) => code === CLOSE.accessChanged || code < 4400 || code >= 4500,
+  });
+  let unsent = false; // typed while disconnected: only a reconnect takes it to the server
+  let edits = 0, confirmed = 0; // edits made here, and how many of them the server has answered for
+  let destroyed = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const keep = () => {
+    clearTimeout(timer);
+    return keepDocument(page, doc, edits > confirmed).catch(() => {}); // a full disk: the page still works while it's open
+  };
   doc.on("update", (_: Uint8Array, origin: unknown) => {
-    if (origin !== provider && !(provider.wsconnected && provider.synced)) unsent = true;
+    if (origin !== provider && origin !== readKept) {
+      edits++;
+      if (!(provider.wsconnected && provider.synced)) unsent = true;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(keep, 500);
   });
   provider.on("sync", (synced: boolean) => {
     if (synced) unsent = false; // a reconnect's sync carries everything the server lacks
   });
+  // This device's copy shows first (and offline, all there is), then the server's edits join it.
+  void readKept(page).then((kept) => {
+    if (destroyed) return;
+    if (kept) Y.applyUpdate(doc, kept.state, readKept);
+    if (kept?.unsent) (unsent = true), edits++;
+    provider.connect();
+  });
+  const synced = () =>
+    new Promise<void>((resolve) => {
+      const on = (ok: boolean) => ok && (provider.off("sync", on), resolve());
+      provider.on("sync", on);
+    });
   let last = 0;
   return {
     page,
@@ -74,6 +108,29 @@ function openLive(page: string, person: Person): Open {
     provider,
     me: person,
     unsent: () => unsent,
+    /** Resolves once the server has every edit: it reads in order, so its answer to a question asked now comes after them. */
+    async settle() {
+      const upTo = edits;
+      if (upTo === confirmed) return;
+      if (!provider.synced) await synced();
+      const answered = synced();
+      provider.synced = false;
+      provider.ws?.send(
+        encoding.encode((e) => {
+          encoding.writeVarUint(e, messageSync);
+          writeSyncStep1(e, doc);
+        }),
+      );
+      await answered;
+      confirmed = upTo;
+    },
+    keep,
+    destroy() {
+      destroyed = true;
+      clearTimeout(timer);
+      provider.destroy();
+      doc.destroy();
+    },
     typing() {
       const now = Date.now();
       if (now - last < 1000) return;
@@ -84,11 +141,7 @@ function openLive(page: string, person: Person): Open {
 }
 
 function release(live: Open, replaced: boolean) {
-  const done = () => {
-    live.provider.destroy();
-    live.doc.destroy();
-  };
-  if (replaced || !live.unsent()) return done();
+  if (replaced || !live.unsent()) return live.destroy();
   // Not on the server yet: keep reconnecting without showing this person in the page, then let it go.
   live.provider.awareness.setLocalState(null);
   lingering.set(live.page, live);
@@ -96,9 +149,19 @@ function release(live: Open, replaced: boolean) {
     if (!ok || lingering.get(live.page) !== live) return;
     live.provider.off("sync", synced);
     lingering.delete(live.page);
-    done();
+    live.destroy();
   };
   live.provider.on("sync", synced);
+}
+
+/** Before this window goes: every open page's edits reach the server, or after a few seconds without it, are kept on this device. */
+export async function settleLive() {
+  await Promise.all(
+    [...current, ...lingering.values()].map(async (live) => {
+      await Promise.race([live.settle(), new Promise((r) => setTimeout(r, 4000))]);
+      await live.keep();
+    }),
+  );
 }
 
 /** Opens page's live document while the component is mounted; a new one when the server asks the editor to start over. */
@@ -112,8 +175,9 @@ export function useLive(page: string | undefined): Live | undefined {
     current.add(live);
     let replaced = false;
     const closed = (event: CloseEvent | null) => {
-      if (event?.code === CLOSE.pageDeleted) return live.provider.disconnect(); // the page is gone: nothing to come back to
-      if (event?.code !== CLOSE.reload) return;
+      if (event?.code !== CLOSE.pageDeleted && event?.code !== CLOSE.reload) return;
+      void dropKept(live.page);
+      if (event.code === CLOSE.pageDeleted) return live.provider.disconnect(); // the page is gone: nothing to come back to
       replaced = true;
       live.provider.disconnect(); // this copy is replaced: no reconnecting it
       setGeneration((n) => n + 1);
